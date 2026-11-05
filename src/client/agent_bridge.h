@@ -97,6 +97,7 @@ namespace hb::client
 			reload_lights,
 			light_clock,
 			press_bench,
+			set_staff_tags,
 			set_tab_width_cap,
 			unknown,
 		};
@@ -129,6 +130,7 @@ namespace hb::client
 			{"walk_to", command::walk_to},
 			{"set_time_of_day", command::set_time_of_day},
 			{"set_god", command::set_god},
+			{"set_staff_tags", command::set_staff_tags},
 			{"set_audio", command::set_audio},
 			{"inject_message", command::inject_message},
 			{"path_bench", command::path_bench},
@@ -438,6 +440,8 @@ namespace hb::client
 		[[nodiscard]] static bool read_entities_filter(const json& args, agent_world_request& out, std::string& error);
 		[[nodiscard]] static bool read_time_of_day(const json& args, agent_world_request& out, std::string& error);
 		[[nodiscard]] static bool read_god(const json& args, agent_world_request& out, std::string& error);
+		// set_staff_tags {visible: bool} (HB-0871): hides or shows the GM / bot tags for clean screenshots.
+		[[nodiscard]] static bool read_staff_tags(const json& args, agent_world_request& out, std::string& error);
 		// light_clock {seconds}: a number pins the fixture-light clock, null follows the ambient clock again.
 		[[nodiscard]] static bool read_light_clock(const json& args, agent_world_request& out, std::string& error);
 		// press_bench {display_id?, repeats?, live_path?}: no display_id lists the creatures to bench; live_path

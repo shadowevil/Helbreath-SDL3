@@ -170,6 +170,11 @@ namespace hb::client
 		{
 			return;
 		}
+		if (aura.ability_aura_kind >= 0)
+		{
+			draw_ability_aura(target, aura, extra_seconds);
+			return;
+		}
 		// THE GLOBAL CLOCK, not a per-entity one - see m_status_aura_seconds. The modulo is taken in 64-bit
 		// because this counter runs for the whole session and a 32-bit millisecond count is only 24 days.
 		const auto elapsed_ms = static_cast<std::int64_t>(m_status_aura_seconds * units::milliseconds_per_second);
@@ -183,6 +188,145 @@ namespace hb::client
 		// and faded with the body (spells.md 4.79).
 		m_effects.draw_frame(target, m_camera, aura.effect_id, frame, center.x + aura.art->center_offset_x,
 		                     center.y + aura.offset_y, aura.art->blend, aura.tint, aura.alpha);
+	}
+
+	// HB-0869: the wearer's special-ability aura - its own clock (1999's step), additive, no ground or centring
+	// correction (the frame pivots place it).
+	void in_game_screen::draw_ability_aura(renderer& target, const status_aura_draw& aura, double extra_seconds)
+	{
+		const auto since_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now() - aura.ability_aura_since).count();
+		const int frame = aura.art->frame_start +
+		                  ability_aura_frame(static_cast<std::uint8_t>(aura.ability_aura_kind), since_ms,
+		                                     aura.art->frame_count);
+		const world_point center = entity_render_center(*aura.subject, extra_seconds, tile_pixels);
+		m_effects.draw_frame(target, m_camera, aura.effect_id, frame, center.x, center.y,
+		                     effect_player::blend_mode::additive, aura.tint, aura.alpha);
+	}
+
+	//=============================================================================
+	// Special-ability auras (HB-0869): 1999's dynamic-object effect on the wearer (Client/MapData.cpp:1515-1526,
+	// 1656-1666). The frame steps once per ability_aura_step_ms; the sheet's frames are 0..total, and past the last the
+	// loop restarts at loop_from.
+	//=============================================================================
+
+	namespace
+	{
+		constexpr std::int64_t ability_aura_step_ms = 100;         // 1999's dynamic-object update gate (> 100 ms)
+		constexpr int ability_aura_attack_last_frame = 13;         // m_iEffectTotalFrame, type 1
+		constexpr int ability_aura_attack_loop_from = 4;           // type 1 loops back to frame 4
+		constexpr int ability_aura_protect_last_frame = 11;        // m_iEffectTotalFrame, type 2
+		constexpr int ability_aura_protect_loop_from = 3;          // type 2 loops back to frame 3
+		// effects.json ids of the 1999 effect5.pak entries 3 and 4 (Game.cpp:4066-4069: effect sprites 26 and 27)
+		constexpr std::string_view ability_aura_attack_effect = "special_ability_attack_aura";
+		constexpr std::string_view ability_aura_protect_effect = "special_ability_protect_aura";
+	} // namespace
+
+	int in_game_screen::ability_aura_frame(std::uint8_t aura, std::int64_t elapsed_ms, int frame_count)
+	{
+		const bool attack = aura == static_cast<std::uint8_t>(hb::shared::net::special_ability_aura::attack);
+		const int last = attack ? ability_aura_attack_last_frame : ability_aura_protect_last_frame;
+		const int loop_from = attack ? ability_aura_attack_loop_from : ability_aura_protect_loop_from;
+		const auto step = std::max<std::int64_t>(0, elapsed_ms) / ability_aura_step_ms;
+		const int frame = step <= last
+		                      ? static_cast<int>(step)
+		                      : loop_from + static_cast<int>((step - last - 1) % (last - loop_from + 1));
+		return std::clamp(frame, 0, std::max(0, frame_count - 1));
+	}
+
+	const in_game_screen::ability_aura_sheet* in_game_screen::ability_aura_sheet_of(std::uint8_t aura)
+	{
+		namespace net = hb::shared::net;
+		const bool attack = aura == static_cast<std::uint8_t>(net::special_ability_aura::attack);
+		const bool protect = aura == static_cast<std::uint8_t>(net::special_ability_aura::protect);
+		if (!attack && !protect)
+		{
+			return nullptr;
+		}
+		ability_aura_sheet& sheet = m_ability_aura_sheets[attack ? 0 : 1];
+		if (!sheet.resolved)
+		{
+			// once: the lookup allocates, and a miss is remembered rather than retried every frame
+			sheet.art = aura_art_of(std::string{attack ? ability_aura_attack_effect : ability_aura_protect_effect},
+			                        sheet.key);
+			sheet.lit = sheet.art != nullptr && m_effects.light_for(sheet.key) != nullptr;
+			sheet.resolved = true;
+		}
+		return &sheet;
+	}
+
+	void in_game_screen::ability_aura_layer::world_sprite_anchor(std::size_t index, double& world_x,
+	                                                             double& world_y) const
+	{
+		world_x = m_instances[index].world_x;
+		world_y = m_instances[index].world_y;
+	}
+
+	bool in_game_screen::ability_aura_layer::world_sprite_emits_light(std::size_t index) const
+	{
+		return m_effects.light_for(m_instances[index].effect) != nullptr;
+	}
+
+	bool in_game_screen::ability_aura_layer::world_sprite_light(std::size_t index, light_emitter& out) const
+	{
+		const instance& live = m_instances[index];
+		const effect_player::effect_light* light = m_effects.light_for(live.effect);
+		if (light == nullptr || !m_effects.light_emitter_for(live.effect, *light, live.frame, live.world_x,
+		                                                     live.world_y, 0.0, out))
+		{
+			return false;
+		}
+		// the veil fades the emitter; the lightmap tiers draw_world_light blits take no alpha (accepted)
+		out.intensity *= static_cast<float>(live.alpha) / entity_opaque_alpha;
+		return true;
+	}
+
+	void in_game_screen::ability_aura_layer::draw_world_light(std::size_t index, renderer& target,
+	                                                          const camera& view,
+	                                                          effect_player::light_tier tier) const
+	{
+		const instance& live = m_instances[index];
+		if (const effect_player::effect_light* light = m_effects.light_for(live.effect); light != nullptr)
+		{
+			m_effects.draw_light_frame(live.effect, *light, live.frame, live.world_x, live.world_y, target, view, tier);
+		}
+	}
+
+	void in_game_screen::ability_aura_layer::draw_world_sprite(std::size_t index, renderer& target,
+	                                                           const camera& view) const
+	{
+		const instance& live = m_instances[index];
+		m_effects.draw_frame(target, view, live.effect, live.frame, live.world_x, live.world_y,
+		                     effect_player::blend_mode::additive, {}, live.alpha);
+	}
+
+	void in_game_screen::push_ability_aura(const hb::shared::game::entity& subject, std::uint8_t aura,
+	                                       std::chrono::steady_clock::time_point since, int band,
+	                                       std::uint8_t fade_alpha, std::vector<draw_item>& items)
+	{
+		namespace net = hb::shared::net;
+		if (aura == static_cast<std::uint8_t>(net::special_ability_aura::none) || fade_alpha == 0)
+		{
+			return;
+		}
+		const ability_aura_sheet* sheet = ability_aura_sheet_of(aura);
+		if (sheet == nullptr || sheet->art == nullptr || sheet->lit)
+		{
+			return; // a lit aura draws and lights through m_ability_auras (gather_worn_glow_lights)
+		}
+		const status_aura_art* art = sheet->art;
+		const std::string_view key = sheet->key;
+		draw_item d;
+		d.draw_band = band;
+		d.tile_y = subject.tile_y();
+		d.tile_x = subject.tile_x();
+		d.tie = air_draw_tie; // over the wearer, as 1999 drew it after the body
+		d.aura_index = static_cast<int>(m_status_auras.size());
+		items.push_back(d);
+		status_aura_draw draw{&subject, art, key, 0, std::nullopt, fade_alpha};
+		draw.ability_aura_kind = static_cast<int>(aura);
+		draw.ability_aura_since = since;
+		m_status_auras.push_back(draw);
 	}
 
 	//=============================================================================

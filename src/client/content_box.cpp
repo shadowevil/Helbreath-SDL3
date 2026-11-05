@@ -1463,7 +1463,7 @@ namespace hb::client
 	}
 
 	void fill_pie_sweep(renderer& target, const rect& area, double swept_fraction, int radius,
-	                    const color& fill)
+	                    const color& fill, pie_direction direction)
 	{
 		constexpr double half_turn = 0.5; // a sweep past this is a reflex wedge
 		constexpr double pixel_centre = 0.5; // a pixel is tested at its centre
@@ -1513,7 +1513,8 @@ namespace hb::client
 				bool inside = false;
 				if (col < last)
 				{
-					const double point_x = static_cast<double>(area.x + col) + pixel_centre - centre_x;
+					const double raw_x = static_cast<double>(area.x + col) + pixel_centre - centre_x;
+					const double point_x = direction == pie_direction::counter_clockwise ? -raw_x : raw_x; // mirrored sweep
 					const bool after_start = point_x >= 0.0;                              // cross(up, p)
 					const bool before_hand = point_x * hand_y - point_y * hand_x >= 0.0;  // cross(p, hand)
 					inside = reflex ? (after_start || before_hand) : (after_start && before_hand);
@@ -1582,8 +1583,8 @@ namespace hb::client
 		return bounds;
 	}
 
-	void draw_hint_tooltip(renderer& target, font& text_font, std::string_view text, int mouse_x, int mouse_y,
-	                       int ui_width, int ui_height)
+	void draw_hint_tooltip(renderer& target, const tooltip_style::scope& tip, font& text_font, std::string_view text,
+	                       int mouse_x, int mouse_y, int ui_width, int ui_height)
 	{
 		// the hint's own text metrics; its chrome (fill, border, radius, cursor offset) is tooltip_style's
 		constexpr int hint_pad_x = 8;
@@ -1610,7 +1611,7 @@ namespace hb::client
 		const int box_w = widest + 2 * hint_pad_x;
 		const int box_h = laid.height + 2 * hint_pad_y;
 		// the room in the box's own logical space (cursor_overlay_bounds), so the flip and clamp meet the real edge
-		const float overlay_scale = target.active_ui_scale();
+		const float overlay_scale = tip.scale();
 		const overlay_bounds x_range = cursor_overlay_bounds(overlay_scale, mouse_x, box_w, ui_width);
 		const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, mouse_y, box_h, ui_height);
 		// prefer below-right of the cursor, flipping to the other side where that would run off the view

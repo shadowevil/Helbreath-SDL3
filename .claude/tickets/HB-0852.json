@@ -1,0 +1,26 @@
+{
+  "id": "HB-0852",
+  "summary": "HP regen pauses for 3 s after combat (countdown frozen, HP only)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "backlog",
+  "tags": [
+    7,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-11-04T07:06:21Z",
+  "updated": "2026-11-04T07:48:32Z",
+  "links": {
+    "commits": [
+      "cb364d24"
+    ],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0846"
+    ]
+  },
+  "body": "HP regen pauses while a player is in combat, so healing during a fight comes from potions and spells, not from regen ticks. Designed with the user on 2026-11-04 while reworking regen to percent-of-max ticks (the sandbox at https://claude.ai/artifact/SwCaavi42Vk4XQxD7Qzfvt, save \"1 - no Spirit in SP\").\n\nRules as agreed (user, 2026-11-04):\n\n| Rule | Value |\n|---|---|\n| Pools affected | HP only. MP and SP keep ticking in combat |\n| In combat means | dealing or taking damage, damage over time included (a DoT keeps the target's HP regen paused while it ticks) |\n| Not combat | casting a non-damage spell (heals, buffs) |\n| Pause length | 3 s after the last combat event |\n| What pauses | the HP tick countdown itself: it freezes while in combat and resumes where it stopped (10 s into a 15 s wait resumes with 5 s left) |\n\nWhy: with the planned 15 s HP tick, a single tick can heal around 15-24% of max on a geared character (derived in the sandbox), a large swing mid-fight. The user keeps the 15 / 20 / 8 s tick waits and the tick variety; the pause takes regen out of fights instead. Rejected: a per-tick cap (wastes gear), variety 0 (loses the RNG).\n\nWhere today: HP regen is `regen_pool` in `src/server/world_runtime_leveling.cpp` (about line 516, as of 2026-11-03); the wait and amount settings live in `bin/server/worldserver.json`. The pause length should be a named setting there, not a literal. Not known yet: whether the server already tracks a last-combat timestamp per player.\n\nDepends on the regen rework (percent-of-max ticks), which is not ticketed yet; this pause can land on the current formula first.\n\n**Done when:** a world self-test shows the HP countdown frozen while combat events arrive within 3 s of each other and resuming with its remaining time 3 s after the last one, MP and SP ticking throughout, and a non-damage spell cast not pausing anything; and an in-game check shows no HP tick during a sustained fight.\n\nSource: PM session with the user, 2026-11-04.\n\n**Verified, 2026-11-04:** review PASS (second pass); Debug build clean; worldserver.json regenerated from the new exe (it also restored the HB-0840 keys attack_swing_floor_ms and weapon_poison_tick_ms that the tracked file had missed); world self-test PASS (world_self_test_verify.py). In-game check pending.\n\n**Done, 2026-11-04:** committed cb364d24. In game: one hit at 479.999 s moved the next HP tick from ~488.1 s to 491.163 s (3.0 s freeze, countdown resumed, not restarted); during a continuous fight HP never ticked while MP (20.0 s) and SP (8.0 s) kept ticking.\n"
+}

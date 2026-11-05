@@ -51,7 +51,7 @@ namespace hb::client
 
 		void update(double step_seconds);
 		// The hovered row's tooltip, drawn in the cursor overlay pass so nothing covers it.
-		void render_tooltip(renderer& target, screen_context& ctx);
+		void render_tooltip(renderer& target, screen_context& ctx, const tooltip_style::scope& tip);
 		void cancel_press();
 		void clear_hover() { m_list.clear_hover(); }
 #ifdef DEF_CLAUDE_TESTING

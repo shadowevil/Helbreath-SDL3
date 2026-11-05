@@ -1,0 +1,27 @@
+{
+  "id": "HB-0853",
+  "summary": "Regen as a share of max: authored empty-to-full time, fixed tick waits, recovery multiplier",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-11-04T07:11:42Z",
+  "updated": "2026-11-04T07:48:31Z",
+  "links": {
+    "commits": [
+      "cb364d24"
+    ],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0846",
+      "HB-0852"
+    ]
+  },
+  "body": "Passive HP / MP / SP regen moves from rolled points to a share of the pool's max, authored as the time a pool takes to refill from empty. Designed with the user on 2026-11-03 and 2026-11-04 in the pool sandbox (https://claude.ai/artifact/SwCaavi42Vk4XQxD7Qzfvt, save \"1 - no Spirit in SP\"); the user approved starting work on 2026-11-04.\n\nToday `regen_pool` (`src/server/world_runtime_leveling.cpp`, about line 516 as of 2026-11-03) rolls a point amount and a wait, each scaled by stat weight maps; at most about 9 MP per tick with maxed stats (derived), so big pools refill in many minutes.\n\n**The new model, per pool:**\n\n- The wait between ticks is fixed: HP 15 s, MP 20 s, SP 8 s.\n- Empty to full is authored at Spirit 10 and at the Spirit cap, moving evenly between them with Spirit: HP 220 -> 180 s, MP 200 -> 180 s, SP 120 -> 120 s (Spirit does not speed SP).\n- Average tick share of max = wait / empty-to-full.\n- Each tick rolls evenly within +/- tick variety of that average: HP 15%, MP 50%, SP 50%.\n- Tick = max pool x rolled share x (1 + worn recovery % for that pool / 100). Recovery is 0 until the recovery affixes land (HB-0846: 21% per piece, 7% boots, a data limit).\n- Hunger cost per tick and the SP pause after running stay as they are.\n\n| Pool | Wait | Empty to full, Spirit 10 -> cap | Average tick | Tick roll |\n|---|---|---|---|---|\n| HP | 15 s | 220 -> 180 s | 6.8% -> 8.3% | +/- 15% |\n| MP | 20 s | 200 -> 180 s | 10% -> 11.1% | +/- 50% |\n| SP | 8 s | 120 s | 6.7% | +/- 50% |\n\nMax pool weights change too (user's sandbox values; `combat.max_hp` / `max_mp` / `max_sp` in `worldserver.json`):\n\n| Pool | Today | New |\n|---|---|---|\n| HP | level 2, spi 1.2, str 1.8, vit 3 | level 3, str 2, vit 4 |\n| MP | int 1, level 2, mag 3, spi 1 | int 0.75, level 3, mag 4, spi 1 |\n| SP | level 2, spi 3, str 0.5, vit 1 | agi 0.5, dex 0.15, level 1.5, str 0.5, vit 0.025 |\n\nThe HP combat pause is HB-0852 and lands in the same change.\n\nOpen balance points the user may retune later in config (not blockers): the Archer out-stamina's the Warrior (Agility 0.5 on SP), Battlemage and Archer tie on HP, Vitality 0.025 on SP does almost nothing.\n\n**Done when:** the world self-test proves the tick share, the Spirit interpolation, the variety bounds, the recovery multiplier and the fixed wait for each pool; the new keys are documented in `worldserver.json`; and in game a level 1 character's HP refills from empty in about 220 s with no recovery.\n\nSource: PM session with the user, 2026-11-03 / 2026-11-04.\n\n**Verified, 2026-11-04:** review PASS (second pass); Debug build clean; worldserver.json regenerated from the new exe (it also restored the HB-0840 keys attack_swing_floor_ms and weapon_poison_tick_ms that the tracked file had missed); world self-test PASS (world_self_test_verify.py). In-game check pending.\n\n**Done, 2026-11-04:** committed cb364d24. In game (pool01, level 19, Spirit 30): HP ticks 15.00-15.05 s apart, +8..+11 (expected 8.1-10.95); MP 20.01-20.08 s, mean +14.4 (expected 14.8); SP 7.98-8.05 s, +2..+4 (expected 1.4-4.3).\n"
+}

@@ -18,11 +18,11 @@ namespace hb::server
 	namespace
 	{
 
-		// A key is known exactly when stat_term_value can resolve it - the vocabulary is defined there and read
+		// A key is known when stat_term_value resolves it or it is the flat base - the vocabulary is defined there and read
 		// here, so the parser can never accept a term the evaluators go on to ignore.
 		[[nodiscard]] bool is_known_term(const std::string& key)
 		{
-			return stat_term_value(key, stat_block{}).has_value();
+			return key == flat_base_term || stat_term_value(key, stat_block{}).has_value();
 		}
 
 		using term_map = std::unordered_map<std::string, double>;
@@ -65,26 +65,6 @@ namespace hb::server
 			pool_formula formula;
 			formula.terms = read_terms(obj, fallback.terms);
 			return formula;
-		}
-
-		[[nodiscard]] regen_weights read_regen_weights(const nlohmann::json& obj, const regen_weights& fallback,
-		                                               std::string_view pool, std::string_view axis)
-		{
-			// A bad sum is warned about once at boot rather than silently changing what the field means.
-			regen_weights weights;
-			weights.terms = read_terms(obj, fallback.terms);
-			double sum = 0.0;
-			for (const auto& [term, share] : weights.terms)
-			{
-				sum += share;
-			}
-			if (std::abs(sum - 1.0) > regen_weight_sum_epsilon)
-			{
-				hb::log::warning("combat config: regen.{}.{} weights sum to {:.3f}, not 1.0 - the shares no longer "
-				                 "read as percentages of the cap (the total is still clamped to it)",
-				                 pool, axis, sum);
-			}
-			return weights;
 		}
 
 		// The hit location names, in game::hit_location order (the combat.location.weights keys).
@@ -194,6 +174,11 @@ namespace hb::server
 		double sum = 0.0;
 		for (const auto& [term, multiplier] : terms)
 		{
+			if (term == flat_base_term)
+			{
+				sum += multiplier;
+				continue;
+			}
 			const std::optional<int> value = stat_term_value(term, stats);
 			if (!value.has_value())
 			{
@@ -210,24 +195,17 @@ namespace hb::server
 		combat_config config;
 		// pool weights: each stat contributes its share of the pool (HP is VIT-major, MP MAG-major, SP Spirit-major),
 		// plus a flat per-Level bonus so leveling alone still grows the pools. Fully data-driven from worldserver.json.
-		config.max_hp.terms = {{"vit", 3.0}, {"str", 1.8}, {"spi", 1.2}, {"level", 2.0}};
-		config.max_mp.terms = {{"mag", 3.0}, {"int", 1.0}, {"spi", 1.0}, {"level", 2.0}};
-		config.max_sp.terms = {{"spi", 3.0}, {"str", 0.5}, {"vit", 1.0}, {"level", 2.0}};
-		// per-pool regen defaults {interval_min_ms, interval_max_ms, amount_min, amount_max, amount_bonus_max,
-		// interval_cut_max}. SP regenerates faster + heavier (boosted) since running drains it.
-		config.regen_hp = {11000, 19000, 2, 5, 2.0, 0.40};
-		config.regen_mp = {15000, 25000, 1, 3, 2.0, 0.40};
-		config.regen_sp = {6000, 10000, 5, 9, 2.0, 0.20};
-		// Who drives each pool's regen axes (see regen_weights), shares summing to 1.0; MP's interval map is its
-		// amount map with MAG and Spirit swapped (decisions/server-tuning.md).
-		config.regen_mp.amount.terms = {{"mag", 0.65}, {"spi", 0.25}, {"int", 0.06}, {"level", 0.04}};
-		config.regen_mp.interval.terms = {{"spi", 0.65}, {"mag", 0.25}, {"int", 0.06}, {"level", 0.04}};
-		// HP and SP are seeded to reproduce their pre-map behaviour exactly, not rebalanced
-		// (decisions/server-tuning.md).
-		config.regen_hp.amount.terms = {{"vit", 1.0}};
-		config.regen_hp.interval.terms = {{"vit", 0.5}, {"spi", 0.5}};
-		config.regen_sp.amount.terms = {{"spi", 1.0}};
-		config.regen_sp.interval.terms = {{"spi", 1.0}};
+		config.max_hp.terms = {{"vit", 4.0}, {"str", 2.0}, {"level", 3.0}};
+		config.max_mp.terms = {{"mag", 4.0}, {"int", 0.75}, {"spi", 1.0}, {"level", 3.0}};
+		// The flat base lifts level 1 with every stat at 10 from 13.25 to 22.25, floored 22 - the 1999 level-1 SP.
+		constexpr double max_sp_flat_base = 9.0;
+		config.max_sp.terms = {{"agi", 0.5}, {"dex", 0.15}, {"str", 0.5}, {"vit", 0.025}, {"level", 1.5},
+		                       {std::string(flat_base_term), max_sp_flat_base}};
+		// per-pool regen defaults {interval_ms, empty_to_full_seconds, empty_to_full_seconds_max_spirit,
+		// tick_variety_percent} (HB-0853).
+		config.regen_hp = {15000, 220.0, 180.0, 15.0};
+		config.regen_mp = {20000, 200.0, 180.0, 50.0};
+		config.regen_sp = {8000, 120.0, 120.0, 50.0};
 		config.physical.dodge.terms = {{"agi", 2.0}}; // HB-0770: Agility drives dodge (user, 2026-10-28)
 
 		if (!combat.is_object())
@@ -239,16 +217,14 @@ namespace hb::server
 		if (combat.contains("hand") && combat["hand"].is_object())
 		{
 			const auto& hand = combat["hand"];
-			if (hand.contains("base_damage") && hand["base_damage"].is_object())
-			{
-				config.hand_damage_min = hand["base_damage"].value("min", config.hand_damage_min);
-				config.hand_damage_max = hand["base_damage"].value("max", config.hand_damage_max);
-			}
+			config.hand_damage_floor = hand.value("damage_floor", config.hand_damage_floor);
+			config.hand_str_per_damage_side = hand.value("str_per_damage_side", config.hand_str_per_damage_side);
 			config.crit_attack_range = hand.value("crit_attack_range", config.crit_attack_range);
 		}
 		config.attack_swing_ms = combat.value("attack_swing_ms", config.attack_swing_ms);
 		config.attack_swing_floor_ms = combat.value("attack_swing_floor_ms", config.attack_swing_floor_ms); // HB-0840
 		config.weapon_poison_tick_ms = combat.value("weapon_poison_tick_ms", config.weapon_poison_tick_ms); // G.5
+		config.damage_to_mana_cap_pct = combat.value("damage_to_mana_cap_pct", config.damage_to_mana_cap_pct); // HB-0846
 		if (combat.contains("full_swing") && combat["full_swing"].is_object())
 		{
 			// HB-0775: a percent, clamped as the shared rule clamps it
@@ -326,46 +302,31 @@ namespace hb::server
 		if (combat.contains("regen") && combat["regen"].is_object())
 		{
 			const auto& regen = combat["regen"];
-			const auto read_pool = [](const nlohmann::json& pool, regen_config& out, std::string_view name)
+			const auto read_pool = [](const nlohmann::json& pool, regen_config& out)
 			{
 				if (!pool.is_object())
 				{
 					return;
 				}
-				out.interval_min_ms = pool.value("interval_min_ms", out.interval_min_ms);
-				out.interval_max_ms = pool.value("interval_max_ms", out.interval_max_ms);
-				out.amount_min = pool.value("amount_min", out.amount_min);
-				out.amount_max = pool.value("amount_max", out.amount_max);
-				out.amount_bonus_max = pool.value("amount_bonus_max", out.amount_bonus_max);
-				const double seeded_interval_cut_max = out.interval_cut_max;
-				out.interval_cut_max = pool.value("interval_cut_max", out.interval_cut_max);
-				// the two {stat: share} maps. Absent = keep the seeded split, so an older worldserver.json that
-				// predates the maps still runs, on the numbers this build seeds rather than on an empty map.
-				if (pool.contains("amount"))
-				{
-					out.amount = read_regen_weights(pool["amount"], out.amount, name, "amount");
-				}
-				if (pool.contains("interval"))
-				{
-					out.interval = read_regen_weights(pool["interval"], out.interval, name, "interval");
-				}
-				// interval_cut_max is a TOTAL across a pool's stats, so older configs hold half: detected by VALUE
-				// (missing keys are pre-filled from doubled defaults; decisions/server-tuning.md).
-				if (out.interval.terms.size() > 1 && out.interval_cut_max < seeded_interval_cut_max)
-				{
-					hb::log::warning("combat config: regen.{} authors interval_cut_max {:.2f}, below the {:.2f} "
-					                 "this build seeds. That field is now the TOTAL cut across the pool's stats, "
-					                 "not a per-stat one - if this config predates the regen weight maps, double "
-					                 "it to keep the old behaviour. Using it as written.",
-					                 name, out.interval_cut_max, seeded_interval_cut_max);
-				}
+				out.interval_ms = pool.value("interval_ms", out.interval_ms);
+				out.empty_to_full_seconds = pool.value("empty_to_full_seconds", out.empty_to_full_seconds);
+				out.empty_to_full_seconds_max_spirit =
+					pool.value("empty_to_full_seconds_max_spirit", out.empty_to_full_seconds_max_spirit);
+				out.tick_variety_percent = pool.value("tick_variety_percent", out.tick_variety_percent);
 			};
 			if (regen.contains("hp"))
-				read_pool(regen["hp"], config.regen_hp, "hp");
+			{
+				read_pool(regen["hp"], config.regen_hp);
+				if (regen["hp"].is_object())
+				{
+					config.hp_combat_pause_seconds =
+						regen["hp"].value("combat_pause_seconds", config.hp_combat_pause_seconds);
+				}
+			}
 			if (regen.contains("mp"))
-				read_pool(regen["mp"], config.regen_mp, "mp");
+				read_pool(regen["mp"], config.regen_mp);
 			if (regen.contains("sp"))
-				read_pool(regen["sp"], config.regen_sp, "sp");
+				read_pool(regen["sp"], config.regen_sp);
 		}
 		if (combat.contains("stat_caps") && combat["stat_caps"].is_object())
 		{
@@ -538,7 +499,7 @@ namespace hb::server
 			config.critical_strikes_unlimited = strikes.value("unlimited", config.critical_strikes_unlimited);
 		}
 		// STR melee scaling
-		config.str_damage_bonus_max = combat.value("str_damage_bonus_max", config.str_damage_bonus_max);
+		config.str_damage_per_point = combat.value("str_damage_per_point", config.str_damage_per_point);
 		// AGI bow scaling (HB-0775)
 		config.agi_damage_bonus_max = combat.value("agi_damage_bonus_max", config.agi_damage_bonus_max);
 		read_physical_rules(combat, config.physical);

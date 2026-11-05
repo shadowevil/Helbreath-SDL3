@@ -108,6 +108,9 @@ namespace hb::client::item_text
 	// {location} (the hit location the context's piece guards, every location for a full-body suit, none for a
 	// piece with no location, "on this piece" with no piece), {max_damage_gain} (decision #4: sides x the piece's
 	// damage_dice, per die with no piece) and {tick_interval} ("every N seconds" from the poison tick)
+	// HB-0857: a wait in the player's words - minutes over 90 s, seconds under; the ability tooltip and feed share it
+	[[nodiscard]] std::string ability_time_text(double seconds);
+
 	[[nodiscard]] std::string effect_markup(const content_cache& content,
 	                                        const hb::shared::net::item_effect_cache_row& effect,
 	                                        const effect_context& context = {});
@@ -157,6 +160,10 @@ namespace hb::client::item_text
 	// True when the instance may not leave the character (dropped, traded): mirrors the server's refusal (HB-0511).
 	[[nodiscard]] bool is_bound(int bind_type, bool is_soulbound);
 	[[nodiscard]] std::string unique_line(bool is_unique, int unique_equipped_limit);
+	// HB-0874: true when an effect fires on activation (the "On activate" lead); only one such item may be worn
+	[[nodiscard]] bool has_activated_ability(const content_cache& content, const effect_slots& effect_ids);
+	// "Unique - Equipped: Special Ability (1)"
+	[[nodiscard]] std::string unique_ability_line();
 
 	// a currency stack on the ground, plain text: "1,250 Gold" (HB-0497)
 	[[nodiscard]] std::string currency_label(std::string_view name, int quantity);

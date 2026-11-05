@@ -642,7 +642,8 @@ namespace hb::client
 		}
 	}
 
-	void chat_social_pane::render_tip(renderer& target, screen_context& ctx, int local_x, int local_y)
+	void chat_social_pane::render_tip(renderer& target, screen_context& ctx,
+	                                  const tooltip_style::scope& tip, int local_x, int local_y)
 	{
 		if (m_tip == tip_kind::none || m_tip_seconds < hint_dwell_seconds || has_open_popup() ||
 		    !tip_area().contains(local_x, local_y))
@@ -650,7 +651,7 @@ namespace hb::client
 			return;
 		}
 		// inside the scale-about-cursor scope, so the dialog-density face matches its draw density
-		draw_hint_tooltip(target, ctx.dialog_font_regular, tip_text(), ctx.mouse_x, ctx.mouse_y, ctx.target.ui_width(),
+		draw_hint_tooltip(target, tip, ctx.dialog_font_regular, tip_text(), ctx.mouse_x, ctx.mouse_y, ctx.target.ui_width(),
 		                  dialog_view_height);
 	}
 

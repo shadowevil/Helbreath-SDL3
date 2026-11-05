@@ -209,6 +209,7 @@ namespace hb::server
 
 		load_random_spawns(world, known_map_ids);
 		load_map_limits(world, known_map_ids);
+		load_categories(world); // HB-0862
 #ifdef DEF_CLAUDE_TESTING
 		if (const std::optional<std::string> text = test_spawns_text(test_spawns))
 		{
@@ -299,6 +300,53 @@ namespace hb::server
 			m_map_limits[map_id] = limit;
 		}
 	}
+
+	void creature_service::load_categories(hb::shared::db::database& world)
+	{
+		m_category_ids.clear();
+		m_category_members.clear();
+		const hb::shared::db::row_set category_rows = m_report.read(world, "creature_categories", {"id"}, {});
+		const named_columns category_columns(category_rows);
+		for (const hb::shared::db::row_set::row_view row : category_rows)
+		{
+			m_category_ids.insert(static_cast<int>(category_columns.integer(row, "id")));
+		}
+		const hb::shared::db::row_set member_rows = m_report.read(world, "creature_category_members", {}, {});
+		const named_columns member_columns(member_rows);
+		for (const hb::shared::db::row_set::row_view row : member_rows)
+		{
+			const int category_id = static_cast<int>(member_columns.integer(row, "category_id"));
+			const int creature_id = static_cast<int>(member_columns.integer(row, "creature_id"));
+			// The schema's keys hold both; the guard keeps a bypassed row from naming nothing.
+			if (!m_category_ids.contains(category_id) || !m_templates.contains(creature_id))
+			{
+				m_report.fault("creature category member: category {} or creature {} unknown (skipped)", category_id,
+				               creature_id);
+				continue;
+			}
+			m_category_members.insert(category_member_key(category_id, creature_id));
+		}
+	}
+
+	std::uint64_t creature_service::category_member_key(int category_id, int creature_id)
+	{
+		constexpr int id_bits = 32; // each id fills one half of the key
+		return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(category_id)) << id_bits) |
+		       static_cast<std::uint32_t>(creature_id);
+	}
+
+	bool creature_service::in_category(int creature_id, int category_id) const
+	{
+		return m_category_members.contains(category_member_key(category_id, creature_id));
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void creature_service::self_test_define_category_member(int category_id, int creature_id)
+	{
+		m_category_ids.insert(category_id);
+		m_category_members.insert(category_member_key(category_id, creature_id));
+	}
+#endif
 
 #ifdef DEF_CLAUDE_TESTING
 	void creature_service::load_test_spawns(const std::filesystem::path& file, const std::string& text,

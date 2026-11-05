@@ -23,14 +23,14 @@
 namespace hb::server
 {
 
-	// Ground-item + inventory tunables, from the worldserver.json "ground_items" block (so non-technical
-	// edits need no rebuild). Defaults applied when a key is missing.
+	// Ground-item + inventory tunables, from the worldserver.json "items" block (so non-technical
+	// edits need no rebuild): items.ground.* and items.inventory_max. Defaults applied when a key is missing.
 	struct ground_item_config
 	{
 		int per_tile_max = 12;       // max items stacked on one tile; a drop onto a full tile is rejected
 		int lifetime_ms = 300000;    // a dropped item despawns this long after it lands (5 minutes)
 		int owner_protect_ms = 15000; // the owner-only pickup head-start after a drop (15 seconds)
-		int inventory_item_max = 50; // the bag limit in SLOTS: bag and worn rows count, a stack is one, gold none
+		int inventory_max = 50;      // the bag limit in SLOTS: bag and worn rows count, a stack is one, gold none
 
 		[[nodiscard]] bool operator==(const ground_item_config&) const = default;
 	};

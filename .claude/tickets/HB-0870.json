@@ -1,0 +1,26 @@
+{
+  "id": "HB-0870",
+  "summary": "Worn glow light takes the item's shape and pulses evenly, not a radial point",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    4,
+    2
+  ],
+  "author": "pm",
+  "created": "2026-11-04T19:27:33Z",
+  "updated": "2026-11-04T20:24:46Z",
+  "links": {
+    "commits": [
+      "b17d663b"
+    ],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0869"
+    ]
+  },
+  "body": "User 2026-11-04 (screenshot, Merien Shield at night): the worn glow's light is a single radial point at the wearer (gather_worn_glow_lights, in_game_screen_lighting.cpp ~625-690), so with follows_pulse it reads as light growing out from the item's centre. Wanted: the light takes the SHAPE OF THE ITEM (the worn piece's own frame silhouette into the light layer, as the ability aura's sprite already does through ability_aura_layer / draw_layer_lights) and comes in EVENLY across the whole shape as it pulses, never growing from a centre point. The sprite's additive pass (player_renderer.cpp ~322-330) is already item-shaped.\n\n**Done when:** at night a Merien Shield / Xelima wearer's glow light follows the item's outline and brightens uniformly with the pulse, no radial point pool; verified in game by screenshot.\n\nSource: user report 2026-11-04; follow-up to HB-0869.\n\n**Built and verified, 2026-11-04:** Debug client builds. Two code reviews passed after fixes (dead bodies, occlusion, ripple duplicates, the queue flag); the spill review found nothing blocking. items.hba data/item_glows.json now carries spill {spread 18, intensity 0.5}; the deployed copy's hash matches stage. In game at night with a Merien Shield: the light is the shield's silhouette, the halo has the same shape (bright minus dim diff ~59 at the edge, fading to 5 or less by 32 px), there is no round pool, and unequipping removes it. Waiting for the user's hand test.\n\n**User, 2026-11-04:** approved in game (\"Everything else looks good though\").\n\n**Closed 2026-11-04:** user approved in game (\"Ok then it's good\"); committed b17d663b.\n"
+}

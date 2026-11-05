@@ -1,0 +1,23 @@
+{
+  "id": "HB-0858",
+  "summary": "Special item glow: pulsing red / green / blue on the world sprite only",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "backlog",
+  "tags": [
+    7,
+    4
+  ],
+  "author": "pm",
+  "created": "2026-11-04T07:44:09Z",
+  "updated": "2026-11-04T10:00:17Z",
+  "links": {
+    "commits": [
+      "2503e58e"
+    ],
+    "files": [],
+    "tickets": []
+  },
+  "body": "1999 special weapons and Merien armour pulse a colour on the character in the world (weapon: Xelima red, Ice Elemental blue, Medusa green; Merien shield and plate green), a 0..25 triangle wave; the inventory and equip view never pulse (C:8595-8598, C:30931-30942). The user confirmed the world-only pulse on 2026-11-04. Research: `.claude/design/plans/special_items_1999.md` (2026-11-04).\n\n**Done when:** an item can name a glow colour, the world sprite pulses it, and the inventory does not.\n\nSource: PM session with the user, 2026-11-04.\n\n**Closed, 2026-11-04:** landed in 2503e58e. In game: Ice blade pulse measured across 4 frames (blue 40 -> 80 -> 120 -> 116), inventory icon pixel-identical across 4 frames; worn_glow wire covered by the self-test (W.5). Armour glow not seen in game (plate needs STR 100).\n"
+}

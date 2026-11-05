@@ -1051,7 +1051,7 @@ namespace hb::server
 			send_action_notice(*victim_player, hb::shared::net::notice_code::inventory_full);
 			note_victim(pending, std::format("{} skip create_item '{}' x{} - bag full ({}/{} slots)", label,
 			                        def->item_name, outcome.quantity, bag_slots_used(*victim_player),
-			                        m_ground.inventory_item_max));
+			                        m_ground.inventory_max));
 			return;
 		}
 		write_unit unit = atomic_unit(unit_item_grant);

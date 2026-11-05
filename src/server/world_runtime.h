@@ -239,6 +239,9 @@ namespace hb::server
 		// the character is not in the world. Turning it on drops every creature's lock on it.
 		[[nodiscard]] std::optional<bool> gm_god_of(std::int64_t character_id) const;
 		std::optional<bool> set_gm_god(std::int64_t character_id, bool on);
+		// HB-0857, for /abilityready: ends an entered character's special ability cooldown (cause gm_ready); false when
+		// it wears no ability item, nullopt when it is not in the world.
+		std::optional<bool> gm_ready_special_ability(std::int64_t character_id);
 
 		// --- world controls (HB-0568: the offline demo's commands) ---
 		// Each runs the game's own path, so its effects and packets match play. World thread only: call them from a
@@ -377,6 +380,22 @@ namespace hb::server
 		// earned points are unspent. Saved at once; pushes stats_updated. nullopt when not in the world.
 		[[nodiscard]] std::optional<gm_stats_outcome> gm_set_stats(
 			std::int64_t character_id, const std::array<std::int64_t, hb::shared::game::primary_stat_count>& stats);
+		// HB-0866 /reset: the kind of progress undone.
+		enum class gm_reset_kind : std::uint8_t
+		{
+			stat,       // every stat to the base, every earned point unspent
+			mastery,    // every mastery to 0
+			profession, // every learned profession unlearned
+			level,      // level 1, no experience, the stat reset with the level-1 points
+		};
+		// What gm_reset did; `points` is the unspent stat points after a stat or level reset.
+		struct gm_reset_outcome
+		{
+			int points = 0;
+		};
+		// Undoes one kind of progress on an entered character. Saved at once; pushes the packets the kind changes
+		// (stats_updated, entity_experience, character_masteries, profession_skills). nullopt when not in the world.
+		[[nodiscard]] std::optional<gm_reset_outcome> gm_reset(std::int64_t character_id, gm_reset_kind kind);
 		// A spell by id (digits) or internal name; nullptr when the catalog has none.
 		[[nodiscard]] const spell_definition* spell_by_ref(std::string_view text) const;
 		// Teaches one spell into the book (row, book, spell_learned): learned, already_known, not_available (not
@@ -441,6 +460,7 @@ namespace hb::server
 		static constexpr std::string_view unit_engagement_switch = "engagement switch";
 		static constexpr std::string_view unit_inventory_move = "inventory move";
 		static constexpr std::string_view unit_equip = "equip";
+		static constexpr std::string_view unit_ability_timer = "special ability timer"; // HB-0868: one timer row
 		static constexpr std::string_view unit_durability = "durability";
 		static constexpr std::string_view unit_item_use = "item use";
 		static constexpr std::string_view unit_item_dye = "item dye"; // HB-0597: colour set + dye spent, one unit
@@ -468,6 +488,8 @@ namespace hb::server
 		// --- GM character commands (HB-0732) ---
 		static constexpr std::string_view unit_gm_level = "gm level";
 		static constexpr std::string_view unit_gm_stats = "gm stats";
+		static constexpr std::string_view unit_gm_reset_mastery = "gm reset mastery";
+		static constexpr std::string_view unit_gm_reset_profession = "gm reset profession";
 		static constexpr std::string_view unit_gm_spell_learn = "gm spell learn";
 		static constexpr std::string_view unit_gm_spell_forget = "gm spell forget";
 		static constexpr std::string_view unit_mastery_set = "mastery set";
@@ -491,7 +513,6 @@ namespace hb::server
 
 		// --- area of interest / npc activation ---
 		static constexpr double hunger_percent_divisor = 100.0; // percent-of-max-hunger -> hunger points
-		static constexpr double regen_interval_cut_limit = 0.90; // hard ceiling on a passive-regen interval cut
 		static constexpr int aoi_radius_tiles = 20;        // entity streaming radius, Chebyshev tiles
 		// Streaming radius of ground items, ground fields and teleport tiles. Placed map objects stream per
 		// category instead (gameobject_stream_radius_tiles, HB-0340), which also covers every use range.
@@ -550,6 +571,12 @@ namespace hb::server
 		// --- melee / attack / stance / facing timing ---
 		static constexpr int hand_melee_reach_tiles = 1;
 		static constexpr int dash_distance_tiles = 2;
+		// HB-0857 (special_items_contracts.md W.8, E.1): a second ability request inside this is dropped; the timers
+		// are swept on this cadence, never per tick.
+		static constexpr double special_ability_request_floor_ms = 250.0;
+		static constexpr double special_ability_sweep_seconds = 1.0;
+		// E.3: a half-health strike deals at least the target's current HP over this
+		static constexpr int half_health_strike_divisor = 2;
 		static constexpr double attack_swing_grace_seconds = 0.15; // absorbs tick quantization + client frame jitter
 		// HB-0354: the post-action hold refuses a step only inside (hold - this). Sized to the measured arrival skew
 		// between two client packets (dev log 2026-10-05, steady walk: earliest 41 ms ahead of pace, p1 30 ms), so an
@@ -623,6 +650,7 @@ namespace hb::server
 
 		// --- world-enter wire scaling ---
 		static constexpr double per_mille_unit = 1000.0; // world_rules carries a fraction x1000
+		static constexpr double parts_per_million = 1'000'000.0; // and the STR damage per point x1e6 (HB-0873)
 		static constexpr int wire_u16_max = std::numeric_limits<std::uint16_t>::max(); // bound of a u16 wire field
 		// the milestones the boot logs the leveling curve at for review, before the last level below the cap
 		static constexpr std::array leveling_review_levels = {1, 5, 10, 20, 50, 100};
@@ -643,9 +671,7 @@ namespace hb::server
 		static constexpr std::uint32_t jumble_lcg_multiplier = 1664525U;
 		static constexpr std::uint32_t jumble_lcg_increment = 1013904223U;
 		static constexpr int jumble_lcg_high_bits_shift = 16; // an LCG's high bits are the good ones
-		// A regen weight ramps a stat from its base and level from 1, not across the stat range.
-		static constexpr int regen_stat_floor = hb::shared::net::character_stat_base;
-		static constexpr int regen_level_floor = 1;
+		static constexpr double regen_percent_divisor = 100.0; // a percent (variety, recovery) -> a factor
 		static constexpr double regen_interval_floor_seconds = 0.5; // no regen tick ever comes sooner than this
 
 		// --- private helpers only this class's own methods call ---
@@ -866,6 +892,11 @@ namespace hb::server
 			int tick_max = 0;
 		};
 
+		// The regen pools a recovery affix feeds, in session_combat_profile::recovery_pct order.
+		static constexpr std::size_t recovery_hp_index = 0;
+		static constexpr std::size_t recovery_mp_index = 1;
+		static constexpr std::size_t recovery_sp_index = 2;
+		static constexpr std::size_t recovery_pool_count = 3;
 		struct session_combat_profile
 		{
 			int hit_ratio_base = 0;      // base_hit_ratio + the DEX bonus + hit_ratio_bonus effects
@@ -879,6 +910,18 @@ namespace hb::server
 			int haste_pct = 0;
 			int critical_capacity = 0;
 			std::optional<worn_poison> poison;
+			// HB-0856, from the worn weapon only: flat swing damage by day (39) and at night (40), a percent against
+			// one creature category (41; category 0 = none), and the basic-swing reach of the swung melee weapon (42; 0 =
+			// none). Combined as the larger of two where two weapons could ever carry one.
+			int day_damage_bonus = 0;
+			int night_damage_bonus = 0;
+			int category_damage_id = 0;
+			int category_damage_pct = 0;
+			int melee_reach_tiles = 0;
+			// HB-0846, from every worn unbroken piece: Mana Converting's summed percent (uncapped; the config cap is
+			// applied where it is read) and the recovery percent of each regen pool, indexed by recovery_hp_index, recovery_mp_index and recovery_sp_index
+			int damage_to_mana_pct = 0;
+			std::array<int, recovery_pool_count> recovery_pct{};
 		};
 
 		struct client_session
@@ -960,8 +1003,20 @@ namespace hb::server
 			stat_block stats;                 // seven stats + authoritative level (feeds vitals, regen dice, caps)
 			int unspent_stat_points = 0;      // earned, unallocated points; reconciled at world-enter
 			std::uint64_t experience = 0;     // experience INTO the current level (resets on level-up)
-			// Per-pool regen: last tick and randomized next wait (0 = unseeded); SP pauses after last_run_seconds.
-			double last_hp_regen_seconds = 0.0;
+			// Per-pool regen clock (HB-0853, never persisted): the due time of the next tick (0 = unseeded) and the
+			// fraction of a point carried between ticks. SP pauses after last_run_seconds.
+			struct regen_clock
+			{
+				double due_seconds = 0.0;
+				double carry = 0.0;
+			};
+			regen_clock hp_regen;
+			regen_clock mp_regen;
+			regen_clock sp_regen;
+			double last_regen_visit_seconds = 0.0; // the previous regen_players visit (0 = none): the HP freeze's dt
+			// HB-0852: HP regen's countdown is frozen until this time, set by dealing or taking damage.
+			double combat_until_seconds = 0.0;
+			double combat_from_seconds = 0.0; // when the current fight began (the freeze never reaches back past it)
 			// Critical strikes held (HB-0424), at most critical_strike_cap(level); one more each
 			// critical_strike_regen_seconds while entered (the clock is per session, never persisted). The sent pair
 			// is what the client last got in a vitals_update, so a change of either is pushed once.
@@ -980,11 +1035,6 @@ namespace hb::server
 			int starter_grants_pending = 0;
 			int sent_critical_strikes = 0;
 			int sent_max_critical_strikes = 0;
-			double next_hp_regen_seconds = 0.0;
-			double last_mp_regen_seconds = 0.0;
-			double next_mp_regen_seconds = 0.0;
-			double last_sp_regen_seconds = 0.0;
-			double next_sp_regen_seconds = 0.0;
 			double last_run_seconds = 0.0;
 			// the character's enter tile (its respawn point for now)
 			int spawn_x = 0;
@@ -1240,6 +1290,36 @@ namespace hb::server
 			bool grants_stale = false;
 			// HB-0840 E.6: a worn piece came off, so settle_critical_strikes clamps the pool to the new cap.
 			bool critical_strikes_stale = false;
+			// --- the special ability (HB-0857, special_items_contracts.md E.1) ---
+			// The worn ability item's row, guid and type (0 = none worn) and the row's timing as last read. The clock
+			// belongs to the CHARACTER (HB-0868): active until, ready at (monotonic seconds, 0 = not running), restored
+			// at entry from hb_gamedata special_ability_timers and kept through every equip, swap and removal. Then
+			// whether `ready` was told, and the last request (the 250 ms floor). special_items_stale asks
+			// settle_special_items to resolve the worn ability and the Blood penalty again; every worn change sets it.
+			int ability_effect_id = 0;
+			int ability_kind = 0; // the row's game::item_effect (34-37), read by the combat paths
+			std::uint64_t ability_item_guid = 0;
+			int ability_item_id = 0;
+			int ability_lifetime_seconds = 0;
+			int ability_cooldown_ms = 0;
+			double ability_active_until = 0.0;
+			double ability_ready_at = 0.0;
+			bool ability_ready_announced = false;
+			// HB-0869: the special_ability_aura the viewers were last told, so only a change is broadcast
+			std::uint8_t ability_aura_sent = 0;
+			std::optional<double> ability_last_request;
+			// The resolved ability item went to the bag (unequip_item); the settle ends an active window (user, 2026-11-04)
+			bool ability_item_came_off = false;
+			// The timer was restored from its row; the first resolved item caps it to that effect's lifetime / cooldown
+			bool ability_timer_cap_pending = false;
+			bool special_items_stale = false;
+			// The next settle re-sends the state because of a world entry or a content reload, not an equip (HB-0869):
+			// it goes out as cause restored.
+			bool ability_state_restored = false;
+			// E.2: the ability items shed to the bag at entry or a reload, told by notice 84 at the next settle
+			std::vector<std::uint32_t> ability_items_shed;
+			// HB-0863: the Blood penalty max_hp carries now (recompute_max_pools), so a worn change re-cuts it
+			int max_hp_penalty_applied_pct = 0;
 			// A cast in flight, in two steps (spells.md 4.32): arm starts the wind-up, release aims and fires. The
 			// arm never expires (4.35); every way out is cancel_cast, the involuntary ones with cast_interrupted.
 			bool cast_armed = false;    // a spell is selected and winding up / waiting for its aim
@@ -1358,7 +1438,7 @@ namespace hb::server
 			requested,  // the player took it off
 			displaced,  // an equip took its slot
 			broken,     // its durability reached 0
-			load_fixup, // loaded worn but broken, taken off at world entry
+			load_fixup, // loaded worn but broken, or a second ability item (HB-0857 E.2), taken off at entry / a reload
 			removed,    // it left the character while worn: dropped, or used up
 			requirements_unmet, // HB-0775: the full stats no longer meet it (settle_worn_requirements)
 		};
@@ -2290,6 +2370,78 @@ namespace hb::server
 		// HB-0840 E.6: clamps every entered critical_strikes_stale session to its cap (a Critical affix came off). On
 		// the 2 ms poll, so the pool drops as the piece comes off.
 		void settle_critical_strikes();
+
+		// --- special items (HB-0856..0863, special_items_contracts.md E; world_runtime_special_ability.cpp) ---
+		// The one worn ability item and its row (the first in equip_position order); nullopt when none. A broken one
+		// still counts (HB-0867: it is worn, so it holds the one-ability slot) but cannot be switched on.
+		struct worn_ability
+		{
+			const hb::shared::net::inventory_item* item = nullptr;
+			const effect_definition* effect = nullptr;
+		};
+		[[nodiscard]] std::optional<worn_ability> worn_ability_of(const client_session& session) const;
+		// E.2: true when `def` carries no ability, or no OTHER worn item does. A piece the equip displaces (it clashes
+		// with `target` / `sub_type`) does not count, so a same-slot swap is allowed.
+		[[nodiscard]] bool item_may_wear_ability(const client_session& session, const item_definition& def,
+		                                         std::uint64_t equipping_guid, hb::shared::game::equip_position target,
+		                                         int sub_type) const;
+		// E.2 at world entry and after a reload: every worn ability item past the first goes to the bag, its row update
+		// appended to `unit` and its id kept for notice 84 (ability_items_shed). Returns how many moved.
+		int shed_extra_ability_items(client_session& session, write_unit& unit);
+		// Every entered special_items_stale session: resolves the worn ability (worn / removed / a changed row) and the
+		// Blood max-HP cut. On the 2 ms poll, after the worn requirements.
+		void settle_special_items(double now);
+		void settle_special_items(client_session& session, double now);
+		// E.1's timers (expiry, ready) on a ~1 s pass, never per tick.
+		void sweep_special_abilities(double now);
+		void sweep_special_ability(client_session& session, double now);
+		// special_ability_request: switch the worn ability on (and store the timer), or refuse with notice 80 / 81 /
+		// 82, or 7 for a broken item.
+		void handle_special_ability_request(client_session& session, const hb::shared::net::special_ability_request&,
+		                                    double now);
+		// HB-0868: the stored timer onto the session clock at entry, `unix_now_ms` the wall clock at `now`. Inside the
+		// window the rest is active; past it the cooldown runs to ready_at; past that (or no row) it is ready.
+		static void restore_special_ability_timer(client_session& session,
+		                                          const std::optional<stored_ability_timer>& stored, double now,
+		                                          std::int64_t unix_now_ms);
+		// User ruling 2026-11-04 (1999): the active window ends now, the cooldown kept; the row is rewritten. False when
+		// no window was running.
+		bool end_special_ability_window(client_session& session, double now);
+		// HB-0868: the restored timer capped to `effect` (active <= now + lifetime, ready <= active + cooldown), the row
+		// rewritten when it moved.
+		void cap_special_ability_timer(client_session& session, const effect_definition& effect, double now);
+		// The session's timer stored as its row (overwrite), now.
+		void store_special_ability_timer(const client_session& session, double now);
+		// HB-0868: the session's timer as the row to store (wall clock), `unix_now_ms` the wall clock at `now`.
+		[[nodiscard]] static stored_ability_timer special_ability_timer_row(const client_session& session, double now,
+		                                                                    std::int64_t unix_now_ms);
+		// Sends the owner its special_ability_state (W.1) with `cause`.
+		void send_special_ability_state(client_session& session, hb::shared::net::special_ability_cause cause,
+		                                double now);
+		// E.12: the timer is cleared (window and cooldown, the stored row removed: HB-0868); false when no ability
+		// item is worn.
+		bool make_special_ability_ready(client_session& session, double now);
+		// Whether the session's ability of `kind` is switched on at `now`.
+		[[nodiscard]] static bool special_ability_active(const client_session& session, hb::shared::game::item_effect kind,
+		                                                 double now);
+		// The largest kind 38 percent on a worn, unbroken item (E.7); 0 = none.
+		[[nodiscard]] int worn_max_hp_penalty_pct(const client_session& session) const;
+		// E.4: the attacker's chill / paralyze ability lands on `target` (a living player) unless it already holds it.
+		void apply_ability_status(const client_session& attacker, client_session& target, double now);
+		// E.5: a player's landed blow on a wearer whose break ability is on breaks the attacker's weapon.
+		void apply_ability_weapon_break(client_session& attacker, const client_session& target, double now);
+		// E.3: the half-health floor of a landed blow on a player while the attacker's ability is on.
+		[[nodiscard]] static int half_health_strike_damage(const client_session& attacker, const client_session& target,
+		                                                   int damage, double now);
+		// E.9: the raw damage against a creature in the profile's category; unchanged otherwise.
+		[[nodiscard]] int category_scaled_damage(const session_combat_profile& profile, const npc* target_npc,
+		                                         int raw) const;
+		// E.8: the day or night flat bonus the profile grants under the sky's phase now.
+		[[nodiscard]] int day_night_damage_bonus(const session_combat_profile& profile) const;
+		// S.6: the special-item load faults, over the three catalogs; false names the first. The boot refuses on false.
+		[[nodiscard]] static bool special_items_resolve(const item_service& items, const spell_service& spells,
+		                                                const creature_service& creatures, std::string& fault);
+
 		// Spend one activation of an owned item into the caller's unit: bump its usage count (held in the session)
 		// and, once it reaches max_usage, destroy one unit (a stack loses one; the last unit's row + entry go).
 		void append_item_usage(client_session& session, hb::shared::net::inventory_item& item,
@@ -2299,9 +2451,21 @@ namespace hb::server
 		// The player's VISIBLE worn set (display_id + slot for every equipped item) - what observers need to draw
 		// the on-character overlay. Rides on entity_appeared (first sighting) and the broadcast below.
 		[[nodiscard]] std::vector<hb::shared::net::worn_item> build_worn(const client_session& session) const;
+		// HB-0858 W.5: each worn piece's game::item_glow, in build_worn's order (the same pieces, the same filter).
+		[[nodiscard]] std::vector<std::uint8_t> build_worn_glow(const client_session& session) const;
 		// Tell every observer who already sees this player that its worn equipment changed (full replace). The
 		// player itself is skipped - it gets its own inventory_update. Called after an equip/unequip.
 		void broadcast_equipment_change(client_session& player);
+		// HB-0869: the special_ability_aura (as a u8) the player's live window shows at `now`; 0 = none.
+		[[nodiscard]] static std::uint8_t ability_aura_of(const client_session& session, double now);
+		// HB-0869: when the aura changed since the viewers were told, send entity_equipment_updated to the viewers
+		// AND the wearer. Called from every special-ability state change (start, expiry, early end, removal, ready).
+		void refresh_ability_aura(client_session& session, double now);
+		// HB-0869: tell only the wearer its own live aura again (world entry and a map change reset the client's copy).
+		void resend_own_ability_aura(client_session& session, double now);
+		// HB-0869: the entity_equipment_updated carrying `aura` for the session's current worn set.
+		[[nodiscard]] hb::shared::net::entity_equipment_updated ability_aura_message(const client_session& session,
+		                                                                             std::uint8_t aura) const;
 		// Pushes a player's HP to them and every observer; every HP change calls it, since a damage number without
 		// the remaining HP cannot be read.
 		void broadcast_entity_hp(client_session& subject);
@@ -2505,7 +2669,7 @@ namespace hb::server
 		// excluded). NOT the limit's metric - see bag_slots_used.
 		[[nodiscard]] static int bag_item_count(const client_session& session);
 
-		// --- the bag limit (HB-0282; user rulings, 2026-10-01): ground_items.inventory_item_max counts SLOTS ---
+		// --- the bag limit (HB-0282; user rulings, 2026-10-01): items.inventory_max counts SLOTS ---
 		// The most one row of this item holds: max_stack, or unlimited_stack_cap for -1.
 		[[nodiscard]] static int stack_cap(const item_definition& def);
 		// Slots one row takes: none for currency, else one per max_stack of quantity (a legacy over-max row
@@ -2803,15 +2967,33 @@ namespace hb::server
 			int* current = nullptr;
 			int maximum = 0;
 			const regen_config* config = nullptr;
-			double* last = nullptr;
-			double* next = nullptr;
+			client_session::regen_clock* clock = nullptr;
 		};
 		// The slots of hp, mp or sp; `none` has none (every pointer null).
 		[[nodiscard]] regen_slot regen_slot_of(client_session& session, hb::shared::game::stat_pool pool);
 		// Ticks one of a player's passive-regen pools (the player and the pool are the regen hook's inputs, HB-0395):
-		// on a randomized interval shortened by its interval weights, restores an amount raised by its amount
-		// weights. Returns whether the pool gained, so the caller streams it.
+		// every interval_ms it restores a rolled share of the pool's max (HB-0853), the fraction carried to the next
+		// tick. Returns whether the pool gained, so the caller streams it.
 		[[nodiscard]] bool regen_pool(client_session& session, hb::shared::game::stat_pool pool, double now);
+		// HB-0853, pure: seconds to refill from empty at a Spirit ramp (0 = Spirit 10, 1 = the cap), straight-line
+		// between the two authored times.
+		[[nodiscard]] static double regen_full_seconds(const regen_config& config, double spirit_ramp);
+		// The average share of max one tick restores: interval over the refill time, at most the whole pool.
+		[[nodiscard]] static double regen_average_share(const regen_config& config, double spirit_ramp);
+		// One tick's share: uniform in average x (1 -/+ variety); unit_roll in [0, 1] picks the spot.
+		[[nodiscard]] static double regen_rolled_share(const regen_config& config, double spirit_ramp, double unit_roll);
+		// Points of a tick: max x share x (1 + recovery / 100).
+		[[nodiscard]] static double regen_tick_points(int max_pool, double share, double recovery_percent);
+		// Adds points to a carry and returns the whole points now owed, leaving the fraction in the carry.
+		[[nodiscard]] static int regen_take_whole_points(double& carry, double points);
+		// The worn recovery bonus of a pool, in percent. the sum of the worn recovery pieces (HB-0846); 0 for a pool with none.
+		[[nodiscard]] double recovery_percent_of(client_session& session, hb::shared::game::stat_pool pool);
+		// HB-0852: puts a player in combat for combat.regen.hp.combat_pause_seconds (HP regen's countdown freezes).
+		void note_in_combat(client_session& session, double now);
+		// The same for the player behind a health source (live session by pointer or by object id), if any.
+		void note_in_combat(const health_source& source, double now);
+		// Whether the player is in combat at `now`.
+		[[nodiscard]] static bool in_combat(const client_session& session, double now);
 		// Normalizes a stat onto 0..1 from the base floor (character_stat_base) to the per-stat cap - the shared
 		// ramp behind STR melee / AGI bow damage and pool regen. At/below the floor -> 0, at/above the cap -> 1.
 		[[nodiscard]] double stat_ramp(int stat) const;
@@ -2821,10 +3003,6 @@ namespace hb::server
 		// The ramp with both ends named, so LEVEL uses it too (1 -> max_level) instead of the stat floor and cap.
 		// Pure, for the regen self-test.
 		[[nodiscard]] static double ramp_fraction(int value, int floor_value, int cap_value);
-		// The 0..1 share of a cap one regen weight map yields: the sum of share x stat ramp, so "MAG is 65% of MP
-		// regen" holds exactly. Clamped whatever the shares sum to; pure for self_test_regen_stat_weighting.
-		[[nodiscard]] static double regen_weight_fraction(const regen_weights& weights, const stat_block& stats,
-		                                                  int stat_cap_per, int max_level);
 		// The world's animation clock: advances every player and creature by step_seconds, as the client does per
 		// frame, or a one-shot action never finishes (the 2026-09-09 fault). A whole sweep, since it is cheap.
 		void advance_entities(double step_seconds);
@@ -3041,6 +3219,10 @@ namespace hb::server
 		void consider_retaliation(npc& victim, const health_source& source, double now);
 		// A player no blow reaches (god mode, arrival grace, invulnerable): decided before the hit roll.
 		[[nodiscard]] static bool player_shields_blow(const client_session& target, double now);
+		// The same for a blow from `attacker` (a player, or nullptr for a creature): HB-0857's untouchable ability also
+		// refuses another player's blow (special_items_contracts.md E.6).
+		[[nodiscard]] static bool player_shields_blow(const client_session& target, const client_session* attacker,
+		                                              double now);
 		// What hook_creature_before_block leaves (0 without a listener), clamped to the hard cap.
 		[[nodiscard]] int creature_block_chance(const npc& subject, std::uint32_t attacker_id, damage_delivery delivery,
 		                                        double now);
@@ -3094,10 +3276,11 @@ namespace hb::server
 		// A shot's raw damage at the click: bow roll x falloff + arrow roll, scaled by the full AGI (HB-0775), then
 		// Berserk on {arrow, physical}. A critical's bonus is the resolve's, at the impact.
 		// HB-0840: damage_bonus (the worn weapon_damage_bonus) widens the bow's own roll at both ends; dice_sides
-		// (G.6) raises its max by dice_sides x the bow's damage_dice.
+		// (G.6) raises its max by dice_sides x the bow's damage_dice. HB-0860: flat_bonus (a day / night weapon's) is
+		// added before the output scale.
 		[[nodiscard]] int roll_shot_damage(const item_definition& bow, const item_definition* arrow, int dx, int dy,
 		                                   int full_agility, double output_scale, int damage_bonus = 0,
-		                                   int dice_sides = 0);
+		                                   int dice_sides = 0, int flat_bonus = 0);
 		// Fires one arrow: rolls it, spends one unit of `ammo` (invalid afterwards), wears the bow and schedules the
 		// impact arrow_impact_delay_ms from now.
 		void loose_arrow(client_session& session, const item_definition& bow, hb::shared::net::inventory_item* ammo,
@@ -3201,6 +3384,10 @@ namespace hb::server
 		// HB-0638: an invulnerable creature (a keeper, a guide) is no target for harm of any kind. Asked where a
 		// target is chosen (spell and field victims, prey) and again in the health and status funnels.
 		[[nodiscard]] static bool refuses_harm(const npc& victim) { return victim.entity.is_invulnerable(); }
+		// HB-0846: Mana Converting - a surviving melee, arrow or spell blow returns the capped worn percent of its HP
+		// loss as MP (a spell hit at least mana_converting_spell_bonus); never a field or a status tick.
+		static constexpr int mana_converting_spell_bonus = 1;
+		void convert_damage_to_mana(client_session& victim, int damage, damage_delivery delivery);
 		// The one entry point for an MP or SP change: clamp, stream the bars, return what was applied. hp is
 		// refused (0, logged): it keeps apply_health_delta's funnel, so restore_pool on hp routes there.
 		int apply_pool_delta(client_session& subject, hb::shared::game::stat_pool pool, int delta);
@@ -4635,9 +4822,12 @@ namespace hb::server
 		// The one-tile tolerance (spells.md 4.56), bounded client trust: the four decisions and the range re-check,
 		// since an off-by-one only reads as spells feeling sticky or slippery. Pure.
 		[[nodiscard]] static bool self_test_aim_tolerance();
-		// The regen weight maps' percentages: shares summing to the cap, each stat's ramp not its raw value, level on
-		// its own ramp, a single-stat pool not halved, and HP and SP byte-for-byte what they were. Pure.
-		[[nodiscard]] static bool self_test_regen_stat_weighting();
+		// HB-0853: the seeded regen numbers, the Spirit interpolation at 10 / mid / cap, the average share, the variety
+		// bounds, the recovery multiplier and the fractional carry. Pure.
+		[[nodiscard]] static bool self_test_regen_share_model();
+		// HB-0852/HB-0853 on a world: the fixed wait, the HP countdown freezing in combat and resuming where it stopped
+		// with MP and SP unaffected, which damage paths count (and a heal does not), and a small pool's carry and cap.
+		[[nodiscard]] static bool self_test_regen_combat_pause(hb::shared::db::database& world, map_service& maps);
 		// Ground fields (ground_fields.md): placement gates, the 64-cell clamp, the perpendicular wall, stacking
 		// (6a/6b/6c), the empty beat schedule, and a tick striking its own caster in safe mode (2026-09-07).
 		[[nodiscard]] static bool self_test_ground_field_rules();
@@ -4857,6 +5047,17 @@ namespace hb::server
 		// HB-0724: god mode - every damage path lands 0 and no death; afflictions still land; no prey, retaliation,
 		// summon defence or strike; on drops a chase; off restores; the bot bit needs bit 0.
 		[[nodiscard]] static bool self_test_god_mode(hb::shared::db::database& world, map_service& maps);
+		// HB-0856..0863: the special items' wire (0x0248's 10 bytes, the 26-byte effect row, glow, worn_glow, the
+		// creatures blob's category section).
+		[[nodiscard]] static bool self_test_special_items_wire();
+		// HB-0856..0863: the ability state machine, the one-ability rule, the ability hits, the Blood cut, the day /
+		// night, category and reach bonuses, row 226 and the boot faults (special_items_contracts.md WP-server).
+		[[nodiscard]] static bool self_test_special_items(hb::shared::db::database& world, map_service& maps);
+		// HB-0846 / HB-0850: Mana Converting and the HP / MP / SP recovery kinds - the profile sums, the converting
+		// funnel with its live cap, and the recovery percent the regen tick reads.
+		[[nodiscard]] static bool self_test_mana_recovery(hb::shared::db::database& world, map_service& maps);
+		// HB-0873: weapon damage as 1999 dice (the shape, the bell-shaped roll) and the melee STR multiplier.
+		[[nodiscard]] static bool self_test_damage_dice();
 		// HB-0767: where a revive lands (Hall of Rebirth, enemy-city jail, traveler start map) and the 3-minute jail
 		// lock (pad and Recall refused, expiry, the release countdown and home-town warp, the off-map return check, and
 		// place_entry for a jail map with and without a live sentence). save_player's row is not covered.
@@ -6580,6 +6781,7 @@ namespace hb::server
 		double m_last_cache_sweep_seconds = 0.0; // monotonic time of the last periodic cache sweep
 		double m_last_clock_push_seconds = 0.0;  // monotonic time of the last world_clock broadcast
 		double m_last_holiday_check_seconds = 0.0; // monotonic time of the last holiday re-evaluation (HB-0751)
+		double m_last_ability_sweep_seconds = 0.0; // monotonic time of the last special ability sweep (HB-0857)
 		holiday_schedule m_holidays;                // the authored windows, the GM override and the active holiday
 		bool m_cache_sweep_in_flight = false;    // a sweep job is queued on the cache reader
 		// HB-0840 W.9a: an items reload owes the inventories a resend, made AFTER the sweep's cache push so a new affix

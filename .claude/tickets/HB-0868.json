@@ -1,0 +1,26 @@
+{
+  "id": "HB-0868",
+  "summary": "Special ability timer persists per character in hb_gamedata (no reset on login or equip)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    13,
+    7
+  ],
+  "author": "pm",
+  "created": "2026-11-04T14:28:21Z",
+  "updated": "2026-11-04T15:37:52Z",
+  "links": {
+    "commits": [
+      "bb37081e"
+    ],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0857"
+    ]
+  },
+  "body": "User 2026-11-04: \"adding a column for special effect cooldown in gamedata for persistence would be good. No resets, always there. If logged out for longer than the remaining reset, it's reset when you log in.\" Replaces contract ruling Q1 (cooldown restarts on equip and on login).\n\nUser choices 2026-11-04: the cooldown belongs to the CHARACTER - equipping or swapping an ability item reads the stored timer and never restarts it; a character that never used an ability starts ready. Offline time counts: an active window keeps running while logged out (back inside it, the rest is still active), and the cooldown runs from the window's end.\n\nContract (sql <-> server, agreed by the PM): hb_gamedata table `special_ability_timers` (character_id PK, the same type as buyback_history's character column; active_until_unix_ms BIGINT NOT NULL DEFAULT 0; ready_at_unix_ms BIGINT NOT NULL DEFAULT 0), one row per character that has ever activated; no row = ready. Server: load at entry, write on activate (active_until = now + lifetime, ready_at = active_until + cooldown) and on /abilityready (both 0); equip no longer starts a cooldown; the self-tests for E.1 change to match.\n\n**Done when:** in game, activate, log out, log back in: the indicator shows the remaining cooldown; after logging out past it, it is ready; swapping ability items does not restart it; world self-test passes.\n\nSource: user reply 2026-11-04.\n\n**User ruling, 2026-11-04:** taking off or swapping the ability item while the 60 s window is ACTIVE ends the window at once (as 1999, HGServer/Game.cpp:32918-32950); the cooldown is kept, running from the original window's end. Review (Opus) also asks: cap a stored deadline at settle (active_until <= now + lifetime, ready_at <= active_until + cooldown); /abilityready clears the row even when nothing is worn; a broken item mid-window ends the window; the client's worn line chooses by phase.\n\n**Closed, 2026-11-04:** landed in bb37081e. In game: fresh equip = ready; activate, relog inside the window = active with 48 s left; relog after the end = cooling 19 m 52 s; re-equip while cooling keeps the remainder; /abilityready deletes the row; unequip mid-window ends it (active_until 0, ready_at = original end + 20 min) and re-equip comes back cooling. Minor: the feed rounds 19 m 30 s up to '20 minutes'.\n"
+}

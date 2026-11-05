@@ -69,6 +69,10 @@ namespace hb::server
 			{
 				fault = game::affix_name_clash_fault(affix, attribute_names.contains(affix.internal_name));
 			}
+			if (fault.empty())
+			{
+				fault = game::affix_classes_fault(affix, *attribute);
+			}
 			if (!fault.empty())
 			{
 				m_report.fault("affixes: {} - the affix is not loaded; a copy naming it reads plain", fault);
@@ -567,6 +571,102 @@ namespace hb::server
 		          !game::affix_effect_fault(both_weapons, poison).empty(),
 		      "affix classes: a damage affix may admit melee and ranged weapons; a Poisonous one admitting ranged is "
 		      "refused");
+
+		// HB-0846 H.3, H.4.6: kinds 43-46, the boots class and a version's own narrowing of its attribute's classes
+		const auto boots = static_cast<int>(game::affix_item_class::boots);
+		const auto shield_bit = static_cast<int>(game::affix_item_class::shield);
+		const int armor_and_shield = armor | shield_bit;
+		const int all_wearable = armor_and_shield | boots;
+		constexpr int test_effect_id = 9;
+		constexpr int converting_v7 = 7;      // the top Mana Converting version
+		constexpr int converting_most = 100;  // a whole blow
+		constexpr int recovery_v1 = 7;        // one recovery step is 7%
+		constexpr int recovery_v2 = 14;
+		constexpr int recovery_v3 = 21;       // the per-piece cap
+		constexpr int no_value = 0;
+		constexpr int past_whole = converting_most + 1;
+		constexpr int health_recovery_attribute_id = 11;
+		// the sql contract's numbers, held here so a drift on either side fails a test
+		constexpr int contract_class_set = 31;
+		constexpr int contract_last_kind = 46;
+		const auto converting_kind = static_cast<int>(game::item_effect::damage_to_mana);
+		const auto health_kind = static_cast<int>(game::item_effect::health_recovery_percent);
+		const auto mana_kind = static_cast<int>(game::item_effect::mana_recovery_percent);
+		const auto stamina_kind = static_cast<int>(game::item_effect::stamina_recovery_percent);
+		const auto recovery_row = [&](int kind, int value, int trigger)
+		{
+			return game::affix_effect_row{.id = test_effect_id, .kind = kind, .trigger = trigger, .value_min = value, .value_max = value};
+		};
+		affix_definition wearable = sharp;
+		wearable.item_classes = all_wearable;
+		affix_definition no_boots = sharp;
+		no_boots.item_classes = armor_and_shield;
+		affix_definition on_weapon = sharp;
+		check(game::affix_effect_fault(wearable, recovery_row(converting_kind, converting_v7, on_equip)).empty() &&
+		          game::affix_effect_fault(wearable, recovery_row(health_kind, recovery_v1, on_equip)).empty() &&
+		          game::affix_effect_fault(wearable, recovery_row(mana_kind, recovery_v3, on_equip)).empty() &&
+		          game::affix_effect_fault(no_boots, recovery_row(stamina_kind, recovery_v2, on_equip)).empty() &&
+		          !game::affix_effect_fault(on_weapon, recovery_row(converting_kind, converting_v7, on_equip)).empty() &&
+		          !game::affix_effect_fault(wearable, recovery_row(health_kind, recovery_v1, on_attack)).empty(),
+		      "affix kinds 43-46: Mana Converting and the recoveries load on armor, shield and boots, refuse a weapon, "
+		      "and fire on equip only");
+		check(!game::affix_effect_fault(wearable, recovery_row(converting_kind, no_value, on_equip)).empty() &&
+		          !game::affix_effect_fault(wearable, recovery_row(converting_kind, past_whole, on_equip)).empty() &&
+		          game::affix_effect_fault(wearable, recovery_row(converting_kind, converting_most, on_equip)).empty() &&
+		          !game::affix_effect_fault(wearable, recovery_row(mana_kind, no_value, on_equip)).empty(),
+		      "affix kinds 43-46: a converting percent of 0 or over 100, and a recovery of 0, are refused");
+		affix_attribute_definition recovery_attribute{.id = health_recovery_attribute_id,
+		                                              .internal_name = "health_recovery",
+		                                              .affix_kind = static_cast<int>(game::affix_kind::suffix),
+		                                              .item_classes = all_wearable};
+		affix_definition inherits = sharp;
+		inherits.attribute_id = recovery_attribute.id;
+		affix_definition narrows = inherits;
+		narrows.own_item_classes = armor_and_shield;
+		affix_definition outside = inherits;
+		outside.own_item_classes = weapon;
+		affix_definition empty_set = inherits;
+		empty_set.own_item_classes = no_value;
+		game::attach_affix_attribute(inherits, recovery_attribute);
+		game::attach_affix_attribute(narrows, recovery_attribute);
+		check(inherits.item_classes == all_wearable && narrows.item_classes == armor_and_shield &&
+		          game::affix_classes_fault(inherits, recovery_attribute).empty() &&
+		          game::affix_classes_fault(narrows, recovery_attribute).empty() &&
+		          !game::affix_classes_fault(outside, recovery_attribute).empty() &&
+		          !game::affix_classes_fault(empty_set, recovery_attribute).empty(),
+		      "affix classes (H.3.3): a NULL own set inherits the attribute's; a narrowing keeps its subset; a set "
+		      "outside the attribute's, or empty, is refused");
+		check(game::affix_admits_piece(inherits, game::affix_item_class::boots, false) &&
+		          !game::affix_admits_piece(narrows, game::affix_item_class::boots, false) &&
+		          game::affix_admits_piece(narrows, game::affix_item_class::armor, false) &&
+		          game::affix_admits_piece(narrows, game::affix_item_class::shield, false),
+		      "affix classes (H.3.3): a version narrowed off boots refuses boots and still admits armor and a shield");
+		constexpr int boots_sub_type = static_cast<int>(game::item_sub_type::boots);
+		constexpr int shoes_sub_type = static_cast<int>(game::item_sub_type::shoes);
+		constexpr int cape_sub_type = static_cast<int>(game::item_sub_type::cape);
+		const int clothing_type = static_cast<int>(game::item_type::clothing);
+		const int armor_type = static_cast<int>(game::item_type::armor);
+		const int feet = static_cast<int>(game::equip_position::feet);
+		const int back = static_cast<int>(game::equip_position::back);
+		check(game::affix_item_class_of(clothing_type, boots_sub_type, feet, one, no_ammo) ==
+		              game::affix_item_class::boots &&
+		          game::affix_item_class_of(armor_type, boots_sub_type, feet, one, no_ammo) ==
+		              game::affix_item_class::boots &&
+		          game::affix_item_class_of(clothing_type, shoes_sub_type, feet, one, no_ammo) ==
+		              game::affix_item_class::none &&
+		          game::affix_item_class_of(clothing_type, cape_sub_type, back, one, no_ammo) ==
+		              game::affix_item_class::none &&
+		          game::affix_item_class_all == contract_class_set && !game::affix_tints(game::affix_item_class::boots) &&
+		          static_cast<int>(game::item_effect_last) == contract_last_kind,
+		      "affix classes (H.3.2): boots (sub-type 31) are their own class whatever the item type, shoes and capes "
+		      "stay unaffixable, the class set is 31, boots take no tint, and the last effect kind is 46");
+		check(!game::item_effect_key(game::item_effect::damage_to_mana).empty() &&
+		          game::item_effect_key(game::item_effect::health_recovery_percent) == "health_recovery_percent" &&
+		          game::item_effect_key(game::item_effect::mana_recovery_percent) == "mana_recovery_percent" &&
+		          game::item_effect_key(game::item_effect::stamina_recovery_percent) == "stamina_recovery_percent" &&
+		          game::item_effect_key(game::item_effect::damage_to_mana) == "damage_to_mana" &&
+		          game::item_effect_of_key("stamina_recovery_percent") == game::item_effect::stamina_recovery_percent,
+		      "affix kinds 43-46: every kind has its localization key, and the key finds the kind");
 
 		// F.9 dedicated rows: an affix's effect named by an item type, or by a second affix, is refused
 		constexpr int dedicated_effect = 1;

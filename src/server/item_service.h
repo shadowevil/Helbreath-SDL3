@@ -29,6 +29,7 @@ namespace hb::server
 		std::string item_name; // canonical internal name (logs / at-a-glance)
 		int display_id = 0;
 		int color_id = 0;       // items.color_id: the fixed tint, an appearance_colors id of usage item; 0 = none
+		int glow = 0;           // items.glow (HB-0858): game::item_glow, the world sprite's pulse; 0 = none
 		bool is_dyable = false; // items.is_dyable (HB-0597): a Dye may set a held copy's player_items.color_id
 		int equip_position = 0; // equip_position enum (0 = none)
 		int material_type = 0;
@@ -113,7 +114,9 @@ namespace hb::server
 		int lifetime_seconds = 0;  // places_gameobject; poison_on_hit's duration (F.9)
 		int status_effect_id = 0;  // remove_status (HB-0834); poison_on_hit's status (F.9)
 		int recipe_id = 0;         // learn_recipe (HB-0834)
+		int creature_category_id = 0; // damage_percent_vs_category (HB-0862)
 		// Minimum ms between two activations of this KIND by one player (0 = none): every item of the kind shares it.
+		// On an on_equipped_use ability (HB-0857): the wait after it ends, and after the item goes on.
 		int cooldown_ms = 0;
 		// Mana a cast_on_attack bolt costs its wielder (HB-0630; 0 = free), before worn mana save. Non-negative.
 		int mana_cost = 0;
@@ -201,6 +204,11 @@ namespace hb::server
 		// The item's first slot whose row fires on `trigger` and does something; nullptr when none does.
 		[[nodiscard]] const effect_definition* effect_fired_on(const item_definition& item,
 		                                                       hb::shared::game::effect_trigger trigger) const;
+		// HB-0857: the item's first slot carrying a special ability (kinds 34-37, on_equipped_use); nullptr when none.
+		[[nodiscard]] const effect_definition* ability_effect_of(const item_definition& item) const;
+		// HB-0856: the item's first on_equip slot of `kind`; nullptr when none (the special weapons' fixed values).
+		[[nodiscard]] const effect_definition* equip_effect_of(const item_definition& item,
+		                                                       hb::shared::game::item_effect kind) const;
 		// A row whose value_max is below value_min (a fault, read as the fixed value_min).
 		[[nodiscard]] static bool value_band_inverted(const effect_definition& effect);
 		[[nodiscard]] std::size_t effect_count() const { return m_effects.size(); }

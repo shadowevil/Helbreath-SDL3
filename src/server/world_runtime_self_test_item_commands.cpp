@@ -283,7 +283,7 @@ namespace hb::server
 		player.name = "Target";
 		gm.role_level = game::gm_role_level;
 		gm.gm_available = true;
-		sim.m_ground.inventory_item_max = bag_limit;
+		sim.m_ground.inventory_max = bag_limit;
 
 		chat_commands::chat_command_context context{sim, gm_character, 0, game::gm_role_level, gm.name};
 		const auto run = [&context](chat_commands::chat_command& command, const game::chat_command_def& def,
@@ -573,7 +573,7 @@ namespace hb::server
 		client_session& affixer = sim.self_test_enter_player(affixer_object, affixer_character, field->identity,
 		                                                     field->centre.x, field->centre.y + 1);
 		affixer.name = "Affixer";
-		sim.m_ground.inventory_item_max = bag_limit;
+		sim.m_ground.inventory_max = bag_limit;
 		const game::chat_command_def affix_def = create_item_affix_def();
 		const std::string blade_ref = std::to_string(blade_id);
 		const auto refused = [&run, &create, &affix_def](std::vector<std::string> words, std::string_view key)

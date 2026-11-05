@@ -6,6 +6,7 @@
 #include "shared/util/database_config.h"
 #include "shared/util/log.h"
 #include "shared/util/self_test.h"
+#include "shared/util/units.h"
 #include "shared/util/version.h"
 
 #include <algorithm>
@@ -38,6 +39,8 @@ namespace hb::server
 		constexpr double one_day_minutes = 1440.0;
 		constexpr double whole = 1.0;           // a fraction or a chance tops out here
 		constexpr double percent_whole = 100.0; // and a percent here
+		constexpr double hand_str_per_side_high = 100.0; // the bare-hand die key's ceiling (1999 uses 12)
+		constexpr double str_damage_per_point_high = 0.01; // HB-0873: five times 1999's STR / 500, the key's ceiling
 		constexpr double amount_high = 1'000'000.0;  // points, damage, counts
 		constexpr double block_skill_bonus_high = 1000.0; // a shield's block may be raised up to ten-fold by skill
 		constexpr double factor_low = 0.01;          // a factor that divides may not be zero
@@ -45,7 +48,8 @@ namespace hb::server
 		constexpr double tiles_high = 200.0;         // no map distance is longer
 		constexpr double view_tiles_high = 30.0;     // the bound on a sight or summon radius (not a streaming radius)
 		constexpr double regen_interval_low_ms = 500.0; // the regen tick's own floor
-		constexpr double regen_cut_high = 0.9;       // the hard ceiling on an interval cut
+		constexpr double combat_pause_high_seconds = 60.0; // past a minute the HP regen would seem broken
+		constexpr double regen_full_low_seconds = 0.5; // a refill is never quicker than the interval's own floor
 		constexpr double weight_high = 1000.0;       // a pool-formula multiplier
 		constexpr double crit_range_high = 6.0;
 		// A bow cannot outreach the shared attack circle (shared/game/attack_reach.h).
@@ -131,14 +135,14 @@ namespace hb::server
 			return make_key(path, value_kind::text, std::move(fallback), reload, description);
 		}
 
-		// A {stat or level: number} map in the formula vocabulary.
+		// A {stat, level or base: number} map in the formula vocabulary; base is a flat amount added before flooring.
 		[[nodiscard]] key_spec stat_map_key(std::string_view path, const std::unordered_map<std::string, double>& terms,
 		                                    double high, reload_class reload, std::string_view description)
 		{
 			key_spec spec = make_key(path, value_kind::number_map, terms, reload, description);
 			spec.low = 0.0;
 			spec.high = high;
-			spec.map_terms = {"str", "vit", "dex", "int", "mag", "spi", "agi", "level"};
+			spec.map_terms = {"str", "vit", "dex", "int", "mag", "spi", "agi", "level", "base"};
 			return spec;
 		}
 
@@ -207,29 +211,33 @@ namespace hb::server
 		void add_regen_keys(std::vector<key_spec>& keys, std::string_view pool, const regen_config& seeded)
 		{
 			const std::string prefix = std::format("combat.regen.{}.", pool);
-			keys.push_back(integer_key(prefix + "interval_min_ms", seeded.interval_min_ms, regen_interval_low_ms,
-			                           one_hour_ms, reload_class::live,
-			                           "The wait before a regen tick is rolled between min and max, then cut by the "
-			                           "interval weights; a wait already rolled finishes first.",
-			                           "ms"));
-			keys.push_back(integer_key(prefix + "interval_max_ms", seeded.interval_max_ms, regen_interval_low_ms,
-			                           one_hour_ms, reload_class::live, "The longest rolled wait; at least the minimum.",
-			                           "ms"));
-			keys.push_back(integer_key(prefix + "amount_min", seeded.amount_min, 1.0, amount_high, reload_class::live,
-			                           "Points a tick restores are rolled between min and max, then raised by the "
-			                           "amount weights."));
-			keys.push_back(integer_key(prefix + "amount_max", seeded.amount_max, 1.0, amount_high, reload_class::live,
-			                           "The most a tick rolls before the bonus; at least the minimum."));
-			keys.push_back(number_key(prefix + "amount_bonus_max", seeded.amount_bonus_max, 0.0, percent_whole,
+			keys.push_back(integer_key(prefix + "interval_ms", seeded.interval_ms, regen_interval_low_ms, one_hour_ms,
+			                           reload_class::live,
+			                           "The fixed wait between regen ticks; a wait already running finishes first.", "ms"));
+			keys.push_back(number_key(prefix + "empty_to_full_seconds", seeded.empty_to_full_seconds, regen_full_low_seconds,
+			                          one_day_seconds, reload_class::live,
+			                          "How long the pool takes to refill from empty at Spirit 10, the base stat; at least "
+			                          "the interval.",
+			                          "seconds"));
+			keys.push_back(number_key(prefix + "empty_to_full_seconds_max_spirit", seeded.empty_to_full_seconds_max_spirit,
+			                          regen_full_low_seconds, one_day_seconds, reload_class::live,
+			                          "The same refill time at the Spirit cap (combat.stat_caps.per_stat); Spirit between "
+			                          "the two is blended in a straight line. At least the interval.",
+			                          "seconds"));
+			keys.push_back(number_key(prefix + "tick_variety_percent", seeded.tick_variety_percent, 0.0, percent_whole,
 			                          reload_class::live,
-			                          "The most the amount weights add to a tick (2.0 = +200%)."));
-			keys.push_back(number_key(prefix + "interval_cut_max", seeded.interval_cut_max, 0.0, regen_cut_high,
-			                          reload_class::live,
-			                          "The most the interval weights cut from the wait (0.4 = -40%), across all its stats."));
-			keys.push_back(stat_map_key(prefix + "amount", seeded.amount.terms, whole, reload_class::live,
-			                            "Who drives how much a tick restores: shares that sum to 1.0."));
-			keys.push_back(stat_map_key(prefix + "interval", seeded.interval.terms, whole, reload_class::live,
-			                            "Who drives how often a tick fires: shares that sum to 1.0."));
+			                          "Each tick restores the average share of the pool, plus or minus up to this percent "
+			                          "of it (50 = from half to one and a half times); the average is unchanged.",
+			                          "percent"));
+			if (pool == "hp")
+			{
+				keys.push_back(number_key(prefix + "combat_pause_seconds", combat_config{}.hp_combat_pause_seconds, 0.0,
+				                          combat_pause_high_seconds, reload_class::live,
+				                          "After dealing or taking damage (poison and other damage over time included) the "
+				                          "HP regen countdown freezes this long, then resumes where it stopped; 0 = no "
+				                          "pause. MP and SP never pause.",
+				                          "seconds"));
+			}
 		}
 
 		// HB-0770: the physical blow rules (combat_stats_contract.md sect. 2.2).
@@ -250,7 +258,7 @@ namespace hb::server
 			keys.push_back(number_key("combat.hit.dex_bonus_per_point", seeded.dex_bonus_per_point, 0.0, weight_high,
 			                          reload_class::live, "Hit ratio per DEX point above the threshold."));
 			keys.push_back(stat_map_key("combat.hit.dodge", seeded.dodge.terms, weight_high, reload_class::live,
-			                            "Player dodge = sum of (stat or level) x weight, floored; gear adds to it and the total is at least 1."));
+			                            "Player dodge = sum of (stat, level or base) x weight, floored; gear adds to it and the total is at least 1."));
 			keys.push_back(integer_key("combat.hit.dash_hit_ratio_bonus", seeded.dash_hit_ratio_bonus, 0.0, amount_high,
 			                           reload_class::live, "Hit ratio a dash adds."));
 			keys.push_back(integer_key("combat.hit.critical_hit_ratio_bonus", seeded.critical_hit_ratio_bonus, 0.0,
@@ -301,12 +309,11 @@ namespace hb::server
 		void add_combat_keys(std::vector<key_spec>& keys)
 		{
 			const combat_config seeded = parse_combat_config(nlohmann::json::object());
-			keys.push_back(integer_key("combat.hand.base_damage.min", seeded.hand_damage_min, 0.0, amount_high,
-			                           reload_class::live,
-			                           "Bare-hand damage is rolled between min and max; a worn weapon replaces the roll.",
-			                           "HP"));
-			keys.push_back(integer_key("combat.hand.base_damage.max", seeded.hand_damage_max, 0.0, amount_high,
-			                           reload_class::live, "The highest bare-hand roll; at least the minimum.", "HP"));
+			keys.push_back(integer_key("combat.hand.damage_floor", seeded.hand_damage_floor, 0.0, amount_high,
+			                           reload_class::live, "The least a bare-hand blow deals.", "HP"));
+			keys.push_back(integer_key("combat.hand.str_per_damage_side", seeded.hand_str_per_damage_side, 1.0,
+			                           hand_str_per_side_high, reload_class::live,
+			                           "Bare hands roll one die with one side per this many points of STR.", "STR"));
 			keys.push_back(integer_key("combat.hand.crit_attack_range", seeded.crit_attack_range, 1.0, crit_range_high,
 			                           reload_class::live, "How far a critical strike reaches (a basic attack reaches 1).",
 			                           "tiles"));
@@ -321,6 +328,11 @@ namespace hb::server
 			                           "How often a weapon's poison deals its damage, and the poisoned target gets a "
 			                           "chance to shake it off.",
 			                           "ms"));
+			keys.push_back(integer_key("combat.damage_to_mana_cap_pct", seeded.damage_to_mana_cap_pct, 0.0, percent_whole,
+			                           reload_class::live,
+			                           "The most of a blow's damage that worn Mana Converting gear can return as mana, "
+			                           "whatever the pieces add up to.",
+			                           "%"));
 			keys.push_back(integer_key("combat.full_swing.slowest_pct", seeded.full_swing_slowest_pct, 0.0,
 			                           percent_whole, reload_class::live,
 			                           "How much slower a melee swing is at half its weapon's STR requirement; the "
@@ -359,7 +371,7 @@ namespace hb::server
 			                                reload_class::live,
 			                                "How long a creature will not take back the target it gave up on.", "seconds")));
 			keys.push_back(stat_map_key("combat.max_hp", seeded.max_hp.terms, weight_high, reload_class::live,
-			                            "Max HP = sum of (stat or level) x weight, floored, at least 1."));
+			                            "Max HP = sum of (stat, level or base) x weight, floored, at least 1."));
 			keys.push_back(stat_map_key("combat.max_mp", seeded.max_mp.terms, weight_high, reload_class::live,
 			                            "Max MP, the same way."));
 			keys.push_back(stat_map_key("combat.max_sp", seeded.max_sp.terms, weight_high, reload_class::live,
@@ -383,8 +395,9 @@ namespace hb::server
 			keys.push_back(integer_key(stat_cap_per_path, seeded.stat_cap_per, stat_cap_per_low, stat_cap_per_high,
 			                           reload_class::live,
 			                           "The most one stat may hold. A reload never lowers it below what a character holds."));
-			keys.push_back(number_key("combat.str_damage_bonus_max", seeded.str_damage_bonus_max, 0.0, percent_whole,
-			                          reload_class::live, "Melee damage bonus at the STR cap (1.0 = +100%)."));
+			keys.push_back(number_key("combat.str_damage_per_point", seeded.str_damage_per_point, 0.0,
+			                          str_damage_per_point_high, reload_class::live,
+			                          "Melee damage multiplier per point of STR (0.002 = 1999's STR/500)."));
 			keys.push_back(number_key("combat.agi_damage_bonus_max", seeded.agi_damage_bonus_max, 0.0, percent_whole,
 			                          reload_class::live, "Bow damage bonus at the AGI cap (1.0 = +100%)."));
 			add_physical_keys(keys, seeded.physical);
@@ -507,21 +520,21 @@ namespace hb::server
 		void add_ground_keys(std::vector<key_spec>& keys)
 		{
 			const ground_item_config seeded;
-			keys.push_back(integer_key("ground_items.per_tile_max", seeded.per_tile_max, 1.0, weight_high,
-			                           reload_class::live, "Items one tile may hold; a drop onto a full tile is refused."));
-			keys.push_back(for_new(integer_key("ground_items.lifetime_ms", seeded.lifetime_ms, ground_lifetime_low_ms,
-			                                   one_day_ms, reload_class::new_only,
-			                                   "How long a dropped item lies before it despawns.", "ms"),
-			                       "items dropped after the change"));
-			keys.push_back(for_new(integer_key("ground_items.owner_protect_ms", seeded.owner_protect_ms, 0.0, one_hour_ms,
-			                                   reload_class::new_only,
-			                                   "How long only the dropper may pick a drop back up.", "ms"),
-			                       "items dropped after the change"));
-			keys.push_back(integer_key("ground_items.inventory_item_max", seeded.inventory_item_max, 1.0, bag_slots_high,
+			keys.push_back(integer_key("items.inventory_max", seeded.inventory_max, 1.0, bag_slots_high,
 			                           reload_class::live,
 			                           "The most SLOTS a character holds. A stack is one slot up to the item's max stack; "
 			                           "worn pieces count; gold takes none. Lowering it takes nothing away: a character "
 			                           "over it is logged and gains no new slot until back under."));
+			keys.push_back(integer_key("items.ground.per_tile_max", seeded.per_tile_max, 1.0, weight_high,
+			                           reload_class::live, "Items one tile may hold; a drop onto a full tile is refused."));
+			keys.push_back(for_new(integer_key("items.ground.lifetime_ms", seeded.lifetime_ms, ground_lifetime_low_ms,
+			                                   one_day_ms, reload_class::new_only,
+			                                   "How long a dropped item lies before it despawns.", "ms"),
+			                       "items dropped after the change"));
+			keys.push_back(for_new(integer_key("items.ground.owner_protect_ms", seeded.owner_protect_ms, 0.0, one_hour_ms,
+			                                   reload_class::new_only,
+			                                   "How long only the dropper may pick a drop back up.", "ms"),
+			                       "items dropped after the change"));
 		}
 
 		void add_sky_keys(std::vector<key_spec>& keys)
@@ -722,7 +735,8 @@ namespace hb::server
 				{"combat", "Combat tuning: damage, pools, regen, caps, PvP gates, spell dials."},
 				{"combat.hand", "Bare-hand combat; a worn weapon brings its own numbers."},
 				{"combat.stamina", "Running spends SP, and SP spent and regen ticks drain hunger."},
-				{"combat.regen", "Passive regen per pool: a rolled wait and a rolled amount, each scaled by a weight map."},
+				{"combat.regen", "Passive regen per pool: a fixed wait, and a tick that restores a share of the pool's max set by "
+				                     "how long a refill from empty takes (shorter with Spirit)."},
 				{"combat.stat_caps", "The per-stat ceiling; a character above it has its stats reset at login. What the "
 				                     "seven can sum to follows from experience.max_level and points_per_level."},
 				{"combat.criminal", "The criminal brand."},
@@ -733,7 +747,8 @@ namespace hb::server
 				{"combat.full_swing", "A melee weapon swung below its STR requirement winds up slower."},
 				{"combat.death", "What dying costs; only the Revive button's HP exists so far."},
 				{"experience", "Levelling: the curve, the cap and what a kill pays."},
-				{"ground_items", "Items lying on the ground, and the bag cap."},
+				{"items", "The bag cap, and the items lying on the ground."},
+				{"items.ground", "Items lying on the ground."},
 				{"sky", "The day-night clock and the per-map weather."},
 				{"creatures", "Dials across every creature; per-creature numbers live in hb_world. The three factors "
 				              "multiply the authored values (1.0 = as authored)."},
@@ -756,6 +771,20 @@ namespace hb::server
 			{
 				faults.push_back(std::format("'{}' ({}) is above '{}' ({})", low_path, low->dump(), high_path,
 				                             high->dump()));
+			}
+		}
+
+		// HB-0853: a regen refill (seconds) shorter than its tick wait (ms) is a fault.
+		void check_refill_covers_interval(const nlohmann::json& document, std::string_view interval_path,
+		                                  std::string_view refill_path, std::vector<std::string>& faults)
+		{
+			const nlohmann::json* interval = config::key_table::value_at(document, interval_path);
+			const nlohmann::json* refill = config::key_table::value_at(document, refill_path);
+			if (interval != nullptr && refill != nullptr && interval->is_number() && refill->is_number() &&
+			    refill->get<double>() * hb::shared::units::milliseconds_per_second < interval->get<double>())
+			{
+				faults.push_back(std::format("'{}' ({}) is shorter than '{}' ({})", refill_path, refill->dump(),
+				                             interval_path, interval->dump()));
 			}
 		}
 
@@ -818,7 +847,6 @@ namespace hb::server
 	std::vector<std::string> cross_check_world_config(const nlohmann::json& document)
 	{
 		std::vector<std::string> faults;
-		check_ordered(document, "combat.hand.base_damage.min", "combat.hand.base_damage.max", faults);
 		check_ordered(document, "combat.hit.chance_min_pct", "combat.hit.chance_max_pct", faults);
 		// HB-0770: a player with no shield must still have somewhere to be struck.
 		if (const nlohmann::json* weights = config::key_table::value_at(document, "combat.location.weights");
@@ -841,8 +869,9 @@ namespace hb::server
 		for (const std::string_view pool : {"hp", "mp", "sp"})
 		{
 			const std::string prefix = std::format("combat.regen.{}.", pool);
-			check_ordered(document, prefix + "interval_min_ms", prefix + "interval_max_ms", faults);
-			check_ordered(document, prefix + "amount_min", prefix + "amount_max", faults);
+			check_refill_covers_interval(document, prefix + "interval_ms", prefix + "empty_to_full_seconds", faults);
+			check_refill_covers_interval(document, prefix + "interval_ms", prefix + "empty_to_full_seconds_max_spirit",
+			                             faults);
 		}
 		check_ordered(document, "sky.dwell_min_seconds", "sky.dwell_max_seconds", faults);
 		check_ordered(document, "creatures.mana_regen_min_seconds", "creatures.mana_regen_max_seconds", faults);
@@ -873,11 +902,13 @@ namespace hb::server
 		built.leveling = parse_leveling_config(block("experience"));
 		built.sky = parse_sky_config(block("sky"));
 
-		const nlohmann::json& ground = block("ground_items");
+		const nlohmann::json& items = block("items");
+		const auto ground_found = items.find("ground");
+		const nlohmann::json& ground = ground_found != items.end() && ground_found->is_object() ? *ground_found : empty;
 		built.ground.per_tile_max = ground.value("per_tile_max", built.ground.per_tile_max);
 		built.ground.lifetime_ms = ground.value("lifetime_ms", built.ground.lifetime_ms);
 		built.ground.owner_protect_ms = ground.value("owner_protect_ms", built.ground.owner_protect_ms);
-		built.ground.inventory_item_max = ground.value("inventory_item_max", built.ground.inventory_item_max);
+		built.ground.inventory_max = items.value("inventory_max", built.ground.inventory_max);
 
 		const nlohmann::json& creatures = block("creatures");
 		creature_tuning& tuning = built.creatures;
@@ -1243,10 +1274,13 @@ namespace hb::server
 			hb::shared::config::key_table::set_value(document, path, value);
 			return document;
 		};
-		constexpr int above_hand_max = 50;
-		constexpr int below_regen_min = 600;
-		check(cross_check_world_config(with("combat.hand.base_damage.min", above_hand_max)).size() == 1 &&
-		          cross_check_world_config(with("combat.regen.mp.interval_max_ms", below_regen_min)).size() == 1 &&
+		constexpr int above_hit_max = 100;
+		constexpr int refill_below_interval_seconds = 5; // the seeded MP tick waits 20 s
+		constexpr int regen_interval_over_refill_ms = 400'000; // longer than the seeded 200 s MP refill
+		check(cross_check_world_config(with("combat.hit.chance_min_pct", above_hit_max)).size() == 1 &&
+		          cross_check_world_config(with("combat.regen.mp.empty_to_full_seconds", refill_below_interval_seconds))
+		                  .size() == 1 &&
+		          cross_check_world_config(with("combat.regen.sp.interval_ms", regen_interval_over_refill_ms)).size() == 2 &&
 		          cross_check_world_config(with("sky.dwell_min_seconds", 1000.0)).size() == 1,
 		      "world config: a minimum above its maximum is a fault");
 		constexpr double above_mana_max_seconds = 11.0;
@@ -1289,15 +1323,15 @@ namespace hb::server
 		          *hb::shared::config::key_table::value_at(live.running, "combat.dash_flat_bonus") == new_dash,
 		      "config reload: a live key is applied, with one line giving the key, old and new value and [live]");
 		constexpr int new_lifetime_ms = 60000;
-		const reload_plan new_only = plan_reload(defaults, defaults, with("ground_items.lifetime_ms", new_lifetime_ms), held);
+		const reload_plan new_only = plan_reload(defaults, defaults, with("items.ground.lifetime_ms", new_lifetime_ms), held);
 		check(new_only.changed &&
-		          says(new_only.lines, "ground_items.lifetime_ms: 300000 -> 60000 [applies to new only: items dropped "
+		          says(new_only.lines, "items.ground.lifetime_ms: 300000 -> 60000 [applies to new only: items dropped "
 		                               "after the change]"),
 		      "config reload: a new-only key is applied and its line says what it applies to");
 		// HB-0282: the bag limit's top is one snapshot frame, and lowering it is accepted as a live key.
 		constexpr int bag_soft_cap = static_cast<int>(hb::shared::net::max_inventory_items);
 		constexpr int lowered_bag_limit = 10;
-		constexpr std::string_view bag_limit_path = "ground_items.inventory_item_max";
+		constexpr std::string_view bag_limit_path = "items.inventory_max";
 		std::vector<std::string> at_cap_faults;
 		std::vector<std::string> over_cap_faults;
 		std::vector<std::string> bag_unknown;
@@ -1306,7 +1340,8 @@ namespace hb::server
 		const reload_plan bag_lowered = plan_reload(defaults, defaults, with(bag_limit_path, lowered_bag_limit), held);
 		check(at_cap_faults.empty() && over_cap_faults.size() == 1 && bag_lowered.changed &&
 		          bag_lowered.warnings.empty() &&
-		          says(bag_lowered.lines, "ground_items.inventory_item_max: 50 -> 10 [live]"),
+		          says(bag_lowered.lines, "items.inventory_max: 50 -> 10 [live]") &&
+		          !says(bag_lowered.lines, "ground_items"),
 		      "config reload: the bag limit ranges 1 to the snapshot bound and a lower value is applied live");
 		constexpr int new_port = 12999;
 		const nlohmann::json port_moved = with("port", new_port);

@@ -11,6 +11,7 @@
 #include "scoped_flag.h"
 #include "screen.h"
 #include "sprite.h"
+#include "tooltip_style.h" // scope - the cursor-overlay pass draws at the UI scale (HB-0872)
 #include "ui_colors.h"
 #include "ui_resize_grip.h"
 
@@ -2092,9 +2093,9 @@ namespace hb::client
 
 	void dialog_manager::render_overlay_scaled(renderer& target, screen_context& ctx, dialog& window)
 	{
-		target.push_scale_about(window.window_scale(ctx), ctx.mouse_x, ctx.mouse_y);
-		window.render_cursor_overlay(target, ctx);
-		target.pop_scale();
+		// HB-0872: tooltips follow the UI scale, so the pass takes the kit's scope rather than the window's scale
+		const tooltip_style::scope tip(target, ctx);
+		window.render_cursor_overlay(target, ctx, tip);
 	}
 
 	bool dialog_manager::windows_cover_bar(const screen_context& ctx) const
@@ -2165,7 +2166,7 @@ namespace hb::client
 	{
 		m_ctx = &ctx;
 		// drawn LAST, above the HUD; at most one window holds a hover (the occlusion rule), and under a modal only
-		// the modal's overlay draws. Each is wrapped in its own window's UI scale, about the cursor.
+		// the modal's overlay draws. Each is wrapped in the tooltip scope: the UI scale, about the cursor.
 		const bool modal = has_modal();
 		for (const std::unique_ptr<dialog>& window : m_dialogs)
 		{

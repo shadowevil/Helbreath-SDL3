@@ -17,6 +17,7 @@ combat quirks, screen layouts, test fixtures) so you do not rediscover them.
 - **Go god mode the moment the character is in the world** (`hb_set_god`, or `/god`), unless the test is about taking
   hits or combat (user rule, 2026-10-24: "when bots log in they should be using the /god command anyway immediately
   unless they are testing being hit or something to do with combat").
+- **Hide the GM / bot tag before a screenshot** with `hb_set_staff_tags {visible:false}` (user request, 2026-11-04; sect. 3c).
 - **Never drive real input.** No real mouse or keys; all input is injected through the bridge (user rule,
   2026-09-16; sect. 3).
 - **Stop only the PIDs you launched.** Record them; a `client_d.exe` or `client.exe` you did not start may be the

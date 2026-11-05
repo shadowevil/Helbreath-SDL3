@@ -772,13 +772,13 @@ namespace hb::server
 		check(notice_since(player, mark, net::notice_code::herb_weapon_equipped) && !player.herb_gather.has_value(),
 		      "herbs: a pick with a weapon in hand is refused with herb_weapon_equipped");
 		std::erase_if(player.inventory, [](const net::inventory_item& item) { return item.guid == weapon_guid; });
-		const int bag_limit = sim.m_ground.inventory_item_max;
-		sim.m_ground.inventory_item_max = 0;
+		const int bag_limit = sim.m_ground.inventory_max;
+		sim.m_ground.inventory_max = 0;
 		mark = mark_of(player);
 		start();
 		check(notice_since(player, mark, net::notice_code::herb_bag_full) && !player.herb_gather.has_value(),
 		      "herbs: a bag with no room for the yield is refused with herb_bag_full before any wait");
-		sim.m_ground.inventory_item_max = bag_limit;
+		sim.m_ground.inventory_max = bag_limit;
 		constexpr int far_offset = 3;
 		sim.self_test_place(player, centre.x, centre.y - far_offset);
 		mark = mark_of(player);
@@ -852,11 +852,11 @@ namespace hb::server
 
 		// 12. THE BAG FILLS DURING THE PICK: cancelled / bag_full, no roll, the plant left as it was.
 		start();
-		sim.m_ground.inventory_item_max = 0;
+		sim.m_ground.inventory_max = 0;
 		mark = mark_of(player);
 		clock += gather_seconds;
 		sim.step_herb_gathering(clock);
-		sim.m_ground.inventory_item_max = bag_limit;
+		sim.m_ground.inventory_max = bag_limit;
 		check(ended_as(states_since(player, mark), net::herb_gather_phase::cancelled, net::herb_gather_end_reason::bag_full) &&
 		          spawner.owns(plant_id) && maps.object_on(map_id, plant_id) != nullptr && spawner.claimant(plant_id) == 0 &&
 		          bag_units_of(player, herb_item_id) == 0,

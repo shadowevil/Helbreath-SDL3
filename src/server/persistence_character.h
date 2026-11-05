@@ -137,6 +137,13 @@ namespace hb::server
 		std::int64_t remaining_seconds = 0;
 	};
 
+	// hb_gamedata.special_ability_timers (HB-0868); absent = ready. Unix milliseconds, 0 = not running.
+	struct stored_ability_timer
+	{
+		std::int64_t active_until_unix_ms = 0;
+		std::int64_t ready_at_unix_ms = 0;
+	};
+
 	// One hb_player.player_items row.
 	struct stored_item
 	{
@@ -207,6 +214,7 @@ namespace hb::server
 		stored_character_row row;
 		std::optional<stored_position> position;
 		std::optional<stored_jail> jail; // HB-0767
+		std::optional<stored_ability_timer> ability_timer; // HB-0868
 		std::vector<stored_item> items;
 		std::vector<stored_spell> spells;
 		std::vector<stored_mastery> masteries;

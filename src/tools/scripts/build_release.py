@@ -34,10 +34,15 @@ def roll_seed() -> bool:
 	return subprocess.run(command, cwd=REPO_ROOT).returncode == 0
 
 
+# 2 projects x 6 compilers: a bare /m lagged the user's machine; keep builds under 50% of RAM (user, 2026-11-04;
+# environment/2.1-build.md)
+BUILD_WORKER_FLAGS = ["/m:2", "/p:CL_MPCount=6"]
+
+
 def build(project: pathlib.Path, extra: list[str]) -> bool:
 	command = [
 		str(MSBUILD), str(project), "/p:Configuration=Release", "/p:Platform=x64",
-		f"/p:SolutionDir={REPO_ROOT}\\", "/m", "/v:minimal", "/nologo", "/nodeReuse:false", *extra,
+		f"/p:SolutionDir={REPO_ROOT}\\", *BUILD_WORKER_FLAGS, "/v:minimal", "/nologo", "/nodeReuse:false", *extra,
 	]
 	print(f"build_release: {project.name}", flush=True)
 	return subprocess.run(command, cwd=REPO_ROOT).returncode == 0

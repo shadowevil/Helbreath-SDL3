@@ -1,0 +1,26 @@
+{
+  "id": "HB-0855",
+  "summary": "Battlemage and Support creation presets re-authored (Battlemage gains Magic)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    7,
+    14
+  ],
+  "author": "pm",
+  "created": "2026-11-04T07:13:29Z",
+  "updated": "2026-11-04T07:48:32Z",
+  "links": {
+    "commits": [
+      "cb364d24"
+    ],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0853"
+    ]
+  },
+  "body": "The user re-authored two class creation presets on 2026-11-04 in the pool sandbox (save \"1 - no Spirit in SP\") and chose to apply them (\"Classes are preset options\"; Traveler stays empty, the player authors their own).\n\n| Class | Today (archetype_presets) | New |\n|---|---|---|\n| Battlemage | str 4, vit 3, int 3 | str 2, vit 2, int 3, mag 3 |\n| Support | vit 2, int 4, spi 4 | vit 2, int 2, mag 2, spi 4 |\n\nWarrior, Mage and Archer are unchanged; Traveler keeps no preset. The Battlemage change also fixes its preset having no Magic. Rows are creation points above base 10, each 0-4, summing to 10 (HB-0644, seeded by stage/server/db/world/data/0110_creation_preset_points_baseline.sql). Affects new characters only.\n\n**Done when:** a new append-only migration sets both rows, dev hb_world shows them after boot, and the character creation screen shows the new spreads.\n\nSource: PM session with the user, 2026-11-04.\n\n**Verified, 2026-11-04:** review PASS; 0202 applied on dev boot (2 statements); hb_world archetype_presets now battlemage 2/2/0/3/3/0/0, support 0/2/0/2/2/4/0 (read back).\n\n**Done, 2026-11-04:** committed cb364d24. The character creation screen shows Battlemage +2 str +2 vit +3 int +3 mag and Support +2 vit +2 int +2 mag +4 spi (screenshots build/screenshots/preset_battlemage.jpg, preset_support.jpg).\n"
+}

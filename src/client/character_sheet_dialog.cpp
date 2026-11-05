@@ -92,8 +92,8 @@ namespace hb::client
 	                                                                              std::span<const panel_item> items)
 	{
 		combat_derived out;
-		int base_min = s.hand_damage_min;
-		int base_max = s.hand_damage_max;
+		int base_min = s.hand_damage_floor;
+		int base_max = s.hand_damage_floor;
 		bool weapon_worn = false;
 		for (const panel_item& item : items)
 		{
@@ -114,11 +114,21 @@ namespace hb::client
 			}
 		}
 		const int strength = s.attributes[attribute_strength];
-		const double span = static_cast<double>(std::max(1, s.stat_cap - s.stat_base));
-		const double str_frac = std::clamp(static_cast<double>(strength - s.stat_base) / span, 0.0, 1.0) *
-		                        (s.str_damage_bonus_per_mille / per_mille_per_unit);
-		out.damage_min = static_cast<int>(std::lround(base_min * (1.0 + str_frac)));
-		out.damage_max = static_cast<int>(std::lround(base_max * (1.0 + str_frac)));
+		double str_mult = 1.0; // bare hands take no STR multiplier
+		if (weapon_worn)
+		{
+			// 1999 STR multiplier: damage grows by str_damage_ppm_per_point millionths per point of STR
+			const double str_frac =
+				static_cast<double>(strength) * static_cast<double>(s.str_damage_ppm_per_point) / ppm_per_unit;
+			str_mult = 1.0 + str_frac;
+		}
+		else if (s.hand_str_per_damage_side > 0)
+		{
+			// 1999 bare hands: 1d(STR / side), at least the floor
+			base_max = std::max(s.hand_damage_floor, strength / s.hand_str_per_damage_side);
+		}
+		out.damage_min = static_cast<int>(std::lround(base_min * str_mult));
+		out.damage_max = static_cast<int>(std::lround(base_max * str_mult));
 		// attack speed (full swings per second) + DPS (average damage across that cadence)
 		// HB-0775: the real interval, the wielded melee weapon's slow wind-up included (the same shared timing the
 		// client predicts its swing with); a bow or bare hands arrive with a slow percent of 0
@@ -888,17 +898,18 @@ namespace hb::client
 		m_cat_right.render_popup(target, f);
 	}
 
-	void character_sheet_dialog::render_cursor_overlay(renderer& target, screen_context& ctx)
+	void character_sheet_dialog::render_cursor_overlay(renderer& target, screen_context& ctx,
+	                                                   const tooltip_style::scope& tip)
 	{
 		// mid-drag, the held item's tooltip (as the bag does); the manager scales this pass about the cursor
 		if (m_drag_guid != 0)
 		{
-			inventory_panel::render_held_tooltip(target, ctx, m_items, m_drag_guid);
+			inventory_panel::render_held_tooltip(target, ctx, tip, m_items, m_drag_guid);
 			return;
 		}
 		if (active_page() == professions_page)
 		{
-			m_professions.render_tooltip(target, ctx);
+			m_professions.render_tooltip(target, ctx, tip);
 			return;
 		}
 		if (active_page() != character_page)
@@ -908,7 +919,7 @@ namespace hb::client
 		// the Defense row under the cursor opens its per-part breakdown (none while a dropdown list covers it)
 		if (m_hover_defense && !page_has_open_popup(character_page))
 		{
-			render_defense_tooltip(target, ctx);
+			render_defense_tooltip(target, ctx, tip);
 			return;
 		}
 		// the equip slot under the cursor shows its item's tooltip; an EMPTY slot shows a label naming the slot.
@@ -918,11 +929,11 @@ namespace hb::client
 			const panel_item* worn = equipped_in(slot_pos);
 			if (worn != nullptr)
 			{
-				inventory_panel::render_item_tooltip(target, ctx, *worn);
+				inventory_panel::render_item_tooltip(target, ctx, tip, *worn);
 			}
 			else
 			{
-				draw_hint_tooltip(target, ctx.dialog_font_label, lang::get(slot_lang_id(slot_pos)), ctx.mouse_x,
+				draw_hint_tooltip(target, tip, ctx.dialog_font_label, lang::get(slot_lang_id(slot_pos)), ctx.mouse_x,
 				                  ctx.mouse_y, target.ui_width(), dialog_view_height);
 			}
 			return;
@@ -935,21 +946,22 @@ namespace hb::client
 			{
 				if (item.guid == m_hover_worn_guid)
 				{
-					inventory_panel::render_item_tooltip(target, ctx, item);
+					inventory_panel::render_item_tooltip(target, ctx, tip, item);
 					return;
 				}
 			}
 		}
 	}
 
-	void character_sheet_dialog::render_defense_tooltip(renderer& target, screen_context& ctx)
+	void character_sheet_dialog::render_defense_tooltip(renderer& target, screen_context& ctx,
+	                                                    const tooltip_style::scope& tip)
 	{
 		// the row strings are rebuilt only when the combat numbers they show change
 		const defense_key key{m_stats.defense, m_stats.defense_roll_min_pct, m_stats.defense_flat_cap_pct,
 		                      m_stats.block_chance_pct};
-		const float overlay_scale = target.active_ui_scale();
+		const float overlay_scale = tip.scale();
 		const tooltip_style::fonts faces = tooltip_style::bind_fonts(
-			ctx, overlay_scale, font_face::general_bold, tooltip_style::item_name_scale, tooltip_style::item_stat_scale,
+			ctx, tip, font_face::general_bold, tooltip_style::item_name_scale, tooltip_style::item_stat_scale,
 			tooltip_style::item_desc_scale);
 		const tooltip_style::section_faces section_faces{
 			.name = faces.name,
@@ -985,7 +997,7 @@ namespace hb::client
 		}
 		const rect size = tooltip_style::measure_sections(section_faces, m_defense_content);
 		const tooltip_style::anchor_point at =
-			tooltip_style::cursor_anchor(ctx, overlay_scale, size.width, size.height, dialog_view_height);
+			tooltip_style::cursor_anchor(ctx, tip, size.width, size.height, dialog_view_height);
 		tooltip_style::draw_sections(target, section_faces, m_defense_content,
 		                             rect{at.x, at.y, size.width, size.height});
 	}

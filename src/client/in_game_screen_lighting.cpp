@@ -2,6 +2,7 @@
 #include "ui_colors.h"
 
 #include "angles.h"
+#include "content_cache.h" // item_of (the worn glow lights)
 #include "entity_renderer.h"
 #include "fireflies.h"
 #include "graphics_settings.h"
@@ -14,6 +15,7 @@
 #include "shared/util/log.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -617,6 +619,48 @@ namespace hb::client
 		// the local body is never a retired corpse - it holds its dying pose until the revive warp
 		push_status_light(m_player, true, m_player_status_fade, entity_opaque_alpha);
 		push_status_light(m_player, true, m_player_status_veil_fade, entity_opaque_alpha);
+	}
+
+	void in_game_screen::gather_worn_glow_lights(double extra_seconds)
+	{
+		// HB-0869: the ability aura queues its sprite for the light layer (its light is the effect's own effects.json
+		// block). HB-0870: a worn glow's light is not gathered here - the worn piece queues its own footprint as it
+		// draws (player_renderer::draw_worn_piece) and worn_glow_layer lays it into the light layer.
+		m_ability_auras.begin_frame();
+		const auto light_wearer = [&](const game::entity& subject, std::uint8_t aura,
+		                                  std::chrono::steady_clock::time_point since, std::uint8_t fade_alpha)
+		{
+			if (fade_alpha == 0)
+			{
+				return; // an invisible (veiled) wearer shows no aura, as the body does
+			}
+			// the aura: its sprite and its effects.json light go through m_ability_auras (a lit sheet only)
+			const ability_aura_sheet* sheet = ability_aura_sheet_of(aura);
+			if (sheet != nullptr && sheet->art != nullptr && sheet->lit)
+			{
+				const auto since_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+					std::chrono::steady_clock::now() - since).count();
+				const world_point foot = entity_render_center(subject, extra_seconds, tile_pixels);
+				// a lit aura draws in the light layer's spill pass, over bodies rather than depth-sorted with them
+				// (accepted, as for every other lit effect)
+				m_ability_auras.add({sheet->key,
+				                     sheet->art->frame_start + ability_aura_frame(aura, since_ms, sheet->art->frame_count),
+				                     foot.x, foot.y, fade_alpha});
+			}
+		};
+		for (const auto& remote : m_remote_entities)
+		{
+			if (remote.second.sim != nullptr && !remote.second.is_creature && !remote.second.dead)
+			{
+				light_wearer(*remote.second.sim, remote.second.ability_aura, remote.second.ability_aura_since,
+				            status_body_alpha_of(remote.second.status_veil_fade));
+			}
+		}
+		if (!m_player_dead)
+		{
+			light_wearer(m_player, m_player_ability_aura, m_player_ability_aura_since,
+			            status_body_alpha_of(m_player_status_veil_fade));
+		}
 	}
 
 	void in_game_screen::gather_firefly_lights(double extra_seconds)

@@ -289,6 +289,9 @@ namespace hb::shared::net
 		brew_request = 0x0244,         // client: brew these slot contents `count` times
 		brew_cancel_request = 0x0245,  // client: stop the brew in hand
 		brew_progress = 0x0246,        // server -> the CALLER ONLY: started / brewed / ruined / finished / cancelled
+		// HB-0857 special abilities (layouts at the structs). Ids MEASURED free on 2026-11-04.
+		special_ability_request = 0x0247, // client: switch on my worn item's special ability
+		special_ability_state = 0x0248,   // server -> the OWNER ONLY: the worn ability's phase and time left
 #ifdef DEF_CLAUDE_TESTING
 		// Debug-only id. Every id is explicit, so Release keeps every other id unchanged. Compiled on both sides in
 		// Debug builds only.
@@ -1126,9 +1129,9 @@ namespace hb::shared::net
 		std::int32_t stat_total_max = 0;                // the most the seven stats can sum to (derived, see below)
 		std::int32_t attack_swing_ms = 0;               // one melee swing, and the least time between two
 		std::int32_t crit_attack_range = 0;             // a critical's reach in tiles (Chebyshev); a basic hit reaches 1
-		std::int32_t hand_damage_min = 0;               // the bare-hand roll, HP
-		std::int32_t hand_damage_max = 0;
-		std::int32_t str_damage_bonus_per_mille = 0;    // melee bonus at the STR cap, 1000 = +100%
+		std::int32_t hand_damage_floor = 0;             // the least a bare-hand blow deals, HP
+		std::int32_t hand_str_per_damage_side = 0;      // bare hands roll one die of full STR / this sides
+		std::int32_t str_damage_ppm_per_point = 0;      // melee damage per STR point, parts per million (2000 = +0.2%)
 		// (HB-0770: defense_k / defense_cap_per_mille removed; combat_stats carries the defensive totals)
 		std::int32_t shop_buyback_markup_per_mille = 0; // unused, always 1000: a buy-back costs the sale value (HB-0565 retires it)
 		std::int32_t shop_repair_rate_per_mille = 0;    // a full repair costs the sell price times this, 500 = 0.5
@@ -2224,7 +2227,8 @@ namespace hb::shared::net
 	}
 
 	// One configured item EFFECT as the items cache carries it (hb_world item_effects, HB-0388): what a tooltip quotes
-	// and what caster_gear.h sums. Its text is keyed by KIND (game::item_effect_key); cooldowns stay server-only.
+	// and what caster_gear.h sums. Its text is keyed by KIND (game::item_effect_key); use cooldowns stay server-only,
+	// except a special ability's (HB-0857).
 	struct item_effect_cache_row
 	{
 		std::uint16_t id = 0;      // hb_world item_effects(id) - what an item's effect slots name
@@ -2232,11 +2236,16 @@ namespace hb::shared::net
 		std::uint8_t trigger = 0;  // game::effect_trigger (item_effects.trigger_type)
 		std::int32_t value_min = 0; // the {value_min} / {value_max} band; a fixed value has min = max
 		std::int32_t value_max = 0;
-		// APPENDED (HB-0840 F.9), for the {chance} / {seconds} / {status} placeholders: 20 bytes a row (was 12)
+		// APPENDED (HB-0840 F.9), for the {chance} / {seconds} / {status} placeholders (then 20 bytes a row, was 12)
 		std::uint16_t proc_chance = 10000;  // per landed hit, in ten-thousandths (item_effects.proc_chance 1.0 = 10000)
 		std::int32_t lifetime_seconds = 0;  // item_effects.lifetime_seconds; 0 = NULL
 		std::uint16_t status_effect_id = 0; // item_effects.status_effect_id; 0 = NULL
+		// APPENDED (HB-0857 W.3): 26 bytes a row (was 20). An on_equipped_use row's wait after it ends; 0 elsewhere.
+		std::uint32_t cooldown_ms = 0;
+		std::uint16_t creature_category_id = 0; // item_effects.creature_category_id (kind 41); 0 = NULL
 	};
+	// The bytes one item_effect_cache_row takes in the items blob (the cache ledger's figure).
+	inline constexpr std::size_t item_effect_cache_row_bytes = 26;
 
 	// One item DEFINITION as the items cache carries it: everything to render an item from its item_id, with the
 	// server-authority fields left out. Sorted by id in the blob.
@@ -2297,6 +2306,8 @@ namespace hb::shared::net
 		// APPENDED (HB-0840 G.6), last on the row: items.damage_dice, the weapon's 1999 dice count; a
 		// weapon_damage_dice_sides effect raises the max by value x damage_dice (game::affixed_damage_range)
 		std::uint8_t damage_dice = hb::shared::game::single_damage_die;
+		// APPENDED (HB-0858 W.4), last on the row: items.glow, game::item_glow; the owner's own world sprite reads it
+		std::uint8_t glow = 0;
 	};
 
 	// One ITEM SET as the items cache carries it (HB-0465): its pieces and the bonus a full set grants. The name
@@ -2370,6 +2381,17 @@ namespace hb::shared::net
 		std::uint16_t display_id = 0; // entity_registry art handle (the sprite to draw)
 		std::string internal_name;    // template internal name (loc_creature key + raw fallback)
 		std::uint16_t walk_ms = 0;    // HB-0394: one walk step (one tile) in ms; 0 = the shared default walk
+	};
+
+	// One creature CATEGORY (HB-0862 W.6), the trailing section of the creatures blob: u16 count, then {u16 id, string
+	// internal_name} sorted by id. The name keys 'creature_category.<name>.name' (loc_creature); membership stays
+	// server-only. Read with parse_creature_categories_blob.
+	struct creature_category_cache_row
+	{
+		std::uint16_t id = 0;      // hb_world creature_categories(id) - what item_effect_cache_row.creature_category_id names
+		std::string internal_name; // creature_categories.internal_name, raw
+
+		[[nodiscard]] bool operator==(const creature_category_cache_row&) const = default;
 	};
 
 	// One MAP as the map_roster cache carries it (HB-0794): its id and raw internal name, which keys loc_map. Every
@@ -2534,8 +2556,13 @@ namespace hb::shared::net
 	};
 	[[nodiscard]] std::vector<std::uint8_t> serialize_items_blob(const item_catalog_cache& catalog);
 	[[nodiscard]] item_catalog_cache parse_items_blob(std::span<const std::uint8_t> bytes);
-	[[nodiscard]] std::vector<std::uint8_t> serialize_creatures_blob(const std::vector<creature_cache_row>& rows);
+	// The creatures resource: the templates, then (APPENDED, HB-0862 W.6) the category section.
+	[[nodiscard]] std::vector<std::uint8_t> serialize_creatures_blob(
+		const std::vector<creature_cache_row>& rows, const std::vector<creature_category_cache_row>& categories);
 	[[nodiscard]] std::vector<creature_cache_row> parse_creatures_blob(std::span<const std::uint8_t> bytes);
+	// The same blob's category section; empty on a corrupt blob.
+	[[nodiscard]] std::vector<creature_category_cache_row> parse_creature_categories_blob(
+		std::span<const std::uint8_t> bytes);
 	// HB-0794: the map_roster resource. A corrupt blob, or a name over map_name_size, parses as no rows.
 	[[nodiscard]] std::vector<std::uint8_t> serialize_map_roster_blob(const std::vector<map_roster_cache_row>& rows);
 	[[nodiscard]] std::vector<map_roster_cache_row> parse_map_roster_blob(std::span<const std::uint8_t> bytes);
@@ -2970,6 +2997,11 @@ namespace hb::shared::net
 		// APPENDED after worn_set_visual (HB-0479): gm_mode_none / gm_mode_gm (draws the gm_tag) / gm_mode_bot (HB-0723,
 		// draws the bot tag); 0 for a creature. GM wins when a player is both.
 		std::uint8_t gm_mode = 0;
+		// APPENDED last (HB-0858 W.5): one game::item_glow per worn piece in `worn` order, as a u8 count (clamped to
+		// max_worn_items) then u8 each; empty for a creature.
+		std::vector<std::uint8_t> worn_glow;
+		// APPENDED after worn_glow (HB-0869): a special_ability_aura, the wearer's live ability window; 0 for a creature.
+		std::uint8_t ability_aura = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<entity_appeared> deserialize(const message& received);
@@ -2980,6 +3012,14 @@ namespace hb::shared::net
 	inline constexpr std::uint8_t gm_mode_none = 0; // an ordinary player (or a creature)
 	inline constexpr std::uint8_t gm_mode_gm = 1;   // a player in GM mode
 	inline constexpr std::uint8_t gm_mode_bot = 2;  // an MCP-driven testing agent (shown only when not in GM mode)
+
+	// HB-0869: the aura a special ability's active window draws on its wearer (1999 m_sAppr4 0x0010 / 0x0020).
+	enum class special_ability_aura : std::uint8_t
+	{
+		none = 0,
+		attack = 1,  // ability kinds 34 / 35
+		protect = 2, // ability kinds 36 / 37
+	};
 
 	// Server -> every client that knows the player, and the player: GM mode turned on or off (HB-0479), or the
 	// player is a bot (HB-0723). 5 bytes: u32 object_id, u8 gm_mode (gm_mode_none / gm_mode_gm / gm_mode_bot).
@@ -3038,6 +3078,8 @@ namespace hb::shared::net
 		std::uint32_t object_id = 0;
 		std::vector<worn_item> worn;
 		std::uint8_t worn_set_visual = 0; // APPENDED (HB-0465): as entity_appeared::worn_set_visual
+		std::vector<std::uint8_t> worn_glow; // APPENDED (HB-0858 W.5): as entity_appeared::worn_glow
+		std::uint8_t ability_aura = 0;       // APPENDED last (HB-0869): as entity_appeared::ability_aura
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<entity_equipment_updated> deserialize(const message& received);
@@ -3724,6 +3766,15 @@ namespace hb::shared::net
 		brew_beyond_skill = 77,
 		recipe_already_known = 78,
 		brew_interrupted = 79,
+		// HB-0857 special abilities: the request found no worn ability item (80, subject 0); the ability is cooling
+		// (81, required_value = seconds until ready, clamped) or already on (82, required_value = seconds left); a second
+		// ability item was refused (83, subject = the worn ability item); an ability item was moved off at load (84,
+		// subject = the item moved). required_value 0 where not named.
+		special_ability_none = 80,
+		special_ability_cooling = 81,
+		special_ability_already_active = 82,
+		special_item_equip_limit = 83,
+		special_item_unequipped = 84,
 	};
 
 	// Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
@@ -3775,7 +3826,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::inventory_update;
 
-		std::uint16_t slot_limit = 0; // the running ground_items.inventory_item_max
+		std::uint16_t slot_limit = 0; // the running items.inventory_max
 		std::uint16_t slots_used = 0; // the slots the server counts (bag + worn rows, a stack one, currency none)
 		std::vector<inventory_item> items; // the character's complete current inventory (bag + worn)
 
@@ -4800,6 +4851,57 @@ namespace hb::shared::net
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<brew_progress> deserialize(const message& received);
 	};
+
+	// Client -> server (HB-0857 W.1): switch on the worn item's special ability. No payload; trailing bytes refused. The
+	// server resolves the one worn ability item; a refusal is an action_notice (80-82), success a special_ability_state.
+	struct special_ability_request
+	{
+		static constexpr message_id id = message_id::special_ability_request;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<special_ability_request> deserialize(const message& received);
+	};
+
+	// special_ability_state.phase. Wire enum: stable values.
+	enum class special_ability_phase : std::uint8_t
+	{
+		none = 0,    // no ability item is worn
+		cooling = 1, // worn, waiting; remaining_ms until ready
+		ready = 2,   // worn, may be switched on
+		active = 3,  // switched on; remaining_ms until it ends
+	};
+
+	// special_ability_state.cause: what moved the state. Wire enum: stable values.
+	enum class special_ability_cause : std::uint8_t
+	{
+		worn = 1,      // the item went on (an actual equip)
+		activated = 2, // the wearer switched it on
+		expired = 3,   // the active window ended; the cooldown runs
+		ready = 4,     // the cooldown ended
+		removed = 5,   // the item came off
+		gm_ready = 6,  // a GM /abilityready ended the cooldown
+		restored = 7,  // the state re-sent at world entry or after a content reload (HB-0869): no equip happened
+	};
+
+	// Server -> the OWNER ONLY, event-driven (W.1). Layout: u8 phase, u8 cause, u16 effect_id, u16 item_id, u32
+	// remaining_ms = 10 bytes. effect_id / item_id are 0 with phase none; remaining_ms is 0 unless cooling or active.
+	// The client turns remaining_ms into a deadline on receipt; no refresh is sent. Trailing bytes refused.
+	struct special_ability_state
+	{
+		static constexpr message_id id = message_id::special_ability_state;
+
+		special_ability_phase phase = special_ability_phase::none;
+		special_ability_cause cause = special_ability_cause::removed;
+		std::uint16_t effect_id = 0; // the ability's item_effects id
+		std::uint16_t item_id = 0;   // the worn ability item's type id
+		std::uint32_t remaining_ms = 0;
+
+		[[nodiscard]] bool operator==(const special_ability_state&) const = default;
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<special_ability_state> deserialize(const message& received);
+	};
+	// special_ability_state's payload size in bytes.
+	inline constexpr std::size_t special_ability_state_payload_bytes = 10;
 
 	// The server warped the player to another map: load it, reset world state and snap to (x, y). Coords are
 	// already resolved and the object id is unchanged.

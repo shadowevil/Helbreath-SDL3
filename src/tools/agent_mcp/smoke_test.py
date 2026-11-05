@@ -430,6 +430,8 @@ class fake_bridge(threading.Thread):
         if cmd == "set_god":
             on = bool((request.get("args") or {}).get("on"))
             return {"id": rid, "ok": True, "result": {"god": on, "flags_wanted": 3 if on else 1, "sent": True}}
+        if cmd == "set_staff_tags":
+            return {"id": rid, "ok": True, "result": {"visible": bool((request.get("args") or {}).get("visible"))}}
         if cmd == "fishing_auto_strike":
             args = request.get("args") or {}
             return {"id": rid, "ok": True, "result": {"on": args.get("on"), "delay_ms": args.get("delay_ms")}}
@@ -866,6 +868,14 @@ check("hb_set_god off reports god off", "god off" in god_off["result"]["content"
 for bad in ({}, {"on": "yes"}, {"on": True, "extra": 1}):
     refused_god = rpc("tools/call", {"name": "hb_set_god", "arguments": bad})
     check("hb_set_god refuses {}".format(bad), refused_god["result"].get("isError") is True, refused_god)
+
+tags_off = rpc("tools/call", {"name": "hb_set_staff_tags", "arguments": {"visible": False}})
+tags_wire = [r for r in bridge.seen if r["cmd"] == "set_staff_tags"][-1]["args"]
+check("hb_set_staff_tags sends {visible: false} and reports hidden", tags_wire == {"visible": False}
+      and "HIDDEN" in tags_off["result"]["content"][0]["text"], tags_off)
+for bad in ({}, {"visible": "no"}):
+    refused_tags = rpc("tools/call", {"name": "hb_set_staff_tags", "arguments": bad})
+    check("hb_set_staff_tags refuses {}".format(bad), refused_tags["result"].get("isError") is True, refused_tags)
 
 auto = rpc("tools/call", {"name": "hb_fishing_auto_strike", "arguments": {"on": "pull", "delay_ms": 120}})
 auto_wire = [r for r in bridge.seen if r["cmd"] == "fishing_auto_strike"][-1]["args"]

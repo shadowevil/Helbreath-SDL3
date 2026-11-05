@@ -41,6 +41,11 @@ namespace hb::client
 
 	void in_game_screen::arm_spell(const spell_arm& armed)
 	{
+		// One request at a time (HB-0851): spam while an arm awaits its begin, or a wind-up runs, sends nothing.
+		if (cast_request_in_flight())
+		{
+			return;
+		}
 		// A re-arm replaces the arm (spells.md 4.35d); the old arm's cancel echo is expected, not a world cancel.
 		// A deferred arm never reached the server, so there is nothing of it to cancel or echo.
 		const bool replacing_server_arm = m_networked && m_cast_spell_row_id != 0 && !m_cast_arm_deferred &&
@@ -95,6 +100,21 @@ namespace hb::client
 		}
 		m_has_move_goal = false;
 		send_spell_arm(m_cast_spell_row_id, static_cast<game::direction>(m_player.facing()));
+	}
+
+	bool in_game_screen::cast_request_in_flight() const
+	{
+		if (!m_networked || m_cast_spell_row_id == 0 || m_cast_arm_deferred)
+		{
+			return false; // local-only arms and deferred arms have sent nothing
+		}
+		if (is_charging_spell())
+		{
+			return true;
+		}
+		// Awaiting spell_cast_begin; a refusal notice disarms, and a silent drop lapses by the deadline.
+		const std::chrono::duration<double> waited = std::chrono::steady_clock::now() - m_cast_arm_sent_at;
+		return m_cast_arm == spell_arm_state::armed && !m_cast_begun && waited.count() < cast_arm_answer_seconds;
 	}
 
 	bool in_game_screen::cast_aim_open() const
@@ -515,6 +535,7 @@ namespace hb::client
 			return; // an arm with no server spell behind it (the dev harness), or an offline screen
 		}
 		// Step 1: starts the wind-up and carries no aim; the server answers with spell_cast_begin.
+		m_cast_arm_sent_at = std::chrono::steady_clock::now();
 		hb::shared::net::spell_arm_request arm;
 		arm.spell_id = spell_id;
 		arm.direction = static_cast<std::uint8_t>(facing);

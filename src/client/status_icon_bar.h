@@ -3,6 +3,7 @@
 #include "agent_widget.h" // gated internally by DEF_CLAUDE_TESTING (agent_widgets below)
 #include "screen.h"       // screen_context (fonts, content cache) + renderer/rect
 #include "sprite_collection.h"
+#include "tooltip_style.h" // scope - the tooltip draws at the UI scale (HB-0872)
 
 #include "shared/net/protocol.h" // active_status_entry - the live per-status wire record
 #include "shared/util/units.h"
@@ -109,7 +110,7 @@ namespace hb::client
 		// every frame: ages the countdowns and the hover dwell (a new slot restarts the dwell)
 		void update(double step_seconds, int hovered);
 		// the hovered slot's tooltip once the dwell passes; drawn last, over the HUD and the modals
-		void render_tooltip(renderer& target, int hovered) const;
+		void render_tooltip(renderer& target, const tooltip_style::scope& tip, int hovered) const;
 
 		[[nodiscard]] const std::vector<slot>& slots() const { return m_slots; }
 

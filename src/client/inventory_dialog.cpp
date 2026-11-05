@@ -339,10 +339,10 @@ namespace hb::client
 		m_item_raised = false;
 	}
 
-	void inventory_dialog::render_cursor_overlay(renderer& target, screen_context& ctx)
+	void inventory_dialog::render_cursor_overlay(renderer& target, screen_context& ctx, const tooltip_style::scope& tip)
 	{
 		// the held item's tooltip, drawn by the manager at this window's UI scale about the cursor - the shared look.
-		inventory_panel::render_held_tooltip(target, ctx, m_items, m_drag_guid);
+		inventory_panel::render_held_tooltip(target, ctx, tip, m_items, m_drag_guid);
 		// with nothing held, the bag item under the cursor shows its tooltip (HB-0493)
 		if (m_drag_guid != 0 || m_hover_guid == 0)
 		{
@@ -352,7 +352,7 @@ namespace hb::client
 		{
 			if (item.guid == m_hover_guid)
 			{
-				inventory_panel::render_item_tooltip(target, ctx, item);
+				inventory_panel::render_item_tooltip(target, ctx, tip, item);
 				return;
 			}
 		}

@@ -788,7 +788,7 @@ namespace hb::client
 	}
 
 	// (see .claude/design/decisions/dialog-base-and-routing.md)
-	void settings_dialog::render_cursor_overlay(renderer& target, screen_context& ctx)
+	void settings_dialog::render_cursor_overlay(renderer& target, screen_context& ctx, const tooltip_style::scope& tip)
 	{
 		// suppressed while a list is open: a hint would cover the options being read
 		if (!m_hover.ready() || page_has_open_popup(active_page()))
@@ -796,7 +796,7 @@ namespace hb::client
 			return;
 		}
 		// inside the scale-about-cursor scope, so the DIALOG-density face matches its draw density
-		draw_hint_tooltip(target, ctx.dialog_font_regular, lang::get(m_hover.candidate()), ctx.mouse_x,
+		draw_hint_tooltip(target, tip, ctx.dialog_font_regular, lang::get(m_hover.candidate()), ctx.mouse_x,
 		                  ctx.mouse_y, ctx.target.ui_width(), dialog_view_height);
 	}
 

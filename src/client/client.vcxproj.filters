@@ -339,6 +339,9 @@
     <ClCompile Include="doll_layout.cpp">
       <Filter>helbreath\content\items</Filter>
     </ClCompile>
+    <ClCompile Include="item_glows.cpp">
+      <Filter>helbreath\content\items</Filter>
+    </ClCompile>
     <ClCompile Include="item_catalog.cpp">
       <Filter>helbreath\content\items</Filter>
     </ClCompile>
@@ -679,6 +682,15 @@
     </ClCompile>
     <ClCompile Include="status_icon_bar.cpp">
       <Filter>helbreath\hud\status</Filter>
+    </ClCompile>
+    <ClCompile Include="special_ability_indicator.cpp">
+      <Filter>helbreath\hud\status</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_cooldown_slot.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_special_ability.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
     <ClCompile Include="puff_trail.cpp">
       <Filter>helbreath\hud\status</Filter>
@@ -1052,6 +1064,9 @@
       <Filter>engine\sprites</Filter>
     </ClInclude>
     <ClInclude Include="doll_layout.h">
+      <Filter>helbreath\content\items</Filter>
+    </ClInclude>
+    <ClInclude Include="item_glows.h">
       <Filter>helbreath\content\items</Filter>
     </ClInclude>
     <ClInclude Include="item_catalog.h">
@@ -1480,6 +1495,12 @@
     </ClInclude>
     <ClInclude Include="status_icon_bar.h">
       <Filter>helbreath\hud\status</Filter>
+    </ClInclude>
+    <ClInclude Include="special_ability_indicator.h">
+      <Filter>helbreath\hud\status</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_cooldown_slot.h">
+      <Filter>engine\ui\widgets</Filter>
     </ClInclude>
     <ClInclude Include="puff_trail.h">
       <Filter>helbreath\hud\status</Filter>

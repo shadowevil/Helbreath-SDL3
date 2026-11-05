@@ -349,7 +349,8 @@ namespace hb::client
 		return false;
 	}
 
-	void path_choice_dialog::render_cursor_overlay(renderer& target, screen_context& ctx)
+	void path_choice_dialog::render_cursor_overlay(renderer& target, screen_context& ctx,
+	                                               const tooltip_style::scope& tip)
 	{
 		const int hovered = m_item_rows.hovered();
 		if (on_list() || hovered < 0 || hovered >= static_cast<int>(open_entry().items.size()))
@@ -366,7 +367,7 @@ namespace hb::client
 		                  static_cast<int>(std::lround(pivot_y + (static_cast<float>(local.y) - pivot_y) * scale)),
 		                  static_cast<int>(std::lround(static_cast<float>(local.width) * scale)),
 		                  static_cast<int>(std::lround(static_cast<float>(local.height) * scale))};
-		inventory_panel::render_item_tooltip(target, ctx, open_entry().items[static_cast<std::size_t>(hovered)],
+		inventory_panel::render_item_tooltip(target, ctx, tip, open_entry().items[static_cast<std::size_t>(hovered)],
 		                                     false, &footer);
 	}
 

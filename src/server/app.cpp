@@ -286,7 +286,9 @@ namespace hb::server
 			check(world_runtime::self_test_speed_composition(), "status speed factor composition");
 			// spells.md 4.56.
 			check(world_runtime::self_test_aim_tolerance(), "spell aim one-tile target tolerance");
-			check(world_runtime::self_test_regen_stat_weighting(), "passive regen stat weight maps");
+			check(world_runtime::self_test_regen_share_model(), "passive regen share model: Spirit refill time, variety, carry");
+			check(world_runtime::self_test_regen_combat_pause(world, maps),
+			      "regen: fixed wait, HP countdown frozen by combat and resumed, MP and SP unpaused, small-pool carry");
 			// plans/completed/ground_fields.md; the straddle cap and u16 countdown cases repeat a fault spells.md 4.41
 			// already shipped once.
 			check(world_runtime::self_test_ground_field_rules(), "persistent ground field rules");
@@ -552,6 +554,14 @@ namespace hb::server
 			      "invulnerable target: forced swing, bolt, single and area spell, status and prey all refused");
 			check(world_runtime::self_test_god_mode(world, maps),
 			      "god mode: every damage path lands 0, no death, no prey/retaliation/summons/strike, chase dropped, off restores");
+			check(world_runtime::self_test_special_items_wire(),
+			      "special items wire: 0x0248 10 bytes, 26-byte effect row, glow, worn_glow, creature categories");
+			check(world_runtime::self_test_special_items(world, maps),
+			      "special items: ability states, one-ability rule, half-health, chill, break, untouchable, Blood, bonuses, reach");
+			check(world_runtime::self_test_mana_recovery(world, maps),
+			      "mana recovery: profile sums, the converting funnel and its live cap, recovery percent per pool");
+			check(world_runtime::self_test_damage_dice(),
+			      "damage dice: hammer 3d7, giant sword 2d11+3, demon slayer 4d7+2, bell-shaped rolls, STR 72 x1.144");
 			check(world_runtime::self_test_revive_jail(world, maps),
 			      "revive: citizens to the Hall of Rebirth, enemy-city death to the jail, traveler to the start; jail lock");
 			check(world_runtime::self_test_debug_teleport_table(world, maps),

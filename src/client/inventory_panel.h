@@ -57,6 +57,8 @@ namespace hb::client
 		int item_id = 0;
 		// HB-0475 / HB-0597: this copy's tint off the wire (a worn piece, or a dyed bag item); 0 = item_id's row
 		std::uint16_t color_id = 0;
+		// HB-0858: a REMOTE player's worn piece glow off the wire (game::item_glow); the own gear reads the items cache
+		std::uint8_t glow = 0;
 		// HB-0840: this copy's affix (affixes cache id; 0 = none). Its name, tint and tooltip line resolve from the
 		// cache at draw time (item_text::instance_name, item_art::color_of_copy), so a late cache corrects itself.
 		int affix_id = 0;
@@ -116,15 +118,15 @@ namespace hb::client
 	public:
 		// The item's tooltip near the cursor, clamped to the view (layout B, HB-0493): a header band, the stats grid,
 		// requirements, effects, the set block, the footer and last the description, skipping empty sections. Drawn
-		// inside the owning window's UI scale about the cursor; `held` clears the held sprite as well as the cursor art.
+		// inside `tip`, the UI scale about the cursor; `held` clears the held sprite as well as the cursor art.
 		// `avoid` (LOGICAL screen space, optional): a region the box must not cover (a window's footer buttons); the
 		// box moves above it, else beside it.
-		static void render_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item, bool held = false,
-		                                const rect* avoid = nullptr);
+		static void render_item_tooltip(renderer& target, screen_context& ctx, const tooltip_style::scope& tip,
+		                                const panel_item& item, bool held = false, const rect* avoid = nullptr);
 
 		// the tooltip of the item with held_guid (what is on the cursor); nothing for 0 or a guid not in items
-		static void render_held_tooltip(renderer& target, screen_context& ctx, std::span<const panel_item> items,
-		                                std::uint64_t held_guid);
+		static void render_held_tooltip(renderer& target, screen_context& ctx, const tooltip_style::scope& tip,
+		                                std::span<const panel_item> items, std::uint64_t held_guid);
 
 	private:
 		// what one row of the tooltip is, which decides its faces, its spacing and how it is drawn
@@ -224,7 +226,7 @@ namespace hb::client
 		static std::vector<row_spec> build_rows(screen_context& ctx, const panel_item& item);
 		// the stats grid, requirements and effects sections of build_rows
 		// the binding and uniqueness lines, on every layout the item has (HB-0502, HB-0511)
-		static void add_binding_rows(std::vector<row_spec>& rows, const panel_item& item);
+		static void add_binding_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item);
 		static void add_stat_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item);
 		static void add_requirement_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item);
 		// HB-0775: the "Requires" line and one label / value row per level or stat requirement, red while unmet

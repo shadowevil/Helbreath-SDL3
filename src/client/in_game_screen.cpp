@@ -7,6 +7,7 @@
 #include "character_select_screen.h"
 #include "item_text.h" // display_name: the feed names items as the tooltip does
 #include "content_box.h" // draw_eight_slice_scaled - the info panel's trim
+#include "tooltip_style.h" // scope - the HUD tooltips draw at the UI scale (HB-0872)
 #include "content_cache.h"
 #include "dialogs.h"
 #include "entity_renderer.h"
@@ -484,6 +485,8 @@ namespace hb::client
 		m_camera.end_slide();
 		m_spell_cooldowns.clear(); // the server's cooldowns live on the session: a fresh entry starts with none
 		m_remote_entities.clear();
+		m_player_ability_aura = 0; // HB-0869: the server resends the own aura with the new map
+		m_player_ability_aura_since = {};
 		m_pets.clear(); // re-sent with their owners on the new map
 		m_critical_static.clear(); // its strikes were between bodies on the map being left
 		m_arrow_shots.clear();     // ...and so were the arrows still in the air
@@ -519,9 +522,9 @@ namespace hb::client
 		// the sheet, crit cursor and Level-Up window read these per frame, so a reload shows on the next one
 		m_stats.cap = static_cast<int>(rules.stat_cap_per);
 		m_stats.total_max = static_cast<int>(rules.stat_total_max);
-		m_stats.hand_damage_min = static_cast<int>(rules.hand_damage_min);
-		m_stats.hand_damage_max = static_cast<int>(rules.hand_damage_max);
-		m_stats.str_damage_bonus_per_mille = static_cast<int>(rules.str_damage_bonus_per_mille);
+		m_stats.hand_damage_floor = static_cast<int>(rules.hand_damage_floor);
+		m_stats.hand_str_per_damage_side = static_cast<int>(rules.hand_str_per_damage_side);
+		m_stats.str_damage_ppm_per_point = static_cast<int>(rules.str_damage_ppm_per_point);
 		m_stats.attack_swing_ms = static_cast<int>(rules.attack_swing_ms);
 		// time the player's swing animation + pacing to the server's authoritative swing speed, so the
 		// animation lasts exactly one swing and the client never swings faster than a hit can land
@@ -559,9 +562,9 @@ namespace hb::client
 				.add("stat_total_max", rules.stat_total_max)
 				.add("attack_swing_ms", rules.attack_swing_ms)
 				.add("crit_attack_range", rules.crit_attack_range)
-				.add("hand_damage_min", rules.hand_damage_min)
-				.add("hand_damage_max", rules.hand_damage_max)
-				.add("str_damage_bonus_per_mille", rules.str_damage_bonus_per_mille)
+				.add("hand_damage_floor", rules.hand_damage_floor)
+				.add("hand_str_per_damage_side", rules.hand_str_per_damage_side)
+				.add("str_damage_ppm_per_point", rules.str_damage_ppm_per_point)
 				.add("shop_buyback_markup_per_mille", rules.shop_buyback_markup_per_mille)
 				.add("shop_repair_rate_per_mille", rules.shop_repair_rate_per_mille)
 				.add("ranged_max_range_tiles", rules.ranged_max_range_tiles)
@@ -590,6 +593,8 @@ namespace hb::client
 		m_teleport_smoke.set_hovered_tile(false, 0, 0);
 		m_teleport_smoke.invalidate();
 		m_remote_entities.clear();
+		m_player_ability_aura = 0; // HB-0869: as the map-entry reset above
+		m_player_ability_aura_since = {};
 		m_pets.clear();
 		m_ground_items.clear();
 		m_tap_marker.clear(); // its rings lay on the map just left (HB-0400)
@@ -607,6 +612,7 @@ namespace hb::client
 		// Held-button flags mirror physical input and are left alone; overlays anchored to the old map are dropped.
 		m_damage_numbers.clear();
 		m_pending_impacts.clear();
+		m_pending_swing_effects.clear();
 		m_critical_static.clear(); // HB-0365: strikes are anchored to bodies on the map being left
 		m_arrow_shots.clear();     // HB-0375: shots between bodies on the map being left
 		m_predicted_shots.clear(); // and our draws awaiting their answers
@@ -1000,7 +1006,8 @@ namespace hb::client
 	void in_game_screen::show_notice(hb::shared::net::notice_code code, std::uint32_t subject_item_id,
 	                                 std::uint16_t required_value)
 	{
-		if (show_requirement_notice(code, subject_item_id, required_value))
+		if (show_requirement_notice(code, subject_item_id, required_value) ||
+		    show_special_ability_notice(code, subject_item_id, required_value))
 		{
 			return;
 		}
@@ -1839,9 +1846,9 @@ namespace hb::client
 			sheet_stats.stat_base = hb::shared::net::character_stat_base;
 			sheet_stats.stat_cap = m_stats.cap;
 			sheet_stats.stat_total_max = m_stats.total_max;
-			sheet_stats.hand_damage_min = m_stats.hand_damage_min;
-			sheet_stats.hand_damage_max = m_stats.hand_damage_max;
-			sheet_stats.str_damage_bonus_per_mille = m_stats.str_damage_bonus_per_mille;
+			sheet_stats.hand_damage_floor = m_stats.hand_damage_floor;
+			sheet_stats.hand_str_per_damage_side = m_stats.hand_str_per_damage_side;
+			sheet_stats.str_damage_ppm_per_point = m_stats.str_damage_ppm_per_point;
 			// HB-0840: Agile's haste shortens the full swing first, as the own swing is predicted
 			sheet_stats.attack_swing_ms =
 				game::hasted_swing_ms(m_stats.attack_swing_ms, own_swing_haste_pct(), m_attack_swing_floor_ms);
@@ -2304,6 +2311,7 @@ namespace hb::client
 		// the recoil sounds already scheduled count down first, so a recoil the loop below starts begins next frame
 		update_recoil_sounds(step_seconds);
 
+		update_pending_swing_effects(step_seconds);
 		// impact-synced damage numbers: count each scheduled number down and spawn it when the swing's strike
 		// lands, anchored to the target's CURRENT head (it may have shifted a tile during the wind-up)
 		for (auto it = m_pending_impacts.begin(); it != m_pending_impacts.end();)
@@ -2755,6 +2763,7 @@ namespace hb::client
 				// A TREATED BODY'S OWN LIGHT - berserk shining through the night. Declared here with every other
 				// emitter so the light layer below draws it like a lamp (see gather_status_lights).
 				gather_status_lights(extra_seconds);
+				gather_worn_glow_lights(extra_seconds); // HB-0869: worn glows and the ability aura
 				gather_pet_lights(extra_seconds); // a lit pet's pool under it (HB-0437)
 				// HB-0365: a critical strike's crackle lights the ground under its path, at the bodies' live feet
 				m_critical_static.begin_frame_counts();
@@ -2818,6 +2827,15 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 						++m_last_lit_effects;
 #endif
+					}
+				}
+				// HB-0869: the wearers' ability auras, lit by their effects.json blocks like any effect
+				for (std::size_t index = 0; index < m_ability_auras.world_sprite_count(); ++index)
+				{
+					light_emitter emitter;
+					if (m_ability_auras.world_sprite_light(index, emitter))
+					{
+						m_lights.push(emitter);
 					}
 				}
 				// the same for a live SPELL layer: spell_player owns its own instances, and its layers are
@@ -3187,6 +3205,13 @@ namespace hb::client
 				                  depth_view_tile_y);
 				draw_layer_lights(target, m_spells, effect_player::light_tier::spill, depth_lit_wanted,
 				                  depth_view_tile_y);
+				draw_layer_lights(target, m_ability_auras, effect_player::light_tier::spill, depth_lit_wanted,
+				                  depth_view_tile_y);
+				// HB-0870: a worn glow lights as the piece itself - its footprint, one tint, pulsing as a whole
+				const worn_glow_layer worn_glows{m_context.entities, m_camera};
+				draw_layer_lights(target, worn_glows, effect_player::light_tier::spill, depth_lit_wanted,
+				                  depth_view_tile_y);
+				m_context.entities.clear_worn_glow_lights(); // drawn: a screen that skips the world draw cannot grow it
 				// Every contributor above is an emitter in the one field (lighting-rework.md 1a), drawn additively.
 				// The screen and max blends are dormant, kept for the field's possible merge (spells.md 4.79).
 				target.end_light_layer();
@@ -3231,6 +3256,8 @@ namespace hb::client
 					draw_layer_lights(target, m_effects, effect_player::light_tier::core, depth_lit_wanted,
 					                  depth_view_tile_y);
 					draw_layer_lights(target, m_spells, effect_player::light_tier::core, depth_lit_wanted,
+					                  depth_view_tile_y);
+					draw_layer_lights(target, m_ability_auras, effect_player::light_tier::core, depth_lit_wanted,
 					                  depth_view_tile_y);
 					// Every channel's core: only what its intensity puts past 1.0.
 					for (const light_emitter& emitter : m_lights.emitters())
@@ -3669,6 +3696,9 @@ namespace hb::client
 					m_status_icon_hover = m_status_icons.slot_at(sx, sy);
 				}
 
+				// HB-0857: the worn ability item's timer, centred above the bar
+				m_special_ability.render(target, m_context, hud_scale_rect(t, hud_bar_rect()).y, m_player.look().sex);
+
 				// Stamina / hunger hover tooltips, hit-tested in unscaled HUD space; drawn after the modals, below
 				m_hud_vital_hint = hud_vital_hint();
 			}
@@ -3702,15 +3732,29 @@ namespace hb::client
 			m_dialogs.render_tooltip_overlay(target, m_context);
 			// the status icon row's own tooltip, for the same reason and after the same modals: the row sits
 			// against the bottom of the view, which is precisely where the bar would paint over it.
-			m_status_icons.render_tooltip(target, m_status_icon_hover);
-			// the stamina / hunger read-out (HB-0560: it drew beneath the modals), last for the same reason
-			draw_hint_tooltip(target, m_context.font_general, m_hud_vital_hint, m_context.mouse_x, m_context.mouse_y,
-			                  m_context.target.ui_width(), native_height);
-			// the action-bar cell's name (HB-0423), last for the same reason
-			if (m_hud_action_hint.ready())
+			// HB-0872: the HUD's tooltips sit in the same tooltip scope as the windows' (the UI scale about the
+			// cursor), so their hints take the dialog-density face that scale bakes at
 			{
-				draw_hint_tooltip(target, m_context.font_general, lang::get(m_hud_action_hint.candidate()),
-				                  m_context.mouse_x, m_context.mouse_y, m_context.target.ui_width(), native_height);
+				const tooltip_style::scope tip(target, m_context);
+				m_status_icons.render_tooltip(target, tip, m_status_icon_hover);
+				// HB-0869: the worn copy carrying the ability colours the name like its item tooltip
+				const auto worn_ability = std::find_if(m_equipped_items.begin(), m_equipped_items.end(),
+				                                       [&](const panel_item& worn)
+				                                       {
+					                                       return worn.item_id == m_special_ability.item_id();
+				                                       });
+				m_special_ability.render_tooltip(target, m_context, tip,
+				                                 worn_ability != m_equipped_items.end() ? &*worn_ability : nullptr);
+				// the stamina / hunger read-out (HB-0560: it drew beneath the modals), last for the same reason
+				draw_hint_tooltip(target, tip, m_context.dialog_font_regular, m_hud_vital_hint, m_context.mouse_x,
+				                  m_context.mouse_y, m_context.target.ui_width(), native_height);
+				// the action-bar cell's name (HB-0423), last for the same reason
+				if (m_hud_action_hint.ready())
+				{
+					draw_hint_tooltip(target, tip, m_context.dialog_font_regular,
+					                  lang::get(m_hud_action_hint.candidate()), m_context.mouse_x, m_context.mouse_y,
+					                  m_context.target.ui_width(), native_height);
+				}
 			}
 
 			// teleport fade: a black overlay over EVERYTHING (world, UI, minimap), drawn last. Alpha ramps

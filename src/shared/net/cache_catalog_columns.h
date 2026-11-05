@@ -89,7 +89,7 @@ namespace hb::shared::net
 		static constexpr auto names =
 			std::to_array<std::string_view>({"id", "kind", "trigger_type", "value_min", "value_max", "spell_id", "pet_id",
 			                                 "pet_tier", "gameobject_id", "color_id", "lifetime_seconds", "status_effect_id",
-			                                 "recipe_id", "proc_chance"});
+			                                 "recipe_id", "proc_chance", "cooldown_ms", "creature_category_id"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 		static constexpr hb::shared::db::column_index kind = position_of(names, "kind");
 		static constexpr hb::shared::db::column_index trigger_type = position_of(names, "trigger_type");
@@ -104,6 +104,9 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index status_effect_id = position_of(names, "status_effect_id"); // HB-0834
 		static constexpr hb::shared::db::column_index recipe_id = position_of(names, "recipe_id");               // HB-0834
 		static constexpr hb::shared::db::column_index proc_chance = position_of(names, "proc_chance");           // HB-0840
+		static constexpr hb::shared::db::column_index cooldown_ms = position_of(names, "cooldown_ms");           // HB-0857
+		static constexpr hb::shared::db::column_index creature_category_id =
+			position_of(names, "creature_category_id"); // HB-0862
 	};
 
 	struct item_columns
@@ -114,7 +117,7 @@ namespace hb::shared::net
 			 "defense", "sex_restriction", "value", "is_sellable", "max_durability", "ammo_sub_type", "color_id",
 			 "faction_restriction", "mastery_id", "unique_equipped_limit", "is_unique", "bind_type", "is_dyable",
 			 "profession_id", "block_chance", "required_level", "required_str", "required_dex", "required_spi",
-			 "required_agi", "required_vit", "required_int", "required_mag", "damage_dice"});
+			 "required_agi", "required_vit", "required_int", "required_mag", "damage_dice", "glow"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 		static constexpr hb::shared::db::column_index item_name = position_of(names, "item_name");
 		static constexpr hb::shared::db::column_index display_id = position_of(names, "display_id");
@@ -152,6 +155,7 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index required_vit = position_of(names, "required_vit"); // round 2
 		static constexpr hb::shared::db::column_index required_int = position_of(names, "required_int");
 		static constexpr hb::shared::db::column_index required_mag = position_of(names, "required_mag");
+		static constexpr hb::shared::db::column_index glow = position_of(names, "glow"); // HB-0858
 	};
 
 	struct item_set_definition_columns
@@ -217,6 +221,14 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index display_id = position_of(names, "display_id");
 		static constexpr hb::shared::db::column_index internal_name = position_of(names, "internal_name");
 		static constexpr hb::shared::db::column_index walk_ms = position_of(names, "walk_ms");
+	};
+
+	// hb_world creature_categories (HB-0862): a named kind of creature (demon).
+	struct creature_category_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"id", "internal_name"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index internal_name = position_of(names, "internal_name");
 	};
 
 	// hb_world gameobject_use_rules (HB-0326): the gates every click-to-use object type shares. faction and

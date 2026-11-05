@@ -103,8 +103,8 @@ _Moved from `character_sheet_dialog.cpp` / `.h` comments (HB-0168)._
   The signed format also covers a subtracting affliction ("(-5)", not "(+-5)"). 0 = nothing active, and the sheet reads as
   before. The worn total is kept beside the buff so the two stay separate terms.
 - **The Combat column mirrors the server's formulas, so the sheet shows the numbers the server rolls.** Damage is
-  `round(roll * (1 + str_frac))`, `str_frac` ramping linearly 0..(`str_damage_bonus_bp`/1000) across `stat_base`..
-  `stat_cap` (the same as `handle_attack`); Damage Reduction is `min(cap, defense / (defense + k))`. The inputs are server
+  `round(roll * (1 + STR * str_damage_ppm_per_point / 1e6))`, 1999's `1 + STR/500` at the default 2000 (HB-0873,
+  2026-11-04: the weapon rolls as 1999 dice XdY+Z, the same range; it replaced HB-0775's ramp to +100% at the cap); Damage Reduction is `min(cap, defense / (defense + k))`. The inputs are server
   config streamed at world-enter (`hand_damage_*`, `attack_swing_ms` for Attack Speed and DPS, `defense_k`,
   `defense_cap_pct`). The equipped weapon's range replaces the bare-hand range (the first worn weapon with a real range
   wins, as on the server); every worn piece's defense is summed, non-armor carrying 0, and anything else worn does not

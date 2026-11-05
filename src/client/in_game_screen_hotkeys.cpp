@@ -184,6 +184,9 @@ namespace hb::client
 		case input_action::fishing_strike:
 			strike_fishing(); // with a line out the press already struck (handle_fishing_event); a no-op otherwise
 			break;
+		case input_action::special_ability:
+			request_special_ability();
+			break;
 		default:
 #ifdef DEF_CLAUDE_TESTING
 			run_debug_action(action);

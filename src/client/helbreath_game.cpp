@@ -6,6 +6,7 @@
 #include "character_select_screen.h"
 #include "client_logistics.h"
 #include "doll_layout.h"
+#include "item_glows.h"
 #include "emoji_store.h"
 #include "exit_screen.h"
 #include "in_game_screen.h"
@@ -214,6 +215,7 @@ namespace hb::client
 			// placed lamps were deleted (plans/partial/lighting-rework.md 1a); they return as field contributors.
 			static_cast<void>(item_catalog::load(m_assets->read_data(items_path)));
 			static_cast<void>(doll_layout::load(m_assets->read_data(doll_layout::layout_path)));
+			static_cast<void>(item_glows::load(m_assets->read_data(item_glows::glows_path))); // HB-0869
 			static_cast<void>(light_emitters::load(m_assets->read_data(light_emitters_path),
 			                                      light_emitters::archive_source_label));
 #ifdef DEF_CLAUDE_TESTING

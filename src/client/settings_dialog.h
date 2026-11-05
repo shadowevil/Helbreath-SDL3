@@ -42,7 +42,7 @@ namespace hb::client
 		// times the hover dwell before a hint is allowed to show, and eases the page's scroll
 		void update(double step_seconds) override;
 		// the hover hint, drawn at the cursor so it sits above the window and any open list, like an item tooltip
-		void render_cursor_overlay(renderer& target, screen_context& ctx) override;
+		void render_cursor_overlay(renderer& target, screen_context& ctx, const tooltip_style::scope& tip) override;
 		// 0: the window never scrolls as a whole; the page pane owns its own scroll
 		[[nodiscard]] int page_content_height(int page) const override;
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;

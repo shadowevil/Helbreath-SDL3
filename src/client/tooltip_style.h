@@ -61,6 +61,35 @@ namespace hb::client
 		inline constexpr float spell_stat_scale = spell_name_scale * spell_body_ratio;
 		inline constexpr float spell_desc_scale = spell_stat_scale;
 
+		// HB-0872: every tooltip draws inside one of these - the UI scale setting (the dialogs' scale) about the
+		// cursor - and the kit's tooltip calls take it, so no tooltip can size itself off another factor. Not
+		// nestable (renderer::push_scale_about): one per tooltip pass.
+		class scope
+		{
+		public:
+			// the in-game pass: effective_ui_scale(ctx.graphics.ui_scale), about the cursor
+			scope(renderer& target, const screen_context& ctx);
+			// FRONT-END SCREENS ONLY (the pre-game settings screen): they have no UI scale, so their hints stay 1:1
+			// with the panel they describe. Never in game - every in-game tooltip takes the constructor above.
+			[[nodiscard]] static scope front_end_screen(renderer& target);
+			~scope();
+
+			scope(const scope&) = delete;
+			scope& operator=(const scope&) = delete;
+			scope(scope&&) = delete;
+			scope& operator=(scope&&) = delete;
+
+			// the density tooltip text bakes at, and the factor between the box's logical px and the screen's
+			[[nodiscard]] float scale() const { return m_scale; }
+
+		private:
+			scope(renderer& target, float scale, bool pushed);
+
+			renderer& m_target;
+			float m_scale = 1.0f;
+			bool m_pushed = false;
+		};
+
 		// the three text atlases a tooltip draws with, each baked at the density its rows are drawn at
 		struct fonts
 		{
@@ -81,11 +110,11 @@ namespace hb::client
 		};
 
 		// The item tooltip's binding, in the same two passes as bind_fonts.
-		[[nodiscard]] item_fonts bind_item_fonts(screen_context& ctx, float ui_scale);
+		[[nodiscard]] item_fonts bind_item_fonts(screen_context& ctx, const scope& tip);
 
-		// Binds the three at ui_scale times each block's post-scale (bake density == draw density), in two
+		// Binds the three at the scope's scale times each block's post-scale (bake density == draw density), in two
 		// passes so no lookup evicts a reference already handed out (font_cache.h).
-		[[nodiscard]] fonts bind_fonts(screen_context& ctx, float ui_scale, font_face name_face, float name_scale,
+		[[nodiscard]] fonts bind_fonts(screen_context& ctx, const scope& tip, font_face name_face, float name_scale,
 		                               float stat_scale, float desc_scale);
 
 		// HB-0618: every tooltip's chrome - the dark backing, an optional header band `band_height` tall inside its top
@@ -113,7 +142,7 @@ namespace hb::client
 			int x = 0;
 			int y = 0;
 		};
-		[[nodiscard]] anchor_point cursor_anchor(screen_context& ctx, float overlay_scale, int width, int height,
+		[[nodiscard]] anchor_point cursor_anchor(screen_context& ctx, const scope& tip, int width, int height,
 		                                         int view_height, int held_room = 0);
 
 		// HB-0772: the sectioned tooltip a spell row and a status icon share - a name, stat rows, the description under
@@ -127,8 +156,10 @@ namespace hb::client
 		struct sections
 		{
 			std::string_view name;            // server content, drawn plain; empty = no name
+			color name_ink = ui_colors::tooltip_name; // the name's ink (an item's copy colour, HB-0840)
 			std::vector<stat_line> stats;
-			rich_text::block desc;            // laid out by the owner with desc_faces, wrapped to desc_wrap
+			color desc_ink = ui_colors::tooltip_desc; // the description's base ink (an effect line reads green)
+			rich_text::block desc;          // laid out by the owner with desc_faces, wrapped to desc_wrap
 			int footer_width = 0;             // the owner's footer (a price); 0 tall = none
 			int footer_height = 0;
 		};

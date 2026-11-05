@@ -4,6 +4,7 @@
 #include "asset_archives.h"
 #include "ui_slots.h"
 #include "content_box.h"
+#include "tooltip_style.h" // scope::front_end_screen - the hint on this unscaled screen
 #include "cover_fit.h"
 #include "font.h"
 #include "font_cache.h"
@@ -358,7 +359,9 @@ namespace hb::client
 		{
 			return;
 		}
-		draw_hint_tooltip(target, m_context.font_general, lang::get(m_hover.candidate()), m_context.mouse_x,
+		// a front-end screen has no UI scale, so its hint stays 1:1 with the panel it describes (HB-0872)
+		const tooltip_style::scope tip = tooltip_style::scope::front_end_screen(target);
+		draw_hint_tooltip(target, tip, m_context.font_general, lang::get(m_hover.candidate()), m_context.mouse_x,
 		                  m_context.mouse_y, m_context.target.ui_width(), native_height);
 	}
 

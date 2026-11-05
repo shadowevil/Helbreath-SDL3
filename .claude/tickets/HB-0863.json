@@ -1,0 +1,23 @@
+{
+  "id": "HB-0863",
+  "summary": "Blood weapons: max HP and HP regen down by 1/5 while wielded",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "backlog",
+  "tags": [
+    7,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-11-04T07:44:10Z",
+  "updated": "2026-11-04T10:00:17Z",
+  "links": {
+    "commits": [
+      "2503e58e"
+    ],
+    "files": [],
+    "tickets": []
+  },
+  "body": "1999 Blood Sword / Axe / Rapier carry no ability; wielding one cuts the wearer's max HP by 1/5 and HP regen by the same fraction (S:32613-32616, S:39864, S:52946). User decision 2026-11-04: match 1999. The HB-0853 recovery hook (`recovery_percent_of`) can carry the regen cut. Research: `.claude/design/plans/special_items_1999.md` (2026-11-04).\n\n**Done when:** wielding a Blood weapon lowers max HP and HP regen by 1/5 and unwielding restores both, self-tested.\n\nSource: PM session with the user, 2026-11-04.\n\n**Closed, 2026-11-04:** landed in 2503e58e. In game: Blood Sword max HP 245 -> 196 (4/5), HP clamped, restored on unequip; tooltip reads 'Reduces maximum health by 20%, and health regeneration with it.' Self-test E.7 covers the regen ratio.\n"
+}

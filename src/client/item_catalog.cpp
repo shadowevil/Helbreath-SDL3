@@ -63,6 +63,10 @@ namespace hb::client::item_catalog
 				{
 					display.model = entry.at("model").get<std::string>();
 				}
+				if (entry.contains("effect") && !entry.at("effect").is_null())
+				{
+					display.effect = entry.at("effect").get<std::string>();
+				}
 				if (entry.contains("male"))
 				{
 					display.male = parse_view(entry.at("male"));

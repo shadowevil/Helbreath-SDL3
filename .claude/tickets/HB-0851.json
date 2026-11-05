@@ -1,0 +1,24 @@
+{
+  "id": "HB-0851",
+  "summary": "Spamming a spell (hotkey or spell book) floods the server with cast requests",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    4,
+    8,
+    2
+  ],
+  "author": "pm",
+  "created": "2026-11-04T04:54:24Z",
+  "updated": "2026-11-04T07:48:31Z",
+  "links": {
+    "commits": [
+      "cb364d24"
+    ],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User report 2026-11-03: spamming a spell's hotkey sends a spell request to the server on every press. Expected: send one request, and allow the next cast only once the first spell has been readied (wound up, not yet cast). Not yet measured: how many requests one held/spammed key sends, where the hotkey cast path builds the request (client), and what the server does with a request that arrives during a wind-up (ignore, queue, restart).\n\n**Done when:** spamming a spell hotkey sends exactly one request per wind-up (measured on the wire or via the journal), the next cast is accepted once the wind-up completes, and the server refuses or ignores a cast request arriving mid wind-up.\n\nSource: user report, 2026-11-03.\n\n**Scope, 2026-11-03:** user: \"This isn't just hotkey specific, clicking on a spell in the book can do the same thing\". The gate goes on the shared cast-request path, covering hotkeys, spell book clicks and any other entry.\n\n**Review, 2026-11-03:** PASS. Low, unverified: with a round trip over 1.5 s the client's lapsed gate re-arms and sets m_cast_cancel_echo_pending (src/client/in_game_screen_spells.cpp:51-60); the server now drops that arm silently, so no echo arrives and the flag may swallow the next real cancel. Not reachable on local or normal links; left as a known edge.\n\n**Done, 2026-11-04:** committed cb364d24. In game (pool01, Debug): 15 hotkey presses in 0.50 s and 15 spell-book clicks in 0.51 s each sent exactly one spell_arm_request; the next arm went out after the wind-up. The server-side drop of a mid-wind-up arm was not reached in game (the client gate stopped every extra request); it is covered by world self-test step 7 (PASS).\n"
+}

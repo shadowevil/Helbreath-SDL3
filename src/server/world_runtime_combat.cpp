@@ -101,6 +101,7 @@ namespace hb::server
 			const std::optional<game::hit_location> location = hit_location_of_item(*def);
 			const bool full_body = def->equip_position == static_cast<int>(game::equip_position::full_body);
 			const bool on_shield = location == game::hit_location::shield;
+			const bool is_weapon = def->item_type == static_cast<int>(game::item_type::weapon);
 			if (on_shield)
 			{
 				shield = def;
@@ -176,6 +177,29 @@ namespace hb::server
 				case game::item_effect::critical_strike_capacity:
 					profile.critical_capacity += value;
 					break;
+				// HB-0856: a weapon's own day / night / category bonus and reach; the boot refuses them anywhere else
+				case game::item_effect::damage_bonus_by_day:
+					profile.day_damage_bonus = std::max(profile.day_damage_bonus, is_weapon ? value : 0);
+					break;
+				case game::item_effect::damage_bonus_at_night:
+					profile.night_damage_bonus = std::max(profile.night_damage_bonus, is_weapon ? value : 0);
+					break;
+				case game::item_effect::melee_reach_tiles:
+					profile.melee_reach_tiles = std::max(profile.melee_reach_tiles, item.guid == swung_guid ? value : 0);
+					break;
+				// HB-0846: Mana Converting and the three recovery affixes, summed over every worn piece
+				case game::item_effect::damage_to_mana:
+					profile.damage_to_mana_pct += value;
+					break;
+				case game::item_effect::health_recovery_percent:
+					profile.recovery_pct[recovery_hp_index] += value;
+					break;
+				case game::item_effect::mana_recovery_percent:
+					profile.recovery_pct[recovery_mp_index] += value;
+					break;
+				case game::item_effect::stamina_recovery_percent:
+					profile.recovery_pct[recovery_sp_index] += value;
+					break;
 				default:
 					break;
 				}
@@ -194,6 +218,14 @@ namespace hb::server
 				    effect->trigger == static_cast<int>(game::effect_trigger::on_attack) && item.guid == swung_guid)
 				{
 					profile.poison = worn_poison_of(*effect);
+				}
+				// HB-0862 E.9: a weapon's percent against one category (the larger of two)
+				if (effect->kind == static_cast<int>(game::item_effect::damage_percent_vs_category) &&
+				    effect->trigger == static_cast<int>(game::effect_trigger::on_equip) && is_weapon &&
+				    effect->creature_category_id != 0 && effect->value_min > profile.category_damage_pct)
+				{
+					profile.category_damage_id = effect->creature_category_id;
+					profile.category_damage_pct = effect->value_min;
 				}
 			}
 		}
@@ -325,6 +357,13 @@ namespace hb::server
 	bool world_runtime::player_shields_blow(const client_session& target, double now)
 	{
 		return shuns_creatures(target, now) || target.invulnerable;
+	}
+
+	bool world_runtime::player_shields_blow(const client_session& target, const client_session* attacker, double now)
+	{
+		const bool untouchable = attacker != nullptr && attacker != &target &&
+		                         special_ability_active(target, hb::shared::game::item_effect::ability_untouchable, now);
+		return player_shields_blow(target, now) || untouchable;
 	}
 
 	void world_runtime::note_blow_unharmed(client_session* target_player, npc* target_npc,
@@ -638,6 +677,17 @@ namespace hb::server
 		{
 			delta = 0;
 		}
+		// HB-0857 E.6: the untouchable ability refuses another player's blow, shot, spell or field the same way; a status
+		// tick (poison, burn) still lands, and so does a creature's harm.
+		if (delta < 0 && delivery != damage_delivery::status_tick && delivery != damage_delivery::other)
+		{
+			const client_session* harming_player = source.player != nullptr ? source.player : find_session(source.id);
+			if (harming_player != nullptr && harming_player != &victim &&
+			    special_ability_active(victim, hb::shared::game::item_effect::ability_untouchable, now))
+			{
+				delta = 0;
+			}
+		}
 		// HB-0767: a no-damage map (maps.damage_allowed = 0, the jails among them) refuses every harm to the player
 		// standing on it, whatever its source: a creature's spell, a field and a poison tick all end here. Not
 		// `other` (nothing struck: a potion the player drank, and the DEF_CLAUDE_TESTING debug kill, which must be
@@ -654,6 +704,14 @@ namespace hb::server
 		// Zero is neither harmful nor restorative: a peace-stance or no-damage-zone swing still announces itself.
 		const bool harmful = delta < 0;
 		const bool restorative = delta > 0;
+		// HB-0852: taking damage (a DoT tick included) and dealing it put both players in combat; a heal or a blow
+		// refused above (grace, no-damage map, god mode, a script cut to 0) does not. `other` is only a potion, a GM
+		// heal or the debug kill: nothing struck, so no combat.
+		if (harmful && delivery != damage_delivery::other)
+		{
+			note_in_combat(victim, now);
+			note_in_combat(source, now);
+		}
 
 		// HB-0637: a blow flinches unless it is a damage-over-time tick; only a flinch interrupts a cast or a swing.
 		const bool flinches = harmful && delivery_flinches(delivery);
@@ -694,6 +752,10 @@ namespace hb::server
 		victim.current_hp = std::clamp(victim.current_hp + delta, 0, victim.max_hp);
 		// Only a non-restoring change can kill, so a heal at 0 hp is never a death.
 		const bool killed = !restorative && victim.current_hp <= 0;
+		if (harmful && !killed)
+		{
+			convert_damage_to_mana(victim, hp_before - victim.current_hp, delivery);
+		}
 
 		// Self-damage (your own field or spell) is not PvP: it never enters the aggression record or a murder trial.
 		const bool self_inflicted = harm_is_self_inflicted(source, victim.entity.id());
@@ -827,6 +889,10 @@ namespace hb::server
 			delta = -scripted_damage(victim, source, -delta, delivery, critical, now);
 			harmful = delta < 0;
 		}
+		if (harmful && delivery != damage_delivery::other) // other: a potion, a GM heal or the debug kill
+		{
+			note_in_combat(source, now); // HB-0852: dealing damage to a creature, a DoT tick included
+		}
 
 		// A creature's hold breaks on the same signal a player's does (spells.md 4.50 item 15).
 		if (harmful && break_statuses_on_damage(carrier_of(victim), victim.statuses, delta))
@@ -918,6 +984,27 @@ namespace hb::server
 			kill_creature(victim, now, source.id);
 		}
 		return outcome;
+	}
+
+	void world_runtime::convert_damage_to_mana(client_session& victim, int damage, damage_delivery delivery)
+	{
+		namespace game = hb::shared::game;
+
+		// HB-0846 (1999): only a struck player's surviving blow converts; fields and status ticks never do
+		const bool struck = delivery == damage_delivery::melee || delivery == damage_delivery::arrow ||
+		                    delivery == damage_delivery::spell;
+		if (!struck || damage <= 0)
+		{
+			return;
+		}
+		const int pct = std::min(combat_profile_of(victim).damage_to_mana_pct, m_combat.damage_to_mana_cap_pct);
+		if (pct <= 0)
+		{
+			return;
+		}
+		// truncated; a surviving spell hit gives at least 1 MP (1999 added 1 after the percent)
+		const int spell_bonus = delivery == damage_delivery::spell ? mana_converting_spell_bonus : 0;
+		apply_pool_delta(victim, game::stat_pool::mp, damage * pct / game::percent_whole + spell_bonus);
 	}
 
 	int world_runtime::apply_pool_delta(client_session& subject, hb::shared::game::stat_pool pool, int delta)
@@ -1120,7 +1207,11 @@ namespace hb::server
 		const int shot_dy = target_entity.tile_y() - session.entity.tile_y();
 
 		const bool staff_reach = battle_staff && (!battle_staff_reach_needs_bolt || bolt.has_value());
-		const int critical_reach = staff_reach ? battle_staff_critical_reach_tiles : m_combat.crit_attack_range;
+		// HB-0861 E.10: a long-reach weapon (kind 42) lengthens the basic swing and, where longer, the critical's
+		const int weapon_reach = bow == nullptr ? combat_profile_of(session).melee_reach_tiles : 0;
+		const int basic_reach = std::max(hand_melee_reach_tiles, weapon_reach);
+		const int critical_reach =
+			std::max(staff_reach ? battle_staff_critical_reach_tiles : m_combat.crit_attack_range, weapon_reach);
 		// Reach by attack type (dash and critical already gated on full mastery above): a dash lunges one tile from exactly the dash distance
 		// then strikes (1999's DEF_OBJECTATTACKMOVE); a critical reaches crit_attack_range; a basic is adjacent.
 		int reach = game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
@@ -1175,7 +1266,7 @@ namespace hb::server
 		}
 		else
 		{
-			const int max_reach = (attack_type == attack_type_critical) ? critical_reach : hand_melee_reach_tiles;
+			const int max_reach = (attack_type == attack_type_critical) ? critical_reach : basic_reach;
 			if (reach < hand_melee_reach_tiles || reach > max_reach)
 			{
 				return;
@@ -1285,7 +1376,9 @@ namespace hb::server
 		// A battle staff's critical adds no damage, on the melee fallback too: it rolls as a basic swing.
 		swing.rolled_type = battle_staff && attack_type == attack_type_critical ? attack_type_basic : attack_type;
 		swing.harmless = no_damage;
-		swing.reach_tiles = attack_type == attack_type_critical ? critical_reach : hand_melee_reach_tiles;
+		swing.reach_tiles = attack_type == attack_type_critical ? critical_reach
+		                    : attack_type == attack_type_dash  ? hand_melee_reach_tiles // E.10: a dash is unchanged
+		                                                       : basic_reach;
 		swing.weapon_guid = swung_weapon_guid(session);
 		swing.output_scale = attacker_output_scale;
 		double impact_delay =
@@ -1515,12 +1608,16 @@ namespace hb::server
 		// has, with no roll, block, wear or Miss.
 		const int mastery_id = melee_mastery_of(session);
 		const bool refused = target_player != nullptr
-		                         ? player_shields_blow(*target_player, now)
+		                         ? player_shields_blow(*target_player, &session, now)
 		                         : refuses_harm(*target_npc) || strike_evaded(*target_npc, attacker_id);
+		// HB-0857 E.6 / M6: refused by the untouchable ability alone, the attacker's chill / paralyze still lands
+		const bool refused_by_untouchable = refused && target_player != nullptr && !player_shields_blow(*target_player, now);
 		int damage = 0;
 		if (!swing.bolt.has_value())
 		{
-			damage = roll_swing_damage(session, swing.rolled_type, swing.output_scale);
+			// E.11 step 2: the raw roll (with the day / night bonus), then the category percent against a creature
+			damage = category_scaled_damage(combat_profile_of(session), target_npc,
+			                                roll_swing_damage(session, swing.rolled_type, swing.output_scale));
 			if (!refused)
 			{
 				const physical_blow blow{.raw_damage = damage,
@@ -1551,6 +1648,11 @@ namespace hb::server
 					return;
 				}
 				damage = result.damage;
+				// E.11 step 4: the half-health floor against a player (HB-0857 E.3)
+				if (target_player != nullptr)
+				{
+					damage = half_health_strike_damage(session, *target_player, damage, now);
+				}
 			}
 		}
 		// Wear on both sides, outside apply_health_delta: metal met metal, which a spell must not inherit. A shielded
@@ -1583,7 +1685,20 @@ namespace hb::server
 		}
 		else if (!refused && !outcome.evaded && !outcome.killed)
 		{
-			apply_weapon_poison(session, swung_poison, target_player, target_npc, now); // a landed, living blow
+			// E.11 step 6, a landed, living blow: the ability status, the weapon's poison, then the wearer's break
+			if (target_player != nullptr)
+			{
+				apply_ability_status(session, *target_player, now);
+			}
+			apply_weapon_poison(session, swung_poison, target_player, target_npc, now);
+			if (target_player != nullptr)
+			{
+				apply_ability_weapon_break(session, *target_player, now);
+			}
+		}
+		else if (refused_by_untouchable && !outcome.killed)
+		{
+			apply_ability_status(session, *target_player, now); // M6: 1999 applied it under the untouchable blow
 		}
 	}
 
@@ -1930,23 +2045,32 @@ namespace hb::server
 		// HB-0840: a weapon_damage_bonus widens the weapon's range at both ends, and G.6's dice sides (Sharp, Ancient)
 		// raise its max once per die; never the hand's
 		const session_combat_profile& profile = combat_profile_of(session);
-		const hb::shared::game::affix_damage_range range =
-			weapon_def != nullptr
-				? hb::shared::game::affixed_damage_range(weapon_def->damage_min, weapon_def->damage_max,
-				                                         profile.weapon_damage_bonus, profile.weapon_dice_sides,
-				                                         weapon_def->damage_dice)
-				: hb::shared::game::affix_damage_range{.min = m_combat.hand_damage_min,
-				                                       .max = m_combat.hand_damage_max};
-		const int dmg_min = range.min;
-		const int dmg_max = range.max;
-		// Roll, scale by the full STR (+0% at the base floor to +str_damage_bonus_max at the cap; HB-0775), add the
-		// dash bonus. A critical's bonus, the hit roll and every cut are the resolve's (HB-0770).
-		const double str_frac = stat_ramp(full_stats_of(session).strength) * m_combat.str_damage_bonus_max;
-		int total = static_cast<int>(std::lround(m_roll.range(dmg_min, dmg_max) * (1.0 + str_frac)));
+		const int full_strength = full_stats_of(session).strength;
+		// A weapon rolls as 1999 dice and scales by 1 + full STR x str_damage_per_point (STR / 500; HB-0873). Bare
+		// hands roll one die of STR / 12 sides with no multiplier (1999, Game.cpp:53441). Then the dash bonus; a
+		// critical's bonus, the hit roll and every cut are the resolve's (HB-0770).
+		int total = 0;
+		if (weapon_def != nullptr)
+		{
+			const hb::shared::game::affix_damage_range range = hb::shared::game::affixed_damage_range(
+				weapon_def->damage_min, weapon_def->damage_max, profile.weapon_damage_bonus,
+				profile.weapon_dice_sides, weapon_def->damage_dice);
+			const int dice_roll = hb::shared::game::roll_damage_dice(
+				m_roll, hb::shared::game::make_damage_dice_shape(range.min, range.max, weapon_def->damage_dice));
+			total = static_cast<int>(std::lround(
+				dice_roll * hb::shared::game::melee_str_multiplier(full_strength, m_combat.str_damage_per_point)));
+		}
+		else
+		{
+			total = hb::shared::game::roll_hand_damage(m_roll, full_strength, m_combat.hand_str_per_damage_side,
+			                                           m_combat.hand_damage_floor);
+		}
 		if (attack_type == attack_type_dash)
 		{
 			total += m_combat.dash_flat_bonus;
 		}
+		// HB-0860 E.8: a day or night weapon adds its flat damage in its phase of the sky clock, before the scale
+		total += day_night_damage_bonus(profile);
 		// Berserk scales the raw total, the dash bonus included, before the resolve - a boon, not armour-piercing.
 		return scale_damage_output(total, output_scale);
 	}
@@ -1967,7 +2091,8 @@ namespace hb::server
 		flight.attack_type = attack_type;
 		flight.raw_damage = roll_shot_damage(bow, arrow, dx, dy, full_stats_of(session).agility, output_scale,
 		                                     combat_profile_of(session).weapon_damage_bonus,
-		                                     combat_profile_of(session).weapon_dice_sides);
+		                                     combat_profile_of(session).weapon_dice_sides,
+		                                     day_night_damage_bonus(combat_profile_of(session)));
 		flight.shooter_facing = session.entity.facing();
 		flight.impact_at_seconds =
 			now + hb::shared::game::arrow_impact_delay_ms(hasted_swing_ms(swing_haste_pct_of(session)), dx, dy) /
@@ -1981,7 +2106,8 @@ namespace hb::server
 	}
 
 	int world_runtime::roll_shot_damage(const item_definition& bow, const item_definition* arrow, int dx, int dy,
-	                                    int full_agility, double output_scale, int damage_bonus, int dice_sides)
+	                                    int full_agility, double output_scale, int damage_bonus, int dice_sides,
+	                                    int flat_bonus)
 	{
 		namespace game = hb::shared::game;
 
@@ -1994,12 +2120,13 @@ namespace hb::server
 		const hb::shared::game::affix_damage_range bow_range =
 			hb::shared::game::affixed_damage_range(bow.damage_min, bow.damage_max, damage_bonus, dice_sides,
 			                                       bow.damage_dice);
-		const int bow_roll = m_roll.range(bow_range.min, bow_range.max);
+		const int bow_roll = hb::shared::game::roll_damage_dice(
+			m_roll, hb::shared::game::make_damage_dice_shape(bow_range.min, bow_range.max, bow.damage_dice));
 		const int arrow_roll = arrow != nullptr ? m_roll.range(arrow->damage_min, arrow->damage_max) : 0;
 		const int raw = ranged_raw_damage(bow_roll, arrow_roll, falloff);
 		// +0% at the base floor to +agi_damage_bonus_max at the cap, after the falloff and before Berserk
 		const double agi_frac = stat_ramp(full_agility) * m_combat.agi_damage_bonus_max;
-		const int agile = static_cast<int>(std::lround(raw * (1.0 + agi_frac)));
+		const int agile = static_cast<int>(std::lround(raw * (1.0 + agi_frac))) + flat_bonus;
 		return scale_damage_output(agile, output_scale); // Berserk, before the target's armour
 	}
 
@@ -2101,11 +2228,16 @@ namespace hb::server
 		// The physical resolve (HB-0770) against the gear as it stands when the arrow arrives; a shielded player (god
 		// mode HB-0724, arrival grace, invulnerable) decides before the hit roll, as the funnel answers it. The arrow
 		// is spent whatever the outcome.
-		int landed = arrow.raw_damage;
-		const bool refused = player_alive && player_shields_blow(*target_player, now);
+		// HB-0862 E.9: the category percent against the creature the arrow reaches, on the raw shot
+		const int raw_damage =
+			category_scaled_damage(combat_profile_of(*shooter), player_alive ? nullptr : target_npc, arrow.raw_damage);
+		int landed = raw_damage;
+		const bool refused = player_alive && player_shields_blow(*target_player, shooter, now);
+		// HB-0857 M6: refused by the untouchable ability alone, the shooter's chill / paralyze still lands
+		const bool refused_by_untouchable = refused && !player_shields_blow(*target_player, now);
 		if (!refused)
 		{
-			const physical_blow blow{.raw_damage = arrow.raw_damage,
+			const physical_blow blow{.raw_damage = raw_damage,
 			                         .critical = arrow.attack_type == attack_type_critical,
 			                         .from_behind = arrow.shooter_facing == target_entity.facing()};
 			const physical_outcome result = resolve_blow(
@@ -2134,6 +2266,13 @@ namespace hb::server
 		const std::vector<active_status>& wards = player_alive ? target_player->statuses : target_npc->statuses;
 		landed = protection_scaled_damage(
 			landed, catalog_protection_scale(m_spells, wards, hb::shared::game::ranged_pass_aspects()));
+		// A full ward is a refusal for the floor, the status and the break: only a shot that still carries damage counts
+		const bool got_through = !refused && landed > 0;
+		// E.11 step 4: the half-health floor against a player, on a shot that got through (HB-0857 E.3)
+		if (player_alive && got_through)
+		{
+			landed = half_health_strike_damage(*shooter, *target_player, landed, now);
+		}
 		health_outcome outcome;
 		if (player_alive)
 		{
@@ -2152,6 +2291,16 @@ namespace hb::server
 		impact.damage = outcome.damage;
 		impact.killed = outcome.killed ? 1 : 0;
 		broadcast_ranged_impact(impact);
+		// E.11 step 6 on a landed, living shot at a player: the ability status, then the wearer's break (a shot carries
+		// no weapon poison); an untouchable refusal still takes the status (M6)
+		if (player_alive && !outcome.killed && (got_through || refused_by_untouchable))
+		{
+			apply_ability_status(*shooter, *target_player, now);
+		}
+		if (player_alive && got_through && !outcome.killed)
+		{
+			apply_ability_weapon_break(*shooter, *target_player, now);
+		}
 		static_cast<void>(raise_mastery(*shooter, arrow.mastery_id, mastery_units_success)); // gain 0: a hit
 		statistics_note_strike(*shooter, true, arrow.attack_type == attack_type_critical);
 	}

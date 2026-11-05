@@ -1,0 +1,21 @@
+{
+  "id": "HB-0859",
+  "summary": "Kloness weapons: damage from reputation (documented; no reputation system yet)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "backlog",
+  "tags": [
+    7,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-11-04T07:44:09Z",
+  "updated": "2026-11-04T07:44:09Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "1999 Kloness Blade / Axe / Esterk add rating/100 damage (5 to 15) when the wielder's reputation is above 0, and abs(rating)/10 (at most 10) against a player with negative reputation (S:53515-53575). We have no reputation system (user, 2026-11-04: document with research). Research: `.claude/design/plans/special_items_1999.md` (2026-11-04).\n\n**Done when:** a reputation system exists and the Kloness bonus is wired and self-tested; until then this ticket holds the research.\n\nSource: PM session with the user, 2026-11-04."
+}

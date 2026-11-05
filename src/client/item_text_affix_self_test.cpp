@@ -94,6 +94,30 @@ namespace hb::client::item_text
 		constexpr std::uint16_t agile_effect_id = 104;
 		constexpr std::uint16_t agile_id = 4;
 		constexpr std::int32_t agile_haste_pct = 10;
+		// HB-0846: Mana Converting (prefix) and the three recovery suffixes, at the versions the tooltips name
+		constexpr std::uint16_t helmet_id = 14;
+		constexpr std::uint16_t boots_id = 15;
+		constexpr std::uint16_t mana_converting_id = 15;
+		constexpr std::uint16_t health_recovery_id = 16;
+		constexpr std::uint16_t mana_recovery_id = 17;
+		constexpr std::uint16_t stamina_recovery_id = 18;
+		constexpr std::uint16_t mana_converting_attribute_id = 10;
+		constexpr std::uint16_t health_recovery_attribute_id = 11;
+		constexpr std::uint16_t mana_recovery_attribute_id = 12;
+		constexpr std::uint16_t stamina_recovery_attribute_id = 13;
+		constexpr std::uint16_t mana_converting_effect_id = 109;
+		constexpr std::uint16_t health_recovery_effect_id = 110;
+		constexpr std::uint16_t mana_recovery_effect_id = 111;
+		constexpr std::uint16_t stamina_recovery_effect_id = 112;
+		constexpr std::uint8_t mana_converting_version = 7;
+		constexpr std::uint8_t health_recovery_version = 3;
+		constexpr std::uint8_t mana_recovery_version = 2;
+		constexpr std::uint8_t stamina_recovery_version = 1;
+		constexpr std::int32_t mana_converting_pct = 7;
+		constexpr std::int32_t health_recovery_pct = 21;
+		constexpr std::int32_t mana_recovery_pct = 14;
+		constexpr std::int32_t stamina_recovery_pct = 7;
+		constexpr int single_stack = 1; // a boot stacks to one, the only stack an affix may sit on
 		constexpr int worn_durability = 100;
 		constexpr std::int32_t poison_seconds = 8;
 		constexpr int poison_tick_ms = 12000; // the world's default tick (combat.weapon_poison_tick_ms)
@@ -105,7 +129,7 @@ namespace hb::client::item_text
 		constexpr std::uint64_t copy_guid = 4242;
 		// the wire sizes the contract fixes (item_affixes_contracts.md F.4, W.6)
 		constexpr std::size_t contract_inventory_row_bytes = 37;
-		constexpr std::size_t contract_effect_row_bytes = 20;
+		constexpr std::size_t contract_effect_row_bytes = net::item_effect_cache_row_bytes; // 26 since HB-0857
 
 		void push(content_cache& cache, net::cache_resource resource, std::vector<std::uint8_t> bytes)
 		{
@@ -226,6 +250,27 @@ namespace hb::client::item_text
 			net::item_cache_row gold = item_def_row(gold_id, "gold", 0, game::item_type::currency);
 			gold.item_sub_type = static_cast<std::uint16_t>(game::item_sub_type::gold);
 			catalog.items.push_back(gold);
+			// HB-0846: the helmet and boots the new affixes name, and the four effect rows (kinds 43..46, on equip)
+			net::item_cache_row helmet = item_def_row(helmet_id, "helmet", 0, game::item_type::armor);
+			helmet.item_sub_type = static_cast<std::uint16_t>(game::item_sub_type::helmet);
+			helmet.equip_position = static_cast<std::uint16_t>(game::equip_position::head);
+			catalog.items.push_back(helmet);
+			net::item_cache_row boots = item_def_row(boots_id, "boots", 0, game::item_type::armor);
+			boots.item_sub_type = static_cast<std::uint16_t>(game::item_sub_type::boots);
+			boots.equip_position = static_cast<std::uint16_t>(game::equip_position::feet);
+			catalog.items.push_back(boots);
+			catalog.effects.push_back(effect_row(mana_converting_effect_id, game::item_effect::damage_to_mana,
+			                                     game::effect_trigger::on_equip, mana_converting_pct,
+			                                     mana_converting_pct));
+			catalog.effects.push_back(effect_row(health_recovery_effect_id, game::item_effect::health_recovery_percent,
+			                                     game::effect_trigger::on_equip, health_recovery_pct,
+			                                     health_recovery_pct));
+			catalog.effects.push_back(effect_row(mana_recovery_effect_id, game::item_effect::mana_recovery_percent,
+			                                     game::effect_trigger::on_equip, mana_recovery_pct, mana_recovery_pct));
+			catalog.effects.push_back(effect_row(stamina_recovery_effect_id,
+			                                     game::item_effect::stamina_recovery_percent,
+			                                     game::effect_trigger::on_equip, stamina_recovery_pct,
+			                                     stamina_recovery_pct));
 			push(*cache, net::cache_resource::items, net::serialize_items_blob(catalog));
 			net::affix_catalog_cache affixes;
 			affixes.attributes = {
@@ -235,7 +280,11 @@ namespace hb::client::item_text
 				attribute_row(agile_attribute_id, "agile", game::affix_kind::prefix, 0),
 				attribute_row(strong_attribute_id, "strong", game::affix_kind::prefix, strong_color),
 				attribute_row(ancient_attribute_id, "ancient", game::affix_kind::prefix, 0),
-				attribute_row(absorption_attribute_id, "absorption", game::affix_kind::prefix, 0)};
+				attribute_row(absorption_attribute_id, "absorption", game::affix_kind::prefix, 0),
+				attribute_row(mana_converting_attribute_id, "mana_converting", game::affix_kind::prefix, 0),
+				attribute_row(health_recovery_attribute_id, "health_recovery", game::affix_kind::suffix, 0),
+				attribute_row(mana_recovery_attribute_id, "mana_recovery", game::affix_kind::suffix, 0),
+				attribute_row(stamina_recovery_attribute_id, "stamina_recovery", game::affix_kind::suffix, 0)};
 			affixes.affixes = {
 				affix_row(sharp_id, "sharp_v2", sharp_attribute_id, sharp_flat_version, sharp_effect_id),
 				affix_row(poisonous_id, "poisonous_v4", poisonous_attribute_id, first_version, poison_effect_id),
@@ -246,7 +295,15 @@ namespace hb::client::item_text
 				affix_row(ancient_id, "ancient_v1", ancient_attribute_id, first_version, ancient_dice_effect_id,
 				          ancient_durability_effect_id),
 				affix_row(absorption_id, "absorption_v3", absorption_attribute_id, absorption_version,
-				          absorption_effect_id)};
+				          absorption_effect_id),
+				affix_row(mana_converting_id, "mana_converting_v7", mana_converting_attribute_id,
+				          mana_converting_version, mana_converting_effect_id),
+				affix_row(health_recovery_id, "health_recovery_v3", health_recovery_attribute_id,
+				          health_recovery_version, health_recovery_effect_id),
+				affix_row(mana_recovery_id, "mana_recovery_v2", mana_recovery_attribute_id, mana_recovery_version,
+				          mana_recovery_effect_id),
+				affix_row(stamina_recovery_id, "stamina_recovery_v1", stamina_recovery_attribute_id,
+				          stamina_recovery_version, stamina_recovery_effect_id)};
 			push(*cache, net::cache_resource::affixes, net::serialize_affixes_blob(affixes));
 			net::status_effect_cache_row status;
 			status.id = poison_status_id;
@@ -257,10 +314,17 @@ namespace hb::client::item_text
 			     net::serialize_localization_blob(
 					 {{loc::key(loc::ns_affix, "mana_save", loc::field_name), "of Mana Save"},
 			          {loc::key(loc::ns_affix, "poisonous", loc::field_name), "Poisonous"},
-			          {loc::key(loc::ns_affix, "sharp", loc::field_name), "Sharp"}}));
+			          {loc::key(loc::ns_affix, "sharp", loc::field_name), "Sharp"},
+			          {loc::key(loc::ns_affix, "mana_converting", loc::field_name), "Mana Converting"},
+			          {loc::key(loc::ns_affix, "health_recovery", loc::field_name), "of Health Recovery"},
+			          {loc::key(loc::ns_affix, "mana_recovery", loc::field_name), "of Mana Recovery"},
+			          {loc::key(loc::ns_affix, "stamina_recovery", loc::field_name), "of Stamina Recovery"}}));
 			push(*cache, net::cache_resource::loc_item,
 			     net::serialize_localization_blob(
-					 {{loc::key(loc::ns_item, "long_sword", loc::field_name), "Long Sword"}}));
+					 {{loc::key(loc::ns_item, "long_sword", loc::field_name), "Long Sword"},
+			          {loc::key(loc::ns_item, "chestplate", loc::field_name), "Chestplate"},
+			          {loc::key(loc::ns_item, "helmet", loc::field_name), "Helmet"},
+			          {loc::key(loc::ns_item, "boots", loc::field_name), "Boots"}}));
 			push(*cache, net::cache_resource::loc_effect,
 			     net::serialize_localization_blob(
 					 {{loc::key(loc::ns_effect, "poison_on_hit", loc::field_description),
@@ -272,7 +336,15 @@ namespace hb::client::item_text
 			          {loc::key(loc::ns_effect, "durability_percent", loc::field_description),
 			           "+{value_min}% durability."},
 			          {loc::key(loc::ns_effect, "physical_absorb_location", loc::field_description),
-			           "Absorbs {value_min} more physical damage {location}."}}));
+			           "Absorbs {value_min} more physical damage {location}."},
+			          {loc::key(loc::ns_effect, "damage_to_mana", loc::field_description),
+			           "Converts {value_min}% of damage taken into mana."},
+			          {loc::key(loc::ns_effect, "health_recovery_percent", loc::field_description),
+			           "Health recovery +{value_min}%."},
+			          {loc::key(loc::ns_effect, "mana_recovery_percent", loc::field_description),
+			           "Mana recovery +{value_min}%."},
+			          {loc::key(loc::ns_effect, "stamina_recovery_percent", loc::field_description),
+			           "Stamina recovery +{value_min}%."}}));
 			push(*cache, net::cache_resource::loc_status,
 			     net::serialize_localization_blob(
 					 {{loc::key(loc::ns_status_effect, "poison", loc::field_name), "Poisoned"}}));
@@ -497,6 +569,44 @@ namespace hb::client::item_text
 			      "item affix: copy_effect_value sums the type's slots and the affix's");
 		}
 
+		// HB-0846: Mana Converting and the recovery suffixes - names, tooltip lines, effect keys and the boots class
+		void check_recovery_affixes(hb::shared::util::self_test_checks& check, const content_cache& content)
+		{
+			check(instance_name(content, "chestplate", mana_converting_id) == "Mana Converting Chestplate",
+			      "item affix: Mana Converting is a prefix before the piece's name");
+			check(instance_name(content, "helmet", mana_recovery_id) == "Helmet of Mana Recovery",
+			      "item affix: Mana Recovery is a suffix after the helmet's name");
+			check(instance_name(content, "boots", stamina_recovery_id) == "Boots of Stamina Recovery",
+			      "item affix: Stamina Recovery is a suffix after the boots' name");
+			check(instance_name(content, "boots", mana_converting_id) == "Mana Converting Boots",
+			      "item affix: Mana Converting reads on boots too");
+			const auto line_of = [&content](std::uint16_t affix_id)
+			{
+				const net::affix_cache_row* row = content.affix_of(affix_id);
+				const std::vector<std::string> lines =
+					row != nullptr ? affix_lines(content, *row) : std::vector<std::string>{};
+				return lines.size() == 1 ? plain_of(lines[0]) : std::string{};
+			};
+			check(line_of(mana_converting_id) == "Converts 7% of damage taken into mana.",
+			      "item affix: Mana Converting's line reads its percent");
+			check(line_of(health_recovery_id) == "Health recovery +21%.",
+			      "item affix: Health Recovery's line reads its percent");
+			check(line_of(mana_recovery_id) == "Mana recovery +14%.",
+			      "item affix: Mana Recovery's line reads its percent");
+			check(line_of(stamina_recovery_id) == "Stamina recovery +7%.",
+			      "item affix: Stamina Recovery's line reads its percent");
+			check(!game::item_effect_key(game::item_effect::damage_to_mana).empty() &&
+			          !game::item_effect_key(game::item_effect::health_recovery_percent).empty() &&
+			          !game::item_effect_key(game::item_effect::mana_recovery_percent).empty() &&
+			          !game::item_effect_key(game::item_effect::stamina_recovery_percent).empty(),
+			      "item affix: kinds 43..46 each have an item_effect_key");
+			check(game::affix_item_class_of(static_cast<int>(game::item_type::armor),
+			                                static_cast<int>(game::item_sub_type::boots),
+			                                static_cast<int>(game::equip_position::feet), single_stack, 0) ==
+			          game::affix_item_class::boots,
+			      "item affix: sub-type boots (31) classes as boots");
+		}
+
 		void check_worn_total(hb::shared::util::self_test_checks& check, const content_cache& content)
 		{
 			// two worn Agile swords, one broken: only the whole one hastes (the server's profile skips broken gear)
@@ -566,6 +676,7 @@ namespace hb::client::item_text
 		check_name_ink(check);
 		check_affix_line(check, *cache);
 		check_fidelity(check, *cache);
+			check_recovery_affixes(check, *cache);
 		check_worn_total(check, *cache);
 		check_wire(check);
 		return check.ok();

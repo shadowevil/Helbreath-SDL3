@@ -55,6 +55,18 @@ namespace hb::shared::schema::models
 			}
 
 			{
+				table_builder t("special_ability_timers");
+				// HB-0868: a character's special-ability window and cooldown, kept across logout and equip swaps. One row per character
+				// that has ever activated; no row = ready. Unix milliseconds, 0 = not running.
+				t.integer("character_id").key();
+				t.integer("active_until_unix_ms").defaults("0").check("active_until_unix_ms >= 0");
+				t.integer("ready_at_unix_ms").defaults("0").check("ready_at_unix_ms >= 0");
+				// Removing the character removes the row (as buyback_history).
+				t.references_in("character_id", "player", "characters", "id", schemata::ReferentialAction::cascade);
+				model.add_table(t.take());
+			}
+
+			{
 				table_builder t("ground_items");
 				t.integer("ground_instance_id").key().rowid();
 				// world items(id) and maps(id): CASCADE, a ground item goes with its item or its map (X7, X8).

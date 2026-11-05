@@ -3,6 +3,7 @@
 #include "ui_math.h" // round_px
 #include "content_box.h" // the rounded backing and border at the tooltip radius
 #include "font.h"
+#include "graphics_settings.h" // effective_ui_scale: the one UI scale every tooltip draws at
 #include "rich_text.h"
 #include "screen.h" // screen_context
 #include "ui_text_memo.h" // the stat rows, laid out once per bake
@@ -16,9 +17,35 @@
 namespace hb::client::tooltip_style
 {
 
-	fonts bind_fonts(screen_context& ctx, float ui_scale, font_face name_face, float name_scale,
+	scope::scope(renderer& target, const screen_context& ctx)
+		: scope(target, effective_ui_scale(ctx.graphics.ui_scale), true)
+	{
+		target.push_scale_about(m_scale, ctx.mouse_x, ctx.mouse_y);
+	}
+
+	scope::scope(renderer& target, float scale, bool pushed)
+		: m_target(target), m_scale(scale), m_pushed(pushed)
+	{
+	}
+
+	scope scope::front_end_screen(renderer& target)
+	{
+		constexpr float unscaled = 1.0f;
+		return scope(target, unscaled, false);
+	}
+
+	scope::~scope()
+	{
+		if (m_pushed)
+		{
+			m_target.pop_scale();
+		}
+	}
+
+	fonts bind_fonts(screen_context& ctx, const scope& tip, font_face name_face, float name_scale,
 	                 float stat_scale, float desc_scale)
 	{
+		const float ui_scale = tip.scale();
 		const float name_height = ctx.font_bold.get_pixel_height();
 		const float body_height = ctx.font_regular.get_pixel_height();
 		// pass one: bake anything missing, so pass two is all hits and no lookup can evict a reference
@@ -31,8 +58,9 @@ namespace hb::client::tooltip_style
 		             ctx.fonts.at(font_face::general, body_height, ui_scale * desc_scale)};
 	}
 
-	item_fonts bind_item_fonts(screen_context& ctx, float ui_scale)
+	item_fonts bind_item_fonts(screen_context& ctx, const scope& tip)
 	{
+		const float ui_scale = tip.scale();
 		const float name_height = ctx.font_bold.get_pixel_height();
 		const float body_height = ctx.font_regular.get_pixel_height();
 		const float name_density = ui_scale * item_name_scale;
@@ -116,9 +144,10 @@ namespace hb::client::tooltip_style
 		return round_px(static_cast<float>(face.get_line_height()) * scale);
 	}
 
-	anchor_point cursor_anchor(screen_context& ctx, float overlay_scale, int width, int height, int view_height,
+	anchor_point cursor_anchor(screen_context& ctx, const scope& tip, int width, int height, int view_height,
 	                           int held_room)
 	{
+		const float overlay_scale = tip.scale();
 		// the cursor art is unscaled by the UI, hence the divide; a held sprite is centred on the cursor, so it needs its
 		// half-size clearance on every side
 		const int art_w = static_cast<int>(std::lround(static_cast<float>(ctx.cursor_art_width) / overlay_scale));
@@ -219,7 +248,7 @@ namespace hb::client::tooltip_style
 		if (named)
 		{
 			faces.name.draw_text_scaled(target, content.name, static_cast<float>(text_x), static_cast<float>(y),
-			                            faces.name_scale, ui_colors::tooltip_name);
+			                            faces.name_scale, content.name_ink);
 			y += scaled_height(faces.name, faces.name_scale);
 		}
 		if (stats)
@@ -245,7 +274,7 @@ namespace hb::client::tooltip_style
 		{
 			divide();
 			rich_text::draw(target, content.desc, faces.desc, text_x, content.desc.wrap_width, static_cast<float>(y),
-			                rich_text::align::left, ui_colors::tooltip_desc, ui_colors::no_shadow, opaque_alpha);
+			                rich_text::align::left, content.desc_ink, ui_colors::no_shadow, opaque_alpha);
 			y += content.desc.height;
 		}
 		if (content.footer_height > 0 && (named || stats || described))

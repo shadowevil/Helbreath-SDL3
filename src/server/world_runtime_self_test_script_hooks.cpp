@@ -1099,14 +1099,46 @@ namespace hb::server
 		trickle.amount_to = regen_edit;
 		install(trickle, std::nullopt, std::nullopt, 0);
 		player.current_mp = 0;
-		player.last_mp_regen_seconds = 0.0;
+		player.mp_regen = {};
 		static_cast<void>(sim.regen_pool(player, game::stat_pool::mp, now)); // seeds the clock
 		const bool gained = sim.regen_pool(player, game::stat_pool::mp, now + regen_wait);
 		const std::vector<sc::probe_call> regens = calls_of(journal, sc::hook_id::player_on_regen);
-		check(sim.m_combat.regen_mp.interval_max_ms <= 0 ||
+		check(sim.m_combat.regen_mp.interval_ms <= 0 ||
 		          (gained && player.current_mp == regen_edit && regens.size() == 1 &&
 		           regens.front().cause == static_cast<std::int64_t>(sc::pool_kind::mp) && regens.front().base > 0),
 		      std::format("hooks (player): player_on_regen's amount is the gain (mp {})", player.current_mp));
+
+		// HB-0846: recovery gear lifts the base the hook is told - the tick's adjusted points, not the plain ones
+		constexpr int recovery_gear_pct = 400;
+		constexpr double no_variety = 0.0;
+		const double variety_before = sim.m_combat.regen_mp.tick_variety_percent;
+		sim.m_combat.regen_mp.tick_variety_percent = no_variety;
+		sc::probe_config observe = probe_on(journal, sc::hook_bit(sc::hook_id::player_on_regen));
+		install(observe, std::nullopt, std::nullopt, 0);
+		const auto base_with = [&](int recovery_pct)
+		{
+			player.combat_profile.recovery_pct[recovery_mp_index] = recovery_pct;
+			player.combat_profile_stale = false;
+			player.max_mp = pool;
+			player.current_mp = 0;
+			player.mp_regen = {};
+			static_cast<void>(sim.regen_pool(player, game::stat_pool::mp, now));
+			static_cast<void>(sim.regen_pool(player, game::stat_pool::mp, now + regen_wait));
+			const std::vector<sc::probe_call> heard = calls_of(journal, sc::hook_id::player_on_regen);
+			return heard.empty() ? std::int64_t{-1} : heard.back().base;
+		};
+		const double average_share = sim.regen_average_share(sim.m_combat.regen_mp, sim.stat_ramp(player.stats.spirit));
+		const std::int64_t plain_base = base_with(0);
+		const std::int64_t geared_base = base_with(recovery_gear_pct);
+		check(sim.m_combat.regen_mp.interval_ms <= 0 ||
+		          (plain_base == static_cast<std::int64_t>(world_runtime::regen_tick_points(pool, average_share, 0.0)) &&
+		           geared_base == static_cast<std::int64_t>(
+		                              world_runtime::regen_tick_points(pool, average_share, recovery_gear_pct)) &&
+		           geared_base > plain_base),
+		      std::format("hooks (player): player_on_regen's base_amount is the gear-adjusted tick ({} plain, {} at +400%)",
+		                  plain_base, geared_base));
+		sim.m_combat.regen_mp.tick_variety_percent = variety_before;
+		player.combat_profile_stale = true;
 
 		// THE ITEM HOOKS, on the instance's own table.
 		player.inventory.clear();

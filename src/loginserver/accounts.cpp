@@ -486,7 +486,8 @@ namespace hb::server::login
 		const bool names_an_attribute =
 			namesakes.size() == 1 &&
 			game::affix_attribute_fault(game::read_affix_attribute_row(namesakes, namesakes[0])).empty();
-		if (!game::affix_name_clash_fault(affix, names_an_attribute).empty())
+		if (!game::affix_name_clash_fault(affix, names_an_attribute).empty() ||
+		    !game::affix_classes_fault(affix, attribute).empty())
 		{
 			return false;
 		}

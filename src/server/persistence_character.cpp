@@ -263,6 +263,20 @@ namespace hb::server
 				loaded.buyback.push_back(parse_buyback(strict_row(*buyback, stored)));
 			}
 
+			const auto ability_timer =
+				source.select(schema_kind::gamedata, std::string(special_ability_timers_table),
+				              {"active_until_unix_ms", "ready_at_unix_ms"}, by_character); // HB-0868
+			if (!ability_timer.has_value())
+			{
+				return stored_character_status::read_failed;
+			}
+			if (!ability_timer->empty())
+			{
+				const strict_row stored(*ability_timer, (*ability_timer)[0]);
+				loaded.ability_timer =
+					stored_ability_timer{stored.integer("active_until_unix_ms"), stored.integer("ready_at_unix_ms")};
+			}
+
 			// HB-0478: the role, read last so it never gates the character's own reads. No row = player.
 			const auto account = source.select(schema_kind::player, std::string(accounts_table),
 			                                   {"is_gm_available", "name"}, {{"id", account_id}});

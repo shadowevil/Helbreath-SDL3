@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -294,7 +295,10 @@ namespace hb::shared::game
 		none = 0,
 		on_item_use = 1,     // using the item from the bag (a potion drunk, a scroll read)
 		on_cast = 2,         // each spell the wearer casts while the item is EQUIPPED (a wand's mana save, its bonus)
-		on_equipped_use = 3, // using the item while it is EQUIPPED; no item carries one and no use path reads it yet
+		// an ability the wearer switches on with the special-ability key while the item is worn; lifetime_seconds is
+		// how long it stays on, cooldown_ms the wait after it ends (and after the item goes on) before it can be
+		// switched on again
+		on_equipped_use = 3,
 		on_equip = 4,        // the item being EQUIPPED: active while worn, undone when it comes off (a pendant's pet)
 		on_attack = 5,       // each melee swing that hits a target while the item is EQUIPPED (HB-0630)
 	};
@@ -343,9 +347,59 @@ namespace hb::shared::game
 		// HB-0840 phase G (1999):
 		weapon_damage_dice_sides = 32, // on_equip: + value_min sides per die, so the max rises by value x damage_dice
 		physical_absorb_location = 33, // on_equip: + value_min absorb on the piece's own hit location (cap 80)
+		// HB-0856 special items (special_items_contracts.md S.1); the four abilities are on_equipped_use:
+		ability_half_health_strike = 34,    // a blow on a player deals at least half their current HP
+		ability_status_on_hit = 35,         // a blow on a player applies status_effect_id for value_min seconds
+		ability_break_attacker_weapon = 36, // a player's blow on the wearer breaks the weapon it was struck with
+		ability_untouchable = 37,           // players cannot harm the wearer
+		max_hp_penalty_percent = 38,        // on_equip: value_min percent of max HP removed (1..99)
+		damage_bonus_by_day = 39,           // on_equip: + value_min flat swing damage in the day phase
+		damage_bonus_at_night = 40,         // on_equip: + value_min flat swing damage outside the day phase
+		damage_percent_vs_category = 41,    // on_equip: + value_min percent damage vs creature_category_id
+		melee_reach_tiles = 42,             // on_equip: basic-swing reach of value_min tiles (2..8)
+		// HB-0846 / HB-0850 (item_affixes_contracts_h.md H.3), all on_equip:
+		damage_to_mana = 43,                // value_min percent of a surviving blow's HP loss returned as MP (capped by world config)
+		health_recovery_percent = 44,       // + value_min percent on each HP regen tick
+		mana_recovery_percent = 45,         // + value_min percent on each MP regen tick
+		stamina_recovery_percent = 46,      // + value_min percent on each SP regen tick
 	};
 	// The last kind: the schema's item_effects.kind CHECK reads its upper bound from here.
-	inline constexpr item_effect item_effect_last = item_effect::physical_absorb_location;
+	inline constexpr item_effect item_effect_last = item_effect::stamina_recovery_percent;
+
+	// The activated (on_equipped_use) kinds: one worn item at a time may carry one (special_items_contracts.md E.2).
+	inline constexpr std::array special_ability_kinds = {
+		item_effect::ability_half_health_strike, item_effect::ability_status_on_hit,
+		item_effect::ability_break_attacker_weapon, item_effect::ability_untouchable};
+
+	[[nodiscard]] constexpr bool is_special_ability(item_effect kind)
+	{
+		for (const item_effect ability : special_ability_kinds)
+		{
+			if (ability == kind)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// Kind 38's bound: a penalty never removes the whole pool.
+	inline constexpr int max_hp_penalty_percent_max = 99;
+	// Kind 42's bounds in tiles (1999 used 4).
+	inline constexpr int melee_reach_tiles_min = 2;
+	inline constexpr int melee_reach_tiles_max = 8;
+
+	// A worn item's world-sprite pulse (items.glow): the 1999 weapon glare codes. The inventory never shows it.
+	enum class item_glow : std::uint8_t
+	{
+		none = 0,
+		red = 1,
+		green = 2,
+		blue = 3,
+	};
+	// items.glow is a glow id keyed in the client's item_glows.json: the enum names only the first ids, and any u8 is
+	// valid (it rides the wire as one byte). The schema's CHECK upper bound and the server's range check read this.
+	inline constexpr int item_glow_id_max = std::numeric_limits<std::uint8_t>::max();
 
 	// The named item_effects columns of one row (HB-0665); NULL reads as 0. The kind decides which are used.
 	struct effect_named_values
@@ -356,8 +410,9 @@ namespace hb::shared::game
 		int gameobject_id = 0;     // kind 14
 		int color_id = 0;          // kind 11 (0 = normal)
 		int lifetime_seconds = 0;  // kind 14
-		int status_effect_id = 0;  // kind 24
+		int status_effect_id = 0;  // kinds 24 / 28 / 35
 		int recipe_id = 0;         // kind 25
+		int creature_category_id = 0; // kind 41
 	};
 
 	// The wire's value pair for a row: the named columns folded back into the {value_min, value_max} the cache has
@@ -407,7 +462,11 @@ namespace hb::shared::game
 		item_effect::remove_status, item_effect::learn_recipe, item_effect::opens_alchemy,
 		item_effect::weapon_damage_bonus, item_effect::poison_on_hit, item_effect::critical_strike_capacity,
 		item_effect::attack_speed_percent, item_effect::durability_percent, item_effect::weapon_damage_dice_sides,
-		item_effect::physical_absorb_location};
+		item_effect::physical_absorb_location, item_effect::ability_half_health_strike,
+		item_effect::ability_status_on_hit, item_effect::ability_break_attacker_weapon, item_effect::ability_untouchable,
+		item_effect::max_hp_penalty_percent, item_effect::damage_bonus_by_day, item_effect::damage_bonus_at_night,
+		item_effect::damage_percent_vs_category, item_effect::melee_reach_tiles, item_effect::damage_to_mana,
+		item_effect::health_recovery_percent, item_effect::mana_recovery_percent, item_effect::stamina_recovery_percent};
 
 	// The kind's localization key segment: 'effect.<key>.description'. Empty for none or an unknown code.
 	[[nodiscard]] constexpr std::string_view item_effect_key(item_effect kind)
@@ -480,6 +539,32 @@ namespace hb::shared::game
 			return "weapon_damage_dice_sides";
 		case item_effect::physical_absorb_location:
 			return "physical_absorb_location";
+		case item_effect::ability_half_health_strike:
+			return "ability_half_health_strike";
+		case item_effect::ability_status_on_hit:
+			return "ability_status_on_hit";
+		case item_effect::ability_break_attacker_weapon:
+			return "ability_break_attacker_weapon";
+		case item_effect::ability_untouchable:
+			return "ability_untouchable";
+		case item_effect::max_hp_penalty_percent:
+			return "max_hp_penalty_percent";
+		case item_effect::damage_bonus_by_day:
+			return "damage_bonus_by_day";
+		case item_effect::damage_bonus_at_night:
+			return "damage_bonus_at_night";
+		case item_effect::damage_percent_vs_category:
+			return "damage_percent_vs_category";
+		case item_effect::melee_reach_tiles:
+			return "melee_reach_tiles";
+		case item_effect::damage_to_mana:
+			return "damage_to_mana";
+		case item_effect::health_recovery_percent:
+			return "health_recovery_percent";
+		case item_effect::mana_recovery_percent:
+			return "mana_recovery_percent";
+		case item_effect::stamina_recovery_percent:
+			return "stamina_recovery_percent";
 		case item_effect::none:
 			break;
 		}

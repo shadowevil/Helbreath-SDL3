@@ -333,8 +333,12 @@ namespace hb::server
 		appeared.gm_mode = 1;
 		const net::message appeared_wire = appeared.serialize();
 		const std::optional<net::entity_appeared> appeared_back = net::entity_appeared::deserialize(appeared_wire);
-		check(appeared_back.has_value() && appeared_back->gm_mode == 1 && appeared_wire.payload.back() == 1,
-		      "gm mode wire: entity_appeared carries gm_mode as its last byte");
+		// HB-0858 W.5 appended worn_glow after it (empty: one u8 count of 0), HB-0869 the u8 ability_aura (0) after that
+		constexpr std::size_t gm_mode_from_end = sizeof(std::uint8_t) + sizeof(std::uint8_t) + sizeof(std::uint8_t);
+		check(appeared_back.has_value() && appeared_back->gm_mode == 1 && appeared_wire.payload.size() >= gm_mode_from_end &&
+		          appeared_wire.payload[appeared_wire.payload.size() - gm_mode_from_end] == 1 &&
+		          appeared_wire.payload.back() == 0,
+		      "gm mode wire: entity_appeared carries gm_mode just before the worn_glow count (empty: 0), its last byte");
 		net::chat_message said;
 		said.text = "hi";
 		said.speaker_gm = 1;

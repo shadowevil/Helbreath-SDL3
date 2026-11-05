@@ -23,6 +23,7 @@ namespace hb::client
 		int equip_position = 0;
 		int display_id = 0;          // the piece's item display (the tint override keys on it)
 		appearance::item_color color; // HB-0475/0569: the worn layer's tint and its palette usage; id 0 = untinted
+		std::uint8_t glow = 0;        // HB-0858: game::item_glow, the pulse of a special item (0 = none); world sprite only
 	};
 
 	// Fully opaque - what every draw that is not fading a corpse passes for `alpha`.
@@ -158,6 +159,27 @@ namespace hb::client
 			static_cast<void>(modulate);
 			draw_equipment_under_body(look, worn, action, frame, x, y, facing, alpha);
 		}
+
+		// --- worn glow light (HB-0870) ---
+		// The lit worn pieces drawn since the last clear: their own silhouettes, drawn into the light layer one by one
+		// (the screen brackets each with its depth test). The base has none.
+		virtual void clear_worn_glow_lights() {}
+		// Whether the pieces drawn from now on queue their light (on only inside a world body pass), and the x shift
+		// that takes a rippled band's draw position back to the unoffset body.
+		virtual void set_worn_glow_light_queued(bool queued, int x_shift)
+		{
+			static_cast<void>(queued);
+			static_cast<void>(x_shift);
+		}
+		[[nodiscard]] virtual std::size_t worn_glow_light_count() const { return 0; }
+		// the piece's foot anchor, in output-space pixels
+		virtual void worn_glow_light_foot(std::size_t index, int& x, int& y) const
+		{
+			static_cast<void>(index);
+			static_cast<void>(x);
+			static_cast<void>(y);
+		}
+		virtual void draw_worn_glow_light(std::size_t index) { static_cast<void>(index); }
 
 		// --- setup ---
 		// Feeds a new streamed entity its art's per-action frame counts (creature_renderer reads the pak).

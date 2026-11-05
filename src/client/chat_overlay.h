@@ -265,9 +265,18 @@ namespace hb::client
 		// HB-0479: the gm_tag art drawn before a GM-mode speaker's line (nullable: no tag drawn)
 		gm_tag_art* m_gm_tag = nullptr;
 		gm_tag_art* m_bot_tag = nullptr; // HB-0723: the same, for a bot speaker
+#ifdef DEF_CLAUDE_TESTING
+		bool m_staff_tags_hidden = false; // HB-0871: bridge set_staff_tags - no chat tag is drawn
+#endif
 		// The tag art leading `line` (nullptr: none).
 		[[nodiscard]] gm_tag_art* tag_for(const chat_line& line) const
 		{
+#ifdef DEF_CLAUDE_TESTING
+			if (m_staff_tags_hidden)
+			{
+				return nullptr;
+			}
+#endif
 			if (line.speaker_gm)
 			{
 				return m_gm_tag;

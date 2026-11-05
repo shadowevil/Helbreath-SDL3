@@ -1,6 +1,7 @@
 #pragma once
 
 #include "entity_renderer.h"
+#include "item_glows.h"
 #include "shadow.h"
 #include "sprite_collection.h"
 
@@ -66,6 +67,17 @@ namespace hb::client
 		void draw_pose_silhouette(const hb::shared::game::appearance& look, std::uint8_t action, std::size_t frame,
 		                          std::span<const equipped_visual> worn, int x, int y, const color& tint,
 		                          tint_blend blend) override;
+
+		// --- worn glow light (entity_renderer, HB-0870) ---
+		void clear_worn_glow_lights() override { m_glow_lights.clear(); }
+		void set_worn_glow_light_queued(bool queued, int x_shift) override
+		{
+			m_queue_glow_light = queued;
+			m_glow_light_x_shift = x_shift;
+		}
+		[[nodiscard]] std::size_t worn_glow_light_count() const override { return m_glow_lights.size(); }
+		void worn_glow_light_foot(std::size_t index, int& x, int& y) const override;
+		void draw_worn_glow_light(std::size_t index) override;
 
 		// --- the self-composite trio (entity_renderer) ---
 		// Each layer and piece re-drawn additively right after it is drawn; hair included, unlike the silhouette.
@@ -196,7 +208,22 @@ namespace hb::client
 		void stamp_worn_piece(const equipped_visual& piece, std::size_t item_sprite, std::size_t frame, int x,
 		                      int y, const color& tint, tint_blend blend);
 
+		// One lit worn piece drawn this frame: where its own footprint goes into the light layer (HB-0870).
+		struct glow_light_piece
+		{
+			shadow_caster* silhouette = nullptr;
+			const item_glows::item_glow* glow = nullptr;
+			std::size_t sheet = 0;
+			std::size_t frame = 0;
+			int x = 0;
+			int y = 0;
+			bool weapon = false; // a weapon piece takes the glow's weapon_intensity on its core light
+		};
+
 		renderer& m_target;
+		std::vector<glow_light_piece> m_glow_lights;
+		bool m_queue_glow_light = false; // on only inside a world body pass, once per body (the screen sets and resets it)
+		int m_glow_light_x_shift = 0;    // added to a queued piece's x: undoes a ripple band's offset
 		const asset_archives& m_archives;
 		std::array<sex_set, hb::shared::game::appearance_sex_count> m_sets;
 		layer_rules m_rules;

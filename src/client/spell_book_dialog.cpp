@@ -780,7 +780,8 @@ namespace hb::client
 	// The row tooltip
 	//=============================================================================
 
-	void spell_book_dialog::render_cursor_overlay(renderer& target, screen_context& ctx)
+	void spell_book_dialog::render_cursor_overlay(renderer& target, screen_context& ctx,
+	                                              const tooltip_style::scope& tip)
 	{
 		const int hover_row = m_book_rows.hovered();
 		if (active_page() != book_page || hover_row < 0 || m_hover_seconds < tooltip_dwell_seconds)
@@ -791,17 +792,16 @@ namespace hb::client
 		{
 			return;
 		}
-		draw_row_tooltip(target, ctx, m_spells[m_visible[static_cast<std::size_t>(hover_row)]]);
+		draw_row_tooltip(target, ctx, tip, m_spells[m_visible[static_cast<std::size_t>(hover_row)]]);
 	}
 
-	void spell_book_dialog::draw_row_tooltip(renderer& target, screen_context& ctx,
+	void spell_book_dialog::draw_row_tooltip(renderer& target, screen_context& ctx, const tooltip_style::scope& tip,
 	                                         const spell_book_entry& entry) const
 	{
 		// the ITEM tooltip's design (tooltip_style.h, 4.28), with the name pinned to the calligraphic face and
 		// the hierarchy built from size, since that face has no bold (spell_*_scale)
 		namespace ts = tooltip_style;
-		const float overlay_scale = target.active_ui_scale();
-		const ts::fonts faces = ts::bind_fonts(ctx, overlay_scale, font_face::fancy, ts::spell_name_scale,
+		const ts::fonts faces = ts::bind_fonts(ctx, tip, font_face::fancy, ts::spell_name_scale,
 		                                       ts::spell_stat_scale, ts::spell_desc_scale);
 		font& name_font = faces.name;
 		font& stat_font = faces.stat;
@@ -886,7 +886,7 @@ namespace hb::client
 			return;
 		}
 		const ts::anchor_point at =
-			ts::cursor_anchor(ctx, overlay_scale, size.width, size.height, dialog_view_height);
+			ts::cursor_anchor(ctx, tip, size.width, size.height, dialog_view_height);
 		const int footer_y =
 			ts::draw_sections(target, section_faces, content, rect{at.x, at.y, size.width, size.height});
 		if (!m_studying)

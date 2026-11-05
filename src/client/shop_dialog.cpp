@@ -914,24 +914,24 @@ namespace hb::client
 		m_buyback_hover = m_buyback_hover && m_buyback_slot.contains(local_x, local_y);
 	}
 
-	void shop_dialog::render_cursor_overlay(renderer& target, screen_context& ctx)
+	void shop_dialog::render_cursor_overlay(renderer& target, screen_context& ctx, const tooltip_style::scope& tip)
 	{
 		if (active_page() == page_repair)
 		{
 			if (m_repair_hover && m_repair_item.guid != 0)
 			{
-				inventory_panel::render_item_tooltip(target, ctx, m_repair_item);
+				inventory_panel::render_item_tooltip(target, ctx, tip, m_repair_item);
 			}
 			return;
 		}
 		if (m_buyback_hover && !m_sold.empty())
 		{
-			inventory_panel::render_item_tooltip(target, ctx, m_sold.front().item);
+			inventory_panel::render_item_tooltip(target, ctx, tip, m_sold.front().item);
 			return;
 		}
 		if (active_page() == page_buy && m_hover_cost_valid)
 		{
-			inventory_panel::render_item_tooltip(target, ctx, m_hover_cost); // a hovered currency names itself
+			inventory_panel::render_item_tooltip(target, ctx, tip, m_hover_cost); // a hovered currency names itself
 			return;
 		}
 		if (m_hover_index < 0)
@@ -941,11 +941,11 @@ namespace hb::client
 		const int page = active_page();
 		if (page == page_buy && m_hover_index < static_cast<int>(m_filtered_stock.size()))
 		{
-			inventory_panel::render_item_tooltip(target, ctx, m_stock[m_filtered_stock[static_cast<std::size_t>(m_hover_index)]].item);
+			inventory_panel::render_item_tooltip(target, ctx, tip, m_stock[m_filtered_stock[static_cast<std::size_t>(m_hover_index)]].item);
 		}
 		else if (page == page_sell && m_hover_index < static_cast<int>(m_sold.size()))
 		{
-			inventory_panel::render_item_tooltip(target, ctx, m_sold[static_cast<std::size_t>(m_hover_index)].item);
+			inventory_panel::render_item_tooltip(target, ctx, tip, m_sold[static_cast<std::size_t>(m_hover_index)].item);
 		}
 	}
 

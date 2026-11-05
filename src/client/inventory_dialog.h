@@ -60,7 +60,8 @@ namespace hb::client
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_background(renderer& target, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
-		void render_cursor_overlay(renderer& target, screen_context& ctx) override; // the held-item tooltip
+		void render_cursor_overlay(renderer& target, screen_context& ctx,
+		                           const tooltip_style::scope& tip) override; // the held-item tooltip
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
 		void update(double step_seconds) override;
 #ifdef DEF_CLAUDE_TESTING

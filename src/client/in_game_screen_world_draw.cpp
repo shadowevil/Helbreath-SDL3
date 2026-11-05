@@ -462,6 +462,7 @@ namespace hb::client
 		push_pet_draws(extra_seconds, items);
 		// Status auras get their own renderable and tie: ground under the feet, overhead in the air.
 		m_status_auras.clear();
+		m_context.entities.clear_worn_glow_lights(); // HB-0870: this frame's lit worn pieces queue as they draw
 		m_status_statics.clear();
 		m_puffs.begin_frame();
 		for (const auto& remote : m_remote_entities)
@@ -478,7 +479,12 @@ namespace hb::client
 				static_cast<int>(entity_opaque_alpha));
 			push_status_auras(*remote.second.sim, !remote.second.is_creature, remote.second.statuses,
 			                  remote.second.dead ? corpse_draw_band : live_draw_band, fade_alpha, extra_seconds, items);
+			push_ability_aura(*remote.second.sim, remote.second.ability_aura, remote.second.ability_aura_since,
+			                  remote.second.dead ? corpse_draw_band : live_draw_band, fade_alpha, items);
 		}
+		push_ability_aura(m_player, m_player_ability_aura, m_player_ability_aura_since,
+		                  m_player_dead ? corpse_draw_band : live_draw_band,
+		                  status_body_alpha_of(m_player_status_veil_fade), items);
 		push_status_auras(m_player, true, m_player_statuses, m_player_dead ? corpse_draw_band : live_draw_band,
 		                  status_body_alpha_of(m_player_status_veil_fade), extra_seconds, items);
 		m_puffs.end_frame();
@@ -838,8 +844,12 @@ namespace hb::client
 				const bool self_composite =
 					tint.a > 0 && item.status_tint_mode == status_tint_model::composite;
 				// Every pass of the body at a given x, so a ripple (spells.md 4.80) can draw the composite per band.
+				// HB-0870: a worn glow queues its light once per body: not for a corpse, not again for a later band
+				bool glow_light_pending = item.draw_band != corpse_draw_band;
 				const auto draw_body_at = [&](const int body_x)
 				{
+					compositor.set_worn_glow_light_queued(glow_light_pending, screen_x - body_x);
+					glow_light_pending = false;
 					// under-body layer (a back-facing cape) draws between the shadow and the body so the body
 					// then occludes it; the rest of the gear draws over the body just below.
 					if (!worn.empty())
@@ -925,6 +935,7 @@ namespace hb::client
 				{
 					draw_body_at(screen_x);
 				}
+				compositor.set_worn_glow_light_queued(false, 0); // the body pass is over: no later draw queues a light
 				if (set_shadowed && !m_effects_after_grass)
 				{
 					draw_set_shimmer(item, extra_seconds);
@@ -1278,6 +1289,12 @@ namespace hb::client
 
 	void in_game_screen::draw_gm_tags(renderer& target, double extra_seconds)
 	{
+#ifdef DEF_CLAUDE_TESTING
+		if (m_staff_tags_hidden)
+		{
+			return;
+		}
+#endif
 		m_gm_tag.load(target, m_context.archives, m_context.resampler);
 		m_bot_tag.load(target, m_context.archives, m_context.resampler);
 		if (!m_gm_tag.loaded() && !m_bot_tag.loaded())
@@ -1341,8 +1358,12 @@ namespace hb::client
 			const item_catalog::item_display* display = item_catalog::get(eq.display_id);
 			if (display != nullptr && !display->model.empty())
 			{
+				// HB-0858: the own gear reads the items cache (W.4); a remote piece carries the wire's worn_glow
+				const hb::shared::net::item_cache_row* definition =
+				    eq.item_id > 0 ? m_context.content.item_of(static_cast<std::uint16_t>(eq.item_id)) : nullptr;
 				worn.push_back(equipped_visual{display->model, eq.worn_slot, eq.display_id,
-				                               item_art::color_of_piece(m_context.content, eq.item_id, eq.color_id)});
+				                               item_art::color_of_piece(m_context.content, eq.item_id, eq.color_id),
+				                               definition != nullptr ? definition->glow : eq.glow});
 			}
 		}
 		return worn;

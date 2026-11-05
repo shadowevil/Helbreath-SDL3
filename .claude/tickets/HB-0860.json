@@ -1,0 +1,23 @@
+{
+  "id": "HB-0860",
+  "summary": "Day / night damage bonus on the in-game clock (Dark Executor, Lighting Blade)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "backlog",
+  "tags": [
+    7,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-11-04T07:44:09Z",
+  "updated": "2026-11-04T21:30:33Z",
+  "links": {
+    "commits": [
+      "2503e58e"
+    ],
+    "files": [],
+    "tickets": []
+  },
+  "body": "1999 Dark Executor deals +4 damage at night and Lighting Blade +4 by day, on a real-time half-hour cycle (S:53544, S:53549, S:855-858). User decision 2026-11-04: follow our in-game day and night clock instead. Research: `.claude/design/plans/special_items_1999.md` (2026-11-04).\n\n**Done when:** an item effect can add damage by time of day from the sky clock, and both weapons carry it, self-tested at day and night.\n\nSource: PM session with the user, 2026-11-04.\n\n**Landed, 2026-11-04:** in 2503e58e; world self-test PASSED 3878/3878 covers the mechanism (E.8-E.10 / reach 4 vs 5). Not seen in game: the weapon's STR requirement is above what a level-19 pool character can reach (cap 74), and the server sky clock cannot be moved from the bridge. User: a hand test with a high-stat character would close it.\n\n**Closed 2026-11-04:** user hand-tested in game (Dark Executor / Lighting Blade work; Demon Slayer's effect shows, no balancing now).\n"
+}

@@ -293,6 +293,7 @@ namespace hb::server
 		{
 			m_statistics.map_changed(session.character_id, session.map_id, statistics_time::now());
 		}
+		resend_own_ability_aura(session, m_now_seconds); // HB-0869: the client reset its aura on entry / map change
 		static_cast<void>(fire_hook<scripts::hook_map_after_player_enter>(
 			session.map_id, m_now_seconds,
 			[&](const scripts::hook_context& context)

@@ -364,11 +364,17 @@ def require_staged_map() -> None:
 		raise VerifyFail("stage/shared/maps/travelerzone.map missing - run map_convert_verify.ps1 first")
 
 
+# 2 projects x 6 compilers: a bare /m lagged the user's machine; keep builds under 50% of RAM (user, 2026-11-04;
+# environment/2.1-build.md)
+BUILD_WORKER_FLAGS = ["/m:2", "/p:CL_MPCount=6"]
+
+
 def build_projects(msbuild, projects, configuration) -> None:
 	"""MSBuild each src-relative project; raises VerifyFail('build failed: <project>') on a non-zero exit."""
 	for project in projects:
 		code = subprocess.call([str(msbuild), str(REPO_ROOT / "src" / project), f"/p:Configuration={configuration}",
-			f"/p:Platform={PLATFORM}", f"/p:SolutionDir={REPO_ROOT}\\", "/m", "/v:minimal", "/nologo", "/nodeReuse:false"])
+			f"/p:Platform={PLATFORM}", f"/p:SolutionDir={REPO_ROOT}\\", *BUILD_WORKER_FLAGS, "/v:minimal", "/nologo",
+			"/nodeReuse:false"])
 		if code != 0:
 			raise VerifyFail(f"build failed: {project}")
 

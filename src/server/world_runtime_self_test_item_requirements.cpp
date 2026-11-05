@@ -356,11 +356,11 @@ namespace hb::server
 		// 5. THE BAG FULL: worn rows count, so a bag over its limit has no room - the sword drops at the feet.
 		set_strength(heavy_min);
 		sim.handle_equip(player, net::equip_request{.guid = sword_guid});
-		const int kept_limit = sim.m_ground.inventory_item_max;
-		sim.m_ground.inventory_item_max = 0;
+		const int kept_limit = sim.m_ground.inventory_max;
+		sim.m_ground.inventory_max = 0;
 		from = mark_now();
 		set_strength(heavy_min - 1);
-		sim.m_ground.inventory_item_max = kept_limit;
+		sim.m_ground.inventory_max = kept_limit;
 		const bool on_ground = std::ranges::any_of(sim.m_ground_items,
 			[&player](const ground_item& item)
 			{

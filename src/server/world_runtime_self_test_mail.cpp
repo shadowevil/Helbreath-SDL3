@@ -663,11 +663,11 @@ namespace hb::server
 		          gold_of(bob) == bob_gold_before + gold_sent && bob.mail.back().gold == 0 &&
 		          take(bob, first_letter, net::mail_take_gold) == net::mail_reason::item_missing,
 		      "mail take: the gold lands in the purse once; a second take of it is item_missing");
-		const int saved_bag_limit = sim.m_ground.inventory_item_max;
-		sim.m_ground.inventory_item_max = sim.bag_slots_used(bob);
+		const int saved_bag_limit = sim.m_ground.inventory_max;
+		sim.m_ground.inventory_max = sim.bag_slots_used(bob);
 		const bool full_bag = take(bob, first_letter, sword_guid) == net::mail_reason::bag_full &&
 		                      bob.mail.back().attachments.size() == 2;
-		sim.m_ground.inventory_item_max = saved_bag_limit;
+		sim.m_ground.inventory_max = saved_bag_limit;
 		check(full_bag, "mail take: a bag with no free slot is bag_full and the letter keeps the item");
 		const std::size_t takes_before = units_of(unit_mail_take).size();
 		const bool letter_carries_affix =

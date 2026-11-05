@@ -1,0 +1,23 @@
+{
+  "id": "HB-0866",
+  "summary": "GM /reset <stat|mastery|profession|level> [--player Name]",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    13,
+    7
+  ],
+  "author": "pm",
+  "created": "2026-11-04T14:11:16Z",
+  "updated": "2026-11-04T15:37:51Z",
+  "links": {
+    "commits": [
+      "bb37081e"
+    ],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User request 2026-11-04: \"/resetstats <optional player default self>\". GM command `/resetstats [--player Name]` (the --flag rule for an optional named value, as /abilityready): every primary stat of an online character goes back to the base 10, and every point the character has earned (creation plus level-ups) returns unspent. User choice 2026-11-04: all 10, points refunded (not the creation preset).\n\nWork: hb_world migration 0204 (chat_commands id 18 `resetstats`, role 50, one optional player parameter, lang rows under `chatcmd.reset_stats.*`), the server command beside cmd_set_stats, max pools recomputed and HP/MP/SP clamped, the client told (the same updates /setstats sends), a world self-test.\n\n**Done when:** a GM resets self and another online player in game, the stats read 10, unspent points equal the level's total, and the self-test passes.\n\nSource: user message 2026-11-04.\n\n**Redesign, 2026-11-04 (user):** \"OR even better /reset <stat, mastery, profession, level> <optional player default self>\". Now `/reset <stat|mastery|profession|level> [--player Name]`, chat command id 18 `reset`, migration 0204_reset_command.sql. User choices: stat = all 10, every earned point refunded; mastery = every mastery to 0; profession = every profession unlearned; level = level 1 and 0 exp, stats reset to 10 with the level-1 points (masteries and professions untouched).\n\n**Closed, 2026-11-04:** landed in bb37081e; 0204 applied on DEV. In game: /reset stat (64 points at level 19, sheet refreshed live), mastery (DB 14 rows sum 125 -> 0; no client window shows masteries, display unverified), profession (3 unlearned), level (19 -> 1, exp 0, stats 10), --player Pool02, and both refusals verified; world self-test 3896/3896.\n"
+}

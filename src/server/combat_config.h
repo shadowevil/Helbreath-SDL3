@@ -18,9 +18,6 @@
 namespace hb::server
 {
 
-	// How far a regen weight map's shares may sum from 1.0 before the boot warns (evaluation clamps regardless).
-	inline constexpr double regen_weight_sum_epsilon = 0.001;
-
 	// The player's seven primary stats + level, mirroring the characters table columns
 	// (decisions/progression-and-stats.md on why Charisma was dropped for Spirit and Agility).
 	struct stat_block
@@ -47,8 +44,11 @@ namespace hb::server
 	// never an error: the parser already warned about an unknown key once at boot. (see decisions/server-tuning.md)
 	[[nodiscard]] std::optional<int> stat_term_value(std::string_view term, const stat_block& stats);
 
-	// A derived-pool formula (max HP/MP/SP): sum of (stat-or-level) * multiplier, floored, clamped to at
-	// least 1. Terms are optional and data-driven from worldserver.json.
+	// The one term that is not a stat: its weight is a flat amount added before flooring (HB-0865).
+	inline constexpr std::string_view flat_base_term = "base";
+
+	// A derived-pool formula (max HP/MP/SP): sum of (stat-or-level) * multiplier plus the flat base, floored,
+	// clamped to at least 1. Terms are optional and data-driven from worldserver.json.
 	struct pool_formula
 	{
 		std::unordered_map<std::string, double> terms;
@@ -59,27 +59,14 @@ namespace hb::server
 		[[nodiscard]] bool operator==(const pool_formula&) const = default;
 	};
 
-	// Who drives one axis of a pool's regen, as a {stat: share} map summing to 1.0; each share is a percentage of the
-	// axis's cap ({"mag": 0.65} = MAG drives 65% of it), unlike pool_formula's raw stat multiply.
-	struct regen_weights
-	{
-		std::unordered_map<std::string, double> terms;
-
-		[[nodiscard]] bool operator==(const regen_weights&) const = default;
-	};
-
-	// Per-pool passive regen: a tick fires on a randomized interval and restores a rolled amount, each axis driven by
-	// its own {stat: share} weight map at the 10-pt stat baseline (see decisions/server-tuning.md).
+	// Per-pool passive regen (HB-0853): a tick fires every interval_ms and restores a rolled share of the pool's max.
+	// The refill time from empty falls with Spirit, from the Spirit-10 value to the Spirit-cap value.
 	struct regen_config
 	{
-		int interval_min_ms = 11000;    // ms, the random-timer wait floor before a tick is rolled
-		int interval_max_ms = 19000;    // ms, the random-timer wait ceiling
-		int amount_min = 1;             // rolled tick amount at the baseline, floor
-		int amount_max = 3;             // rolled tick amount at the baseline, ceiling
-		double amount_bonus_max = 2.0;  // ceiling the amount weights scale a tick up by (2.0 = +200%)
-		double interval_cut_max = 0.40; // ceiling the interval weights shorten the wait by (0.40 = -40%)
-		regen_weights amount;           // who drives how much a tick restores
-		regen_weights interval;         // who drives how often a tick fires
+		int interval_ms = 15000;                           // ms, the fixed wait between ticks
+		double empty_to_full_seconds = 200.0;              // s, refill from empty at Spirit 10 (the base stat)
+		double empty_to_full_seconds_max_spirit = 180.0;   // s, refill from empty at the Spirit cap
+		double tick_variety_percent = 50.0;                // each tick's share is the average +/- this percent
 
 		[[nodiscard]] bool operator==(const regen_config&) const = default;
 	};
@@ -162,20 +149,22 @@ namespace hb::server
 	// no DB tool). Defaults mirror the verified original formulas, applied when a key is missing.
 	struct combat_config
 	{
-		int hand_damage_min = 1;          // bare-hand attack roll floor (no items yet)
-		int hand_damage_max = 5;          // bare-hand attack roll ceiling
+		int hand_damage_floor = 1;        // the least a bare-hand blow deals (1999: a roll of 0 or less becomes 1)
+		int hand_str_per_damage_side = 12; // bare hands roll one die of full STR / this sides (1999: STR / 12)
 		int attack_swing_ms = 600;        // ms per melee swing and the minimum interval between swings
 		// HB-0840: the shortest full swing or bow shot Agile's haste reaches (game::hasted_swing_ms)
 		int attack_swing_floor_ms = 300;
 		// HB-0840 G.5: a weapon poison's tick interval, as 1999 (12 s), whatever the status row's own tick
 		int weapon_poison_tick_ms = 12000;
+		// HB-0846: the most of a blow's damage worn Mana Converting gear returns as MP, as 1999 capped it (13)
+		int damage_to_mana_cap_pct = 13;
 		// HB-0775: how much slower a melee swing is at its weapon's equip minimum (half its STR requirement), in
 		// percent of a full swing; linear back to a full swing at the requirement. The extra is all wind-up.
 		int full_swing_slowest_pct = hb::shared::game::full_swing_slowest_pct_default;
 		int dash_flat_bonus = 0;          // flat damage on a dash (attack_type 1) (see decisions/server-tuning.md)
 		int crit_attack_range = 3;        // tiles (Chebyshev) a critical's reach overrides the 1-tile melee range with
 
-		double str_damage_bonus_max = 1.0; // melee damage multiplier at max STR (1.0 = +100%), linear from the floor
+		double str_damage_per_point = 0.002; // melee multiplier per point of full STR (1999: STR / 500; HB-0873)
 		// HB-0775 (user, 2026-10-29: "200 AGI should offer 50% more weapon damage"): bow damage at the AGI cap
 		double agi_damage_bonus_max = 0.5;
 		physical_rules physical;           // HB-0770: hit, block, location, absorb and critical rules
@@ -194,6 +183,9 @@ namespace hb::server
 		regen_config regen_hp; // per-pool passive regen (see regen_config)
 		regen_config regen_mp;
 		regen_config regen_sp;
+		// HB-0852: seconds after dealing or taking damage that HP regen's countdown is frozen; 0 = no pause. MP and SP
+		// are never paused by combat.
+		double hp_combat_pause_seconds = 3.0;
 
 		// per-stat hard cap, also the level-up allocation ceiling. There is no total cap: what the seven stats can
 		// sum to follows from the creation points, the level cap and points per level (stat_total_max).

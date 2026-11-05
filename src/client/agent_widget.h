@@ -227,6 +227,7 @@ namespace hb::client
 		fishing_auto_strike, // strike the own bobber on the next pull or nibble, after a delay (HB-0715)
 		light_clock,         // pin the fixture lights' clock for a pixel compare, or follow it again (HB-0720)
 		press_bench,         // time the grass press field builds of every creature's death pose, or pick the live path (HB-0748)
+		set_staff_tags,      // show or hide the GM / bot tags over characters and in the chat log (HB-0871)
 	};
 
 	// press_bench's live_path words (HB-0748) - a wire contract with the MCP bridge: the pre-HB-0748 press, or the shipped.
@@ -271,6 +272,8 @@ namespace hb::client
 		std::string feed_font; // body or title
 		// set_god: god mode wanted
 		bool god = false;
+		// set_staff_tags: the GM / bot tags wanted visible
+		bool staff_tags_visible = true;
 		// fishing_auto_strike: "pull", "nibble" or "off", and the delay after that event
 		std::string fishing_on;
 		int fishing_delay_ms = 0;

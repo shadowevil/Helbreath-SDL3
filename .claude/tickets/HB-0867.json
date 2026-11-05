@@ -1,0 +1,26 @@
+{
+  "id": "HB-0867",
+  "summary": "Special items follow-ups: zero status seconds, broken ability item rule, swapped ticket comments",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    13,
+    2
+  ],
+  "author": "pm",
+  "created": "2026-11-04T14:21:29Z",
+  "updated": "2026-11-04T15:37:51Z",
+  "links": {
+    "commits": [
+      "bb37081e"
+    ],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0857"
+    ]
+  },
+  "body": "Found by the hba-documentation session reading 2503e58e (code read, not run), 2026-11-04; PM checked (b)/(c) locations.\n\n(a) ck_item_effects_value_range_by_kind (src/schema/models/world_model.cpp:707-716 as of 2026-11-04) accepts value 0 for kinds 35 (ability_status_on_hit, seconds) and 41 (damage_percent_vs_category), and special_items_resolve does not check the value. A kind 35 row with 0 s would apply its status with duration_ms 0, which apply_status reads as indefinite. No shipped row has 0 (latent).\n\n(b) item_may_wear_ability counts a BROKEN worn ability item while worn_ability_of skips it, so notice 83 can name subject 0, and a request can answer notice 80 while an ability item is still worn. One rule for a broken ability item is needed in both.\n\n(c) Code comments swap tickets: Blood is HB-0863 and day/night is HB-0860 (the ticket store), but world_runtime.cpp:936, world_runtime.h:1300, world_runtime_inventory.cpp:75/355, world_runtime_leveling.cpp:64 say HB-0860 for Blood, and world_runtime.h:3229 / world_runtime_combat.cpp:2027 say HB-0863 for day/night.\n\n**Done when:** (a) value >= 1 for kinds 35/41 in the model CHECK and refused at resolve; (b) one broken-item rule with a self-test; (c) the comments name the right ticket; world self-test passes.\n\nSource: cross-session message from hb-wiki-documentation, 2026-11-04.\n\n**Closed, 2026-11-04:** landed in bb37081e: model CHECK (live on DEV, read from information_schema), resolve refusal and the broken-item rule self-tested; comment ticket numbers fixed.\n"
+}
