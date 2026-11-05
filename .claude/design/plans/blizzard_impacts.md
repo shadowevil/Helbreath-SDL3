@@ -43,6 +43,22 @@ current corridor (a 3x3 per step, centre direct, ring 50%) and the aim 3x3 plus 
 - Aim 3 tiles away or closer: the splash can hit the caster.
 - Aim more than 3 tiles away: the caster is never hit by their own Blizzard.
 
+## Edge cases (user, 2026-11-05)
+
+- An impact past a target's cap of 3 deals no damage but still freezes (and refreshes the freeze).
+- Within the 3-tile caster range the caster is fair game for everything: a zone that holds the caster's tile can
+  hit them with a full impact, as well as splash.
+- A corridor side tile that falls inside the zone is kept: that zone tile just takes an extra impact.
+
+## Server shape (proposal accepted by the PM, 2026-11-05)
+
+New outcome target `impact_line` (6); behaviour stays `ice_linear` (1), so Earth Shock Wave and Bloody Shock Wave
+are untouched. One impact list is rolled per cast at resolution from a dedicated `m_impact_roll`. The damage row
+(radius 1, splash 50%) and the freeze row (radius 0) both read that list. Impacts spend
+`max_hits_per_target_total` (3); splash never does. The existing `spell_cast_resolved` (0x00BC) carries one beat per
+impact (repeats allowed); corridor step s at `s * beat_step_ms`, zone impact i at
+`(Chebyshev(caster, aim) + 1 + i) * beat_step_ms`. Blizzard's aim-area and aim-tile rows (o3, o4) retire.
+
 ## Settled (user, 2026-11-05)
 
 1. The zone takes exactly 4 impacts.

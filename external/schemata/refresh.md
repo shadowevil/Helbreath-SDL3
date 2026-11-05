@@ -13,33 +13,33 @@ refresh these archives, update the pinned commit below in the same change set.
 | | |
 |---|---|
 | Source | `https://github.com/shadowevil/schemata` (locally `source/entityframeworkcpp`) |
-| Tag | `v0.1.0-rc.24` |
-| Commit | `ea70255a28e2700928531eeb2bcfd4caab05e488` |
-| Vendored | 2026-10-18 (HB-0635) |
+| Tag | `v0.1.0-rc.27` |
+| Commit | `030da39497be5d3a2056f16ac15fcc6b088dad6f` |
+| Vendored | 2026-11-05 (HB-0879) |
 | Version | Schemata 0.1.0 (CMake reports the release without its `-rc` suffix) |
 | Backends | `sch_mysql` only (MySQL client from `external/mysql`). `sch_sqlite` was vendored until MySQL plan P6 removed it, 2026-09-30 |
 | Built with | MSVC 19.51.36260.0, Windows SDK 10.0.26100.0, x64, CMake generator "Visual Studio 18 2026" |
-| Previously | `v0.1.0-rc.23` (`3e898d7c`, 2026-10-18, HB-0624, straight from rc.20: rc.21 and rc.22 were never vendored), `v0.1.0-rc.20` (`a57b6430`, 2026-10-13, HB-0521), `v0.1.0-rc.19` (`9abe4264`, 2026-10-13, HB-0489), `v0.1.0-rc.18` (`48f4e40c`, 2026-10-12), `v0.1.0-rc.17` (`1fea276d`, 2026-10-11, HB-0451), `v0.1.0-rc.16` (`eb0a1b8a`, 2026-10-01, HB-0257), `v0.1.0-rc.15` (`c008a826`, 2026-10-01, HB-0250), `v0.1.0-rc.14` (`dd9de4c6`, 2026-09-30, HB-0183, straight from rc.11: rc.12 `18797b3e` and rc.13 `dd561117` were never vendored), `v0.1.0-rc.11` (`fed066f9`, 2026-09-29), `v0.1.0-rc.10` (`1da362e9`, 2026-09-29), `v0.1.0-rc.8` (`8f169a9c`, 2026-09-29), `v0.1.0-rc.7` (`2f62d209`, 2026-09-29), `v0.1.0-rc.5` (`3419710f`), `v0.1.0-rc.4` (`a0c07d0`) and `v0.1.0-rc.3` (`fbbbb1a`), 2026-09-16; `v0.1.0-rc.1` (`09900071`), 2026-09-15 |
+| Previously | `v0.1.0-rc.24` (`ea70255a`, 2026-10-18, HB-0635; rc.25 and rc.26 were never vendored), `v0.1.0-rc.23` (`3e898d7c`, 2026-10-18, HB-0624, straight from rc.20: rc.21 and rc.22 were never vendored), `v0.1.0-rc.20` (`a57b6430`, 2026-10-13, HB-0521), `v0.1.0-rc.19` (`9abe4264`, 2026-10-13, HB-0489), `v0.1.0-rc.18` (`48f4e40c`, 2026-10-12), `v0.1.0-rc.17` (`1fea276d`, 2026-10-11, HB-0451), `v0.1.0-rc.16` (`eb0a1b8a`, 2026-10-01, HB-0257), `v0.1.0-rc.15` (`c008a826`, 2026-10-01, HB-0250), `v0.1.0-rc.14` (`dd9de4c6`, 2026-09-30, HB-0183, straight from rc.11: rc.12 `18797b3e` and rc.13 `dd561117` were never vendored), `v0.1.0-rc.11` (`fed066f9`, 2026-09-29), `v0.1.0-rc.10` (`1da362e9`, 2026-09-29), `v0.1.0-rc.8` (`8f169a9c`, 2026-09-29), `v0.1.0-rc.7` (`2f62d209`, 2026-09-29), `v0.1.0-rc.5` (`3419710f`), `v0.1.0-rc.4` (`a0c07d0`) and `v0.1.0-rc.3` (`fbbbb1a`), 2026-09-16; `v0.1.0-rc.1` (`09900071`), 2026-09-15 |
 
 The archives vendored now (sha256; configure printed `sch_sqlite : disabled`, `sch_mysql : enabled`,
 `sch_mariadb : disabled`, and both configurations built with 0 warnings):
 
 | file | sha256 |
 |---|---|
-| `lib/x64/debug/sch_cored.lib` | `181b801fa4d3ddc37a94ee98ce43fa6fbf7e58c6094c310d7ff39fdd467d6c73` |
-| `lib/x64/debug/sch_cored.pdb` | `4a2e51a078fd583f8b77f0a97555ec467fc498bcb13fbf77fa4425ca4d6b23d1` |
-| `lib/x64/debug/sch_mysqld.lib` | `4d1b7451c018c2e5c23a0e637eed6e24ae8e3c41d81f408ef63bd59846ecfbe5` |
-| `lib/x64/debug/sch_mysqld.pdb` | `190874523cdd756fb1d36ba1251d3c0275bf2b6f141de3a03fba5c940096a8b1` |
-| `lib/x64/release/sch_core.lib` | `22d71368c4227b1ea269277ddc2baf6ba5c454f27bca5114c8f727323b958445` |
-| `lib/x64/release/sch_core.pdb` | `dbe3515258939d88faeb3a20d50294963f910104b1131cef6c5061b8557c4620` |
-| `lib/x64/release/sch_mysql.lib` | `e21fb213780c9d746dca7e631f15c2866aeac6696fb4a3f4f3e1c1cc605464cd` |
-| `lib/x64/release/sch_mysql.pdb` | `bd1a17e2218df30537880488c2706afc316e65f4e8de1d69cfbee796202f738a` |
+| `lib/x64/debug/sch_cored.lib` | `7b50e885a9117daf14f46974d09cdc4bc9a5588e3944250dde1e6b459138cdad` |
+| `lib/x64/debug/sch_cored.pdb` | `dedc67b966cb5ea61891534b704547d7b2f123447bb02599a19239d19d9e4e9e` |
+| `lib/x64/debug/sch_mysqld.lib` | `9f1c676771ec3d64403c25e6e52246561343cb14bcdb313b45bce23fa069ef48` |
+| `lib/x64/debug/sch_mysqld.pdb` | `1ff22c772228c7cf0adb7205a5f718b4637861d9a31bafd83a22d7fecd8f55d4` |
+| `lib/x64/release/sch_core.lib` | `72f17d5612efb88592eae75b75c3b1303192941c31526d392379b101cdf2d312` |
+| `lib/x64/release/sch_core.pdb` | `6ae98b3b41dc8aabb587dc54aef3f7f6c8059f85bc4e257fc904162a02b1e098` |
+| `lib/x64/release/sch_mysql.lib` | `dac232288b2415f1cfbd79a245818c044e61fcb7878a33fd302facd2a7be148b` |
+| `lib/x64/release/sch_mysql.pdb` | `d19a308080fe204e6974ece49345fd8704ed60b97e7044c116cc3ca15f1089ea` |
 
 The tags are annotated, so a tag object's own SHA is not the commit's. Pin the TAG when
 re-fetching, never a branch, and confirm what it peels to before building:
 
 ```bash
-git -C <schemata> rev-parse "v0.1.0-rc.24^{commit}"   # expect ea70255a28e2700928531eeb2bcfd4caab05e488
+git -C <schemata> rev-parse "v0.1.0-rc.27^{commit}"   # expect 030da39497be5d3a2056f16ac15fcc6b088dad6f
 ```
 
 Run that in Git Bash, not PowerShell - PowerShell mangles `^{commit}` and will hand you the
@@ -186,6 +186,22 @@ their "Upgrading from" notes against these numbers on every refresh:
   fingerprint, so it is for ONE run, never every start. Not wired into our code yet (see the PM report for the
   proposed `--reorder-columns` boot option).
 - The session already needs CREATE TEMPORARY TABLES (rc.17 note below); rc.18 adds no new privilege.
+
+## what rc.25 to rc.27 change for us (SCH-0054, SCH-0058, SCH-0061 to SCH-0063; HB-0879)
+
+Built from `.claude/scratch/sql/schemata_rc27` (deleted after); the recipe above with `sv24` replaced by it. Configure
+printed the three backend lines, both configurations built with 0 warnings (MSVC 19.51.36260.0). Headers changed:
+`core/error.h`, `model/entity.h` (`references_unowned`), `model/model.h`, `schema/manage.h`, `schema/migrate.h`
+(`MigrateOptions::accept_changed`); none added or removed (only `sqlite.h` is not copied).
+
+- **Per-id accept** (rc.27, SCH-0062): `MigrateOptions::accept_changed`, a list of migration ids, for one run and the first
+  pass only. Ours: `side_options::accept_changed_migrations`, `--accept-changed-migration <id>` (repeatable), DEV only;
+  `ensure.cpp` hands each schema only the ids its own listing holds, since Schemata refuses an id the schema lacks
+  (also refused: never run, unchanged, or partial). Replaces the all-or-nothing `allow_changed` route (HB-0879).
+- **A new CHECKed column with a numeric default** applies in one ensure (rc.26 SCH-0058 unquoted, rc.27 SCH-0063 quoted
+  such as `'0'`): no `--allow-destructive-schema` for it any more.
+- **Renaming a key column with a CHECK** works on MySQL (rc.27 SCH-0061); **unowned keys** (rc.25) unused here.
+- **ABI**: `sizeof(MigrateOptions)` and `StartupOptions` grew - rebuild everything linking Schemata.
 
 ## what rc.24 changes for us (SCH-0051; HB-0635)
 

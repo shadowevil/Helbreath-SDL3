@@ -751,9 +751,22 @@ namespace hb::server
 		}
 
 		// An OPERATOR flag, every build: re-record the checksum of an already-run migration whose file changed (it
-		// never re-runs). hb_schema enforces DEV only and logs the warning; one boot, then off.
-		const bool allow_changed_migrations =
-			std::find(arguments.begin(), arguments.end(), "--allow-changed-migrations") != arguments.end();
+		// never re-runs). Repeatable "--accept-changed-migration <id>", one per migration; hb_schema enforces DEV only
+		// (policy_admitted) and logs the warning; one boot, then off.
+		std::vector<std::string> accept_changed_migrations;
+		for (std::size_t i = 1; i < arguments.size(); ++i)
+		{
+			if (arguments[i] != "--accept-changed-migration")
+			{
+				continue;
+			}
+			if (i + 1 >= arguments.size() || arguments[i + 1].starts_with("--"))
+			{
+				log::error("--accept-changed-migration needs a migration id after it");
+				return 1;
+			}
+			accept_changed_migrations.emplace_back(arguments[++i]);
+		}
 
 		// An OPERATOR flag, every build: put columns in declared order for this boot's ensure_schema only. Never persisted.
 		const bool reorder_columns =
@@ -847,7 +860,7 @@ namespace hb::server
 		                                                 : hb::shared::schema::destructive_policy::refuse;
 		schema_options.world_only = self_test || list_script_targets;
 		schema_options.reorder_columns = reorder_columns;
-		schema_options.allow_changed_migrations = allow_changed_migrations;
+		schema_options.accept_changed_migrations = accept_changed_migrations;
 		if (reorder_columns)
 		{
 			log::info("--reorder-columns: this boot reorders columns of hb_world and hb_gamedata to the declared order");
