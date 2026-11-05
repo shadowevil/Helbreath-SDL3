@@ -1,7 +1,7 @@
 {
   "id": "HB-0873",
   "summary": "Melee damage uses 1999's dice roll and STR/500 multiplier",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,11 +11,13 @@
   ],
   "author": "pm",
   "created": "2026-11-04T22:14:26Z",
-  "updated": "2026-11-05T00:03:40Z",
+  "updated": "2026-11-05T04:46:10Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "3363642b"
+    ],
     "files": [],
     "tickets": []
   },
-  "body": "User 2026-11-04 (after asking why Storm Bringer hits hard): melee damage goes to the exact 1999 formula. Today (read 2026-11-04): raw = uniform(damage_min, damage_max) (world_runtime_combat.cpp:2010-2022), times 1 + (STR-10)/190 * combat.str_damage_bonus_max (1.0; world_runtime_leveling.cpp:457-461), i.e. +33% at STR 72, +70% at 143, +100% at 200 (HB-0775's deliberate change). 1999 (HGServer/Game.cpp:53452-53466): dice(throw, range) + bonus, then x (1 + (STR/5)/100) = +14% / +29% / +40%.\n\nWork: roll the item's damage as 1999 dice (damage_dice x sides + flat; map items' damage_min/max back to dice; check every weapon row), and the STR multiplier as 1 + STR/500. Affix dice-sides bonuses (Sharp/Ancient) keep working. Decide with sql whether items need a dice-sides column. Ranged weapons too if 1999 used the same formula there (check).\n\n**Done when:** a weapon's damage distribution matches 1999's dice for its row and the STR multiplier is STR/500, with self-tests; the str_damage_bonus_max key is retired or re-documented.\n\nSource: user 2026-11-04 (\"Exact 1999\").\n"
+  "body": "User 2026-11-04 (after asking why Storm Bringer hits hard): melee damage goes to the exact 1999 formula. Today (read 2026-11-04): raw = uniform(damage_min, damage_max) (world_runtime_combat.cpp:2010-2022), times 1 + (STR-10)/190 * combat.str_damage_bonus_max (1.0; world_runtime_leveling.cpp:457-461), i.e. +33% at STR 72, +70% at 143, +100% at 200 (HB-0775's deliberate change). 1999 (HGServer/Game.cpp:53452-53466): dice(throw, range) + bonus, then x (1 + (STR/5)/100) = +14% / +29% / +40%.\n\nWork: roll the item's damage as 1999 dice (damage_dice x sides + flat; map items' damage_min/max back to dice; check every weapon row), and the STR multiplier as 1 + STR/500. Affix dice-sides bonuses (Sharp/Ancient) keep working. Decide with sql whether items need a dice-sides column. Ranged weapons too if 1999 used the same formula there (check).\n\n**Done when:** a weapon's damage distribution matches 1999's dice for its row and the STR multiplier is STR/500, with self-tests; the str_damage_bonus_max key is retired or re-documented.\n\nSource: user 2026-11-04 (\"Exact 1999\").\n\n**Verified, 2026-11-04:** Debug build passed, world self-test 3904/3904 (measured), reviews passed (low findings only); user checked in game (\"Looks good\").\n"
 }

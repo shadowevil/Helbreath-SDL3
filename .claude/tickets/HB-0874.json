@@ -1,7 +1,7 @@
 {
   "id": "HB-0874",
   "summary": "Ability items do not show they are unique-equipped (one ability item worn at a time)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,14 +11,16 @@
   ],
   "author": "pm",
   "created": "2026-11-05T03:56:22Z",
-  "updated": "2026-11-05T03:56:22Z",
+  "updated": "2026-11-05T04:46:10Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "3363642b"
+    ],
     "files": [],
     "tickets": [],
     "relates_to": [
       "HB-0857"
     ]
   },
-  "body": "User 2026-11-04: an item with an on-activate special ability (Merien Plate, Merien Shield, the 1999 special weapons) cannot be worn beside another ability item (server rule HB-0857 E.2, world_runtime_inventory.cpp:264 as of 2026-11-04, notice special_item_equip_limit), but its tooltip does not say so. The unique line kit (item_text::unique_line, inventory_panel.cpp:72-80) only covers unique_equipped_limit and is_unique.\n\n**Done when:** every item carrying an on-activate ability shows a Unique-Equipped line for the ability group in its tooltip, under the binding band like the other unique lines, with its lang.json entry; verified on Merien Plate and Merien Shield in game.\n\nSource: user report in chat, 2026-11-04.\n"
+  "body": "User 2026-11-04: an item with an on-activate special ability (Merien Plate, Merien Shield, the 1999 special weapons) cannot be worn beside another ability item (server rule HB-0857 E.2, world_runtime_inventory.cpp:264 as of 2026-11-04, notice special_item_equip_limit), but its tooltip does not say so. The unique line kit (item_text::unique_line, inventory_panel.cpp:72-80) only covers unique_equipped_limit and is_unique.\n\n**Done when:** every item carrying an on-activate ability shows a Unique-Equipped line for the ability group in its tooltip, under the binding band like the other unique lines, with its lang.json entry; verified on Merien Plate and Merien Shield in game.\n\nSource: user report in chat, 2026-11-04.\n\n**Verified, 2026-11-04:** client built and deployed; user checked the tooltip in game (\"Looks good\").\n"
 }
