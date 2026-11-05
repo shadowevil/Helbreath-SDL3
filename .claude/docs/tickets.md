@@ -221,8 +221,8 @@ python src/tools/tickets/author.py comment <id> --author pm --body-file <file, o
 ## 4. The viewer
 
 ```
-python src/tools/tickets/serve.py                   ensure it is running, bound to 127.0.0.1; prints the URLs
-python src/tools/tickets/serve.py --all-interfaces  same, bound to 0.0.0.0: the LAN (a phone, another PC) can reach it
+python src/tools/tickets/serve.py                   ensure it is running, bound to 127.0.0.1 and ::1; prints the URLs
+python src/tools/tickets/serve.py --all-interfaces  same, bound to 0.0.0.0 and ::: the LAN (a phone, another PC) can reach it
 python src/tools/tickets/serve.py --stop            stop the recorded server
 python src/tools/tickets/serve.py --foreground      run in this console, Ctrl+C to stop
 ```
@@ -236,6 +236,9 @@ python src/tools/tickets/serve.py --foreground      run in this console, Ctrl+C 
   user's phone or another machine on the network (a tool on the same PC, such as the Master Ticket Site, reaches it
   over 127.0.0.1 and needs no flag); it prints `http://127.0.0.1:18480/` and the LAN address the PC is reached on.
   `--local-only`, the opt-out before 1.4.0, is still accepted and changes nothing.
+  **From 1.5.3 it also listens on IPv6** (`::1`, or `::` with `--all-interfaces`), so `http://localhost:18480/` works
+  in browsers that resolve localhost to `::1` first (the Claude in-app browser). Where IPv6 is unavailable that
+  listener is skipped with a line in the log. Printed URLs, the health check and `--stop` use `127.0.0.1`.
 - **Every ticket system's port is in 18000-19000** (user rule, 2026-09-30: "all ticket system ports need to be
   in the range of 18000 and 19000"), one per project and unique on this PC: Helbreath 18480, hba-workshop 18490,
   hba-lib 18500, Schemata 18510. The adopters table in Ticket Master's `ticket-system/README.md` is the list of
@@ -245,6 +248,8 @@ python src/tools/tickets/serve.py --foreground      run in this console, Ctrl+C 
   `python -u src/tools/tickets/serve.py --foreground` with run-in-background. A foreground run records its PID
   like a detached one and echoes every log line (requests, live-stream connects) to its output, so the task
   view shows it working. Closing the session ends it; the next session starts it again.
+  A one-click update restarts the viewer detached, which ends that background task; to reattach, `serve.py --stop`,
+  then the foreground start again.
 - **Starting is idempotent and cheap**: if our server already answers `/api/health` on the port with our
   marker (`viewer_service`), it prints the URLs and exits 0. Otherwise it starts itself **detached** (no
   console window, survives the calling shell), records `{pid, port, bind, script, started, service, cwd,
@@ -268,14 +273,17 @@ python src/tools/tickets/serve.py --foreground      run in this console, Ctrl+C 
   404 - no directory listing and no path traversal (a path is matched exactly, never joined). It sends a
   Content-Security-Policy allowing scripts only from itself, and never a CORS header.
 - **The one-click update** (1.5.0; the source's `docs/upgrading/self-update.md`). With `update_source` set, the
-  page shows a badge, "Update x.y.z", when a newer release is tagged there; a click shows its changelog and asks to
-  confirm. The update exports the release from its tag, checks every file against its manifest, merges the schema
+  page shows a badge, "Update x.y.z", at the right of the status bar when a newer release is tagged there; a click
+  shows its changelog and asks to confirm. **The user clicks it; no agent applies an update** (an agent tells the
+  user one is waiting). The update exports the release from its tag with that tag's own `release.py`, checks every file against its manifest, merges the schema
   (our `x-project-owned` values kept; a local edit elsewhere stops it), backs up, replaces the tool files and the
   schema, runs `validate` and restarts the viewer; any failure puts the backup back. The skill, the hooks and this
   doc are only staged in `build/tickets/staged/<version>/` for review, and nothing is committed: the PM reviews and
-  commits. The one POST, `/api/update/apply`, is accepted only from this PC, with `Host` and `Origin` naming
+  commits. The one POST, `/api/update/apply`, is accepted only from this PC (a loopback client, `127.0.0.1` or
+  `::1`), with `Host` and `Origin` naming
   `127.0.0.1:18480`, `localhost:18480` or `[::1]:18480` and the page's token (made at start, memory only, never
-  given to a LAN client); anything else is 403. **Ours has `update_source` set (user, 2026-11-01)**, so the
+  given to a LAN client); anything else is 403. "From this PC", not "from a browser": any local process could send it,
+  and all it can do is install the latest tagged release. **Ours has `update_source` set (user, 2026-11-01)**, so the
   badge shows when Ticket Master tags a newer release. A `serve.py` start after an update that
   was cut off part-way puts the backup back first.
 - **Live updates** (user, 2026-09-30: "the web-app should auto-update in realtime"): `/api/events` is a
@@ -287,12 +295,17 @@ python src/tools/tickets/serve.py --foreground      run in this console, Ctrl+C 
 - **The page**: Visual Studio 2022 look, Dark by default, Light from the top-bar toggle (remembered per
   browser under `theme_key`; `?theme=light|dark` forces one for a visit without storing it). A filter bar
   (status, severity, tag, owner, patch, sort, search), a count per status (tap to filter), a sortable list
-  (key, summary + tag chips, severity, status, owner, updated) and the selected ticket's detail: the subject, the
-  tags, the body rendered by marked and sanitised by DOMPurify, the linked tickets (blocked by, blocks, relates to,
-  plus "Mentions" and "Mentioned by"; each opens that ticket; files and commits are text), then the comments,
+  (key, summary + tag chips, severity, status, owner, updated) and the selected ticket's detail, one section per
+  part of the ticket: the `summary` as its title with the tags and the field grid, **Description** (the `body`,
+  rendered by marked and sanitised by DOMPurify), **Links** (blocked by, blocks, relates to, plus "Mentions" and
+  "Mentioned by"; each opens that ticket; files and commits are text), then **Comments (N)**,
   newest first, 10 at a time with a "load more" button. `#HB-0105` in the URL selects a ticket, so a link can
   point at one; a bare `HB-NNNN` in a body or comment becomes a link. A peer's id stays text: it is not on this
   board.
+- **The status bar** (1.5.3), fixed to the bottom: on the left "Refreshed <time>" (the last successful load or live
+  event) and "Last ticket update <time>" (the newest `updated`, in local time); it turns red with the reason while
+  `/api/tickets` cannot be reached or the live stream is down. On the right the installed version, then "current"
+  or the "Update x.y.z" button (a page on this PC only; a LAN page shows the version alone).
 - **On a phone** (under 900 px): the list is full screen, a ticket opens as its own view with a back control,
   and the phone's back gesture works (the hash is the history). Filters sit in a bottom sheet. Touch targets
   are at least 44 px; nothing scrolls sideways at 360 px - a wide table or code block scrolls inside its own
@@ -345,6 +358,17 @@ python src/tools/tickets/serve.py --foreground      run in this console, Ctrl+C 
   (`.claude/design/decisions.md`) or a plan under `.claude/design/plans/` - and links it; the ticket keeps the
   ask.
 <!-- project:begin rules -->
+- **Each part of a ticket goes in its own section** (user, 2026-11-05: "We now have a summary, body a linked to
+  section and comment sections"). The viewer shows each one apart (sect. 4), so write to the one it belongs in:
+  - **Summary**: one line, what is wrong or wanted.
+  - **Description** (`body`): the ask, the measured facts, and a closing `**Done when:**`. Written at filing and
+    corrected only when the ask itself changes; never a progress log.
+  - **Links**: related tickets as typed links (`--relates`, `--block`, `--blocked-by`), plans and code as
+    `--link-file`, the landing commit as `--link-commit`. A bare id in prose only shows under "Mentions", so a real
+    relation is a typed link.
+  - **Comments**: everything that happens after filing, newest last: a status change and why (`blocked` on what,
+    back to `open` and why, `user_review` and what the user must decide), review verdicts, and the verifying
+    evidence at close. Where an older rule above says "a body line", use a comment.
 <!-- project:end rules -->
 
 ## 5a. Exchanging issues with another project's board
