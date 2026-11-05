@@ -1,7 +1,7 @@
 {
   "id": "HB-0875",
   "summary": "Creature drops: drop lists, gold, multi-pass spiral placement",
-  "status": "blocked",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -12,9 +12,11 @@
   ],
   "author": "pm",
   "created": "2026-11-05T05:49:32Z",
-  "updated": "2026-11-05T13:07:45Z",
+  "updated": "2026-11-05T14:33:51Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "dc5a4240"
+    ],
     "files": [
       ".claude/design/plans/creature_drops.md"
     ],
@@ -47,6 +49,11 @@
       "author": "pm",
       "at": "2026-11-05T13:07:45Z",
       "body": "User hand test, 2026-11-05: \"I did test drop rates of scorpions - it looks good.\" (193 scorpion kills by character 41 in the world log; drops and gold landed per kill, e.g. goldx6, goldx7 within scorpion's 3-12.)"
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-05T14:33:51Z",
+      "body": "Committed in dc5a4240 and verified in game on DEV, 2026-11-05.\n\n- Self-tests: the world self-test passes on fresh schemas, covering the statistical drop rates, the delay, the corpse hold, kill counting and spell experience.\n- Bot retest:\n  - **Drops:** primary drops and gold land at death. The late secondary drops landed 1.2-2.0 s after the kill, and the corpse stayed until they did. This was measured with the item chance raised x25 for the test, then reverted.\n  - **Kill statistics:** splash and Blizzard kills counted, 13 of 13.\n  - **Experience:** Blizzard splash kills by a level-125 character paid experience (+32, +31).\n- The user confirmed in game that Blizzard kills count, and earlier that the scorpion drop rates look right."
     }
   ]
 }
