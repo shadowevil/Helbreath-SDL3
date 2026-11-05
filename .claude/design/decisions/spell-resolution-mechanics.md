@@ -689,11 +689,9 @@ constant or key packer), and promoting a symbol just to follow them was rejected
   caster's output-scale walk; the variable keeps the name `magic_scale` across the log line, `announce_immune`'s
   contract and the field tick's mirror (`ground-field-mechanics.md`) so the four readings are not mistaken for
   different quantities.
-- Experience belongs to the PAYLOAD application, not the spell - 1999 paid only the aimed roll. A splash
-  outcome passes the caster's id but NO live session (retaliation/aggro work; a kill pays no experience).
-  Since sql migration 0084 collapsed nine direct+splash row pairs into one row, the paying question is asked
-  per APPLICATION (`takes_full_payload()`), or every splashed tile would inherit the paying flag (sql agent,
-  2026-09-07). The pool is read BEFORE the blow so the record states the delta applied, not the roll - a
+- Experience follows `spell_outcomes.grants_experience` alone (user, 2026-11-05, HB-0881): every damage
+  application of a non-field spell pays its caster, splash included (1999 paid the aimed roll only; the old
+  full-payload gate is gone). Field outcomes author the flag 0 and pay none. The pool is read BEFORE the blow so the record states the delta applied, not the roll - a
   clamp at 0 and an overkill look identical from the roll. Reading back after is safe: `kill_*` only mark
   dead, never erase. A player victim's damage source always carries the caster's live session, whatever the
   outcome kind - it records PvP aggression and lets `judge_player_kill` brand a murder; a splash kill is

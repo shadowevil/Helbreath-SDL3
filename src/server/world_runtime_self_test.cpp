@@ -652,14 +652,6 @@ namespace hb::server
 		// turn a splash into a harder hit than the impact it splashed from, which would invert the rule.
 		check(splash_scaled_magnitude(10, 150) == 10, "splash: a percentage above 100 cannot exceed the roll");
 
-		// What pays experience (grants_experience; sql agent, 2026-09-07): the payload gates it, not the geometry.
-		check(takes_full_payload(50, true), "payload: an impact tile always took the full payload");
-		check(!takes_full_payload(50, false), "payload: a splashed tile of a reduced outcome did not");
-		check(takes_full_payload(splash_damage_pct_full, false),
-		      "payload: with no falloff authored, every tile took the full payload");
-		check(!takes_full_payload(splash_damage_pct_none, false),
-		      "payload: a 0% splash tile took nothing and is paid for nothing");
-
 		return check.ok();
 	}
 
@@ -3636,6 +3628,72 @@ namespace hb::server
 		check(player.current_hp < caster_hp && open_record.find(skip_self_note) == std::string::npos,
 		      std::format("attack modes: with safe mode off the caster's own Blizzard strikes them (HP {} of {})",
 		                  player.current_hp, caster_hp));
+
+		// 5. EVERY HIT PAYS (HB-0881, user 2026-11-05): with the seeded Blizzard's rows authored to pay, each damage
+		// outcome - the corridor step's direct tile, its 50% ring, the aim area, the aim tile - kills its own frail
+		// victim and raises a sub-cap caster's experience, direct or splashed alike. A field tick reads the same
+		// switch, authored off for field spells.
+		constexpr int frail_hp = 1;
+		constexpr std::uint32_t frail_guid_base = target_guid + 100;
+		constexpr std::uint32_t paying_cast_id = 9380;
+		spell_definition paying = *blizzard;
+		for (spell_outcome_def& outcome : paying.outcomes)
+		{
+			outcome.grants_experience = true;
+		}
+		int hits_paid = 0;
+		int hits_tried = 0;
+		int next_victim = 0;
+		std::string unpaid;
+		for (std::size_t index = 0; index < paying.outcomes.size(); ++index)
+		{
+			if (static_cast<game::outcome_kind>(paying.outcomes[index].kind) != game::outcome_kind::damage)
+			{
+				continue;
+			}
+			for (const bool direct : {true, false})
+			{
+				// each victim on its own tile along the row, past the target
+				const int victim_x = centre.x + hand_melee_reach_tiles + ++next_victim;
+				npc frail = self_test_creature(frail_guid_base + static_cast<std::uint32_t>(next_victim),
+				                               found_field->identity.id, victim_x, centre.y);
+				frail.entity.set_faction(game::faction::enemy);
+				frail.max_hp = frail_hp;
+				frail.current_hp = frail_hp;
+				const std::uint32_t victim_id = sim.add_npc(std::move(frail), at).entity.id();
+				pending_cast cast;
+				cast.cast_id = paying_cast_id + static_cast<std::uint32_t>(next_victim);
+				cast.caster_id = player.entity.id();
+				cast.map_id = found_field->identity.id;
+				cast.caster_identity = game::identity_of_player(player.entity);
+				cast.safe_attack = false;
+				cast.spell = paying;
+				scheduled_application application;
+				application.outcome_index = index;
+				application.tile_x = victim_x;
+				application.tile_y = centre.y;
+				application.direct = direct;
+				const std::uint64_t before = player.experience;
+				const int level_before = player.stats.level;
+				at += between_swings;
+				sim.apply_spell_beat(cast, application, &player, at);
+				const npc* struck = sim.find_npc(victim_id);
+				++hits_tried;
+				if (struck != nullptr && struck->dead &&
+				    (player.experience > before || player.stats.level > level_before)) // a level-up resets the bar
+				{
+					++hits_paid;
+				}
+				else
+				{
+					unpaid += std::format(" [o{} direct={} dead={} {}]", index, direct, struck != nullptr && struck->dead,
+					                      cast.victim_notes);
+				}
+			}
+		}
+		check(hits_tried > 0 && hits_paid == hits_tried,
+		      std::format("spell experience: every Blizzard damage outcome pays, direct or splashed ({} of {} hits){}",
+		                  hits_paid, hits_tried, unpaid));
 		return check.ok();
 	}
 

@@ -3,6 +3,7 @@
 #include "map_service.h"
 #include "named_columns.h"
 
+#include "shared/game/affix.h"
 #include "shared/game/animation.h"
 #include "shared/util/log.h"
 #include "shared/util/version.h"
@@ -15,12 +16,62 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
 namespace hb::server
 {
+
+	namespace
+	{
+		// HB-0875: a template's drop columns. A list id the catalog lacks, or a range its CHECKs refuse, is a fault
+		// and repaired to no drop rather than guessed at.
+		void read_drop_columns(creature_template& tmpl, const named_columns& columns,
+		                       const hb::shared::db::row_set::row_view& row, const drop_list_catalog& lists,
+		                       load_report& report)
+		{
+			constexpr std::int64_t no_list = 0;
+			constexpr int least_passes = 1;
+			const auto list_column = [&](std::string_view column)
+			{
+				const std::int64_t id = columns.integer(row, column); // NULL reads as 0: no list
+				if (id != no_list && lists.list_of(id) == nullptr)
+				{
+					report.fault("creature '{}' (id {}) names {} {}, which no drop_lists row holds - it rolls none",
+					             tmpl.internal_name, tmpl.id, column, id);
+					return no_list;
+				}
+				return id;
+			};
+			tmpl.primary_drop_list_id = list_column("primary_drop_list_id");
+			tmpl.secondary_drop_list_id = list_column("secondary_drop_list_id");
+			tmpl.drop_passes_min = static_cast<int>(columns.integer(row, "drop_passes_min"));
+			tmpl.drop_passes_max = static_cast<int>(columns.integer(row, "drop_passes_max"));
+			if (tmpl.drop_passes_min < least_passes || tmpl.drop_passes_max < tmpl.drop_passes_min)
+			{
+				report.fault("creature '{}' (id {}) authors drop passes {}..{} - clamped to {}. A kill makes at least "
+				             "one pass and max is never below min",
+				             tmpl.internal_name, tmpl.id, tmpl.drop_passes_min, tmpl.drop_passes_max, least_passes);
+				tmpl.drop_passes_min = least_passes;
+				tmpl.drop_passes_max = least_passes;
+			}
+			tmpl.gold_drop_chance = hb::shared::game::affix_roll_chance_ticks(columns.real(row, "gold_drop_chance"));
+			tmpl.gold_drop_min = static_cast<int>(columns.integer(row, "gold_drop_min"));
+			tmpl.gold_drop_max = static_cast<int>(columns.integer(row, "gold_drop_max"));
+			if (tmpl.gold_drop_min < 0 || tmpl.gold_drop_max < tmpl.gold_drop_min)
+			{
+				report.fault("creature '{}' (id {}) authors gold_drop {}..{} - it drops no gold. The amount is 0 or "
+				             "more and max is never below min",
+				             tmpl.internal_name, tmpl.id, tmpl.gold_drop_min, tmpl.gold_drop_max);
+				tmpl.gold_drop_chance = 0;
+				tmpl.gold_drop_min = 0;
+				tmpl.gold_drop_max = 0;
+			}
+			tmpl.drops_nothing = columns.integer(row, "drops_nothing") != 0;
+		}
+	} // namespace
 
 #ifdef DEF_CLAUDE_TESTING
 	namespace
@@ -114,6 +165,7 @@ namespace hb::server
 		m_random_spawns.clear();
 		m_map_limits.clear();
 		m_report = load_report{};
+		m_drop_lists.load(world, m_report); // HB-0875: before the templates, which name its lists
 
 		const hb::shared::db::row_set creatures_rows = m_report.read(world, "creatures", {}, {});
 		const named_columns creatures_columns(creatures_rows);
@@ -135,8 +187,7 @@ namespace hb::server
 			tmpl.flat_defense = static_cast<int>(creatures_columns.integer(row, "defense"));
 			tmpl.experience_min = static_cast<int>(creatures_columns.integer(row, "experience_min"));
 			tmpl.experience_max = static_cast<int>(creatures_columns.integer(row, "experience_max"));
-			tmpl.gold_min = static_cast<int>(creatures_columns.integer(row, "gold_min"));
-			tmpl.gold_max = static_cast<int>(creatures_columns.integer(row, "gold_max"));
+			read_drop_columns(tmpl, creatures_columns, row, m_drop_lists, m_report); // HB-0875
 			tmpl.sight_range = static_cast<int>(creatures_columns.integer(row, "sight_range"));
 			tmpl.attack_range = static_cast<int>(creatures_columns.integer(row, "attack_range"));
 			tmpl.chase_distance = static_cast<int>(creatures_columns.integer(row, "chase_distance"));
@@ -472,6 +523,17 @@ namespace hb::server
 	void creature_service::self_test_define_map_limit(std::int64_t map_id, int limit)
 	{
 		m_map_limits[map_id] = limit;
+	}
+
+	void creature_service::self_test_define_template(creature_template tmpl)
+	{
+		const int id = tmpl.id;
+		m_templates.insert_or_assign(id, std::move(tmpl));
+	}
+
+	void creature_service::self_test_define_drop_list(std::int64_t drop_list_id, std::vector<drop_list_entry> entries)
+	{
+		m_drop_lists.self_test_define(drop_list_id, std::move(entries));
 	}
 #endif
 

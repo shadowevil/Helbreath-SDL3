@@ -1,7 +1,7 @@
 {
   "id": "HB-0652",
   "summary": "Audit 2: duplicated sprite-sheet artwork across all archives",
-  "status": "user_review",
+  "status": "open",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "client",
   "created": "2026-10-19T17:32:33Z",
-  "updated": "2026-11-03T06:17:31Z",
+  "updated": "2026-11-05T05:50:29Z",
   "links": {
     "commits": [],
     "files": [],
@@ -25,6 +25,11 @@
       "author": "pm",
       "at": "2026-11-03T06:17:31Z",
       "body": "Ticket audit 2026-11-03: HB-0651 is done and the audit result was delivered on 2026-10-19 (done-when met). Moved to user_review: the duplicates-only cleanup plan waits on the user's call."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-05T05:50:29Z",
+      "body": "User review 2026-11-04: still needs some work; returned to open."
     }
   ]
 }

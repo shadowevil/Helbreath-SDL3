@@ -36,7 +36,7 @@ namespace hb::shared::schema
 	// one migrate_and_ensure: before_schema, the schema, after_columns, stamp, after_schema, attach. False after logging.
 	[[nodiscard]] bool ensure_owned(hb::shared::db::connection& shared, hb::shared::db::schema_kind kind,
 	                                const std::filesystem::path& assets_root, destructive_policy policy,
-	                                bool reorder_columns);
+	                                bool reorder_columns, bool allow_changed_migrations);
 
 	// Waits, bounded by the connection's ready_wait, for a schema ANOTHER process owns, then attaches its
 	// view (C2 sect. 1.4). `owner` names that process for the log. False after logging.

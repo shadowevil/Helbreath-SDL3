@@ -480,6 +480,20 @@ namespace hb::server
 			config.ranged.max_range_tiles = ranged.value("max_range_tiles", config.ranged.max_range_tiles);
 			config.ranged.falloff_exponent = ranged.value("falloff_exponent", config.ranged.falloff_exponent);
 		}
+		// HB-0875: the drop dials; their ranges are the key table's
+		if (combat.contains("drops") && combat["drops"].is_object())
+		{
+			const auto& drops = combat["drops"];
+			config.drops.gold_chance_multiplier =
+				drops.value("gold_chance_multiplier", config.drops.gold_chance_multiplier);
+			config.drops.item_chance_multiplier =
+				drops.value("item_chance_multiplier", config.drops.item_chance_multiplier);
+			config.drops.spiral_ring_limit = drops.value("spiral_ring_limit", config.drops.spiral_ring_limit);
+			config.drops.secondary_delay_min_ms =
+				drops.value("secondary_delay_min_ms", config.drops.secondary_delay_min_ms);
+			config.drops.secondary_delay_max_ms =
+				drops.value("secondary_delay_max_ms", config.drops.secondary_delay_max_ms);
+		}
 		if (combat.contains("durability") && combat["durability"].is_object())
 		{
 			const auto& durability = combat["durability"];
@@ -527,6 +541,8 @@ namespace hb::server
 		check(parsed.spells == seeded.spells, "combat config round trip: the spell dials");
 		check(parsed.ranged == seeded.ranged && default_combat.contains("ranged"),
 		      "combat config round trip: the bow's range and falloff dials, written in the default block");
+		check(parsed.drops == seeded.drops && default_combat.contains("drops"),
+		      "combat config round trip: the creature drop dials, written in the default block");
 		check(parsed == seeded, "combat config round trip: every field of the default block equals the seeded default");
 
 		// THE SIGHT FLOOR (HB-0265): seeded at 4, 0 switches it off, and a negative value keeps the seeded one.

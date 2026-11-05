@@ -419,7 +419,7 @@ server-side onto the wire**. The next free migration number is `0055`.
         splash_faces       INTEGER NOT NULL DEFAULT 0,   -- 1999 Value8
         splash_bonus       INTEGER NOT NULL DEFAULT 0,   -- 1999 Value9
         payload_kind       INTEGER NOT NULL DEFAULT 0,   -- spell_payload: none|damage|heal|mana|stamina
-        grants_experience  INTEGER NOT NULL DEFAULT 1,   -- 1999: the primary roll grants exp, splash never
+        grants_experience  INTEGER NOT NULL DEFAULT 1,   -- HB-0881: every damage application of a non-field spell pays, splash included; field outcomes author 0
 
         -- SCALING
         scale_stat         INTEGER NOT NULL DEFAULT 0,   -- stat_code: none|str|vit|dex|int|mag|spi|agi
@@ -855,9 +855,9 @@ For each affected entity, per resolution:
 5. **zone clamp** - a `damage_allowed = false` tile leaves the victim at >= 1 HP, per
    `.claude/design/combat_design.md` sec. 10.
 6. **apply** through `apply_damage`; broadcast `spell_hit`; push `entity_hp`.
-7. **experience** on a kill, only when `grants_experience` and only for the primary roll - the 1999
-   `bExp` flag, which is `true` for the aimed tile and `false` for every splash tile
-   (`Game.cpp:17808` versus `17837`).
+7. **experience** on a kill, only when `grants_experience`, on every damage application of a
+   non-field spell, splash included (user, 2026-11-05, HB-0881; 1999 paid the aimed tile only, `bExp` at
+   `Game.cpp:17808` versus `17837`). Field outcomes (anything leaving a ground field) author it 0 and pay none.
 
 ### 8.4 Mana
 

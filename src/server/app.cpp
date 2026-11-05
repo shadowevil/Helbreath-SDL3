@@ -261,6 +261,8 @@ namespace hb::server
 			      "object footprints: apply, overlap, removal, the cache blob and the boot refusal");
 			check(drop_table_catalog::self_test_roll(),
 			      "drop tables: always-only, weighted-only, mixed, rolls > 1, qty bounds, unknown id and NULL");
+			check(drop_list_catalog::self_test_roll(),
+			      "drop lists: rarest-first order, value tie break, first success stops, all-fail empty, the 1.0 pool");
 			check(map_service::self_test_catalog_reload(),
 			      "catalog reload: re-applied footprints, re-resolved art, and the placement refusals");
 			check(map_service::self_test_shared_layouts(),
@@ -562,6 +564,8 @@ namespace hb::server
 			      "mana recovery: profile sums, the converting funnel and its live cap, recovery percent per pool");
 			check(world_runtime::self_test_damage_dice(),
 			      "damage dice: hammer 3d7, giant sword 2d11+3, demon slayer 4d7+2, bell-shaped rolls, STR 72 x1.144");
+			check(world_runtime::self_test_creature_drops(world, maps),
+			      "creature drops: the 1999 spiral, blocked and full tiles skipped, gold range, no-drop cases, 9-pass layout");
 			check(world_runtime::self_test_revive_jail(world, maps),
 			      "revive: citizens to the Hall of Rebirth, enemy-city death to the jail, traveler to the start; jail lock");
 			check(world_runtime::self_test_debug_teleport_table(world, maps),
@@ -746,6 +750,11 @@ namespace hb::server
 			}
 		}
 
+		// An OPERATOR flag, every build: re-record the checksum of an already-run migration whose file changed (it
+		// never re-runs). hb_schema enforces DEV only and logs the warning; one boot, then off.
+		const bool allow_changed_migrations =
+			std::find(arguments.begin(), arguments.end(), "--allow-changed-migrations") != arguments.end();
+
 		// An OPERATOR flag, every build: put columns in declared order for this boot's ensure_schema only. Never persisted.
 		const bool reorder_columns =
 			std::find(arguments.begin(), arguments.end(), "--reorder-columns") != arguments.end();
@@ -838,6 +847,7 @@ namespace hb::server
 		                                                 : hb::shared::schema::destructive_policy::refuse;
 		schema_options.world_only = self_test || list_script_targets;
 		schema_options.reorder_columns = reorder_columns;
+		schema_options.allow_changed_migrations = allow_changed_migrations;
 		if (reorder_columns)
 		{
 			log::info("--reorder-columns: this boot reorders columns of hb_world and hb_gamedata to the declared order");

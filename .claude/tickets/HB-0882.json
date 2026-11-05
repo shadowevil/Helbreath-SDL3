@@ -1,0 +1,25 @@
+{
+  "id": "HB-0882",
+  "summary": "GM /kill command that credits the GM (boss drop testing)",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13,
+    14
+  ],
+  "author": "pm",
+  "created": "2026-11-05T13:10:01Z",
+  "updated": "2026-11-05T13:10:01Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0875"
+    ]
+  },
+  "body": "A GM chat command `/kill` that kills a creature and credits the GM as its killer, so drops, kill statistics and death hooks fire exactly as for a normal kill. Asked by the user 2026-11-05 after the HB-0875 test run could not kill Abaddon (135,000 HP) or a wyvern (22,500 HP) over the bridge with level-19 bots, which left the boss multi-drop spread, the late secondary landing, the sound burst and DoT-style kills untested.\n\nShape (to agree before writing; flags per the `--` rule): `/kill` on the current target, `/kill --radius N` for every hostile creature within N tiles; refuses players; GM role only (role 50), no dev_only gate (roles are granted in the DB only). Self-contained: no dependency on spells or items. Chat command row, parameters and strings follow the existing GM commands (e.g. /spawn, /reset); strings are server-owned and sent via cache.\n\n**Done when:** a GM `/kill` on a spawned Abaddon produces its normal multi-pass drop spread and kill statistic, and a test agent can drive it over the bridge.\n"
+}

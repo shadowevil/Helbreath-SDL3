@@ -471,11 +471,9 @@ namespace hb::server
 		const double magic_scale = catalog_protection_scale(m_spells, victim_statuses, spell.aspects);
 		const bool immune = !resisted && magic_scale <= 0.0;
 		const int amount = protection_scaled_damage(grazed, magic_scale);
-		// Experience follows the payload, per application (0084): a splash that is not full payload hands a
-		// source with the id but no session, so aggro works and the kill pays nothing (1999).
+		// Experience follows the authored switch alone, splash included (HB-0881); field outcomes author it off.
 		const health_source source =
-			caster != nullptr && outcome.grants_experience &&
-					takes_full_payload(outcome.splash_damage_pct, application.direct)
+			caster != nullptr && outcome.grants_experience
 				? struck_by(*caster)
 				: health_source{nullptr, caster_id};
 		// The pool before the blow, so the record states the applied delta, not the roll.

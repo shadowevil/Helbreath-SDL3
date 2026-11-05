@@ -39,7 +39,9 @@ namespace hb::server
 		for (const std::uint32_t id : m_activity.corpses())
 		{
 			const npc* corpse = find_npc(id);
-			if (corpse != nullptr && now - corpse->dead_since >= m_combat.corpse_linger_seconds)
+			// HB-0875 4.5a: a corpse holds its last frame until its secondary drops have landed
+			if (corpse != nullptr && now - corpse->dead_since >= m_combat.corpse_linger_seconds &&
+			    !corpse_awaits_drops(id))
 			{
 				m_reap_ids.push_back(id);
 			}

@@ -150,6 +150,9 @@ namespace hb::server
 		                            {"map_random_spawn_members", {}},
 		                            {"creature_categories", {}}, // HB-0862: the name rides the creatures cache
 		                            {"creature_category_members", {}},
+		                            {"drop_lists", {}},          // HB-0875: the lists the templates name
+		                            {"drop_list_entries", {}},
+		                            {"items", {"id", "value"}},  // HB-0875: a list's tie break among equal chances
 		                            {"maps", {"id", "internal_name"}}},
 			std::vector<table_read>{{"spells", {}},
 		                            {"spell_outcomes", {}},

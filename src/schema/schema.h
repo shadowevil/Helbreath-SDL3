@@ -88,6 +88,10 @@ namespace hb::shared::schema
 		destructive_policy policy = destructive_policy::refuse;
 		bool world_only = false; // world --self-test: ensure world, attach nothing else
 		bool reorder_columns = false; // --reorder-columns: rebuild tables to move live columns into model order (HB-0414)
+		// --allow-changed-migrations: DEV only, one boot. A completed data migration whose file changed has its new checksum
+		// re-recorded and is NOT re-run (HB-0879 / SCH-0062); applies to every changed migration in the run. Refused on a
+		// non-DEV build. Replaced by a per-id accept once Schemata rc.27 ships it.
+		bool allow_changed_migrations = false;
 	};
 
 	// World server: ensure world -> wait player (owner "the login server") -> ensure gamedata -> ensure logistics. Attaches the

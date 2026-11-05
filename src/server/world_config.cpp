@@ -55,6 +55,9 @@ namespace hb::server
 		// A bow cannot outreach the shared attack circle (shared/game/attack_reach.h).
 		constexpr double ranged_range_high = static_cast<double>(hb::shared::game::attack_reach_tiles);
 		constexpr double ranged_exponent_high = 10.0; // past it the curve is a cliff at max range
+		constexpr double drop_chance_multiplier_high = 100.0; // HB-0875: a 0.01 chance made certain, and no further
+		constexpr double drop_ring_limit_high = 12.0;          // HB-0875: 25 x 25 tiles, past any boss's pass count
+		constexpr double drop_secondary_delay_high_ms = 30'000.0; // HB-0875: past it the corpse would seem stuck
 		constexpr double swing_low_ms = 100.0;
 		constexpr double poison_tick_low_ms = 1000.0; // HB-0840 G.5: a weapon poison ticks at most once a second
 		constexpr double swing_high_ms = 5000.0;
@@ -459,6 +462,27 @@ namespace hb::server
 			                                ranged_exponent_high, reload_class::live,
 			                                "The falloff curve's strength: 1 = straight line, higher keeps full damage "
 			                                "longer, then drops.")));
+			keys.push_back(number_key("combat.drops.gold_chance_multiplier", seeded.drops.gold_chance_multiplier, 0.0,
+			                          drop_chance_multiplier_high, reload_class::live,
+			                          "Scales every creature's own gold drop chance; 1.0 = as authored, 0 = no gold."));
+			keys.push_back(number_key("combat.drops.item_chance_multiplier", seeded.drops.item_chance_multiplier, 0.0,
+			                          drop_chance_multiplier_high, reload_class::live,
+			                          "Scales every drop list entry's chance, for testing; 1.0 = as authored."));
+			keys.push_back(integer_key("combat.drops.spiral_ring_limit", seeded.drops.spiral_ring_limit, 1.0,
+			                           drop_ring_limit_high, reload_class::live,
+			                           "How many rings round the corpse a kill's drops may spread to; a drop with no "
+			                           "free tile inside them is lost.",
+			                           "rings"));
+			keys.push_back(integer_key("combat.drops.secondary_delay_min_ms", seeded.drops.secondary_delay_min_ms, 0.0,
+			                           drop_secondary_delay_high_ms, reload_class::live,
+			                           "The shortest wait before a kill's secondary drops land, after its primary "
+			                           "drops and gold.",
+			                           "ms"));
+			keys.push_back(integer_key("combat.drops.secondary_delay_max_ms", seeded.drops.secondary_delay_max_ms, 0.0,
+			                           drop_secondary_delay_high_ms, reload_class::live,
+			                           "The longest wait before a kill's secondary drops land; below the minimum it "
+			                           "reads as the minimum.",
+			                           "ms"));
 			keys.push_back(integer_key("combat.durability.weapon_wear_per_hit", seeded.weapon_wear_per_hit, 0.0,
 			                           weight_high, reload_class::live,
 			                           "Durability a landed hit takes off the attacker's weapon; 0 = weapons never wear."));
@@ -742,6 +766,8 @@ namespace hb::server
 				{"combat.criminal", "The criminal brand."},
 				{"combat.spells", "Spell dials the spell catalog has no column for."},
 				{"combat.ranged", "Bow shots: how far they reach and how the bow's damage falls off with distance."},
+				{"combat.drops", "What a slain creature drops: global dials over each creature's authored chances, and "
+				                 "how far the drops spread round the corpse."},
 				{"combat.durability", "Gear wear."},
 				{"combat.critical_strikes", "How many critical strikes a character holds and whether they run out."},
 				{"combat.full_swing", "A melee weapon swung below its STR requirement winds up slower."},

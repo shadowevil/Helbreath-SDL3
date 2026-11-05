@@ -139,13 +139,6 @@ namespace hb::server
 		return static_cast<int>(std::max<std::int64_t>(scaled, splash_damage_floor));
 	}
 
-	// Did this application take the whole payload? Follows the payload, not the geometry, so an area-only
-	// outcome still grants experience on every tile (migration 0084; sql agent, 2026-09-07).
-	[[nodiscard]] inline constexpr bool takes_full_payload(int splash_damage_pct, bool direct)
-	{
-		return direct || splash_damage_pct >= splash_damage_pct_full;
-	}
-
 	// One entry of a spell's outcome set (hb_world spell_outcomes): what actually happens, to whom, for how
 	// much. Named, typed fields rather than value1..valueN, unlike the 1999 file's overloaded m_sValue4.
 	struct spell_outcome_def

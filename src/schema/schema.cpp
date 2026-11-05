@@ -123,8 +123,20 @@ namespace hb::shared::schema
 
 		// Step 0 of every ensure (C2 sect. 1.3): the opt-in exists for a developer's own schemas, and a TEST
 		// or PROD build carrying it is a mistake to stop, before a single statement.
-		bool policy_admitted(destructive_policy policy)
+		bool policy_admitted(destructive_policy policy, bool allow_changed_migrations)
 		{
+			if (allow_changed_migrations && hb::shared::channel() != hb::shared::build_channel::dev)
+			{
+				log::error("database: --allow-changed-migrations is a DEV-only opt-in and this is a {} build - refused",
+				           hb::shared::channel_name());
+				return false;
+			}
+			if (allow_changed_migrations)
+			{
+				// MigrateResult carries no list of the re-recorded ids, so none can be logged per migration.
+				log::warning("database: this boot accepts changed checksums of completed migrations and re-records them "
+				             "without re-running (--allow-changed-migrations, HB-0879); use it for one boot only");
+			}
 			if (policy == destructive_policy::allow_dev_only && hb::shared::channel() != hb::shared::build_channel::dev)
 			{
 				log::error("database: destructive schema changes are a DEV-only opt-in and this is a {} build - "
@@ -152,11 +164,12 @@ namespace hb::shared::schema
 
 	bool ensure_world_side(hb::shared::db::connection& shared, const side_options& options)
 	{
-		if (!connection_ready(shared) || !policy_admitted(options.policy))
+		if (!connection_ready(shared) || !policy_admitted(options.policy, options.allow_changed_migrations))
 		{
 			return false;
 		}
-		if (!ensure_owned(shared, schema_kind::world, options.assets_dir, options.policy, options.reorder_columns))
+		if (!ensure_owned(shared, schema_kind::world, options.assets_dir, options.policy, options.reorder_columns,
+		                  options.allow_changed_migrations))
 		{
 			return false;
 		}
@@ -165,18 +178,21 @@ namespace hb::shared::schema
 			return true;
 		}
 		return wait_for(shared, schema_kind::player, options.assets_dir, login_server_owner) &&
-		       ensure_owned(shared, schema_kind::gamedata, options.assets_dir, options.policy, options.reorder_columns) &&
-		       ensure_owned(shared, schema_kind::logistics, options.assets_dir, options.policy, options.reorder_columns);
+		       ensure_owned(shared, schema_kind::gamedata, options.assets_dir, options.policy, options.reorder_columns,
+		                    options.allow_changed_migrations) &&
+		       ensure_owned(shared, schema_kind::logistics, options.assets_dir, options.policy, options.reorder_columns,
+		                    options.allow_changed_migrations);
 	}
 
 	bool ensure_login_side(hb::shared::db::connection& shared, const side_options& options)
 	{
-		if (!connection_ready(shared) || !policy_admitted(options.policy))
+		if (!connection_ready(shared) || !policy_admitted(options.policy, options.allow_changed_migrations))
 		{
 			return false;
 		}
 		return wait_for(shared, schema_kind::world, options.assets_dir, world_server_owner) &&
-		       ensure_owned(shared, schema_kind::player, options.assets_dir, options.policy, options.reorder_columns) &&
+		       ensure_owned(shared, schema_kind::player, options.assets_dir, options.policy, options.reorder_columns,
+		                    options.allow_changed_migrations) &&
 		       wait_for(shared, schema_kind::gamedata, options.assets_dir, world_server_owner) &&
 		       wait_for(shared, schema_kind::logistics, options.assets_dir, world_server_owner);
 	}

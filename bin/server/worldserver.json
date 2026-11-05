@@ -247,6 +247,19 @@
 			// The falloff curve's strength: 1 = straight line, higher keeps full damage longer, then drops. Range: above 0, up to 10. [live]
 			"falloff_exponent": 1.5
 		},
+		// What a slain creature drops: global dials over each creature's authored chances, and how far the drops spread round the corpse.
+		"drops": {
+			// Scales every creature's own gold drop chance; 1.0 = as authored, 0 = no gold. Range: 0 to 100. [live]
+			"gold_chance_multiplier": 1.0,
+			// Scales every drop list entry's chance, for testing; 1.0 = as authored. Range: 0 to 100. [live]
+			"item_chance_multiplier": 1.0,
+			// How many rings round the corpse a kill's drops may spread to; a drop with no free tile inside them is lost. Unit: rings. Range: 1 to 12. [live]
+			"spiral_ring_limit": 4,
+			// The shortest wait before a kill's secondary drops land, after its primary drops and gold. Unit: ms. Range: 0 to 30000. [live]
+			"secondary_delay_min_ms": 1000,
+			// The longest wait before a kill's secondary drops land; below the minimum it reads as the minimum. Unit: ms. Range: 0 to 30000. [live]
+			"secondary_delay_max_ms": 2000
+		},
 		// Gear wear.
 		"durability": {
 			// Durability a landed hit takes off the attacker's weapon; 0 = weapons never wear. Range: 0 to 1000. [live]

@@ -1,0 +1,24 @@
+{
+  "id": "HB-0876",
+  "summary": "City-hall knights cannot be attacked",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-11-05T05:53:55Z",
+  "updated": "2026-11-05T05:53:55Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0875"
+    ]
+  },
+  "body": "The city-hall knights `aresden_knight` (102) and `elvine_knight` (103) are invulnerable but can still be targeted and attacked. User ruling 2026-11-05: they \"should also be unable to be attacked\", and they drop nothing (set in HB-0875's 0207).\n\nNot yet measured: what \"invulnerable\" means in code today (no damage, or no hit at all), and whether the attack cursor / click-to-attack accepts them.\n\n**Done when:** a player cannot start an attack (melee, ranged or spell) on either knight, and the attack cursor does not show over them.\n"
+}

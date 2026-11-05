@@ -840,6 +840,12 @@ namespace hb::server
 	{
 		namespace game = hb::shared::game;
 
+		// A corpse takes nothing: it never drops or counts a second time.
+		if (victim.dead)
+		{
+			return health_outcome{};
+		}
+
 		bool harmful = delta < 0;
 		const bool attacked = harmful;
 		const bool restorative = delta > 0;
@@ -970,18 +976,30 @@ namespace hb::server
 
 		if (killed)
 		{
-			if (source.player != nullptr)
+			// The player who made the kill, whether or not the blow pays experience (1999: the attacker is a player):
+			// a status tick, a part-payload splash or a field names them by id only.
+			const client_session* killer = source.player != nullptr ? source.player : find_session(source.id);
+			const creature_template* tmpl = m_creatures.template_of(victim.creature_id);
+			if (killer != nullptr && tmpl != nullptr && !victim.is_summon())
 			{
-				// Experience only for now (authored gold drops are not granted yet).
-				const creature_template* tmpl = m_creatures.template_of(victim.creature_id);
-				if (tmpl != nullptr)
-				{
-					// A summon pays no experience to anyone (HB-0431, user); its death hooks still fire.
-					const std::uint64_t award = victim.is_summon() ? 0 : creature_experience_award(victim, *tmpl);
-					credit_creature_kill(*source.player, victim, award, now);
-				}
+				// HB-0794 / HB-0880: every kill a player makes counts for them, once, experience or not; a summon never.
+				m_statistics.add(killer->character_id, statistic::creature_kills);
+				m_statistics.add(killer->character_id, statistic_table::kills_by_creature, victim.creature_id);
 			}
+			if (source.player != nullptr && tmpl != nullptr)
+			{
+				// A summon pays no experience to anyone (HB-0431, user); its death hooks still fire.
+				const std::uint64_t award = victim.is_summon() ? 0 : creature_experience_award(victim, *tmpl);
+				credit_creature_kill(*source.player, victim, award, now);
+			}
+			// The hooks can grow m_npcs, so the corpse is looked up again by id (HB-0875).
+			const std::uint32_t corpse_id = victim.entity.id();
 			kill_creature(victim, now, source.id);
+			// The loot lands round the corpse as it falls; no player killer drops nothing.
+			if (const npc* corpse = find_npc(corpse_id); corpse != nullptr)
+			{
+				static_cast<void>(roll_creature_drops(*corpse, killer, now));
+			}
 		}
 		return outcome;
 	}
@@ -2600,9 +2618,7 @@ namespace hb::server
 	                                         double now)
 	{
 		const std::uint32_t killer_id = killer.entity.id();
-		// HB-0794: the kill counts for the one player credited with it, as the experience does.
-		m_statistics.add(killer.character_id, statistic::creature_kills);
-		m_statistics.add(killer.character_id, statistic_table::kills_by_creature, victim.creature_id);
+		// the kill statistics are counted by the damage funnel's kill block for every player kill (HB-0880)
 		std::uint64_t experience = award;
 		static_cast<void>(fire_hook<scripts::hook_creature_on_death>(
 			victim, now,

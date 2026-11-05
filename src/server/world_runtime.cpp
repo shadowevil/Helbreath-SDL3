@@ -756,6 +756,8 @@ namespace hb::server
 		m_attack_roll.seed((attack_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
 		const std::uint64_t rock_high_word = entropy();
 		m_rock_roll.seed((rock_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
+		const std::uint64_t drop_high_word = entropy();
+		m_drop_roll.seed((drop_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
 		const std::uint64_t herb_high_word = entropy();
 		m_herb_roll.seed((herb_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
 
@@ -817,6 +819,7 @@ namespace hb::server
 				                     : 0.0);
 				wake_boot_rounds(now); // HB-0647: the next boot round, when one is due
 				tick_npcs(now);
+				land_secondary_drops(now); // HB-0875: before the reaping, so a landed corpse goes this tick
 				reap_dead_creatures(now); // finished corpses, and summons whose conjured lifetime ran out
 				// Resurrection offers expire here (spells.md 4.50 item 8): 50 ms jitter on a 30 s window is invisible.
 				expire_resurrect_offers(now);

@@ -107,6 +107,9 @@
     <ClCompile Include="tile_index.cpp" />
     <ClCompile Include="dialogue_service.cpp" />
     <ClCompile Include="drop_tables.cpp" />
+    <ClCompile Include="drop_lists.cpp" />
+    <ClCompile Include="world_runtime_drops.cpp" />
+    <ClCompile Include="world_runtime_self_test_drops.cpp" />
     <ClCompile Include="gameobject_catalog.cpp" />
     <ClCompile Include="item_service.cpp" />
     <ClCompile Include="item_affix.cpp" />
@@ -247,6 +250,7 @@
     <ClInclude Include="tile_index.h" />
     <ClInclude Include="dialogue_service.h" />
     <ClInclude Include="drop_tables.h" />
+    <ClInclude Include="drop_lists.h" />
     <ClInclude Include="fishing_rules.h" />
     <ClInclude Include="gameobject_catalog.h" />
     <ClInclude Include="recipe_catalog.h" />

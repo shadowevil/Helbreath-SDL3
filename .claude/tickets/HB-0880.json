@@ -1,0 +1,26 @@
+{
+  "id": "HB-0880",
+  "summary": "Kill statistics miss kills that pay no experience (splash, ticks, fields)",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    2,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-11-05T13:04:54Z",
+  "updated": "2026-11-05T13:04:54Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_runtime_combat.cpp:2607"
+    ],
+    "tickets": [],
+    "relates_to": [
+      "HB-0875"
+    ]
+  },
+  "body": "The user killed 193 scorpions (world log, character 41, 2026-11-05) and the Bestiary shows 3. A kill is counted only inside `credit_creature_kill` (`src/server/world_runtime_combat.cpp:2607-2608`), which runs only when the killing hit carries the experience session (`:973`). Splash that is not full payload, status ticks and fields hand a source with the caster id but no session (`world_runtime_spell_outcomes.cpp:474-480`), so those kills pay no experience (the 1999 rule, kept) and are not counted either.\n\nUser ruling 2026-11-05: count every kill for the player who made it, whatever paid the experience (the same \"killer resolves to a player\" rule HB-0875 uses for drops). Experience stays on the full-payload rule.\n\n**Done when:** a splash, tick and field kill each add 1 to `creature_kills` and to the creature's `kills_by_creature` row, an experience-paying kill still adds exactly 1 (no double count), and a self-test covers both.\n"
+}

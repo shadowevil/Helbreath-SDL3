@@ -178,9 +178,11 @@ namespace hb::shared::schema
 		}
 
 		// The migrate() options every startup pass shares; migrate_and_ensure() sets each pass's phase.
-		schemata::MigrateOptions migrate_options(const std::string& schema, const schemata::DirectoryListing& listing)
+		schemata::MigrateOptions migrate_options(const std::string& schema, const schemata::DirectoryListing& listing,
+		                                         bool allow_changed_migrations)
 		{
 			schemata::MigrateOptions options;
+			options.allow_changed = allow_changed_migrations; // HB-0879: DEV, one boot; schema.cpp refuses it elsewhere
 			options.refuse_missing = true;
 			options.known_ids = listing.superseded;
 			options.schema = schema;
@@ -248,7 +250,7 @@ namespace hb::shared::schema
 		// The body of ensure_owned; throws what schemata throws.
 		bool ensure_steps(hb::shared::db::connection& shared, schema_kind kind, const std::string& name,
 		                  const schemata::DirectoryListing& migrations, destructive_policy policy,
-		                  bool reorder_columns)
+		                  bool reorder_columns, bool allow_changed_migrations)
 		{
 			schemata::driver::Connection& native = shared.native();
 			const schemata::Model& model = model_for(kind);
@@ -302,7 +304,7 @@ namespace hb::shared::schema
 			// The DEV opt-in reads the live schema whatever the fingerprint says, lets destructive changes through,
 			// and has schemata copy the schema inside its lock before the first of them.
 			schemata::StartupOptions startup;
-			startup.migrate = migrate_options(name, migrations);
+			startup.migrate = migrate_options(name, migrations, allow_changed_migrations);
 			startup.schema.schema_bindings = bindings;
 			startup.schema.schema = name;
 			startup.schema.validation = models::model_rules;
@@ -427,7 +429,7 @@ namespace hb::shared::schema
 	} // namespace
 
 	bool ensure_owned(hb::shared::db::connection& shared, schema_kind kind, const std::filesystem::path& assets_root,
-	                  destructive_policy policy, bool reorder_columns)
+	                  destructive_policy policy, bool reorder_columns, bool allow_changed_migrations)
 	{
 		const std::string& name = shared.schema_name(kind);
 		schemata::DirectoryListing migrations;
@@ -437,7 +439,7 @@ namespace hb::shared::schema
 		}
 		try
 		{
-			return ensure_steps(shared, kind, name, migrations, policy, reorder_columns);
+			return ensure_steps(shared, kind, name, migrations, policy, reorder_columns, allow_changed_migrations);
 		}
 		catch (const schemata::migration_history_error& failure)
 		{
@@ -494,7 +496,7 @@ namespace hb::shared::schema
 				}
 			}
 
-			schemata::MigrateOptions options = migrate_options(name, migrations);
+			schemata::MigrateOptions options = migrate_options(name, migrations, false);
 			options.phase = schemata::MigrationPhase::after_schema;
 			const schemata::MigrateResult result = schemata::migrate(native, migrations.migrations, options);
 			for (const std::string& id : result.applied)

@@ -441,6 +441,7 @@ namespace hb::server
 		static constexpr std::string_view unit_creature_reap = "creature reap";
 		static constexpr std::string_view unit_ground_despawn = "ground item despawn";
 		static constexpr std::string_view unit_ground_conjure = "conjured ground item";
+		static constexpr std::string_view unit_creature_drop = "creature drop"; // HB-0875: one kill's drops
 		static constexpr std::string_view unit_player_save = "player save";
 		static constexpr std::string_view unit_player_stats = "stat allocation";
 		static constexpr std::string_view unit_citizenship = "citizenship";
@@ -3498,6 +3499,59 @@ namespace hb::server
 		// A kill's credit (HB-0395): creature_on_death on the creature's table (the experience as it leaves it, 0
 		// grants nothing), then player_after_kill for the killer.
 		void credit_creature_kill(client_session& killer, const npc& victim, std::uint64_t award, double now);
+		// HB-0875: a kill's drops (plans/creature_drops.md 4). None for a drops_nothing template, a summon or a kill
+		// with no player killer. Each pass rolls the primary list, the secondary list and the gold, each success on the
+		// next free tile of one clockwise spiral round the corpse; open loot (no owner). Returns the drops placed.
+		// Plan 4.5a: each pass's primary and gold land at once; every pass's secondary is rolled at death and lands
+		// together after one delay in combat.drops.secondary_delay_*_ms, the corpse held until then. Returns the drops
+		// placed at death.
+		std::size_t roll_creature_drops(const npc& creature, const client_session* killer, double now);
+		// One kill's spiral walk, carried from the death to its secondary landing.
+		struct drop_walk
+		{
+			std::int64_t map_id = 0;
+			int corpse_x = 0;
+			int corpse_y = 0;
+			int cursor = 0;         // the next spiral index to try
+			std::size_t placed = 0; // this leg's drops placed and lost
+			std::size_t lost = 0;
+		};
+		// One rolled copy or stack, waiting to land; the item is re-resolved by id when it lands.
+		struct drop_copy
+		{
+			int item_id = 0;
+			int quantity = 1;
+			std::optional<hb::shared::game::item_affix_roll> affix;
+		};
+		// A kill's secondary rolls, landing at land_at (monotonic seconds). Not persisted: a shutdown loses them.
+		struct pending_secondary_drop
+		{
+			std::uint32_t corpse_id = 0; // held back from the reaping until this lands
+			double land_at = 0.0;
+			std::string creature_name;
+			drop_walk walk;
+			std::vector<drop_copy> copies;
+		};
+		// A copy onto the walk's next free spiral tile (blocked and full tiles passed over); false = lost.
+		bool place_creature_drop(drop_walk& walk, const drop_copy& copy, write_unit& unit);
+		// A list's one roll as the copies it lands: stacks of max_stack, or one unit each with its own affix roll.
+		[[nodiscard]] std::vector<drop_copy> roll_drop_list_copies(const drop_list* list, std::string_view creature_name);
+		// Lands every pending secondary whose delay has run out; the world tick calls it before the reaping.
+		void land_secondary_drops(double now);
+		// Whether a corpse still waits for its secondary landing (the reaping keeps it until then).
+		[[nodiscard]] bool corpse_awaits_drops(std::uint32_t corpse_id) const;
+		// The spiral's tile `index` as an offset from the corpse: 0 = the corpse, then ring 1 clockwise from east,
+		// ring r from (r, 1 - r) (1999 ITEMSPREAD_FIEXD_COORD, generalized past its 25 tiles).
+		[[nodiscard]] static hb::shared::game::tile_coord drop_spiral_offset(int index);
+		// How many tiles a spiral of `ring_limit` rings holds, the corpse's included.
+		[[nodiscard]] static int drop_spiral_tile_count(int ring_limit);
+		// The first spiral index at or past `cursor` whose tile `usable` accepts (an offset is passed); nullopt when
+		// none is left inside the ring limit.
+		[[nodiscard]] static std::optional<int> find_drop_tile(
+			int cursor, int ring_limit, const std::function<bool(hb::shared::game::tile_coord)>& usable);
+		// One pass's gold: the template's chance times `chance_multiplier`, then an amount uniform in its range; 0 = none.
+		[[nodiscard]] static int roll_gold_amount(const creature_template& tmpl, double chance_multiplier,
+		                                          const drop_draw& draw);
 		// The damage hooks inside the health funnel (HB-0395), after armour, before HP lands: the attacker's
 		// (player_on_attack or creature_on_attack) then the victim's on_hit. Returns the damage to land, never below 0.
 		[[nodiscard]] int scripted_damage(client_session& victim, const health_source& source, int damage,
@@ -5058,6 +5112,9 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_mana_recovery(hb::shared::db::database& world, map_service& maps);
 		// HB-0873: weapon damage as 1999 dice (the shape, the bell-shaped roll) and the melee STR multiplier.
 		[[nodiscard]] static bool self_test_damage_dice();
+		// HB-0875: the drop spiral's shape, a blocked tile skipped, the gold range, no drops for drops_nothing / a
+		// summon / no player killer, the cursor advancing only on a drop, a full tile skipped and a seeded 9-pass layout.
+		[[nodiscard]] static bool self_test_creature_drops(hb::shared::db::database& world, map_service& maps);
 		// HB-0767: where a revive lands (Hall of Rebirth, enemy-city jail, traveler start map) and the 3-minute jail
 		// lock (pad and Recall refused, expiry, the release countdown and home-town warp, the off-map return check, and
 		// place_entry for a jail map with and without a live sentence). save_player's row is not covered.
@@ -6834,6 +6891,8 @@ namespace hb::server
 		// Per-spawn respawn countdown: spawn_id -> earliest time its next instance may roll (absent = at limit).
 		std::unordered_map<int, double> m_spawn_respawn_time;
 		hb::shared::util::rng m_roll; // the one creature rng: stat rolls, spawn tiles, wander goals + stays
+		bool m_drop_gold_missing_logged = false; // HB-0875: a missing gold item is logged once, not per kill
+		std::vector<pending_secondary_drop> m_pending_secondary_drops; // HB-0875 4.5a: kills awaiting their secondary
 		// Creature mana regen's own rolls (HB-0395), apart so they never move the sequence m_roll's seeds replay.
 		hb::shared::util::rng m_mana_roll;
 		// The attack pick's own rolls (HB-0413: the cast roll, the swing pick, a random aim), apart so they never move
@@ -6841,6 +6900,8 @@ namespace hb::server
 		hb::shared::util::rng m_attack_roll;
 		// The rock spawner's own rolls (HB-0676), apart so they never move the sequence m_roll's seeds replay.
 		hb::shared::util::rng m_rock_roll;
+		// The creature drops' own rolls (HB-0875), apart so they never move the sequence m_roll's seeds replay.
+		hb::shared::util::rng m_drop_roll;
 #ifdef DEF_CLAUDE_TESTING
 		std::optional<int> m_forced_attack_roll; // the self-tests' cast roll (0..99) in place of m_attack_roll's
 		std::optional<bool> m_forced_herb_success; // HB-0815: the self-tests' gather outcome in place of the roll

@@ -402,6 +402,15 @@
     <ClCompile Include="drop_tables.cpp">
       <Filter>helbreath\content\drops</Filter>
     </ClCompile>
+    <ClCompile Include="drop_lists.cpp">
+      <Filter>helbreath\content\drops</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_drops.cpp">
+      <Filter>helbreath\content\drops</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_drops.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="gameobject_catalog.cpp">
       <Filter>helbreath\content</Filter>
     </ClCompile>
@@ -799,6 +808,9 @@
       <Filter>helbreath\leveling</Filter>
     </ClInclude>
     <ClInclude Include="drop_tables.h">
+      <Filter>helbreath\content\drops</Filter>
+    </ClInclude>
+    <ClInclude Include="drop_lists.h">
       <Filter>helbreath\content\drops</Filter>
     </ClInclude>
     <ClInclude Include="fishing_rules.h">
