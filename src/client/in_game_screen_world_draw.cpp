@@ -1162,8 +1162,12 @@ namespace hb::client
 		};
 		// the ground layer first, under everything stamped: a cut at the nearest-possible row hides it under any art
 		constexpr double under_all_art_row = -static_cast<double>(depth_channel_max);
-		cut_at(under_all_art_row);
-		m_weather.draw_ground_splashes(target);
+		// HB-0884: opened only for a draw, so an empty ground layer binds no cut
+		if (m_weather.has_ground_splashes() || tap_rings)
+		{
+			cut_at(under_all_art_row);
+			m_weather.draw_ground_splashes(target);
+		}
 		if (tap_rings)
 		{
 			m_tap_marker.draw(target, m_camera.origin_x(), m_camera.origin_y(), false);

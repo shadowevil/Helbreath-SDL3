@@ -458,18 +458,21 @@ namespace hb::client
 
 	void sdl_grass::clear_textures(SDL_GPUCommandBuffer* commands)
 	{
-		// every owner back to "no blade" and every layer to transparent, before the claim
+		// every owner back to "no blade" and every layer to transparent, before the claim; front pair first, so the
+		// stand-in case clears only the first two
 		std::array<SDL_GPUTexture*, readwrite_textures> cleared{m_owner_front, m_out_front, m_owner_back, m_out_back};
 		const std::size_t count = m_back_stand_in ? 2 : cleared.size();
+		// HB-0884: one pass clears them all, its targets all the layout's size (the 1 px stand-ins are left out)
+		std::array<SDL_GPUColorTargetInfo, readwrite_textures> targets{};
 		for (std::size_t i = 0; i < count; ++i)
 		{
-			SDL_GPUColorTargetInfo target{};
-			target.texture = cleared[i];
-			target.load_op = SDL_GPU_LOADOP_CLEAR;
-			target.store_op = SDL_GPU_STOREOP_STORE;
-			target.cycle = true; // the frame's first write: past last frame's draw still sampling it
-			SDL_EndGPURenderPass(SDL_BeginGPURenderPass(commands, &target, 1, nullptr));
+			targets[i].texture = cleared[i];
+			targets[i].load_op = SDL_GPU_LOADOP_CLEAR;
+			targets[i].store_op = SDL_GPU_STOREOP_STORE;
+			targets[i].cycle = true; // the frame's first write: past last frame's draw still sampling it
 		}
+		const auto target_count = static_cast<std::uint32_t>(count);
+		SDL_EndGPURenderPass(SDL_BeginGPURenderPass(commands, targets.data(), target_count, nullptr));
 	}
 
 	void sdl_grass::dispatch(SDL_GPUCommandBuffer* commands, SDL_GPUComputePipeline* pipeline, std::uint32_t groups,

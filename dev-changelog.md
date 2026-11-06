@@ -69,6 +69,7 @@
 - Spell layers still waiting out their `start_delay` no longer enter `build_draw_items`, the spell light gather or `draw_layer_lights` (depth-lit scope included); their shadow claims are kept. `has_shadow_casters` reads a per-light flag list built after shadows resolve instead of scanning every item.
 - The late and over-expose layers skip their composites when nothing drew into them (`note_layer_draw()` at every renderer draw and `clear()`).
 - Grass: one chunk lookup per chunk span; the run scan is cached and rebuilt only when the tile rect, the chunk set (a counter bumped by upload, evict and drop) or the rect's root flags change.
+- Grass High: the blade shader skips the back layer wherever the front blade covers the pixel fully (same bits); the per-frame layer clears run as one render pass instead of four; the ground-level depth cut after the grass opens only when rain splashes or tap rings will draw. Release p50 at Elvine noon 1.93 -> 1.79 ms, Debug 5.72 -> 5.51 ms, same session, within the window spread and CPU-bound there, so the GPU saving is unverified. Open grass 0 px against the old build at noon and at night.
 - `effect_player`: heterogeneous `string_hash` lookup, so the art cache no longer allocates per lit draw; `weight_total` is a constant.
 - Measured, Debug, pinned, 1920x1080: Elvine night 6.11 -> 5.88 ms, water noon 3.40 -> 3.25 ms, Blizzard peak 5.35 -> 5.09 ms. Release (instrumented, cross-session against the pre-change baseline): idle p50 flat (Elvine 1.75 vs 1.74, water 1.49 vs 1.46); Release in town is GPU-bound.
 
