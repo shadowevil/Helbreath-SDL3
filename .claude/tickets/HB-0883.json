@@ -1,7 +1,7 @@
 {
   "id": "HB-0883",
   "summary": "Blizzard: corridor and zone impacts with residual splash",
-  "status": "user_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -13,9 +13,11 @@
   ],
   "author": "user",
   "created": "2026-11-05T13:53:28Z",
-  "updated": "2026-11-05T16:58:49Z",
+  "updated": "2026-11-06T04:42:28Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "fec1c4c5"
+    ],
     "files": [
       ".claude/design/plans/blizzard_impacts.md"
     ],
@@ -24,5 +26,12 @@
       "HB-0881"
     ]
   },
-  "body": "Rework Blizzard as impacts, to the user's design of 2026-11-05 (drawn on the Blizzard Damage Lab board, four answers settled). The spec is `.claude/design/plans/blizzard_impacts.md`.\n\nIn short: the corridor drops one impact per step, on the step tile or the tile beside it, which makes a band 2 wide. A 2x2 impact zone holding the target takes at least 4 random impacts. An impact is full damage and one hit, with at most 3 hits per target per cast. Splash on the 8 tiles around each impact is residual damage and never counts as a hit. The caster is safe when the aim is more than 3 tiles away.\n\n**Done when:** the four open points in the spec are settled, the server resolves Blizzard this way (self-tests cover the band, the zone picks, the cap and caster safety), the data rows match, and the client shows each shard on its impact tile.\n"
+  "body": "Rework Blizzard as impacts, to the user's design of 2026-11-05 (drawn on the Blizzard Damage Lab board, four answers settled). The spec is `.claude/design/plans/blizzard_impacts.md`.\n\nIn short: the corridor drops one impact per step, on the step tile or the tile beside it, which makes a band 2 wide. A 2x2 impact zone holding the target takes at least 4 random impacts. An impact is full damage and one hit, with at most 3 hits per target per cast. Splash on the 8 tiles around each impact is residual damage and never counts as a hit. The caster is safe when the aim is more than 3 tiles away.\n\n**Done when:** the four open points in the spec are settled, the server resolves Blizzard this way (self-tests cover the band, the zone picks, the cap and caster safety), the data rows match, and the client shows each shard on its impact tile.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-06T04:42:28Z",
+      "body": "Done on fec1c4c5. Evidence: server self-test passes (26 Blizzard checks); shards land on beat in game (Blizzard 221/221, Mass Ice Strike 33/33); user hand-tested and approved (2026-11-05: \"I am happy with the blizzard impact footprint now\"). Splash revised after the hand test to the big shards, 1 per tile on 4 of 8 neighbours. Frame-cost follow-up: HB-0884."
+    }
+  ]
 }
