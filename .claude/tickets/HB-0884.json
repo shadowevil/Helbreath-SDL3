@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-11-06T04:37:46Z",
-  "updated": "2026-11-06T06:06:25Z",
+  "updated": "2026-11-06T15:43:47Z",
   "links": {
     "commits": [],
     "files": [],
@@ -26,6 +26,11 @@
       "author": "pm",
       "at": "2026-11-06T06:06:25Z",
       "body": "Wave 1 landed (commit follows this comment in git log). Five pixel-identical items: water box, waiting spell layers skipped, late/over-expose composite skip, grass scan cache + one lookup per span, effect_player non-allocating lookup. Proof: frozen-frame old/new A/B, 0 px in Elvine noon/night, water noon/night, a Blizzard frame. Opus code review passed.\n\nMeasured Debug (pinned, 1920x1080): Elvine night 6.11 -> 5.88 ms, water 3.40 -> 3.25, Blizzard peak 5.35 -> 5.09. Release (instrumented, cross-session vs the Fable baseline): idle p50 flat; Release in town is GPU-bound, so CPU wins do not show there. Unverified: a same-session Release A/B.\n\nItem 6 \"No effect light pools\" setting (default off): Debug -20%, Release -14% at a night Blizzard; kept per the user's 10% bar.\n\nStill open (reviewed, not built): light-draw geometry batching behind a pixel diff; first-use pre-bake (spell book 8.3 ms, silhouettes ~1 ms); critical strike static re-measure with timers out; map-object caches (deferred until measured). HUD AA batching rejected."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-06T15:43:47Z",
+      "body": "Grass wave (116eb648): applied A1 back-layer skip under a fully covering front blade, A3 one-pass layer clears, A5b ground cut only when splashes or tap rings draw. Rejected: lazy late layer (target/viewport restore risk), per-blade root hoist (unordered read of the depth stamp across command buffers), object flag cache (stale-flag risk for little CPU). Open grass 0 px against the old build at noon and at night; whole-frame 0 unverified because weather could not be frozen. Same-session timing: Release p50 1.93 -> 1.79 ms, Debug 5.72 -> 5.51 ms, within the spread and CPU-bound, so the GPU saving is unverified. Review PASS WITH NOTES (Sonnet). Open: the owner-key resolve rewrite (faster + higher quality, needs user approval with a before/after) and GPU timers in the frame-time report."
     }
   ]
 }
