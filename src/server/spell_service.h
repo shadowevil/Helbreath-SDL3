@@ -240,6 +240,9 @@ namespace hb::server
 		// Beat ramp: ms of schedule per tile from the caster (legacy world 0066; spells.md 4.45); the damage deadline
 		// comes from it. 0 = no ramp, the pre-beat instant resolution. Every loaded spell reads its own column (HB-0314).
 		int beat_step_ms = 0;
+		// HB-0883: ms every impact_line impact (and its damage) lands after the ramp would place it, so the client's
+		// falling shard has time to fall (0212). 0 = no lead; no other target reads it.
+		int impact_lead_ms = 0;
 
 		int cast_range_tiles = 0;
 		int area_x_tiles = 0;       // the CLIENT's ground-preview half-extents. NEVER read to resolve.

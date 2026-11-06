@@ -1575,6 +1575,7 @@ namespace hb::shared::schema::models
 					.defaults("0")
 					.check("max_hits_per_target_per_strike >= 0");
 				t.integer("beat_step_ms").defaults("40").check("beat_step_ms >= 0");
+				t.integer("impact_lead_ms").defaults("0").check("impact_lead_ms >= 0");
 				t.integer("retarget_each_tick").defaults("1").flag();
 				t.integer("can_target_self").defaults("0").flag();
 				t.integer("can_target_friendly").defaults("0").flag();

@@ -110,6 +110,7 @@
     <ClCompile Include="drop_lists.cpp" />
     <ClCompile Include="world_runtime_drops.cpp" />
     <ClCompile Include="world_runtime_self_test_drops.cpp" />
+    <ClCompile Include="world_runtime_self_test_impacts.cpp" />
     <ClCompile Include="gameobject_catalog.cpp" />
     <ClCompile Include="item_service.cpp" />
     <ClCompile Include="item_affix.cpp" />

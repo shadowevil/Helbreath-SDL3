@@ -1,7 +1,8 @@
-## Creatures drop items and gold, every kill counts, and spell damage pays experience
+## Creatures drop items and gold, every kill counts, spell damage pays experience, and Blizzard rains as impacts
 
 **Fixed**
 - Kills made with spells, splash and lingering fields now count in your kill statistics and the Bestiary.
+- Ice Strike, Mass Ice Strike and Meteor Strike now land exactly when their damage hits, instead of a moment after it.
 
 **Added**
 - Creatures drop items and gold when you kill them: each creature has its own loot, including the parts it would naturally carry.
@@ -11,7 +12,11 @@
 - Loot is free for anyone to pick up.
 
 **Changed**
+- Blizzard now rains ice shards along a line toward your aim, one per step, then four onto a small square around your target; a shard deals full damage and freezes, and its splash hurts the tiles around it for lesser damage, with more shards raining on some of them.
+- A Blizzard can hit the same target at most three times with full shards; splash damage is extra and never counts toward that limit.
+- Aimed more than three tiles away, your own Blizzard never hits you.
+- Blizzard's description in the spell book now matches how it works.
 - Every spell's damage now earns experience, splash included, except spells that leave a lingering field such as Poison Cloud and Fire Field.
 - City hall knights drop nothing.
 
-Summary: Creatures now drop items and gold, with a late second drop and multi-round boss loot, and every kill and spell hit counts. (2026-11-05)
+Summary: Creatures now drop items and gold, every kill and spell hit counts, and Blizzard is reworked as a rain of ice shards. (2026-11-05)

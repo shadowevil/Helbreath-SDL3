@@ -249,6 +249,15 @@ namespace hb::server
 				                        self_harm ? 1 : 0));
 				continue;
 			}
+			// HB-0883: an impact_line aimed past impact_caster_safe_aim_tiles never touches its caster, impact or splash.
+			const bool impact_line =
+				static_cast<game::outcome_target>(outcome.target) == game::outcome_target::impact_line;
+			if (victim_id == caster_id && impact_line && pending.impact_spares_caster)
+			{
+				note_victim(std::format("{} skip self (impact_line aimed past {} tiles)", label,
+				                        impact_caster_safe_aim_tiles));
+				continue;
+			}
 
 			// HB-0638: an invulnerable creature is no target for harm, whoever casts it and whatever the category.
 			if (self_harm && victim_npc != nullptr && refuses_harm(*victim_npc))
@@ -294,8 +303,10 @@ namespace hb::server
 
 			// Hit caps (user, 2026-09-07) count DAMAGE only, so they sit above the switch (a refusal must
 			// `continue`) and are gated on the kind. Heal/restore/create spend nothing; 0 means uncapped.
+			// An impact_line's splash is extra damage outside every cap (HB-0883): it never spends and is never refused.
 			const bool spends_hit_budget =
-				static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::damage;
+				static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::damage &&
+				!(impact_line && !application.direct);
 			if (spends_hit_budget)
 			{
 				// Counted on the pending cast (across every beat); a straddled target spends two partials (4.4b).

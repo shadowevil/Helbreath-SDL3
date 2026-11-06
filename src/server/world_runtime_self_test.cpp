@@ -3630,7 +3630,7 @@ namespace hb::server
 		                  player.current_hp, caster_hp));
 
 		// 5. EVERY HIT PAYS (HB-0881, user 2026-11-05): with the seeded Blizzard's rows authored to pay, each damage
-		// outcome - the corridor step's direct tile, its 50% ring, the aim area, the aim tile - kills its own frail
+		// outcome - an impact and its 50% ring (HB-0883) - kills its own frail
 		// victim and raises a sub-cap caster's experience, direct or splashed alike. A field tick reads the same
 		// switch, authored off for field spells.
 		constexpr int frail_hp = 1;
@@ -7529,7 +7529,7 @@ namespace hb::server
 		walk(2, 1);
 		check(tiles.size() == steps_walked * square_1_with_outer_arms,
 		      "corridor: a width beyond the splash keeps the arms the square does not cover");
-		// A splash at or above the width subsumes the plus (Blizzard's case once seeded).
+		// A splash at or above the width subsumes the plus.
 		walk(1, 2);
 		constexpr int square_2_tiles = 25;
 		check(tiles.size() == steps_walked * square_2_tiles,
@@ -7553,7 +7553,7 @@ namespace hb::server
 		check(direct_count() == steps_walked &&
 		          static_cast<std::size_t>(direct_count()) * plus_tiles == tiles.size(),
 		      "corridor: splash 0 marks the step tile direct and the 1999 plus's four arms splash");
-		// Blizzard's shape: nine tiles per step, one direct.
+		// A splash-1 corridor: nine tiles per step, one direct.
 		walk(1, 1);
 		check(direct_count() == steps_walked,
 		      "corridor: splash 1 marks one impact per step and the square's other eight tiles splash");
@@ -7578,10 +7578,10 @@ namespace hb::server
 			return drawn;
 		};
 
-		// Blizzard's and Earth Shock Wave's shared geometry, read both ways.
+		// Earth Shock Wave's corridor geometry, read both ways.
 		walk(1, 1);
 		check(beats_drawn(beat_draw_mode::per_tile) == tiles.size(),
-		      "beat mode: `per_tile` still draws every tile of the corridor - Blizzard's storm is unchanged");
+		      "beat mode: `per_tile` still draws every tile of the corridor - a per-tile corridor is unchanged");
 		check(beats_drawn(beat_draw_mode::direct_only) == static_cast<std::size_t>(steps_walked),
 		      "beat mode: `direct_only` draws ONE beat per walked step - one line, not the three-wide band");
 		// No splash tile drawn, asserted per tile.

@@ -45,7 +45,9 @@ current corridor (a 3x3 per step, centre direct, ring 50%) and the aim 3x3 plus 
 
 ## Edge cases (user, 2026-11-05)
 
-- An impact past a target's cap of 3 deals no damage but still freezes (and refreshes the freeze).
+- An impact past a target's cap of 3 deals no damage but still freezes: the freeze row is never gated by the hit
+  cap. Whether a freeze on an already-chilled target takes is the `chilled` status's own policy (today: refuse while
+  chilled, `reapply_policy` 0), unchanged by this work.
 - Within the 3-tile caster range the caster is fair game for everything: a zone that holds the caster's tile can
   hit them with a full impact, as well as splash.
 - A corridor side tile that falls inside the zone is kept: that zone tile just takes an extra impact.
@@ -58,6 +60,20 @@ are untouched. One impact list is rolled per cast at resolution from a dedicated
 `max_hits_per_target_total` (3); splash never does. The existing `spell_cast_resolved` (0x00BC) carries one beat per
 impact (repeats allowed); corridor step s at `s * beat_step_ms`, zone impact i at
 `(Chebyshev(caster, aim) + 1 + i) * beat_step_ms`. Blizzard's aim-area and aim-tile rows (o3, o4) retire.
+
+## Client shape (client agent agreed the contract, 2026-11-05)
+
+- No byte change to 0x00BC. Each impact beat keeps `target_id` = the tile's occupant at resolution (the client times
+  damage readouts and flinches from it).
+- `spells.json` (in `effects.hba`): Blizzard drops `end_burst`, `count`, `jitter_ms` and `spread.path_width`, so each
+  shard lands at its server beat time; the `ice_shard_a/b/c` falling layers and the impact stay, one per beat.
+- New opt-in per-beat `splash` block in the spell player (`src/client/spell_player.*`): its own falling and impact
+  layers, a count per tile, a jitter after the beat lands, the 8 neighbours, silent. Only Blizzard authors it;
+  `effects/schema.md` gets a `splash` section (PM).
+- Correction: `burst_white` (`effects.hba`, `sprites/effects/burst_white`) is Ice Strike's sheet, not Blizzard's
+  (Blizzard falls `ice_shard_a/b/c`). Frames 32-47 (11-16 x 12 px) suit the small shards as they are; any bake goes
+  in a new sheet, never into frames 0-48.
+- Load: up to ~256 small falling instances per cast; frame cost is measured in Debug and Release before done.
 
 ## Settled (user, 2026-11-05)
 
@@ -81,3 +97,6 @@ impact (repeats allowed); corridor step s at `s * beat_step_ms`, zone impact i a
    (tall falling shards), 24-31 (impact bursts) and 32-48 (small shard fragments). Frames 32-48 are the first
    choice for the splash fluff; bake scaled copies only where they do not serve. The entry is `burst_white`
    (user, 2026-11-05); the client agent confirms which archive holds it before use.
+   Superseded after the hand test (user, 2026-11-05: "I don't like the smaller shards - can we move it back to
+   the bigger shards", then "reduce the splash shards by half"): splash falls the main shot's big shards, 1 per
+   splash tile, on 4 of the 8 neighbours picked at random per impact (user choice, 2026-11-05).

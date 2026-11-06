@@ -94,6 +94,14 @@ namespace hb::server
 		int roll_index = 0; // 0-based, in roll order; NOT the index into the surviving list
 	};
 
+	// One rolled impact of an impact_line cast (HB-0883): the tile its shard lands on and when, in landing order.
+	struct impact_point
+	{
+		hb::shared::game::tile_coord tile;
+		int offset_ms = 0;    // from the resolve; the beat and every application of this impact share it
+		bool in_zone = false; // one of the 4 zone picks, not a corridor step (the record only)
+	};
+
 	// What a collected footprint tile carries besides its position, filled in lockstep with the tile list.
 	// Decided where the tile is pushed and never re-derived: overlapping squares make the origin unrecoverable.
 	struct tile_source
@@ -617,6 +625,12 @@ namespace hb::server
 		static constexpr int outcome_chance_certain_pct = 100; // chance_pct rolls dice(1, 100); 100 always lands
 		static constexpr int spell_debug_max_victim_notes = 24;         // diagnostics only: resolution record cap
 		static constexpr std::size_t spell_debug_max_strike_notes = 12; // diagnostics only: strike-list cap
+		// diagnostics only: the impact-list cap, above a full Blizzard (12 corridor steps + 4 zone picks)
+		static constexpr std::size_t spell_debug_max_impact_notes = 24;
+		// HB-0883: an impact_line aimed further than this (Chebyshev) never touches its caster; within it, everything can
+		static constexpr int impact_caster_safe_aim_tiles = 3;
+		static constexpr int impact_zone_picks = 4;     // the zone takes exactly 4 impacts (user, 2026-11-05)
+		static constexpr int impact_zone_offset_max = 1; // the 2x2: each axis spans the aim and one neighbour
 		static constexpr std::size_t determinate_footprint_tiles = 1; // footprint size the exclusive-ward gate judges
 		// How far (Chebyshev tiles) a named target may have drifted and still pull the aim onto its new tile
 		// (spells.md 4.56) (see decisions/server-tuning.md).
@@ -697,6 +711,7 @@ namespace hb::server
 		[[nodiscard]] static std::string_view beat_mode_note(beat_draw_mode mode);
 		[[nodiscard]] static std::string strike_list_note(const std::vector<strike_point>& strikes,
 		                                                  int strike_step_ms);
+		[[nodiscard]] static std::string impact_list_note(const std::vector<impact_point>& impacts);
 		[[nodiscard]] static std::string_view attack_permission_name(hb::shared::game::attack_permission permission);
 
 		// --- hashable keys and the wall axis: constexpr, so defined here for every translation unit ---
@@ -1859,6 +1874,8 @@ namespace hb::server
 			bool force_held = false; // the release's Ctrl bit, snapshotted with it (HB-0427)
 			int aim_x = 0;
 			int aim_y = 0;
+			// HB-0883: aimed past impact_caster_safe_aim_tiles, so no impact_line row touches the caster this cast
+			bool impact_spares_caster = false;
 			double started_at = 0.0; // monotonic time of the resolve; every offset_ms is measured from it
 			std::vector<scheduled_application> applications; // sorted by offset_ms, STABLE so ties keep ordinal order
 			std::size_t next = 0;                            // how many have fired
@@ -5115,6 +5132,9 @@ namespace hb::server
 		// HB-0875: the drop spiral's shape, a blocked tile skipped, the gold range, no drops for drops_nothing / a
 		// summon / no player killer, the cursor advancing only on a drop, a full tile skipped and a seeded 9-pass layout.
 		[[nodiscard]] static bool self_test_creature_drops(hb::shared::db::database& world, map_service& maps);
+		// HB-0883: the impact_line roll's band (3 wide straight, 2 angled, diagonals included), the zone's 2x2 and its
+		// 4 picks with repeats, the beats, the hit cap with splash outside it, the caster's safe aim and m_roll untouched.
+		[[nodiscard]] static bool self_test_impact_line(hb::shared::db::database& world, map_service& maps);
 		// HB-0767: where a revive lands (Hall of Rebirth, enemy-city jail, traveler start map) and the 3-minute jail
 		// lock (pad and Recall refused, expiry, the release countdown and home-town warp, the off-map return check, and
 		// place_entry for a jail map with and without a live sentence). save_player's row is not covered.
@@ -5624,6 +5644,23 @@ namespace hb::server
 		                               const spell_definition& spell, int splash_radius,
 		                               std::vector<hb::shared::game::tile_coord>& tiles,
 		                               std::vector<tile_source>& sources);
+		// The tile the 1999 corridor walk reaches at `step` (1-based) from `from` toward `to`; the one walk both
+		// collect_line_tiles and roll_impact_points take. A zero-length aim returns `from`.
+		[[nodiscard]] static hb::shared::game::tile_coord line_step_tile(int from_x, int from_y, int to_x, int to_y,
+		                                                                 int step);
+		// HB-0883: an impact_line cast's impacts, rolled ONCE at the resolve from `roll` (m_impact_roll in play): one
+		// per corridor step on the step tile or its minor-axis side toward the aim, then 4 picks in one of the four
+		// 2x2 squares holding the aim; each lands impact_lead_ms after its ramp. Off-map impacts are dropped and counted;
+		// a null map drops nothing. Appends.
+		static void roll_impact_points(hb::shared::game::tile_coord caster_tile, int aim_x, int aim_y,
+		                               const spell_definition& spell, const hb::shared::game::map_data* map,
+		                               hb::shared::util::rng& roll, std::vector<impact_point>& impacts,
+		                               int& dropped_off_map, bool& clamped);
+		// Each impact's tile (direct, strike_index = the impact's index) and its splash ring of `splash_radius`;
+		// repeats are kept, since every impact is its own hit. Appends.
+		static void collect_impact_footprint(const std::vector<impact_point>& impacts, int splash_radius,
+		                                     std::vector<hb::shared::game::tile_coord>& tiles,
+		                                     std::vector<tile_source>& sources);
 		// Rolls one outcome's payload: the flat range, then scaled_magnitude. Only the dice live here; the rest is
 		// shared with the client's tooltip, so the two cannot disagree (spells.md 4.74).
 		[[nodiscard]] int roll_outcome_magnitude(const spell_outcome_def& outcome, const stat_block& caster);
@@ -6902,6 +6939,8 @@ namespace hb::server
 		hb::shared::util::rng m_rock_roll;
 		// The creature drops' own rolls (HB-0875), apart so they never move the sequence m_roll's seeds replay.
 		hb::shared::util::rng m_drop_roll;
+		// The impact_line impact lists' own rolls (HB-0883), apart so they never move the sequence m_roll's seeds replay.
+		hb::shared::util::rng m_impact_roll;
 #ifdef DEF_CLAUDE_TESTING
 		std::optional<int> m_forced_attack_roll; // the self-tests' cast roll (0..99) in place of m_attack_roll's
 		std::optional<bool> m_forced_herb_success; // HB-0815: the self-tests' gather outcome in place of the roll

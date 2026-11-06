@@ -28,6 +28,55 @@ namespace hb::server
 
 	namespace units = hb::shared::units;
 
+	hb::shared::game::tile_coord world_runtime::line_step_tile(int from_x, int from_y, int to_x, int to_y, int step)
+	{
+		// The 1999 corridor (Misc.cpp GetPoint2 + ICE_LINEAR): the error term resets every step, cross-checked
+		// bit-exact 2026-09-06.
+		const int dx_total = to_x - from_x;
+		const int dy_total = to_y - from_y;
+		const int x_inc = dx_total >= 0 ? 1 : -1;
+		const int y_inc = dy_total >= 0 ? 1 : -1;
+		const int dx = std::abs(dx_total);
+		const int dy = std::abs(dy_total);
+		int walked_x = from_x;
+		int walked_y = from_y;
+		if (dx == 0 && dy == 0)
+		{
+			return {walked_x, walked_y};
+		}
+		int error = 0;
+		int taken = 0;
+		if (dx > dy)
+		{
+			for (int index = 0; index <= dx && taken < step; ++index)
+			{
+				error += dy;
+				if (error > dx)
+				{
+					error -= dx;
+					walked_y += y_inc;
+				}
+				walked_x += x_inc;
+				++taken;
+			}
+		}
+		else
+		{
+			for (int index = 0; index <= dy && taken < step; ++index)
+			{
+				error += dx;
+				if (error > dy)
+				{
+					error -= dy;
+					walked_x += x_inc;
+				}
+				walked_y += y_inc;
+				++taken;
+			}
+		}
+		return {walked_x, walked_y};
+	}
+
 	void world_runtime::collect_line_tiles(int from_x, int from_y, int to_x, int to_y,
 	                                       const spell_definition& spell, int splash_radius,
 	                                       std::vector<hb::shared::game::tile_coord>& tiles,
@@ -35,56 +84,20 @@ namespace hb::server
 	{
 		namespace game = hb::shared::game;
 
-		// The 1999 corridor (Misc.cpp GetPoint2 + ICE_LINEAR): the error term resets every step, cross-checked
-		// bit-exact 2026-09-06. What each step paints (the splash square) is ours.
-		const int dx_total = to_x - from_x;
-		const int dy_total = to_y - from_y;
-		if (dx_total == 0 && dy_total == 0)
+		// The walk is line_step_tile's; what each step paints (the splash square) is ours.
+		if (to_x == from_x && to_y == from_y)
 		{
 			return; // aimed at your own feet: there is no corridor
 		}
-		const int x_inc = dx_total >= 0 ? 1 : -1;
-		const int y_inc = dy_total >= 0 ? 1 : -1;
-		const int dx = std::abs(dx_total);
-		const int dy = std::abs(dy_total);
 		const int half_width = std::max(0, spell.line_width_tiles);
 		// The per-step splash (PM, 2026-09-07), floored here; the upper bound is the loader's alone.
 		const int splash = std::max(line_splash_none, splash_radius);
 
 		for (int step = std::max(1, spell.line_start_tiles); step <= spell.line_length_tiles; ++step)
 		{
-			int walked_x = from_x;
-			int walked_y = from_y;
-			int error = 0;
-			int taken = 0;
-			if (dx > dy)
-			{
-				for (int index = 0; index <= dx && taken < step; ++index)
-				{
-					error += dy;
-					if (error > dx)
-					{
-						error -= dx;
-						walked_y += y_inc;
-					}
-					walked_x += x_inc;
-					++taken;
-				}
-			}
-			else
-			{
-				for (int index = 0; index <= dy && taken < step; ++index)
-				{
-					error += dx;
-					if (error > dy)
-					{
-						error -= dy;
-						walked_x += x_inc;
-					}
-					walked_y += y_inc;
-					++taken;
-				}
-			}
+			const game::tile_coord walked = line_step_tile(from_x, from_y, to_x, to_y, step);
+			const int walked_x = walked.x;
+			const int walked_y = walked.y;
 
 			// The splash square, then the 1999 plus's arms beyond it (a union, so no tile doubles). Only the step
 			// tile is direct (user, 2026-09-07); the rest, arms included, is splash, recorded per push.
@@ -112,6 +125,102 @@ namespace hb::server
 			if (game::chebyshev_distance(walked_x, walked_y, to_x, to_y) <= 1)
 			{
 				break;
+			}
+		}
+	}
+
+	void world_runtime::roll_impact_points(hb::shared::game::tile_coord caster_tile, int aim_x, int aim_y,
+	                                       const spell_definition& spell, const hb::shared::game::map_data* map,
+	                                       hb::shared::util::rng& roll, std::vector<impact_point>& impacts,
+	                                       int& dropped_off_map, bool& clamped)
+	{
+		namespace game = hb::shared::game;
+
+		// Dropped, not re-rolled or clamped inward, which would bias the shape; the slot's time is not reused.
+		// Every impact waits the spell's lead first (0212): the shard's fall, so close beats never bunch on screen.
+		const auto land = [&](game::tile_coord tile, int ramped_ms, bool in_zone)
+		{
+			if (map != nullptr && !map->in_bounds(tile.x, tile.y))
+			{
+				++dropped_off_map;
+				return;
+			}
+			impacts.push_back({tile, strike_beat_offset_ms(spell.impact_lead_ms + ramped_ms, 0, 0, clamped), in_zone});
+		};
+		// An even two-way pick: the step tile or its side, and either side on a tie.
+		constexpr int coin_heads = 0;
+		constexpr int coin_tails = 1;
+		const auto coin_flip = [&roll] { return roll.range(coin_heads, coin_tails) == coin_heads; };
+		const auto squared_distance_to_aim = [aim_x, aim_y](game::tile_coord tile)
+		{
+			const int offset_x = tile.x - aim_x;
+			const int offset_y = tile.y - aim_y;
+			return offset_x * offset_x + offset_y * offset_y;
+		};
+
+		// THE CORRIDOR (user, 2026-11-05): one impact per step, on the step tile or its minor-axis neighbour nearer
+		// the aim (either one on a tie), so the band is 3 wide on a straight cast and 2 on an angled one.
+		if (caster_tile.x != aim_x || caster_tile.y != aim_y)
+		{
+			// The walk's own major axis: x when |dx| > |dy|, so an exact diagonal steps along y.
+			const bool x_major = std::abs(aim_x - caster_tile.x) > std::abs(aim_y - caster_tile.y);
+			for (int step = std::max(1, spell.line_start_tiles); step <= spell.line_length_tiles; ++step)
+			{
+				const game::tile_coord walked = line_step_tile(caster_tile.x, caster_tile.y, aim_x, aim_y, step);
+				const game::tile_coord before = x_major ? game::tile_coord{walked.x, walked.y - 1}
+				                                        : game::tile_coord{walked.x - 1, walked.y};
+				const game::tile_coord after = x_major ? game::tile_coord{walked.x, walked.y + 1}
+				                                       : game::tile_coord{walked.x + 1, walked.y};
+				const int before_distance = squared_distance_to_aim(before);
+				const int after_distance = squared_distance_to_aim(after);
+				const bool take_before = before_distance == after_distance ? coin_flip()
+				                                                           : before_distance < after_distance;
+				const game::tile_coord side = take_before ? before : after;
+				land(coin_flip() ? walked : side, spell_travel_ms(spell, step), false);
+				// Stop within one tile of the aim, as the corridor does.
+				if (game::chebyshev_distance(walked.x, walked.y, aim_x, aim_y) <= 1)
+				{
+					break;
+				}
+			}
+		}
+
+		// THE ZONE: one of the four 2x2 squares holding the aim, then 4 uniform picks in it, repeats allowed; pick i
+		// lands one beat after the aim's own reach, plus i.
+		const int corner_x = aim_x - roll.range(0, impact_zone_offset_max);
+		const int corner_y = aim_y - roll.range(0, impact_zone_offset_max);
+		const int aim_reach = game::chebyshev_distance(caster_tile.x, caster_tile.y, aim_x, aim_y);
+		for (int pick = 0; pick < impact_zone_picks; ++pick)
+		{
+			const game::tile_coord tile{corner_x + roll.range(0, impact_zone_offset_max),
+			                            corner_y + roll.range(0, impact_zone_offset_max)};
+			land(tile, spell_travel_ms(spell, aim_reach + 1 + pick), true);
+		}
+	}
+
+	void world_runtime::collect_impact_footprint(const std::vector<impact_point>& impacts, int splash_radius,
+	                                             std::vector<hb::shared::game::tile_coord>& tiles,
+	                                             std::vector<tile_source>& sources)
+	{
+		const int splash = std::max(line_splash_none, splash_radius);
+		for (std::size_t index = 0; index < impacts.size(); ++index)
+		{
+			const hb::shared::game::tile_coord centre = impacts[index].tile;
+			const int impact_index = static_cast<int>(index);
+			// The impact first, so on one tile its damage lands ahead of its own ring's.
+			tiles.push_back(centre);
+			sources.push_back({impact_index, true});
+			for (int y = centre.y - splash; y <= centre.y + splash; ++y)
+			{
+				for (int x = centre.x - splash; x <= centre.x + splash; ++x)
+				{
+					if (x == centre.x && y == centre.y)
+					{
+						continue;
+					}
+					tiles.push_back({x, y});
+					sources.push_back({impact_index, false});
+				}
 			}
 		}
 	}
@@ -163,6 +272,9 @@ namespace hb::server
 			// corridor's impact is its whole walked line (user, 2026-09-07).
 			collect_line_tiles(caster_tile.x, caster_tile.y, aim_x, aim_y, spell, outcome.radius, tiles,
 			                   sources);
+			break;
+		case game::outcome_target::impact_line:
+			// Rolled, so schedule_spell_cast collects it from the cast's one impact list (HB-0883); nothing here.
 			break;
 		}
 	}
@@ -655,6 +767,9 @@ namespace hb::server
 		pending.force_held = caster.force_held;
 		pending.aim_x = aim_x;
 		pending.aim_y = aim_y;
+		// Judged from where the caster stood at the resolve; read only by impact_line rows (HB-0883).
+		const int aim_reach_tiles = game::chebyshev_distance(caster.tile.x, caster.tile.y, aim_x, aim_y);
+		pending.impact_spares_caster = aim_reach_tiles > impact_caster_safe_aim_tiles;
 		pending.started_at = now;
 
 		// retarget_each_tick 0 locks the beats: every application is due at offset 0, reproducing the old
@@ -666,6 +781,11 @@ namespace hb::server
 		std::vector<tile_source> tile_sources;
 		// A multi-strike outcome's rolled strike points (spells.md 4.48), reused across outcomes.
 		std::vector<strike_point> strikes;
+		// The cast's one impact list (HB-0883), rolled at the first impact_line row and read by every one after it.
+		std::vector<impact_point> impacts;
+		bool impacts_rolled = false;
+		bool impact_beats_drawn = false;
+		int impacts_off_map = 0;
 		std::vector<hb::shared::net::spell_beat> beats;
 		// Drawn tiles by pack_tile_key: one drawn tile, one beat, whatever reaches it.
 		std::unordered_set<std::uint32_t> beat_tiles;
@@ -814,11 +934,24 @@ namespace hb::server
 			// Multi-strike (spells.md 4.48): rolled HERE only, the sole source for both beats and applications.
 			// A single-strike outcome never enters this path.
 			const bool multi_strike = is_multi_strike(outcome);
+			// The loader refuses multi-strike here, so the two paths never meet (HB-0883).
+			const bool impact_line =
+				!multi_strike && static_cast<game::outcome_target>(outcome.target) == game::outcome_target::impact_line;
 			strikes.clear();
 			int strikes_off_map = 0;
 			tiles.clear();
 			tile_sources.clear();
-			if (multi_strike)
+			if (impact_line)
+			{
+				if (!impacts_rolled)
+				{
+					roll_impact_points(caster.tile, aim_x, aim_y, spell, cast_map, m_impact_roll, impacts,
+					                   impacts_off_map, offsets_clamped);
+					impacts_rolled = true;
+				}
+				collect_impact_footprint(impacts, outcome.radius, tiles, tile_sources);
+			}
+			else if (multi_strike)
 			{
 				roll_strike_points(caster.tile, outcome, aim_x, aim_y, cast_map, strikes, strikes_off_map);
 				collect_strike_footprint(strikes, outcome.radius,
@@ -838,7 +971,34 @@ namespace hb::server
 			// Beats drawn AHEAD of the tile sweep (volley, single_at_aim), so the cap cannot turn them away after a
 			// wide per_tile outcome; per_tile draws inside the sweep.
 			std::string aim_beat_note(beat_mode_note(outcome.beat_mode));
-			if (multi_strike)
+			if (impact_line)
+			{
+				// One beat per impact, repeats kept, drawn ONCE per cast by the first drawing row (the client contract,
+				// blizzard_impacts.md): every row shares the list, so a second drawing would double every shard.
+				std::string_view drawn_note = " UNDRAWN";
+				if (impact_beats_drawn)
+				{
+					drawn_note = " (drawn by an earlier row)";
+				}
+				else if (outcome.beat_mode != beat_draw_mode::none && cast_map != nullptr)
+				{
+					for (const impact_point& impact : impacts)
+					{
+						const std::uint32_t packed_impact = pack_tile_key(impact.tile.x, impact.tile.y);
+						beat_tiles.insert(packed_impact);
+						push_beat(impact.tile.x, impact.tile.y, impact.offset_ms,
+						          occupant_of_tile(packed_impact, impact.tile.x, impact.tile.y));
+					}
+					impact_beats_drawn = true;
+					drawn_note = std::string_view();
+				}
+				aim_beat_note = std::format(" | {} impacts (lead {} ms) at {}{} spares caster {} (aim {} tiles){}",
+				                            impacts.size(), spell.impact_lead_ms, impact_list_note(impacts),
+				                            impacts_off_map > 0 ? std::format(" ({} off-map)", impacts_off_map)
+				                                                : std::string(),
+				                            pending.impact_spares_caster ? 1 : 0, aim_reach_tiles, drawn_note);
+			}
+			else if (multi_strike)
 			{
 				// One beat per strike (PM, 2026-09-07; spells.md 4.48), staggered by the authored strike_step_ms.
 				// Mode 0 draws nothing, mode 2 is ignored (logged), mode 3 is what this already does.
@@ -948,8 +1108,10 @@ namespace hb::server
 				}
 				// One offset for the beat and the application (4.4a): ramp by distance from the caster, plus the
 				// strike's stagger, gated on multi_strike so a stray step on a single-strike row stays inert.
+				// An impact's ring lands with its impact: the offset is the impact's, never the tile's own reach.
 				const int offset_ms =
-					beat_offset_of_tile(tile.x, tile.y, tile_roll, multi_strike ? outcome.strike_step_ms : 0);
+					impact_line ? impacts[static_cast<std::size_t>(tile_roll)].offset_ms
+					            : beat_offset_of_tile(tile.x, tile.y, tile_roll, multi_strike ? outcome.strike_step_ms : 0);
 				const std::uint32_t packed = pack_tile_key(tile.x, tile.y);
 				const std::uint32_t anchor_id = occupant_of_tile(packed, tile.x, tile.y);
 				if (anchor_id != 0)
@@ -960,7 +1122,7 @@ namespace hb::server
 
 				// Per_tile draws every tile, direct_only only impact tiles; other modes skip without claiming the
 				// tile. The DAMAGE does not follow the picture: every tile is scheduled below, whatever the mode.
-				if (!multi_strike && beat_mode_draws_tile(outcome.beat_mode, source.direct))
+				if (!multi_strike && !impact_line && beat_mode_draws_tile(outcome.beat_mode, source.direct))
 				{
 					emit_beat_on_tile(packed, tile.x, tile.y, offset_ms, anchor_id);
 				}

@@ -520,6 +520,8 @@ namespace hb::server
 			return "area_around_caster";
 		case hb::shared::game::outcome_target::line_caster_to_target:
 			return "line_caster_to_target";
+		case hb::shared::game::outcome_target::impact_line:
+			return "impact_line";
 		}
 		return "unknown";
 	}
@@ -560,6 +562,25 @@ namespace hb::server
 			            ? std::format("({},{})@{}ms", strike.tile.x, strike.tile.y,
 			                          strike.roll_index * strike_step_ms)
 			            : std::format("({},{})", strike.tile.x, strike.tile.y);
+			++printed;
+		}
+		return note.empty() ? std::string("none") : note;
+	}
+
+	// An impact_line cast's rolled impacts for the resolution record (HB-0883), in landing order; Z marks the zone.
+	[[nodiscard]] std::string world_runtime::impact_list_note(const std::vector<impact_point>& impacts)
+	{
+		std::string note;
+		std::size_t printed = 0;
+		for (const impact_point& impact : impacts)
+		{
+			if (printed >= spell_debug_max_impact_notes)
+			{
+				note += std::format("(+{} more)", impacts.size() - printed);
+				break;
+			}
+			note += std::format("({},{}){}@{}ms", impact.tile.x, impact.tile.y, impact.in_zone ? "Z" : "",
+			                    impact.offset_ms);
 			++printed;
 		}
 		return note.empty() ? std::string("none") : note;

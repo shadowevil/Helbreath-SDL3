@@ -1,0 +1,24 @@
+{
+  "id": "HB-0884",
+  "summary": "Frame-time gains: lighting, spell casting, grass blades, animated water",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4
+  ],
+  "author": "user",
+  "created": "2026-11-06T04:37:46Z",
+  "updated": "2026-11-06T04:37:46Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0883"
+    ]
+  },
+  "body": "User report (2026-11-05, local, no RDP): Release idles ~500 fps, Debug ~120 fps. A Blizzard cast drops Release to ~400 fps and Debug to ~100 fps.\n\nUser ask: \"we need to look for big performance gains in the lighting, casting, grass blades, animated water etc...\" A Fable agent investigates and measures; findings get a thorough review; an Opus agent applies the approved ones.\n\nPrior measurement (HB-0883, Debug, pinned, uncapped): a Blizzard cast adds ~+3.2 ms/frame, about half in the light pass (~98 lights), ~30% draw-list build/sort over all live instances (350, including not-yet-started ones), ~15% sprite draws; splash shots are 80% of instances. First cast of a session spikes 20-85 ms creating 121 textures (4.2 MB).\nMeasured by the user in windowed mode at 1920x1080.\n"
+}

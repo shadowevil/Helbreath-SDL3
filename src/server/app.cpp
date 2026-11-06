@@ -566,6 +566,8 @@ namespace hb::server
 			      "damage dice: hammer 3d7, giant sword 2d11+3, demon slayer 4d7+2, bell-shaped rolls, STR 72 x1.144");
 			check(world_runtime::self_test_creature_drops(world, maps),
 			      "creature drops: the 1999 spiral, blocked and full tiles skipped, gold range, no-drop cases, 9-pass layout");
+			check(world_runtime::self_test_impact_line(world, maps),
+			      "impact line: band width and sides, the 2x2 zone, beats, the hit cap with free splash, the caster's safe aim");
 			check(world_runtime::self_test_revive_jail(world, maps),
 			      "revive: citizens to the Hall of Rebirth, enemy-city death to the jail, traveler to the start; jail lock");
 			check(world_runtime::self_test_debug_teleport_table(world, maps),

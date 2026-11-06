@@ -1,7 +1,7 @@
 {
   "id": "HB-0883",
   "summary": "Blizzard: corridor and zone impacts with residual splash",
-  "status": "in_progress",
+  "status": "user_review",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -13,7 +13,7 @@
   ],
   "author": "user",
   "created": "2026-11-05T13:53:28Z",
-  "updated": "2026-11-05T14:33:59Z",
+  "updated": "2026-11-05T16:58:49Z",
   "links": {
     "commits": [],
     "files": [

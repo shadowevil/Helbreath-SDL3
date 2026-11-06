@@ -758,6 +758,8 @@ namespace hb::server
 		m_rock_roll.seed((rock_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
 		const std::uint64_t drop_high_word = entropy();
 		m_drop_roll.seed((drop_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
+		const std::uint64_t impact_high_word = entropy();
+		m_impact_roll.seed((impact_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
 		const std::uint64_t herb_high_word = entropy();
 		m_herb_roll.seed((herb_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
 

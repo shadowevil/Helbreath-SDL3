@@ -1,6 +1,11 @@
-## Creatures drop items and gold, every kill counts, and spell damage pays experience
+## Creatures drop items and gold, every kill counts, spell damage pays experience, and Blizzard rains as impacts
 
 ### SQL
+
+**Added (HB-0883)**
+- hb_world `0211_blizzard_impacts.sql` (0.4.5-alpha): Blizzard's damage (o1) and chill (o2) outcomes move from target 5 to the new `impact_line` (6); its aim-3x3 (o3) and aim-tile (o4) outcomes are deleted.
+- World model: `spells.impact_lead_ms` INT NOT NULL DEFAULT 0, CHECK >= 0, after `beat_step_ms`. hb_world `0212_blizzard_impact_lead.sql` sets it to 280 for Blizzard (id 7).
+- hb_world `0213_blizzard_description.sql` (0.4.5-alpha): `spell.blizzard.description` enUS describes the impacts and splash (user-approved text).
 
 **Added**
 - World model (HB-0875): tables `drop_lists` and `drop_list_entries`; creature reward columns `primary_drop_list_id`, `secondary_drop_list_id`, `drop_passes_min/max`, `gold_drop_chance` DECIMAL(5,4), `gold_drop_min/max` and `drops_nothing`. `gold_min` / `gold_max` stay, unread, because the 0110 / 0120 / 0162 / 0201 baselines still write them.
@@ -17,6 +22,18 @@
 - hb_world `0210_spell_damage_grants_experience.sql` (0.4.5-alpha; HB-0881): `grants_experience` = 1 on every non-field spell damage outcome, Blizzard's included; 0 on the field outcome sets 41-46.
 
 ### Server (login/world)
+
+**Added (HB-0883)**
+- New outcome target `impact_line` (6, `src/shared/game/spell.h`). Behaviour stays `ice_linear`, so Earth Shock Wave and Bloody Shock Wave are unchanged. `collect_line_tiles`' walk was moved, unchanged, into `line_step_tile`.
+- `roll_impact_points` rolls one impact list per cast from a dedicated `m_impact_roll`:
+  - **Corridor:** one impact per step from `line_start_tiles` to `line_length_tiles`, on the step tile or the minor-axis neighbour nearer the aim (random on a tie), so the band is 3 wide on a straight cast and 2 wide on an angled one.
+  - **Zone:** one of the four 2x2 squares holding the aim, then 4 picks with repeats.
+  - Off-map impacts are dropped. The list is in the resolve log.
+- The damage row (radius 1, splash 50%) and the chill row both read the list. Impacts spend `max_hits_per_target_total` (3); splash never does and is never capped. A past-cap impact still applies the chill row; the `chilled` policy decides whether it takes.
+- Aimed more than 3 tiles away, the caster is never hit; within 3 they are fair game, subject to safe mode.
+- One `spell_cast_resolved` (0x00BC) beat per impact, layout unchanged, `target_id` = the tile's occupant. Corridor step s lands at `impact_lead_ms + s * beat_step_ms`, zone pick i at `impact_lead_ms + (reach + 1 + i) * beat_step_ms`; the damage takes the same time.
+- The loader refuses an unknown outcome target, and multi-strike on `impact_line`.
+- New self-test `world_runtime_self_test_impacts.cpp`: band, sides, zone, cap, splash, caster, safe mode, off-map, lead and loader refusals.
 
 **Added (HB-0879)**
 - World server flag `--accept-changed-migration <id>` (repeatable, DEV only). A missing id, or one that starts with `--`, is a fatal usage error.
@@ -36,10 +53,21 @@
 **Fixed**
 - A creature that is already dead ignores further health deltas, and the death path finds the creature again by id before rolling drops, so no reference is read after the hooks.
 
+### Client
+
+**Added (HB-0883)**
+- New opt-in per-beat `splash` block in `spell_player` (its own falling and impact layers, `count` 1-8 per tile on `tiles` (1-8, default 8) distinct neighbours picked at random per beat, `jitter_ms` after the beat lands, silent, fired only from `cast_beat`). Blizzard authors it with its main shot's `ice_shard_a/b/c` falling layers and impact art (count 1 on `tiles` 4, jitter 30-220 ms), after the user's hand test turned down the small `burst_white` shards. No bake.
+- `effects.hba` `data/spells.json`: Blizzard drops `count`, `jitter_ms`, `end_burst` and `spread.path_width`, so each shard lands at its server beat time.
+- `shot_timing` journal row reports `reachable` / `on_deadline` (DEF_CLAUDE_TESTING).
+
+**Fixed (HB-0883)**
+- A falling shot on a server beat now lands ON the beat (launch at max(0, beat - fall)) instead of one fall later. A beat set whose earliest beat is under one fall is held back as a whole so its spacing survives. Affects Blizzard, Ice Strike, Mass Ice Strike and Meteor Strike.
+- Measured on a 14-impact Blizzard with 224 splash shots: Release 60.0 fps, `work` p99 3.5 ms; Debug 57.4 fps, `work` p99 22.8 ms (the resolve frame's journaling). No instance cap.
+
 ### Project
 
 **Added**
 - `gen_creature_tier_migration.py --gold / --gold-out`: generates the gold ranges (slime 1-4 base, Abaddon 1600 top) and refuses to overwrite an existing migration.
 - `dev_servers.py --accept-changed-migration ID` (repeatable): passed to the world server's first start only.
-- Plans `.claude/design/plans/creature_drops.md` and `.claude/design/plans/blizzard_impacts.md` (HB-0883, the Blizzard rework spec).
+- Plans `.claude/design/plans/creature_drops.md` and `.claude/design/plans/blizzard_impacts.md` (HB-0883, the Blizzard rework spec). `effects/schema.md` documents the `splash` block and the beat-arrival rule for falling shots.
 - `environment/5.2-database-contents-and-rebuild.md`: how to accept a changed migration checksum for one DEV boot, and the per-id route, and the CHECK-on-a-new-column rule as of rc.27.

@@ -78,7 +78,8 @@ namespace hb::client
 		void cast(std::string_view spell_id, hb::shared::game::direction dir, double from_x, double from_y,
 		          double to_x, double to_y, double launch_height);
 		// When each beat of a server-resolved cast LANDS, one per `offsets_ms`: travelling spells keep the wire's
-		// arrivals, appearing ones are scaled into the authored volley span and dithered (spells.md 4.44).
+		// arrivals, appearing ones are scaled into the authored volley span and dithered, a falling set held to
+		// at least one fall (spells.md 4.44).
 		[[nodiscard]] std::vector<double> beat_delays(std::string_view spell_id,
 		                                              const std::vector<int>& offsets_ms) const;
 		// ONE server-resolved beat: one shot ARRIVING at (to_x, to_y) in `delay_seconds`, tile-space emitters
@@ -193,6 +194,10 @@ namespace hb::client
 		static constexpr double max_cast_ms = 10000.0;           // tighter: it roots the player
 		static constexpr double max_fall_ms = 5000.0;
 		static constexpr double max_hold_last_ms = 3000.0;       // a tail is a beat; persistence is a stage
+		// A splash lays count x 8 shots per beat, each one instance per layer: 8 per tile bounds a typo at 64
+		// shots a beat.
+		static constexpr int max_splash_shards_per_tile = 8;
+		static constexpr int splash_neighbour_tiles = 8; // the ring of a 3x3 around the beat tile
 
 		// Path geometry (staged.md 10f).
 		static constexpr double min_path_run_tiles = 1.0; // a cast at the feet still lays a line out
@@ -292,6 +297,17 @@ namespace hb::client
 			int count = 1;       // shots the climax fires
 			jitter_spec jitter;  // how they spread over TIME (absent = all at once)
 			spread_spec spread;  // where each one lands around the aim (empty = all on the aim point)
+		};
+
+		// THE SPLASH (`splash`): per server beat, `count` shots on each of `tiles` random distinct neighbours of the beat tile, each
+		// landing a `jitter` after the beat's own shot, through the splash's OWN layers (catalog::splash_looks).
+		// Silent, and a look only: the server's splash damage names no tile.
+		struct splash_spec
+		{
+			bool enabled = false;
+			int count = 1;      // shots per neighbour tile
+			int tiles = splash_neighbour_tiles; // neighbours hit per beat, picked at random: 1..8
+			jitter_spec jitter; // delay after the beat lands; item k = neighbour * count + shot
 		};
 
 		// The two points every cast knows - both ends of a beam, and where a projectile layer spawns.
@@ -430,6 +446,7 @@ namespace hb::client
 			std::optional<double> cast_seconds;
 			spread_spec spread;            // area barrage: scatter each shot's TARGET (empty = single aim point)
 			burst_spec end_burst;          // the climax fired at the aim end (empty = the cast just stops)
+			splash_spec splash;            // per-beat neighbour shots (layers in catalog::splash_looks)
 			layer_group projectile;        // flying layers (empty = no projectile)
 			layer_group impact;            // burst layers played at the target on arrival
 		};
@@ -563,6 +580,12 @@ namespace hb::client
 		// Does the spell CROSS THE GROUND (a projectile launched at the caster)? Only then can a wait be spent
 		// as flight (spells.md 4.44). Asked of the whole group so beat_delays and spawn_shot agree.
 		[[nodiscard]] static bool travels_from_caster(const spell_def& def);
+		// A shot's ground flight over `distance` px at the spell's speed_tiles, floored at min_flight_seconds.
+		[[nodiscard]] static double shot_flight_seconds(const spell_def& def, double distance);
+		// How long a shot is in the air before its impact: 0 with nothing flying, else the flight or the
+		// longest fall of `flying`. spawn_shot and cast_splash share it.
+		[[nodiscard]] static double airborne_seconds(std::span<const effect_layer* const> flying,
+		                                             double shot_flight);
 		// Does this layer place instances on OTHER TILES (`along_path` or `tiles`)? Those measure in tiles and
 		// are the server's on a resolved cast; `offsets` and `scatter` only nudge art within its tile.
 		[[nodiscard]] static bool layer_states_footprint(const effect_layer& layer)
@@ -587,7 +610,8 @@ namespace hb::client
 		                 bool delay_is_arrival, bool play_launch_sound, double block_width_tiles,
 		                 double block_height_tiles, std::uint64_t cast_key);
 		// Lay ONE shot (projectiles, then their impacts) for every cast path. `delay` is a launch stagger, or an
-		// ARRIVAL the flight is fitted to (spells.md 4.44); server_owns_footprint drops tile patterns.
+		// ARRIVAL: a flight is fitted to it, a fall starts one fall early (spells.md 4.44); server_owns_footprint
+		// drops tile patterns.
 		void spawn_shot(const spell_def& def, int shot_index, hb::shared::game::direction dir, double from_x,
 		                double from_y, double shot_to_x, double shot_to_y, bool reaim, double delay,
 		                double launch_height, int proj_pick, int impact_pick, std::string_view impact_sound,
@@ -601,6 +625,10 @@ namespace hb::client
 		                           double start_delay, double cast_launch_height,
 		                           std::string_view sound_on_first = {}, bool server_owns_footprint = false,
 		                           std::uint64_t cast_key = 0);
+		// One beat's `splash` around the beat tile (tile_x, tile_y), whose own shot ARRIVES after `beat_delay`
+		// (a fall nearer than that lands one fall out). No-op without a splash look.
+		void cast_splash(const spell_def& def, hb::shared::game::direction dir, double from_x, double from_y,
+		                 double tile_x, double tile_y, double launch_height, double beat_delay);
 		// An unresolved display id is logged ONCE per id (hard rule 9): invalid data is said out loud.
 		void warn_unknown_display_id(std::string_view spell_id) const;
 
@@ -647,6 +675,8 @@ namespace hb::client
 		mutable std::unordered_set<std::string> m_warned_unknown_ids;
 		mutable std::unique_ptr<texture> m_beam_texture; // the shared beam strip, built on first bolt
 		std::unordered_map<std::string, spell_def> m_defs;
+		// Each splash's own layers as a small spell, keyed by the owning spell id (live instances point in).
+		std::unordered_map<std::string, spell_def> m_splash_looks;
 		std::vector<spell_entry> m_list; // authored order, for the spell book Magic tab
 		std::vector<live_fx> m_live;
 		// Every cosmetic random draw. Consumption is data-dependent, so a new draw in one spell shifts others.
@@ -659,6 +689,7 @@ namespace hb::client
 		struct catalog
 		{
 			std::unordered_map<std::string, spell_def> defs;
+			std::unordered_map<std::string, spell_def> splash_looks; // keyed by the owning spell id
 			std::vector<spell_entry> list; // authored order
 			bool parsed = false;           // attempted once, whatever the outcome
 			bool usable = false;

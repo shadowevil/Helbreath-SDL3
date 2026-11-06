@@ -1,7 +1,7 @@
 {
   "id": "HB-0879",
   "summary": "DEV refuses to boot: 0202 changed after it ran (applied draft differs from committed file)",
-  "status": "blocked",
+  "status": "done",
   "severity": "high",
   "owner_area": "sql",
   "target_patch": "next",
@@ -11,10 +11,11 @@
   ],
   "author": "pm",
   "created": "2026-11-05T06:43:42Z",
-  "updated": "2026-11-05T12:32:24Z",
+  "updated": "2026-11-05T15:22:29Z",
   "links": {
     "commits": [
-      "cb364d24"
+      "cb364d24",
+      "2091a9ef"
     ],
     "files": [
       "stage/server/db/world/data/0202_battlemage_and_support_presets.sql"
