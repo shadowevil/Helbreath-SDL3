@@ -2289,6 +2289,11 @@ namespace hb::client
 		}
 	}
 
+	std::uint64_t sdl_renderer::grass_press_stamp() const
+	{
+		return m_grass_gpu != nullptr ? m_grass_gpu->press_stamp() : 0;
+	}
+
 	void sdl_renderer::forget_grass_chunks()
 	{
 		if (m_grass_gpu != nullptr)

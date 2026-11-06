@@ -124,7 +124,7 @@ HEADERS = [
 		"header": "grass_compute_shaders.h",
 		"hlsl": ["grass_compute"],
 		"blobs": [blob("grass_%s_spirv" % entry, "grass_compute", "spirv", "std", "vulkan", COMPUTE, entry)
-		          for entry in ("prepare", "claim_standard", "write_standard", "claim_high", "write_high")],
+		          for entry in ("press", "prepare", "claim_standard", "write_standard", "claim_high", "write_high")],
 	},
 ]
 

@@ -265,6 +265,7 @@ namespace hb::client
 		open_footprint_front_rows();
 		// the bodies as the last frame's draw list placed them, and the presses still fading (collect_grass_pressers;
 		// none with displacement off)
+		m_grass.set_press_shapes_version(m_grass_presses.shapes_version());
 		for (const grass_bake::presser& entity : m_grass_presses.pressers())
 		{
 			m_grass.press_at(entity);

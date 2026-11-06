@@ -121,6 +121,7 @@ namespace hb::client
 		void release_grass() override;
 		void release_grass_late_layer() override;
 		bool draw_grass(const grass_pass& pass) override;
+		[[nodiscard]] std::uint64_t grass_press_stamp() const override;
 #ifdef DEF_CLAUDE_TESTING
 		[[nodiscard]] grass_gpu_stats last_grass_gpu_stats() const override { return m_grass_stats; }
 #endif

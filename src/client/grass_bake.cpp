@@ -306,25 +306,6 @@ namespace hb::client::grass_bake
 		return std::floor(value + half);
 	}
 
-	std::size_t pressing_tiles_near(std::span<const std::uint8_t> flags, int map_width_tiles, int map_height_tiles,
-	                                int tile_x, int tile_y, std::array<pressing_tile, pressing_tiles_max>& out)
-	{
-		std::size_t count = 0;
-		for (int ty = std::max(tile_y - press_tile_reach, 0); ty <= std::min(tile_y + press_tile_reach, map_height_tiles - 1);
-		     ++ty)
-		{
-			for (int tx = std::max(tile_x - press_tile_reach, 0);
-			     tx <= std::min(tile_x + press_tile_reach, map_width_tiles - 1); ++tx)
-			{
-				if ((flags[static_cast<std::size_t>(ty) * map_width_tiles + tx] & tile_presses) != 0)
-				{
-					out[count++] = pressing_tile{tx, ty};
-				}
-			}
-		}
-		return count;
-	}
-
 	namespace
 	{
 		// a press field's padded grid around its mask: how far it reaches past the pixels, and the pad that holds it

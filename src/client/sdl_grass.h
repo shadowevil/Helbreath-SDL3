@@ -78,6 +78,10 @@ namespace hb::client
 		// left as they were and must not be drawn).
 		[[nodiscard]] bool run(const grass_pass& pass, const layout& where);
 
+		// HB-0884: the stamp of the last pass whose press jobs were recorded over an intact press map (0 = none, or the
+		// map was lost); the field remakes every page when it is not the stamp it last sent.
+		[[nodiscard]] std::uint64_t press_stamp() const { return m_press_stamp; }
+
 		// The laid-out blades: the front layer and (High) the one under it; Standard's back is a 1x1 stand-in.
 		[[nodiscard]] SDL_GPUTexture* front() const { return m_out_front; }
 		[[nodiscard]] SDL_GPUTexture* back() const { return m_out_back; }
@@ -95,11 +99,11 @@ namespace hb::client
 		static constexpr std::uint32_t pool_growth = 2;
 		static constexpr std::uint32_t min_buffer_bytes = 256;    // SDL refuses an empty buffer
 		static constexpr std::uint32_t upload_alignment = 16;
-		static constexpr std::uint32_t readonly_buffers = 6;      // blades, runs, press list, pressers, shapes, flags
+		static constexpr std::uint32_t readonly_buffers = 6;      // blades, runs, press jobs, pressers, shapes, flags
 		static constexpr std::uint32_t readwrite_textures = 4;    // owner front, owner back, out front, out back
-		static constexpr std::uint32_t readwrite_buffers = 1;     // the prepared blades
+		static constexpr std::uint32_t readwrite_buffers = 2;     // the prepared blades, the press map
 		static constexpr std::uint32_t uniform_buffers = 1;
-		static constexpr std::size_t uniform_floats = 32;
+		static constexpr std::size_t uniform_floats = 36;
 		// HB-0808: how far up from its bottom a front-row tile keeps its roots (grass_compute.hlsl root_blocked)
 		static constexpr float front_row_band_px = static_cast<float>(grass_bake::intrusion_depth_px);
 		// a buffer made bigger takes half again what it needs, so a growing crowd does not remake it every frame
@@ -115,9 +119,7 @@ namespace hb::client
 			std::uint32_t first = 0;
 			std::uint32_t count = 0;
 			std::uint32_t key_base = 0;
-			std::uint32_t press_first = 0;
-			std::uint32_t press_counts = 0;
-			std::array<std::uint32_t, 3> unused{};
+			std::array<std::uint32_t, 5> unused{};
 		};
 		static_assert(sizeof(gpu_run) == 32, "grass_compute.hlsl gpu_run is 32 bytes");
 		static constexpr std::uint32_t prepared_bytes = 16; // grass_compute.hlsl prepared_blade, packed (HB-0818)
@@ -156,18 +158,21 @@ namespace hb::client
 		[[nodiscard]] bool evict_one();
 		[[nodiscard]] bool grow_pool(std::uint32_t at_least);
 		[[nodiscard]] bool ensure_buffer(growable_buffer& target, std::size_t bytes, std::uint32_t usage);
+		// the press map at `pages` pages, kept across frames; a bigger one is made fresh (m_press_map_fresh)
+		[[nodiscard]] bool ensure_press_map(std::uint32_t pages);
 		[[nodiscard]] bool ensure_textures(const layout& where);
 		void release_textures();
 		void release_buffers();
 		[[nodiscard]] bool send(SDL_GPUCommandBuffer* commands, std::span<const upload_part> parts);
 		void clear_textures(SDL_GPUCommandBuffer* commands);
-		// `groups` across by `group_rows` down; `first_write`: the pass that rewrites the prepared blades whole (prepare),
-		// so it may cycle them
+		// `groups` across by `group_rows` down; `first_write`: the frame's first pass, which may cycle the prepared
+		// blades (prepare rewrites them whole); the press map is never cycled, its pages kept across frames
 		void dispatch(SDL_GPUCommandBuffer* commands, SDL_GPUComputePipeline* pipeline, std::uint32_t groups,
 		              std::uint32_t group_rows, std::span<const float> uniforms, bool first_write);
 
 		SDL_GPUDevice* m_device = nullptr;
 		bool m_failed = false;
+		SDL_GPUComputePipeline* m_press = nullptr;
 		SDL_GPUComputePipeline* m_prepare = nullptr;
 		SDL_GPUComputePipeline* m_claim_standard = nullptr;
 		SDL_GPUComputePipeline* m_write_standard = nullptr;
@@ -187,11 +192,14 @@ namespace hb::client
 		std::uint64_t m_frame = 0;
 
 		growable_buffer m_runs;
-		growable_buffer m_press_list;
+		growable_buffer m_press_jobs;
 		growable_buffer m_pressers;
 		growable_buffer m_shapes;
 		growable_buffer m_flags;
 		growable_buffer m_prepared;
+		growable_buffer m_press_map; // HB-0884: exactly the pages asked for, kept across frames
+		bool m_press_map_fresh = false; // made this run: only a full set of jobs fills it
+		std::uint64_t m_press_stamp = 0;
 		SDL_GPUTransferBuffer* m_transfer = nullptr;
 		std::uint32_t m_transfer_bytes = 0;
 		std::vector<gpu_run> m_gpu_runs; // this frame's runs, their chunks placed in the pool

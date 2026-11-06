@@ -40,7 +40,7 @@ namespace hb::client
 	{
 		release();
 		for (SDL_GPUComputePipeline* const pipeline :
-		     {m_prepare, m_claim_standard, m_write_standard, m_claim_high, m_write_high})
+		     {m_press, m_prepare, m_claim_standard, m_write_standard, m_claim_high, m_write_high})
 		{
 			if (pipeline != nullptr)
 			{
@@ -59,7 +59,8 @@ namespace hb::client
 	void sdl_grass::release_buffers()
 	{
 		// the frame's buffers, released once the GPU is done with them (SDL defers it)
-		for (growable_buffer* const grown : {&m_runs, &m_press_list, &m_pressers, &m_shapes, &m_flags, &m_prepared})
+		for (growable_buffer* const grown :
+		     {&m_runs, &m_press_jobs, &m_pressers, &m_shapes, &m_flags, &m_prepared, &m_press_map})
 		{
 			if (grown->buffer != nullptr)
 			{
@@ -68,6 +69,7 @@ namespace hb::client
 			}
 			grown->bytes = 0;
 		}
+		m_press_stamp = 0; // the map went with them: the field's next pass remakes every page
 		if (m_transfer != nullptr)
 		{
 			SDL_ReleaseGPUTransferBuffer(m_device, m_transfer);
@@ -114,12 +116,13 @@ namespace hb::client
 				m_failed = true;
 				return false;
 			}
+			m_press = create_pipeline(grass_press_shader);
 			m_prepare = create_pipeline(grass_prepare_shader);
 			m_claim_standard = create_pipeline(grass_claim_standard_shader);
 			m_write_standard = create_pipeline(grass_write_standard_shader);
 			m_claim_high = create_pipeline(grass_claim_high_shader);
 			m_write_high = create_pipeline(grass_write_high_shader);
-			if (m_prepare == nullptr || m_claim_standard == nullptr || m_write_standard == nullptr
+			if (m_press == nullptr || m_prepare == nullptr || m_claim_standard == nullptr || m_write_standard == nullptr
 			    || m_claim_high == nullptr || m_write_high == nullptr)
 			{
 				m_failed = true;
@@ -315,6 +318,35 @@ namespace hb::client
 		return target.buffer != nullptr;
 	}
 
+	bool sdl_grass::ensure_press_map(std::uint32_t pages)
+	{
+		// at least one page, so the binding always has a buffer
+		const std::size_t bytes = static_cast<std::size_t>(std::max(pages, 1U)) * grass_press_page_px * grass_press_px_bytes;
+		if (m_press_map.buffer != nullptr && m_press_map.bytes >= bytes)
+		{
+			return true;
+		}
+		if (bytes > std::numeric_limits<std::uint32_t>::max())
+		{
+			return false;
+		}
+		if (m_press_map.buffer != nullptr)
+		{
+			SDL_ReleaseGPUBuffer(m_device, m_press_map.buffer); // released once the GPU is done with it
+		}
+		SDL_GPUBufferCreateInfo info{};
+		info.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+		info.size = static_cast<std::uint32_t>(bytes);
+		m_press_map.buffer = SDL_CreateGPUBuffer(m_device, &info);
+		m_press_map.bytes = m_press_map.buffer != nullptr ? info.size : 0;
+		m_press_map_fresh = true;
+		if (m_press_map.buffer == nullptr)
+		{
+			log::warning("grass: a {}-page press map failed: {}", pages, SDL_GetError());
+		}
+		return m_press_map.buffer != nullptr;
+	}
+
 	void sdl_grass::release_textures()
 	{
 		for (SDL_GPUTexture** const texture : {&m_owner_front, &m_owner_back, &m_out_front, &m_out_back})
@@ -488,13 +520,14 @@ namespace hb::client
 		textures[1].texture = m_owner_back;
 		textures[2].texture = m_out_front;
 		textures[3].texture = m_out_back;
-		SDL_GPUStorageBufferReadWriteBinding prepared{};
-		prepared.buffer = m_prepared.buffer;
-		prepared.cycle = first_write;
+		std::array<SDL_GPUStorageBufferReadWriteBinding, readwrite_buffers> written{};
+		written[0].buffer = m_prepared.buffer;
+		written[0].cycle = first_write;
+		written[1].buffer = m_press_map.buffer;
 		SDL_GPUComputePass* const pass =
-			SDL_BeginGPUComputePass(commands, textures.data(), readwrite_textures, &prepared, readwrite_buffers);
+			SDL_BeginGPUComputePass(commands, textures.data(), readwrite_textures, written.data(), readwrite_buffers);
 		SDL_BindGPUComputePipeline(pass, pipeline);
-		const std::array<SDL_GPUBuffer*, readonly_buffers> read{m_pool, m_runs.buffer, m_press_list.buffer,
+		const std::array<SDL_GPUBuffer*, readonly_buffers> read{m_pool, m_runs.buffer, m_press_jobs.buffer,
 		                                                        m_pressers.buffer, m_shapes.buffer, m_flags.buffer};
 		SDL_BindGPUComputeStorageBuffers(pass, 0, read.data(), readonly_buffers);
 		SDL_PushGPUComputeUniformData(commands, 0, uniforms.data(), static_cast<std::uint32_t>(uniforms.size_bytes()));
@@ -524,22 +557,21 @@ namespace hb::client
 				break; // past one dispatch's reach: the farthest runs (the view's bottom) go undrawn
 			}
 			found->second.last_used = m_frame;
-			m_gpu_runs.push_back(gpu_run{found->second.offset + run.first, run.count, keys, run.press_first,
-			                             static_cast<std::uint32_t>(run.press_entities)
-			                                 | (static_cast<std::uint32_t>(run.press_tiles) << grass_press_tiles_shift),
-			                             {}});
+			m_gpu_runs.push_back(gpu_run{found->second.offset + run.first, run.count, keys, {}});
 			keys += run.count;
 		}
 		const auto run_count = static_cast<std::uint32_t>(m_gpu_runs.size());
 		constexpr std::uint32_t read_usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
 		if (!ensure_buffer(m_runs, m_gpu_runs.size() * sizeof(gpu_run), read_usage)
-		    || !ensure_buffer(m_press_list, pass.press_list.size_bytes(), read_usage)
+		    || !ensure_buffer(m_press_jobs, pass.press_jobs.size_bytes(), read_usage)
 		    || !ensure_buffer(m_pressers, pass.pressers.size_bytes(), read_usage)
 		    || !ensure_buffer(m_shapes, pass.shape_cells.size_bytes(), read_usage)
 		    || !ensure_buffer(m_flags, pass.tile_flags.size_bytes(), read_usage)
 		    || !ensure_buffer(m_prepared, static_cast<std::size_t>(keys) * prepared_bytes,
-		                      SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE))
+		                      SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE)
+		    || !ensure_press_map(pass.press_pages))
 		{
+			m_press_stamp = 0; // this pass's jobs never run
 			return false;
 		}
 		m_parts.clear();
@@ -549,7 +581,7 @@ namespace hb::client
 			                              bytes_of(std::span<const grass_gpu_blade>(staged.blades)), false});
 		}
 		m_parts.push_back(upload_part{m_runs.buffer, 0, bytes_of(std::span<const gpu_run>(m_gpu_runs)), true});
-		m_parts.push_back(upload_part{m_press_list.buffer, 0, bytes_of(pass.press_list), true});
+		m_parts.push_back(upload_part{m_press_jobs.buffer, 0, bytes_of(pass.press_jobs), true});
 		m_parts.push_back(upload_part{m_pressers.buffer, 0, bytes_of(pass.pressers), true});
 		m_parts.push_back(upload_part{m_shapes.buffer, 0, bytes_of(pass.shape_cells), true});
 		m_parts.push_back(upload_part{m_flags.buffer, 0, bytes_of(pass.tile_flags), true});
@@ -576,6 +608,12 @@ namespace hb::client
 		clear_textures(commands);
 		const bool high = where.quality == grass_quality::high;
 		const grass_wind& wind = pass.wind;
+		const auto jobs = static_cast<std::uint32_t>(pass.press_jobs.size());
+		const std::size_t flag_rows =
+			pass.flag_width > 0 ? pass.tile_flags.size() / static_cast<std::size_t>(pass.flag_width) : 0;
+		// a map made fresh this frame holds only this pass's pages: unless they are every page, none is read (the stamp
+		// below has the next pass remake them all)
+		const bool map_whole = !m_press_map_fresh || pass.press_full;
 		const std::array<float, uniform_floats> uniforms{
 			static_cast<float>(pass.origin_x), static_cast<float>(pass.origin_y),
 			static_cast<float>(where.target_width), static_cast<float>(where.target_height),
@@ -587,14 +625,22 @@ namespace hb::client
 			static_cast<float>(where.width), static_cast<float>(where.height), static_cast<float>(keys),
 			static_cast<float>(run_count),
 			pass.high.blade_width, pass.high.taper, pass.high.midrib, front_row_band_px,
-			pass.density_share, pass.height_scale, pass.object_reach_px, pass.object_front_px};
+			pass.density_share, pass.height_scale, pass.object_reach_px, pass.object_front_px,
+			static_cast<float>(flag_rows), static_cast<float>(jobs), map_whole ? 1.0f : 0.0f, 0.0f};
+		// HB-0884: the changed press map pages first, a group each (in rows of max_groups past one dimension's reach), so
+		// the prepare below reads them
+		const bool pressing = sent && jobs > 0;
+		if (pressing)
+		{
+			dispatch(commands, m_press, std::min(jobs, max_groups), groups_for(jobs, max_groups), uniforms, true);
+		}
 		if (sent && keys > 0)
 		{
 			const std::uint32_t blade_groups = groups_for(keys, threads_per_group);
 			// the write: a row of groups across each layer row
 			const std::uint32_t row_groups = groups_for(static_cast<std::uint32_t>(where.width), threads_per_group);
 			const auto rows = static_cast<std::uint32_t>(where.height);
-			dispatch(commands, m_prepare, run_count, one_row, uniforms, true);
+			dispatch(commands, m_prepare, run_count, one_row, uniforms, !pressing);
 			if (high)
 			{
 				// HB-0818: high_claim_lanes threads to a blade, in rows of max_groups groups past one dimension's reach
@@ -611,7 +657,18 @@ namespace hb::client
 		if (!SDL_SubmitGPUCommandBuffer(commands))
 		{
 			log::warning("grass: the compute submit failed: {}", SDL_GetError());
+			m_press_stamp = 0;
 			return false;
+		}
+		// a fresh map holds only what this pass's jobs wrote: whole if they remade every page, else lost until they do
+		if (sent)
+		{
+			m_press_stamp = m_press_map_fresh && !pass.press_full ? 0 : pass.press_stamp;
+			m_press_map_fresh = false;
+		}
+		else
+		{
+			m_press_stamp = 0;
 		}
 #ifdef DEF_CLAUDE_TESTING
 		m_stats.resident_chunks = m_chunks.size();

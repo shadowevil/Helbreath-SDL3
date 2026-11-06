@@ -81,6 +81,8 @@ namespace hb::client
 		grass_draw_us,      // HB-0818: the blade pass's CPU side (draw_blades)
 		grass_receive_us,   // HB-0818: finished bakes taken in (upload_finished)
 		grass_runs_us,      // HB-0818: the frame's runs built (build_runs)
+		grass_press_pages,  // HB-0884: grass press map pages made again (only what a change touched)
+		grass_press_us,     // ... and the microseconds the change check and those jobs took (inside grass_runs_us)
 		late_input_events,  // HB-0838: window events the reduce-input-lag pass took just before the draw
 	};
 	inline constexpr std::size_t frame_mark_count = static_cast<std::size_t>(frame_mark::late_input_events) + 1;

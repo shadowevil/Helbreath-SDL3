@@ -383,15 +383,8 @@ namespace hb::client::grass_bake
 	// (grass_compute.hlsl root_blocked), so grass can reach in over the object's lower edge
 	inline constexpr std::uint8_t tile_front_row = 4;
 
-	// One pressing map tile, by its tile coordinates.
-	struct pressing_tile
-	{
-		int x = 0;
-		int y = 0;
-	};
 	// an object's press reaches this many tiles from its footprint tile (the far side: reach + front + a spilled root)
 	inline constexpr int press_tile_reach = 1;
-	inline constexpr std::size_t pressing_tiles_max = (2 * press_tile_reach + 1) * (2 * press_tile_reach + 1);
 
 	// a blade reaches this far from its cell: sideways by its sway, a tuft radius and a press, up by its height
 	inline constexpr int reach_side_px = max_sway_px + max_tuft_radius + static_cast<int>(max_press_px);
@@ -408,16 +401,11 @@ namespace hb::client::grass_bake
 	static_assert(max_baked_lean_px + max_press_px + max_sway_px < blade_offset_bias_px,
 	              "a blade tip could leave the texel's 7-bit x offset");
 
-	// the most entities one tile's blades test; a crowd beyond it on one tile presses as its first few
-	inline constexpr std::size_t max_pressers_per_tile = 16;
-
-	// a root spills at most a tuft radius out of its cell, so the cell's 3x3 holds every tile whose press reaches it
+	// HB-0884: the press map makes each px from the 3x3 tiles round its own tile, so no press may reach further (with a
+	// root's tuft radius of room, as when each tile's blades read their own tile's 3x3)
 	static_assert(max_tuft_radius + object_reach_max_share * tile_px * (1.0 + object_front_share)
 	                  <= press_tile_reach * tile_px,
 	              "an object's press beyond press_tile_reach could reach a root");
-	// the pressing tiles within press_tile_reach of (tile_x, tile_y), into `out`; how many
-	std::size_t pressing_tiles_near(std::span<const std::uint8_t> flags, int map_width_tiles, int map_height_tiles,
-	                                int tile_x, int tile_y, std::array<pressing_tile, pressing_tiles_max>& out);
 
 	// One baked chunk's blades of the cell at (cell_x, cell_y) inside it.
 	[[nodiscard]] std::span<const blade> cell_blades(std::span<const blade> blades,

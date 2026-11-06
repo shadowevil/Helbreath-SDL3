@@ -128,6 +128,10 @@ namespace hb::client
 			return "grass_receive_us";
 		case frame_mark::grass_runs_us:
 			return "grass_runs_us";
+		case frame_mark::grass_press_pages:
+			return "grass_press_pages";
+		case frame_mark::grass_press_us:
+			return "grass_press_us";
 		case frame_mark::late_input_events:
 			return "late_input_events";
 		default:
