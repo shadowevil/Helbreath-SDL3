@@ -777,7 +777,7 @@ namespace hb::client
 		{
 			return;
 		}
-		const auto found = m_art.find(std::string(effect_id));
+		const auto found = m_art.find(effect_id);
 		if (found == m_art.end() || found->second.light_map == nullptr)
 		{
 			return;
@@ -848,11 +848,6 @@ namespace hb::client
 		const double airborne = lifted_pool_airborne(base_height);
 		const auto vertical_rate =
 			static_cast<float>(light_ground_iso_ratio + (1.0 - light_ground_iso_ratio) * airborne);
-		double weight_total = 0.0;
-		for (int step = 0; step < light_glow_steps; ++step)
-		{
-			weight_total += 1.0 / (step + 1);
-		}
 		for (int step = 0; step < light_glow_steps; ++step)
 		{
 			const float grow_x = static_cast<float>(step) * light_glow_spread;
@@ -862,7 +857,7 @@ namespace hb::client
 			// grow about the frame's own centre, so the field spreads outward evenly instead of off one corner
 			const float x = anchor_x - grow_x;
 			const float y = anchor_y - grow_y;
-			spend(spill_total * (1.0 / (step + 1)) / weight_total, x, y, w, h);
+			spend(spill_total * (1.0 / (step + 1)) / light_glow_weight_total, x, y, w, h);
 		}
 	}
 
@@ -915,7 +910,7 @@ namespace hb::client
 		{
 			return false;
 		}
-		const auto art = m_art.find(std::string(effect_id));
+		const auto art = m_art.find(effect_id);
 		if (art == m_art.end() || art->second.light.frame_level.empty() ||
 		    art->second.light.radius_pixels <= 0.0)
 		{
@@ -1004,7 +999,7 @@ namespace hb::client
 		{
 			return; // not a shadow-casting effect (or emits light, which load() made the same answer)
 		}
-		const auto art_it = m_art.find(std::string(id));
+		const auto art_it = m_art.find(id);
 		if (art_it == m_art.end() || art_it->second.tex == nullptr || art_it->second.frames.empty())
 		{
 			return; // not preloaded
@@ -1085,7 +1080,7 @@ namespace hb::client
 
 	double effect_player::sprite_radius(std::string_view id) const
 	{
-		const auto it = m_art.find(std::string(id));
+		const auto it = m_art.find(id);
 		if (it == m_art.end() || it->second.frames.empty())
 		{
 			return 0.0; // not preloaded - no yardstick, so the caller applies no scatter
@@ -1101,7 +1096,7 @@ namespace hb::client
 	bool effect_player::frame_extent_y(std::string_view id, int frame_start, int frame_count, int& out_top,
 	                                   int& out_bottom) const
 	{
-		const auto it = m_art.find(std::string(id));
+		const auto it = m_art.find(id);
 		if (it == m_art.end() || it->second.frames.empty())
 		{
 			return false; // not preloaded - there is nothing to measure
@@ -1127,7 +1122,7 @@ namespace hb::client
 	bool effect_player::frame_extent_x(std::string_view id, int frame_start, int frame_count, int& out_left,
 	                                   int& out_right) const
 	{
-		const auto it = m_art.find(std::string(id));
+		const auto it = m_art.find(id);
 		if (it == m_art.end() || it->second.frames.empty())
 		{
 			return false; // not preloaded - there is nothing to measure
@@ -1175,7 +1170,7 @@ namespace hb::client
 	                                      blend_mode blend, const std::optional<color>& tint_override,
 	                                      std::uint8_t alpha) const
 	{
-		const auto it = m_art.find(std::string(id));
+		const auto it = m_art.find(id);
 		if (it == m_art.end() || it->second.tex == nullptr || it->second.frames.empty())
 		{
 			return; // not preloaded
@@ -1205,7 +1200,7 @@ namespace hb::client
 	                               double world_x, double world_y, blend_mode blend,
 	                               const std::optional<color>& tint_override, std::uint8_t alpha) const
 	{
-		const auto it = m_art.find(std::string(id));
+		const auto it = m_art.find(id);
 		if (it == m_art.end())
 		{
 			return; // not preloaded - the spell must preload the effects it composes
@@ -1217,7 +1212,7 @@ namespace hb::client
 	                                        int frame_index, double world_x, double world_y, blend_mode blend,
 	                                        const std::optional<color>& tint_override, std::uint8_t alpha) const
 	{
-		const auto it = m_art.find(std::string(id));
+		const auto it = m_art.find(id);
 		if (it == m_art.end() || it->second.tex == nullptr || it->second.frames.empty())
 		{
 			return;

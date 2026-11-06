@@ -2561,22 +2561,38 @@ namespace hb::client
 	template <typename layer_player>
 	void in_game_screen::draw_layer_lights(renderer& target, const layer_player& layer,
 	                                       effect_player::light_tier tier, bool depth_lit_wanted,
-	                                       int depth_view_tile_y)
+	                                       int depth_view_tile_y, bool pools)
 	{
+		// HB-0884: with no pools, the core tier is all pool, and the spill tier keeps only the art
+		if (!pools && tier == effect_player::light_tier::core)
+		{
+			return;
+		}
 		for (std::size_t index = 0; index < layer.world_sprite_count(); ++index)
 		{
-			double anchor_x = 0.0;
-			double anchor_y = 0.0;
-			layer.world_sprite_anchor(index, anchor_x, anchor_y);
-			const bool depth_lit =
-				depth_lit_wanted
-				&& target.begin_depth_lit(
-					static_cast<float>(depth_row_biased(anchor_y / tile_pixels, depth_view_tile_y)),
-					pool_depth_softness);
-			layer.draw_world_light(index, target, m_camera, tier);
-			if (depth_lit)
+			// HB-0884: a spell layer still waiting out its start_delay draws nothing, so it opens no depth scope either
+			if constexpr (requires { layer.world_sprite_started(index); })
 			{
-				target.end_depth_lit();
+				if (!layer.world_sprite_started(index))
+				{
+					continue;
+				}
+			}
+			if (pools)
+			{
+				double anchor_x = 0.0;
+				double anchor_y = 0.0;
+				layer.world_sprite_anchor(index, anchor_x, anchor_y);
+				const bool depth_lit =
+					depth_lit_wanted
+					&& target.begin_depth_lit(
+						static_cast<float>(depth_row_biased(anchor_y / tile_pixels, depth_view_tile_y)),
+						pool_depth_softness);
+				layer.draw_world_light(index, target, m_camera, tier);
+				if (depth_lit)
+				{
+					target.end_depth_lit();
+				}
 			}
 			if (tier == effect_player::light_tier::spill && layer.world_sprite_emits_light(index))
 			{
@@ -2818,7 +2834,12 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 				m_last_lit_effects = 0;
 #endif
-				for (std::size_t index = 0; index < m_effects.world_sprite_count(); ++index)
+				// HB-0884: "No Effect Light Pools" gathers none of the three; their art still lights itself below
+				const bool effect_pools = !m_context.graphics.no_effect_light_pools;
+				const std::size_t lit_effects = effect_pools ? m_effects.world_sprite_count() : 0;
+				const std::size_t lit_auras = effect_pools ? m_ability_auras.world_sprite_count() : 0;
+				const std::size_t lit_spells = effect_pools ? m_spells.world_sprite_count() : 0;
+				for (std::size_t index = 0; index < lit_effects; ++index)
 				{
 					light_emitter emitter;
 					if (m_effects.world_sprite_light(index, emitter))
@@ -2830,7 +2851,7 @@ namespace hb::client
 					}
 				}
 				// HB-0869: the wearers' ability auras, lit by their effects.json blocks like any effect
-				for (std::size_t index = 0; index < m_ability_auras.world_sprite_count(); ++index)
+				for (std::size_t index = 0; index < lit_auras; ++index)
 				{
 					light_emitter emitter;
 					if (m_ability_auras.world_sprite_light(index, emitter))
@@ -2840,8 +2861,12 @@ namespace hb::client
 				}
 				// the same for a live SPELL layer: spell_player owns its own instances, and its layers are
 				// what a cast actually puts on screen
-				for (std::size_t index = 0; index < m_spells.world_sprite_count(); ++index)
+				for (std::size_t index = 0; index < lit_spells; ++index)
 				{
+					if (!m_spells.world_sprite_started(index))
+					{
+						continue; // HB-0884: still waiting out its start_delay, so it lights nothing yet
+					}
 					light_emitter emitter;
 					if (m_spells.world_sprite_light(index, emitter))
 					{
@@ -3202,15 +3227,15 @@ namespace hb::client
 				// Per-pixel effect light: each lit effect's lightmap, plus its art additively so night can't dim it.
 				// Only the lightmap is depth-compared (the art's blend may not be additive): a known residual.
 				draw_layer_lights(target, m_effects, effect_player::light_tier::spill, depth_lit_wanted,
-				                  depth_view_tile_y);
+				                  depth_view_tile_y, effect_pools);
 				draw_layer_lights(target, m_spells, effect_player::light_tier::spill, depth_lit_wanted,
-				                  depth_view_tile_y);
+				                  depth_view_tile_y, effect_pools);
 				draw_layer_lights(target, m_ability_auras, effect_player::light_tier::spill, depth_lit_wanted,
-				                  depth_view_tile_y);
+				                  depth_view_tile_y, effect_pools);
 				// HB-0870: a worn glow lights as the piece itself - its footprint, one tint, pulsing as a whole
 				const worn_glow_layer worn_glows{m_context.entities, m_camera};
 				draw_layer_lights(target, worn_glows, effect_player::light_tier::spill, depth_lit_wanted,
-				                  depth_view_tile_y);
+				                  depth_view_tile_y, true);
 				m_context.entities.clear_worn_glow_lights(); // drawn: a screen that skips the world draw cannot grow it
 				// Every contributor above is an emitter in the one field (lighting-rework.md 1a), drawn additively.
 				// The screen and max blends are dormant, kept for the field's possible merge (spells.md 4.79).
@@ -3254,11 +3279,11 @@ namespace hb::client
 					}
 					// Every lit effect's core: only what level x gain puts past 1.0, depth-compared on the spill's row.
 					draw_layer_lights(target, m_effects, effect_player::light_tier::core, depth_lit_wanted,
-					                  depth_view_tile_y);
+					                  depth_view_tile_y, effect_pools);
 					draw_layer_lights(target, m_spells, effect_player::light_tier::core, depth_lit_wanted,
-					                  depth_view_tile_y);
+					                  depth_view_tile_y, effect_pools);
 					draw_layer_lights(target, m_ability_auras, effect_player::light_tier::core, depth_lit_wanted,
-					                  depth_view_tile_y);
+					                  depth_view_tile_y, effect_pools);
 					// Every channel's core: only what its intensity puts past 1.0.
 					for (const light_emitter& emitter : m_lights.emitters())
 					{

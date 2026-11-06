@@ -564,8 +564,19 @@ namespace hb::client
 			d.effect_index = static_cast<int>(e);
 			items.push_back(d);
 		}
+		m_waiting_spell_casters.clear();
 		for (std::size_t s = 0; s < m_spells.world_sprite_count(); ++s)
 		{
+			// HB-0884: a layer still waiting out its start_delay draws nothing, so it joins no sort; its shadow claim is
+			// kept (below), since a claimed lamp takes the merge path whether or not the caster draws
+			if (!m_spells.world_sprite_started(s))
+			{
+				if (shadows_on && m_spells.world_sprite_casts_shadow(s))
+				{
+					m_waiting_spell_casters.push_back(s);
+				}
+				continue;
+			}
 			double world_x = 0.0;
 			double world_y = 0.0;
 			m_spells.world_sprite_anchor(s, world_x, world_y);
@@ -669,6 +680,27 @@ namespace hb::client
 					item.shadow_cast = object_shadows::shaped(*knobs, claim.projection);
 				}
 			}
+		}
+		// HB-0884: which lights claim a caster, so a lamp asks one flag instead of scanning every item
+		m_light_has_casters.assign(m_lights.emitters().size(), 0);
+		const auto claim_light = [this](int source, const shadow_projection& cast)
+		{
+			if (source >= 0 && cast.strength > 0.0f && static_cast<std::size_t>(source) < m_light_has_casters.size())
+			{
+				m_light_has_casters[static_cast<std::size_t>(source)] = 1;
+			}
+		};
+		for (const draw_item& item : items)
+		{
+			claim_light(item.shadow_source, item.shadow_cast);
+		}
+		for (const std::size_t waiting : m_waiting_spell_casters)
+		{
+			double caster_x = 0.0;
+			double caster_y = 0.0;
+			m_spells.world_sprite_anchor(waiting, caster_x, caster_y);
+			const shadow_claim claim = shadow_claim_at(caster_x, caster_y);
+			claim_light(claim.source, claim.projection);
 		}
 	}
 

@@ -140,6 +140,12 @@ namespace hb::client
 		void world_sprite_anchor(std::size_t index, double& world_x, double& world_y) const;
 		// The authored layer index - the tie-break that keeps a multi-layer impact in spells.json order.
 		[[nodiscard]] int world_sprite_order(std::size_t index) const;
+		// Whether its start_delay has run out: one still waiting draws, lights and shadows nothing (HB-0884).
+		[[nodiscard]] bool world_sprite_started(std::size_t index) const
+		{
+			// the exact complement of the draws' own `life < 0.0` test
+			return !(m_live[index].elapsed - m_live[index].start_delay < 0.0);
+		}
 		// The light a live layer emits now, or false.
 		[[nodiscard]] bool world_sprite_light(std::size_t index, light_emitter& out) const;
 		// This instance's bolt channel (empty when not a beam), for light_controller::set_path.

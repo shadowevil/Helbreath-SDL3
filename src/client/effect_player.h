@@ -5,6 +5,7 @@
 #include "light_controller.h" // light_emitter - an effect declares one, it does not draw its own glow
 #include "renderer.h"         // color (an effect's sprite colour-mod)
 #include "shadow.h"           // shadow_projection + shadow_darkness (an effect's drop shadow)
+#include "lang.h"             // string_hash - the art cache's transparent hash
 
 #include "shared/game/sprite_sheet.h" // sprite_frame (frame rects the effect sheets carry)
 
@@ -294,6 +295,16 @@ namespace hb::client
 		// THE GLOW, BUILT AT DRAW TIME: the weight map drawn this many times at growing size, each fainter
 		// (user, 2026-07-30), so the light is not clipped to the sprite's bounding box.
 		static constexpr int light_glow_steps = 6;
+		// The steps' weights 1/(k+1) summed once, in the order the draw used to sum them per call (HB-0884)
+		static constexpr double light_glow_weight_total = []
+		{
+			double total = 0.0;
+			for (int step = 0; step < light_glow_steps; ++step)
+			{
+				total += 1.0 / (step + 1);
+			}
+			return total;
+		}();
 		// Extra reach per step in PIXELS on each side, not a fraction of the frame, so a tall sheet does not
 		// send its glow up the screen.
 		static constexpr float light_glow_spread = 9.0f;
@@ -325,7 +336,8 @@ namespace hb::client
 		[[nodiscard]] int current_frame(const instance& live) const;
 
 		std::unordered_map<std::string, effect_def> m_defs;
-		std::unordered_map<std::string, loaded_effect> m_art; // texture cache, keyed by effect id
+		// texture cache, keyed by effect id; transparent, so a string_view id finds its entry without allocating
+		std::unordered_map<std::string, loaded_effect, lang::string_hash, std::equal_to<>> m_art;
 		std::vector<std::string> m_ids;
 		std::vector<instance> m_instances;
 		// MONOTONIC, never reused: a recycled id would let a late stop() kill whatever took the slot next.

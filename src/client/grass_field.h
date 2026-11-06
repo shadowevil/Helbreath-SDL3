@@ -140,6 +140,9 @@ namespace hb::client
 		static constexpr int reach_down_px = grass_bake::reach_down_px;
 		// a root spills at most a tuft radius out of its tile, so the flags the GPU reads reach one tile past the runs
 		static constexpr int flag_margin_tiles = 1;
+		// scan_runs' "no chunk looked up yet" and build_runs' "no row started yet": neither is a real key or row
+		static constexpr int no_chunk_key = -1;
+		static constexpr int no_row = -1;
 
 		// HB-0823: a slider dragging asks for a new look every frame; the bakes take one this often at most, so a running
 		// bake (about 70 ms in Debug) mostly finishes rather than being thrown away
@@ -229,6 +232,9 @@ namespace hb::client
 		void ease_options(double frame_seconds);
 		// this frame's runs, presses and flags over the view (target pixel p shows world pixel p - origin)
 		void build_runs(int width, int height);
+		// HB-0884: the tiles of the run rect that grow blades in a baked chunk, in painter order; rebuilt only when the
+		// rect, the chunk set or the rect's root flags change
+		void scan_runs(int left, int right, int top, int bottom);
 		void add_pressers();
 
 		int m_width = 0; // tiles
@@ -278,6 +284,26 @@ namespace hb::client
 		int m_flag_top = 0;
 		int m_flag_width = 0;
 		std::uint32_t m_run_blades = 0;
+		// HB-0884: scan_runs' result and what it was built from
+		struct scanned_tile
+		{
+			int tile_x = 0;
+			int tile_y = 0;
+			int gpu_key = 0;
+			std::uint32_t first = 0;
+			std::uint32_t count = 0;
+		};
+		std::vector<scanned_tile> m_scanned;
+		std::vector<std::uint8_t> m_scanned_roots; // the rect's root flags (tile_blocks_roots, tile_front_row) at the scan
+		std::vector<std::uint8_t> m_roots_now;     // this frame's, compared against m_scanned_roots
+		int m_scanned_left = 0;
+		int m_scanned_right = -1;
+		int m_scanned_top = 0;
+		int m_scanned_bottom = -1;
+		std::uint64_t m_scanned_chunk_set = 0;
+		bool m_scan_valid = false;
+		// bumped whenever m_chunks gains, replaces or loses a chunk (a new gpu_key or cell_start comes with it)
+		std::uint64_t m_chunk_set_version = 0;
 		int m_origin_x = 0;
 		int m_origin_y = 0;
 		double m_seconds = 0.0;

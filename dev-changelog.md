@@ -1,4 +1,4 @@
-## Creatures drop items and gold, every kill counts, spell damage pays experience, and Blizzard rains as impacts
+## Creatures drop items and gold, every kill counts, spell damage pays experience, Blizzard rains as impacts, and frames run smoother
 
 ### SQL
 
@@ -63,6 +63,17 @@
 **Fixed (HB-0883)**
 - A falling shot on a server beat now lands ON the beat (launch at max(0, beat - fall)) instead of one fall later. A beat set whose earliest beat is under one fall is held back as a whole so its spacing survives. Affects Blizzard, Ice Strike, Mass Ice Strike and Meteor Strike.
 - Measured on a 14-impact Blizzard with 224 splash shots: Release 60.0 fps, `work` p99 3.5 ms; Debug 57.4 fps, `work` p99 22.8 ms (the resolve frame's journaling). No instance cap.
+
+**Changed (HB-0884, frame time; every item pixel-identical, 0 px on a frozen-frame old/new A/B)**
+- Water: the world-layer copy and the water pass cover only the box around the drawn water chunks (rounded out 1 px), not the whole target; the shader already returned the scene on dry texels. A scaled world keeps the full pass.
+- Spell layers still waiting out their `start_delay` no longer enter `build_draw_items`, the spell light gather or `draw_layer_lights` (depth-lit scope included); their shadow claims are kept. `has_shadow_casters` reads a per-light flag list built after shadows resolve instead of scanning every item.
+- The late and over-expose layers skip their composites when nothing drew into them (`note_layer_draw()` at every renderer draw and `clear()`).
+- Grass: one chunk lookup per chunk span; the run scan is cached and rebuilt only when the tile rect, the chunk set (a counter bumped by upload, evict and drop) or the rect's root flags change.
+- `effect_player`: heterogeneous `string_hash` lookup, so the art cache no longer allocates per lit draw; `weight_total` is a constant.
+- Measured, Debug, pinned, 1920x1080: Elvine night 6.11 -> 5.88 ms, water noon 3.40 -> 3.25 ms, Blizzard peak 5.35 -> 5.09 ms. Release (instrumented, cross-session against the pre-change baseline): idle p50 flat (Elvine 1.75 vs 1.74, water 1.49 vs 1.46); Release in town is GPU-bound.
+
+**Added (HB-0884)**
+- Graphics setting `no_effect_light_pools` (default off; `graphics_settings`, `settings_catalog`, a checkbox under Light tone; `lang.json` `settings.row_no_effect_light_pools` + tooltip in `general.hba`). On: the effect, spell and ability-aura light gathers and the `draw_layer_lights` spill and core draws are skipped, with their shadows; effect art still draws into the light layer. Off is pixel-identical. Measured at a night Blizzard: Debug -20%, Release -14% (mean 2.28 -> 1.97 ms, 3 casts per arm), over the user's 10% keep bar.
 
 ### Project
 

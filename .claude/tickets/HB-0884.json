@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-11-06T04:37:46Z",
-  "updated": "2026-11-06T04:37:46Z",
+  "updated": "2026-11-06T06:06:25Z",
   "links": {
     "commits": [],
     "files": [],
@@ -20,5 +20,12 @@
       "HB-0883"
     ]
   },
-  "body": "User report (2026-11-05, local, no RDP): Release idles ~500 fps, Debug ~120 fps. A Blizzard cast drops Release to ~400 fps and Debug to ~100 fps.\n\nUser ask: \"we need to look for big performance gains in the lighting, casting, grass blades, animated water etc...\" A Fable agent investigates and measures; findings get a thorough review; an Opus agent applies the approved ones.\n\nPrior measurement (HB-0883, Debug, pinned, uncapped): a Blizzard cast adds ~+3.2 ms/frame, about half in the light pass (~98 lights), ~30% draw-list build/sort over all live instances (350, including not-yet-started ones), ~15% sprite draws; splash shots are 80% of instances. First cast of a session spikes 20-85 ms creating 121 textures (4.2 MB).\nMeasured by the user in windowed mode at 1920x1080.\n"
+  "body": "User report (2026-11-05, local, no RDP): Release idles ~500 fps, Debug ~120 fps. A Blizzard cast drops Release to ~400 fps and Debug to ~100 fps.\n\nUser ask: \"we need to look for big performance gains in the lighting, casting, grass blades, animated water etc...\" A Fable agent investigates and measures; findings get a thorough review; an Opus agent applies the approved ones.\n\nPrior measurement (HB-0883, Debug, pinned, uncapped): a Blizzard cast adds ~+3.2 ms/frame, about half in the light pass (~98 lights), ~30% draw-list build/sort over all live instances (350, including not-yet-started ones), ~15% sprite draws; splash shots are 80% of instances. First cast of a session spikes 20-85 ms creating 121 textures (4.2 MB).\nMeasured by the user in windowed mode at 1920x1080.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-06T06:06:25Z",
+      "body": "Wave 1 landed (commit follows this comment in git log). Five pixel-identical items: water box, waiting spell layers skipped, late/over-expose composite skip, grass scan cache + one lookup per span, effect_player non-allocating lookup. Proof: frozen-frame old/new A/B, 0 px in Elvine noon/night, water noon/night, a Blizzard frame. Opus code review passed.\n\nMeasured Debug (pinned, 1920x1080): Elvine night 6.11 -> 5.88 ms, water 3.40 -> 3.25, Blizzard peak 5.35 -> 5.09. Release (instrumented, cross-session vs the Fable baseline): idle p50 flat; Release in town is GPU-bound, so CPU wins do not show there. Unverified: a same-session Release A/B.\n\nItem 6 \"No effect light pools\" setting (default off): Debug -20%, Release -14% at a night Blizzard; kept per the user's 10% bar.\n\nStill open (reviewed, not built): light-draw geometry batching behind a pixel diff; first-use pre-bake (spell book 8.3 ms, silhouettes ~1 ms); critical strike static re-measure with timers out; map-object caches (deferred until measured). HUD AA batching rejected."
+    }
+  ]
 }

@@ -117,6 +117,7 @@ namespace hb::client
 		// a chunk whose bake failed grows again: the new bake may well succeed
 		m_chunk_grows = m_chunk_grows_scan;
 		m_chunks.clear();
+		++m_chunk_set_version;
 		m_visible.clear();
 		m_gpu_stale = true;
 		// bakes still running hand back under the old generation and are dropped at upload
@@ -601,6 +602,7 @@ namespace hb::client
 				}
 			}
 			m_chunks.insert_or_assign(next->key, std::move(made));
+			++m_chunk_set_version;
 		}
 		m_uploads.erase(m_uploads.begin(), next);
 #ifdef DEF_CLAUDE_TESTING
@@ -621,6 +623,7 @@ namespace hb::client
 				return; // everything left is in use this frame: the view and its prefetch ring
 			}
 			m_chunks.erase(oldest);
+			++m_chunk_set_version;
 		}
 	}
 
@@ -889,6 +892,53 @@ namespace hb::client
 		}
 	}
 
+	void grass_field::scan_runs(int left, int right, int top, int bottom)
+	{
+		m_scanned.clear();
+		for (int ty = top; ty <= bottom; ++ty)
+		{
+			// one chunk lookup per chunk span of the row, not one per tile
+			int span_key = no_chunk_key;
+			const cached_chunk* span_chunk = nullptr;
+			for (int tx = left; tx <= right; ++tx)
+			{
+				const std::size_t tile = static_cast<std::size_t>(ty) * m_width + tx;
+				// sim.js bakeCell: a blocked tile grows no tufts; HB-0808: but a front row's bottom band (the GPU culls the rest)
+				if ((m_tile_flags[tile] & grass_bake::tile_blocks_roots) != 0
+				    && (m_tile_flags[tile] & grass_bake::tile_front_row) == 0)
+				{
+					continue;
+				}
+				const int key = (ty / chunk_tiles) * m_chunks_x + tx / chunk_tiles;
+				if (key != span_key)
+				{
+					span_key = key;
+					const auto found = m_chunks.find(key);
+					span_chunk = found != m_chunks.end() ? &found->second : nullptr;
+				}
+				if (span_chunk == nullptr)
+				{
+					continue;
+				}
+				const auto cell = static_cast<std::size_t>((ty % chunk_tiles) * chunk_tiles + tx % chunk_tiles);
+				const std::uint32_t first = span_chunk->cell_start[cell];
+				const std::uint32_t count = span_chunk->cell_start[cell + 1] - first;
+				if (count == 0)
+				{
+					continue;
+				}
+				m_scanned.push_back(scanned_tile{tx, ty, span_chunk->gpu_key, first, count});
+			}
+		}
+		m_scanned_left = left;
+		m_scanned_right = right;
+		m_scanned_top = top;
+		m_scanned_bottom = bottom;
+		m_scanned_chunk_set = m_chunk_set_version;
+		m_scanned_roots.swap(m_roots_now);
+		m_scan_valid = true;
+	}
+
 	void grass_field::build_runs(int width, int height)
 	{
 		// the map tiles whose blades can reach the view (target pixel p shows world pixel p - origin)
@@ -913,72 +963,71 @@ namespace hb::client
 				m_flag_rect.push_back(m_tile_flags[static_cast<std::size_t>(ty) * m_width + tx]);
 			}
 		}
+		// HB-0884: the tile scan depends only on the rect, the chunk set and the rect's root flags; the presses below
+		// change every frame
+		constexpr std::uint8_t root_flags = grass_bake::tile_blocks_roots | grass_bake::tile_front_row;
+		m_roots_now.clear();
+		for (int ty = top; ty <= bottom; ++ty)
+		{
+			for (int tx = left; tx <= right; ++tx)
+			{
+				m_roots_now.push_back(m_tile_flags[static_cast<std::size_t>(ty) * m_width + tx] & root_flags);
+			}
+		}
+		if (!m_scan_valid || left != m_scanned_left || right != m_scanned_right || top != m_scanned_top
+		    || bottom != m_scanned_bottom || m_chunk_set_version != m_scanned_chunk_set || m_roots_now != m_scanned_roots)
+		{
+			scan_runs(left, right, top, bottom);
+		}
 		// sim.js drawBlades' order: tile rows top to bottom, tiles left to right, each tile's blades as baked
 		std::array<grass_bake::pressing_tile, grass_bake::pressing_tiles_max> near_pressing{};
 		// a root spills at most a tuft radius out of its tile, so a tile's roots lie in its span grown by that much
 		constexpr double root_span = static_cast<double>(tile_px + 2 * grass_bake::max_tuft_radius);
-		for (int ty = top; ty <= bottom; ++ty)
+		int row = no_row;
+		for (const scanned_tile& scanned : m_scanned)
 		{
-			const double row_top = static_cast<double>(ty * tile_px - grass_bake::max_tuft_radius);
-			m_row_entities.clear();
-			for (std::size_t i = 0; i < m_pressers.size(); ++i)
+			if (scanned.tile_y != row)
 			{
-				const grass_bake::presser& entity = m_pressers[i];
-				const double shape_top = entity.y + entity.shape->top;
-				if (shape_top + entity.shape->height > row_top && shape_top < row_top + root_span)
+				// the bodies whose shapes reach this tile row
+				row = scanned.tile_y;
+				const double row_top = static_cast<double>(row * tile_px - grass_bake::max_tuft_radius);
+				m_row_entities.clear();
+				for (std::size_t i = 0; i < m_pressers.size(); ++i)
 				{
-					m_row_entities.push_back(static_cast<std::uint32_t>(i));
-				}
-			}
-			for (int tx = left; tx <= right; ++tx)
-			{
-				const std::size_t tile = static_cast<std::size_t>(ty) * m_width + tx;
-				// sim.js bakeCell: a blocked tile grows no tufts; HB-0808: but a front row's bottom band (the GPU culls the rest)
-				if ((m_tile_flags[tile] & grass_bake::tile_blocks_roots) != 0
-				    && (m_tile_flags[tile] & grass_bake::tile_front_row) == 0)
-				{
-					continue;
-				}
-				const int key = (ty / chunk_tiles) * m_chunks_x + tx / chunk_tiles;
-				const auto found = m_chunks.find(key);
-				if (found == m_chunks.end())
-				{
-					continue;
-				}
-				const auto cell = static_cast<std::size_t>((ty % chunk_tiles) * chunk_tiles + tx % chunk_tiles);
-				const std::uint32_t first = found->second.cell_start[cell];
-				const std::uint32_t count = found->second.cell_start[cell + 1] - first;
-				if (count == 0)
-				{
-					continue;
-				}
-				grass_run run{found->second.gpu_key, first, count, static_cast<std::uint32_t>(m_press_list.size()), 0, 0};
-				// in the order given (the strongest first, grass_presses), so a crowd past the cap drops its faintest
-				const double tile_left = static_cast<double>(tx * tile_px - grass_bake::max_tuft_radius);
-				for (const std::uint32_t index : m_row_entities)
-				{
-					const grass_bake::presser& entity = m_pressers[index];
-					const double shape_left = entity.x + entity.shape->left;
-					if (shape_left + entity.shape->width > tile_left && shape_left < tile_left + root_span
-					    && run.press_entities < grass_bake::max_pressers_per_tile)
+					const grass_bake::presser& entity = m_pressers[i];
+					const double shape_top = entity.y + entity.shape->top;
+					if (shape_top + entity.shape->height > row_top && shape_top < row_top + root_span)
 					{
-						m_press_list.push_back(index);
-						++run.press_entities;
+						m_row_entities.push_back(static_cast<std::uint32_t>(i));
 					}
 				}
-				const std::size_t near_tiles =
-					grass_bake::pressing_tiles_near(m_tile_flags, m_width, m_height, tx, ty, near_pressing);
-				for (std::size_t i = 0; i < near_tiles; ++i)
-				{
-					const std::size_t at = static_cast<std::size_t>(near_pressing[i].y) * m_width + near_pressing[i].x;
-					m_press_list.push_back(static_cast<std::uint32_t>(near_pressing[i].x)
-					                       | (static_cast<std::uint32_t>(near_pressing[i].y) << grass_press_tile_y_shift)
-					                       | (static_cast<std::uint32_t>(m_tile_press_weight[at]) << grass_press_tile_weight_shift));
-				}
-				run.press_tiles = static_cast<std::uint16_t>(near_tiles);
-				m_runs.push_back(run);
-				m_run_blades += count;
 			}
+			grass_run run{scanned.gpu_key, scanned.first, scanned.count, static_cast<std::uint32_t>(m_press_list.size()), 0, 0};
+			// in the order given (the strongest first, grass_presses), so a crowd past the cap drops its faintest
+			const double tile_left = static_cast<double>(scanned.tile_x * tile_px - grass_bake::max_tuft_radius);
+			for (const std::uint32_t index : m_row_entities)
+			{
+				const grass_bake::presser& entity = m_pressers[index];
+				const double shape_left = entity.x + entity.shape->left;
+				if (shape_left + entity.shape->width > tile_left && shape_left < tile_left + root_span
+				    && run.press_entities < grass_bake::max_pressers_per_tile)
+				{
+					m_press_list.push_back(index);
+					++run.press_entities;
+				}
+			}
+			const std::size_t near_tiles = grass_bake::pressing_tiles_near(m_tile_flags, m_width, m_height,
+			                                                               scanned.tile_x, scanned.tile_y, near_pressing);
+			for (std::size_t i = 0; i < near_tiles; ++i)
+			{
+				const std::size_t at = static_cast<std::size_t>(near_pressing[i].y) * m_width + near_pressing[i].x;
+				m_press_list.push_back(static_cast<std::uint32_t>(near_pressing[i].x)
+				                       | (static_cast<std::uint32_t>(near_pressing[i].y) << grass_press_tile_y_shift)
+				                       | (static_cast<std::uint32_t>(m_tile_press_weight[at]) << grass_press_tile_weight_shift));
+			}
+			run.press_tiles = static_cast<std::uint16_t>(near_tiles);
+			m_runs.push_back(run);
+			m_run_blades += scanned.count;
 		}
 	}
 
