@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <format>
 #include <limits>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -257,6 +258,17 @@ namespace hb::server
 			refuse(net::mail_reason::try_again); // its own unit has not landed yet
 			return;
 		}
+		// HB-0887: a letter whose balances could not be read moves no ledgered unit (the bag's check would take it)
+		const bool holds_ledgered =
+			(letter->gold > 0 && is_ledgered_type(m_items.gold_item_id())) ||
+			std::ranges::any_of(letter->attachments, [this](const mail_attachment& attached)
+		                        { return !attached.affix.has_value() && is_ledgered_type(static_cast<int>(attached.item.item_id)); });
+		if (holds_ledgered && !m_ledger.is_loaded(letter_of(letter->id)))
+		{
+			reread_letter_ledger(session.character_id, letter->id); // the next try finds it loaded
+			refuse(net::mail_reason::try_again);
+			return;
+		}
 		const unix_time::unix_seconds stamp = unix_time::now_unix_seconds();
 		const std::int64_t now = unix_time::to_db(stamp);
 		write_unit unit = atomic_unit(unit_mail_take);
@@ -297,6 +309,8 @@ namespace hb::server
 			taken = std::format("{} gold", granted);
 			letter->gold = std::max<std::int64_t>(0, letter->gold - granted);
 			unit.ops.push_back(mail_letter_update(letter->id, {{"gold", letter->gold}}));
+			ledger_move(unit, letter_of(letter->id), bag_of(session.character_id), gold->id, granted,
+			            ledger_move_kind::mail_take); // HB-0887
 		}
 		else
 		{
@@ -355,6 +369,8 @@ namespace hb::server
 				undo.kind = mail_take_kind::stack;
 				undo.added = grant_item(session, *def, accepted, def->max_durability, m_item_guids, stamp, unit,
 				                        item_origin::mailed, attached->item.is_soulbound != 0);
+				ledger_move(unit, letter_of(letter->id), bag_of(session.character_id), def->id, undo.added,
+				            ledger_move_kind::mail_take); // HB-0887
 				const std::int64_t left = static_cast<std::int64_t>(quantity) - undo.added;
 				if (left > 0)
 				{
@@ -409,6 +425,11 @@ namespace hb::server
 				if (attached->affix.has_value())
 				{
 					static_cast<void>(resolve_item_affix(session, session.inventory.back()));
+				}
+				else
+				{
+					ledger_move(unit, letter_of(letter->id), bag_of(session.character_id), def->id, quantity,
+					            ledger_move_kind::mail_take); // HB-0887 (a whole type posts nothing)
 				}
 			}
 			const bool remainder_stays = attached->item.quantity < static_cast<std::uint32_t>(quantity);
@@ -1094,6 +1115,28 @@ namespace hb::server
 			send_mail_result(sender, net::mail_operation::send, net::mail_reason::not_enough_gold, 0, recipient.name);
 			return;
 		}
+		// HB-0887: nothing leaves the bag beyond what the ledger holds, summed per type
+		const ledger_account bag = bag_of(sender.character_id);
+		const int gold_id = m_items.gold_item_id();
+		std::map<int, std::int64_t> leaving{{gold_id, request.gold + postage}};
+		for (const std::uint64_t guid : request.item_guids)
+		{
+			const auto found = find_inventory_item(sender, guid);
+			if (found != sender.inventory.end() && !sender.item_affixes.contains(guid))
+			{
+				leaving[static_cast<int>(found->item_id)] += static_cast<std::int64_t>(found->quantity);
+			}
+		}
+		for (const auto& [item_id, quantity] : leaving)
+		{
+			if (!ledger_covers(bag, item_id, quantity, cause_of(ledger_move_kind::mail_send)))
+			{
+				const net::mail_reason reason =
+					item_id == gold_id ? net::mail_reason::not_enough_gold : net::mail_reason::item_missing;
+				send_mail_result(sender, net::mail_operation::send, reason, 0, recipient.name);
+				return;
+			}
+		}
 
 		mail_letter_record letter;
 		letter.id = m_mail_letter_ids.take();
@@ -1123,6 +1166,7 @@ namespace hb::server
 		// ONE unit: the letter first (the items' key names it), then each item moved, the debit and the town's tax.
 		write_unit unit = atomic_unit(unit_mail_send);
 		unit.ops.push_back(mail_letter_insert(letter));
+		m_ledger.mark_loaded(letter_of(letter.id)); // HB-0887: a new holder
 		std::vector<std::int64_t> watched_uids; // HB-0885: the whole items whose hand-off a refusal sends to the verdict
 		for (const std::uint64_t guid : request.item_guids)
 		{
@@ -1165,6 +1209,11 @@ namespace hb::server
 				watched_uids.push_back(uid);
 			}
 			unit.ops.push_back(std::move(moved_row));
+			if (!attached.affix.has_value())
+			{
+				ledger_move(unit, bag, letter_of(letter.id), static_cast<int>(attached.item.item_id), attached.item.quantity,
+				            ledger_move_kind::mail_send); // HB-0887 (a whole type posts nothing)
+			}
 			sender.worn_item_guids.erase(guid);
 			sender.durability_unsent.erase(guid);
 			sender.item_usage_counts.erase(guid);
@@ -1181,6 +1230,8 @@ namespace hb::server
 		}
 		queue_gold_debit(*debit, stamp, unit);
 		apply_gold_debit(sender, *debit); // HB-0794: its gold reaches the statistics in settle_mail_send
+		ledger_move(unit, bag, letter_of(letter.id), m_items.gold_item_id(), request.gold, ledger_move_kind::mail_send);
+		std::int64_t postage_taxed = 0;
 		if (postage > 0)
 		{
 			// The tax share goes to the SENDER's town, whatever map the mailbox stands on (HB-0605 ruling).
@@ -1189,10 +1240,12 @@ namespace hb::server
 			{
 				undo.town = side;
 				const std::int64_t before = m_town_treasuries[side].gold;
-				credit_city_tax(side, postage, unit);
+				postage_taxed = credit_city_tax(side, postage, unit);
 				undo.town_gold = m_town_treasuries[side].gold - before;
+				ledger_move(unit, bag, treasury_of(side), m_items.gold_item_id(), postage_taxed, ledger_move_kind::tax);
 			}
 		}
+		ledger_burn(unit, bag, m_items.gold_item_id(), postage - postage_taxed, ledger_sink::postage); // HB-0887
 		const std::int64_t letter_id = letter.id;
 		world_runtime* const runtime = this;
 		unit.on_refused = [runtime, letter_id]() { runtime->revert_mail_send(letter_id); };
@@ -1523,6 +1576,14 @@ namespace hb::server
 				attached.item.color_id = planned.grant->color_id;
 				letter.attachments.push_back(std::move(attached));
 			}
+			// HB-0887: a new holder, minted into in its own unit
+			m_ledger.mark_loaded(letter_of(letter.id));
+			ledger_mint(unit, letter_of(letter.id), m_items.gold_item_id(), letter.gold, ledger_source::system_mail);
+			for (const mail_attachment& attached : letter.attachments)
+			{
+				ledger_mint(unit, letter_of(letter.id), static_cast<int>(attached.item.item_id), attached.item.quantity,
+				            ledger_source::system_mail);
+			}
 			const std::int64_t letter_id = letter.id;
 			const std::size_t attached_count = letter.attachments.size();
 			world_runtime* const runtime = this;
@@ -1702,6 +1763,7 @@ namespace hb::server
 
 	void world_runtime::place_arrived_letter(mail_letter_record letter)
 	{
+		ledger_adopt_letter(letter); // HB-0887
 		client_session* holder = find_session_by_character(letter.holder_character_id);
 		if (holder == nullptr)
 		{
@@ -1826,11 +1888,24 @@ namespace hb::server
 			{
 				connection_row_source source(connection);
 				const stored_mail_inbox loaded = load_stored_mail(source, character_id);
-				return [runtime, character_id, loaded]() { runtime->finish_mail_load(character_id, loaded); };
+				// HB-0887: the letters' ledger balances, in the same job
+				std::vector<std::int64_t> letter_ids;
+				for (const mail_letter_record& letter : loaded.letters)
+				{
+					letter_ids.push_back(letter.id);
+				}
+				std::optional<std::vector<stored_balance>> balances(std::in_place);
+				if (!read_balances(source, ledger_holder::letter, letter_ids, *balances))
+				{
+					balances.reset();
+				}
+				return [runtime, character_id, loaded, balances]()
+				{ runtime->finish_mail_load(character_id, loaded, balances); };
 			}});
 	}
 
-	void world_runtime::finish_mail_load(std::int64_t character_id, const stored_mail_inbox& loaded)
+	void world_runtime::finish_mail_load(std::int64_t character_id, const stored_mail_inbox& loaded,
+	                                     const std::optional<std::vector<stored_balance>>& letter_balances)
 	{
 		client_session* session = find_session_by_character(character_id);
 		if (session == nullptr)
@@ -1880,6 +1955,15 @@ namespace hb::server
 		}
 		session->mail = std::move(letters);
 		session->mail_loaded = true;
+		if (letter_balances.has_value())
+		{
+			check_letter_ledger(*session, *letter_balances);
+		}
+		else if (!loaded.read_failed)
+		{
+			log::warning("ledger: the letter balances of character {} could not be read - each letter is read "
+			             "again at its first take", character_id);
+		}
 		session->mail_load_attempts = 0;
 		session->mail_unread_sent.reset(); // the count at entry goes out whatever it is
 		send_mail_unread(*session);

@@ -117,6 +117,7 @@ namespace hb::server
 
 	void world_runtime::send_inventory_snapshot(client_session& session)
 	{
+		ledger_touch_bag(session); // HB-0887: whatever changed the bag, the settle checks its stacks this pass
 		hb::shared::net::inventory_update snapshot;
 		constexpr int u16_max = std::numeric_limits<std::uint16_t>::max();
 		snapshot.slot_limit = static_cast<std::uint16_t>(std::clamp(m_ground.inventory_max, 0, u16_max));
@@ -479,6 +480,8 @@ namespace hb::server
 			{
 				identity.uid = uid;
 			}
+			identity.placed_by = session.character_id; // HB-0887
+			const int dropped_units = static_cast<int>(found->quantity);
 			const std::uint32_t placed =
 				spawn_ground_item(session.map_id, session.entity.tile_x(), session.entity.tile_y(), *def,
 				                  static_cast<int>(found->quantity), static_cast<int>(found->current_durability),
@@ -498,6 +501,11 @@ namespace hb::server
 				// the row goes in the same unit as the ground item, as a drop's does
 				keep_or_remove_owned_stack(session, found, 0, unix_time::now_unix_seconds(), unit,
 				                           item_departure::dropped);
+				if (!whole)
+				{
+					ledger_move(unit, bag_of(session.character_id), ground_of(placed), def->id, dropped_units,
+					            ledger_move_kind::drop);
+				}
 				enqueue_player_unit(session.character_id, std::move(unit));
 				send_action_notice(session, hb::shared::net::notice_code::item_unequipped_requirements, item_id);
 				log::info("requirements: character {} item guid {} unequipped, bag full - dropped as instance {}",
@@ -533,6 +541,13 @@ namespace hb::server
 		if (item_frozen(static_cast<std::int64_t>(found->guid)))
 		{
 			return; // HB-0885: held for a verdict; nothing is used or spent
+		}
+		if (!session.item_affixes.contains(found->guid) &&
+		    !ledger_covers(bag_of(session.character_id), static_cast<int>(found->item_id), 1,
+		                   cause_of(ledger_sink::item_use)))
+		{
+			send_inventory_snapshot(session); // HB-0887: a unit the ledger does not hold is not used
+			return;
 		}
 		const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id));
 		const effect_definition* effect =
@@ -932,6 +947,10 @@ namespace hb::server
 		const std::uint64_t guid = item.guid; // copied first: the erase below invalidates `item`
 		const int usage_count = session.item_usage_counts[guid] + 1;
 		const bool unit_spent = def.max_usage <= 0 || usage_count >= def.max_usage;
+		if (unit_spent && !session.item_affixes.contains(guid))
+		{
+			ledger_burn(unit, bag_of(session.character_id), def.id, 1, ledger_sink::item_use); // HB-0887
+		}
 		if (!unit_spent)
 		{
 			session.item_usage_counts[guid] = usage_count;

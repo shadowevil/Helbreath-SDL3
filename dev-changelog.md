@@ -2,6 +2,12 @@
 
 ### SQL
 
+**Added (HB-0887)**
+- `hb_player` tables `stack_balances` (one balance per holder per stackable type, holder kinds 1-6 plus world source 7 / sink 8 by reason; CHECK `quantity > 0`, absence = 0; CASCADE key to world `items`), `stack_ledger_types` (the types the ledger covers; `opened_at` NULL = opened by 0009) and `stack_corrections` (one row per mismatch, grace or enforce). Stackable = `affix_id IS NULL AND max_stack <> 1` (gold and `enemy_kill_token` included).
+- `flag_events.flag_kind` widened to 1-2 (`retire_check("flag_kind = 1")`); `stack_correction_id` (NO ACTION key, tied to kind 2 by a CHECK).
+- `hb_gamedata.ground_items.placed_by_character_id` (SET NULL key, indexed), after `owner_protect_until`.
+- `hb_player` data migration `0009_stack_ledger_opening.sql` (0.4.5-alpha): opening balances for bags, storage and letters (letter attachments and `mail_letters.gold` summed per letter and item), then the world's opening source per type. Applied on DEV 2026-11-07 (snapshot `20261107-022142-hb0887-before-boot`): on a copy of the live rows it opened 88 bag balances over 28 types, 1,114,298 units, equal to the live stacks.
+
 **Added (HB-0886)**
 - `hb_player` tables `account_tokens` (`BINARY(16)`), `connection_ledger` (`BINARY(32)` part digests, an index per strong part and `(account_id, outcome)`), `account_bans` (lifts recorded, never deleted), `banned_machine_parts` (`(part_digest, part_kind)` index); `flag_events.connection_id` in the who group with its key. `table_builder::fixed_length()`.
 - Data layer: `greater_than` (with `count`), a filtered `max_of`, and `is_null` updates.
@@ -32,6 +38,14 @@
 - hb_world `0210_spell_damage_grants_experience.sql` (0.4.5-alpha; HB-0881): `grants_experience` = 1 on every non-field spell damage outcome, Blizzard's included; 0 on the field outcome sets 41-46.
 
 ### Server (login/world)
+
+**Added (HB-0887, stackable ledger)**
+- Every gain, spend and move of gold or another stackable posts both holders' balances in the move's own atomic unit (one 2-row upsert, a key delete at 0). A per-pass settle compares each touched holder's stack with its balance: grace (default, `ledger.enforce` false, live reload) adopts and records a `stack_corrections` row; enforce sets the stack back and flags it (`flag_kind` 2). The world-entry and inbox loads are checked too.
+- A spend the ledger cannot cover is refused before anything changes (repair included) and recorded (check point 4); a giver short of its balance passes on only what it held.
+- A refused unit's postings are taken back on the tick and its balances rewritten at once; a refusing database backs off 30 s. A leaving character's balances stay in memory until its last write has landed.
+- F1: a script-raised gold pickup is refused (no gold minted). Gold picked back up off your own pile no longer counts toward statistics; ground piles record who placed them.
+- Waits for Schemata R52 (runtime aggregates): the server-wide audit, its drift adjustment and the orphan sweep. Contract `.claude/design/plans/stack_ledger_contract.md`.
+- Self-tests: world self-test (stack ledger: postings, grace and enforce, overdraft, refused unit taken back, entry opening, giver shortfall). Live DEV boot: 162 types covered, 28 balances resumed, grace mode, no ERROR.
 
 **Added (HB-0886, connection ledger and bans)**
 - The login server keeps a connection ledger: one row per login and world entry (account, character, IP from the accepted socket, build, the 8 salted machine parts, the account-machine id, outcome, machine flag, matched ban). A per-account 128-bit token, minted once, never leaves the server; the account-machine id is HMAC(token, the strong parts).
@@ -115,7 +129,8 @@
 **Added**
 - `gen_creature_tier_migration.py --gold / --gold-out`: generates the gold ranges (slime 1-4 base, Abaddon 1600 top) and refuses to overwrite an existing migration.
 - `dev_servers.py --accept-changed-migration ID` (repeatable): passed to the world server's first start only.
-- `db_migrate_verify.py`: cross-schema keys X27, X28 (HB-0885) and the missing X29 (`special_ability_timers.character_id`, HB-0868).
+- `db_migrate_verify.py`: cross-schema keys X27, X28 (HB-0885), the missing X29 (`special_ability_timers.character_id`, HB-0868), and X30-X32 (HB-0887: `stack_balances` and `stack_ledger_types` to world `items`, `ground_items.placed_by_character_id` to `characters`). Step 10 dumps with `--hex-blob`, so HB-0886's BINARY columns no longer break the UTF-8 rewrite of the live copies.
 - `handoff_verify.py`, `world_boot_verify.py`, `load_measure.py`, `db_migrate_verify.py`: the login config carries a test `machine_salt` (HB-0886).
+- Plans `.claude/design/plans/stack_ledger_contract.md` + `stack_ledger_schema_review.md` (HB-0887); Schemata requirement R52 (runtime aggregates) with its report.
 - Plans `.claude/design/plans/creature_drops.md` and `.claude/design/plans/blizzard_impacts.md` (HB-0883, the Blizzard rework spec). `effects/schema.md` documents the `splash` block and the beat-arrival rule for falling shots.
 - `environment/5.2-database-contents-and-rebuild.md`: how to accept a changed migration checksum for one DEV boot, and the per-id route, and the CHECK-on-a-new-column rule as of rc.27.

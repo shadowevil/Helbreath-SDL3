@@ -602,6 +602,9 @@ namespace hb::server
 			check(world_runtime::self_test_provenance(world, maps),
 			      "item provenance: id kept through drop/pickup and sale/buy-back, mint provenance, the hand-off "
 			      "compare-and-swap, dupe quarantine and flags, one-copy repair, deleted holder, destruction, entry check");
+			check(world_runtime::self_test_ledger(world, maps),
+			      "stack ledger: drop and pickup postings, grace and enforce corrections, the overdraft refusal, a refused "
+			      "unit taken back, the world-entry opening");
 			check(world_runtime::self_test_citizenship(world, maps),
 			      "citizenship: traveler cap banking, hall town, a notice per refusal, the grant");
 			check(world_runtime::self_test_recall_scroll(world, maps),

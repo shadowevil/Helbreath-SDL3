@@ -84,16 +84,20 @@ namespace hb::server
 	int world_runtime::usable_bag_units(const client_session& session, std::int64_t item_id) const
 	{
 		int held = 0;
+		int stacked = 0;
 		for (const hb::shared::net::inventory_item& item : session.inventory)
 		{
 			// HB-0885: a whole copy the verdict holds is no ingredient
-			if (item.location == location_inventory && static_cast<std::int64_t>(item.item_id) == item_id &&
-			    !item_frozen(static_cast<std::int64_t>(item.guid)))
+			if (item.location != location_inventory || static_cast<std::int64_t>(item.item_id) != item_id ||
+			    item_frozen(static_cast<std::int64_t>(item.guid)))
 			{
-				held += static_cast<int>(item.quantity);
+				continue;
 			}
+			int& counted = session.item_affixes.contains(item.guid) ? held : stacked;
+			counted += static_cast<int>(item.quantity);
 		}
-		return held;
+		// HB-0887: never more of a stack than the ledger holds
+		return held + static_cast<int>(ledger_spendable(session, static_cast<int>(item_id), stacked));
 	}
 
 	bool world_runtime::recipe_outputs_fit(const client_session& session, const recipe_definition& recipe) const
@@ -170,6 +174,11 @@ namespace hb::server
 				const auto uid = static_cast<std::int64_t>(stack->guid);
 				const bool affixed = session.item_affixes.contains(stack->guid);
 				keep_or_remove_owned_stack(session, stack, static_cast<int>(stack->quantity) - taken, stamp, unit);
+				if (!affixed)
+				{
+					ledger_burn(unit, bag_of(session.character_id), static_cast<int>(input.item_id), taken,
+					            ledger_sink::recipe_input); // HB-0887
+				}
 				const item_definition* def = m_items.definition_of(static_cast<int>(input.item_id));
 				if (used_up && def != nullptr)
 				{
@@ -195,6 +204,8 @@ namespace hb::server
 				                            item_origin::granted, false, 0, std::nullopt, identity);
 				m_statistics.add(session.character_id, statistic_table::crafted, output.item_id,
 				                 static_cast<std::uint64_t>(std::max(0, made))); // HB-0794
+				ledger_mint(unit, bag_of(session.character_id), def->id, made,
+				            kind == item_origin_kind::alchemy ? ledger_source::alchemy : ledger_source::cooking); // HB-0887
 			}
 		}
 	}

@@ -11,6 +11,7 @@
 - Rare recipes can drop from creatures in the region where their ingredients are found.
 - Loot is free for anyone to pick up.
 - Unique items are now tracked from the moment they are made, so duplicated items are found and taken out of play.
+- Gold and stacked items are now accounted for on every gain, spend and move, so amounts that appear from nowhere are caught.
 - Account protection: logins are recorded, so a GM can confirm whether an action really came from your computer, and bans can be temporary, permanent, or cover the computers an account used.
 - The login screen now says when an account is suspended (and until when) or banned.
 - New graphics option, "No effect light pools": spells and effects stop lighting the ground around them (their own glow stays), for smoother frames in busy fights.
@@ -22,6 +23,7 @@
 - Blizzard's description in the spell book now matches how it works.
 - Every spell's damage now earns experience, splash included, except spells that leave a lingering field such as Poison Cloud and Fire Field.
 - City hall knights drop nothing.
+- Picking your own dropped gold back up no longer counts as gold gained in your statistics.
 - Grass bends under the lower half of a body, or the lower third of a low creature such as a slime, with a soft edge close around it, instead of a wide ring at the feet.
 
 Summary: Creatures now drop items and gold, every kill and spell hit counts, Blizzard is reworked as a rain of ice shards, and frames run smoother. (2026-11-06)

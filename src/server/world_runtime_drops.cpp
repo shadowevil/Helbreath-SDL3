@@ -148,6 +148,10 @@ namespace hb::server
 			if (placed != 0)
 			{
 				++walk.placed;
+				if (!copy.affix.has_value())
+				{
+					ledger_mint(unit, ground_of(placed), def->id, copy.quantity, ledger_source::creature_drop); // HB-0887
+				}
 				return true;
 			}
 		}

@@ -407,6 +407,7 @@ namespace hb::server
 		const int caught = grant_item(session, *def, 1, def->max_durability, m_item_guids,
 		                              hb::shared::util::now_unix_seconds(), unit, item_origin::granted, false, 0,
 		                              std::nullopt, identity);
+		ledger_mint(unit, bag_of(session.character_id), def->id, caught, ledger_source::fishing); // HB-0887
 		enqueue_player_unit(session.character_id, std::move(unit));
 		// HB-0794: the fish as a catch and as a gathered item.
 		m_statistics.add(session.character_id, statistic::fishing_catches);

@@ -173,18 +173,20 @@ namespace hb::server
 		}
 	}
 
-	void world_runtime::credit_city_tax(std::optional<hb::shared::game::faction> town, std::int64_t trade_total,
-	                                    write_unit& unit)
+	std::int64_t world_runtime::credit_city_tax(std::optional<hb::shared::game::faction> town, std::int64_t trade_total,
+	                                            write_unit& unit)
 	{
 		if (!town.has_value() || trade_total <= 0 || m_city_tax_percent <= 0)
 		{
-			return;
+			return 0;
 		}
 		// The exact share in hundredths, plus the fraction carried from earlier trades (user ruling, HB-0516).
 		town_treasury& held = m_town_treasuries[*town];
 		const std::int64_t exact = trade_total * m_city_tax_percent + held.tax_remainder;
 		held.tax_remainder = exact % hb::shared::game::city_tax_percent_whole;
-		deposit_town_gold(town, exact / hb::shared::game::city_tax_percent_whole, unit);
+		const std::int64_t share = exact / hb::shared::game::city_tax_percent_whole;
+		deposit_town_gold(town, share, unit);
+		return share;
 	}
 
 	void world_runtime::deposit_town_gold(std::optional<hb::shared::game::faction> town, std::int64_t gold,
@@ -418,6 +420,10 @@ namespace hb::server
 				break; // every row over the cap is frozen
 			}
 			unit.ops.push_back(buyback_row_remove(oldest->id));
+			if (!oldest->item_uid.has_value() && !oldest->affix.has_value())
+			{
+				ledger_burn(unit, buyback_of(oldest->id), oldest->item_id, oldest->quantity, ledger_sink::buyback_trim);
+			}
 			const item_definition* def = m_items.definition_of(oldest->item_id);
 			if (oldest->item_uid.has_value() && def != nullptr)
 			{
@@ -664,6 +670,15 @@ namespace hb::server
 		}
 		// The goods and every charge are one atomic unit (db_off_tick 3d): a refusal drops all, a crash keeps
 		// none or all. Nothing waits on MySQL, so the whole quantity is granted and charged.
+		const ledger_account bag = bag_of(session.character_id);
+		for (const auto& [currency_item_id, amount] : charge)
+		{
+			if (!ledger_covers(bag, currency_item_id, amount, cause_of(ledger_sink::shop_charge)))
+			{
+				send_action_notice(session, hb::shared::net::notice_code::cannot_afford); // HB-0887: the ledger refuses
+				return;
+			}
+		}
 		write_unit unit = atomic_unit(unit_shop_buy);
 		const unix_time::unix_seconds now = unix_time::now_unix_seconds();
 		if (!spend_charge(session, charge, unit))
@@ -675,7 +690,19 @@ namespace hb::server
 		                     .maker = session.character_id};
 		const int granted = grant_item(session, *def, quantity, def->max_durability, m_item_guids, now, unit,
 		                               item_origin::bought, false, 0, std::nullopt, identity);
-		credit_city_tax(town_of_map(session.map_id), cost, unit);
+		const std::optional<hb::shared::game::faction> town = town_of_map(session.map_id);
+		const std::int64_t tax = credit_city_tax(town, cost, unit);
+		// HB-0887: the price leaves the bag - the town's share to its treasury, the rest out of the world
+		for (const auto& [currency_item_id, amount] : charge)
+		{
+			const std::int64_t to_town = currency_item_id == m_items.gold_item_id() ? tax : 0;
+			ledger_burn(unit, bag, currency_item_id, amount - to_town, ledger_sink::shop_charge);
+			if (to_town > 0 && town.has_value())
+			{
+				ledger_move(unit, bag, treasury_of(*town), currency_item_id, to_town, ledger_move_kind::tax);
+			}
+		}
+		ledger_mint(unit, bag, def->id, granted, ledger_source::shop_buy);
 		m_statistics.add(session.character_id, statistic::gold_spent_buying,
 		             static_cast<std::uint64_t>(std::max<std::int64_t>(0, cost))); // HB-0794
 		enqueue_player_unit(session.character_id, std::move(unit));
@@ -779,6 +806,13 @@ namespace hb::server
 			                 std::format("the {} gold credit would pass the purse cap", credit));
 			return;
 		}
+		const ledger_account bag = bag_of(session.character_id);
+		if (!whole && !ledger_covers(bag, item_id, quantity, cause_of(ledger_move_kind::sell)))
+		{
+			refuse_shop_sell(session, request, hb::shared::net::notice_code::not_sellable,
+			                 "the ledger holds less than the sale"); // HB-0887
+			return;
+		}
 		const unix_time::unix_seconds now = unix_time::now_unix_seconds();
 		// The stack change, the buy-back row and the gold are one atomic unit (db_off_tick 3d).
 		write_unit unit = atomic_unit(unit_shop_sell);
@@ -825,6 +859,11 @@ namespace hb::server
 				                                      session.character_id, unix_time::to_db(now)));
 			}
 			unit.ops.push_back(buyback_row_insert(row.id, std::move(buyback_values)));
+			m_ledger.mark_loaded(buyback_of(row.id)); // HB-0887: a new holder, empty until the posting below
+			if (!whole)
+			{
+				ledger_move(unit, bag, buyback_of(row.id), item_id, quantity, ledger_move_kind::sell);
+			}
 			undo.pool_row_id = row.id;
 			session.buyback_pool.push_back(row);
 		}
@@ -833,8 +872,13 @@ namespace hb::server
 			// sold to nowhere: gone for good
 			queue_whole_item_destroyed(unit, sold_uid, *def, sold_affix.has_value(), item_holder::player_items);
 		}
+		else
+		{
+			ledger_burn(unit, bag, item_id, quantity, ledger_sink::buyback_trim); // HB-0887: no pool, gone for good
+		}
 		const std::unordered_map<std::uint64_t, std::int64_t> gold_before = row_quantities(session.inventory, m_items.gold_item_id());
 		const std::int64_t credited = grant_gold(session, credit, gold_source::sale, unit);
+		ledger_mint(unit, bag, m_items.gold_item_id(), credited, ledger_source::sale_proceeds); // HB-0887
 		if (credited > 0)
 		{
 			// HB-0794: exactly what the purse took (the shown price; the town's cut never enters it).
@@ -860,6 +904,11 @@ namespace hb::server
 		undo.town = town_of_map(session.map_id);
 		const std::int64_t town_before = undo.town.has_value() ? m_town_treasuries[*undo.town].gold : 0;
 		deposit_town_gold(undo.town, sale_total - credit, unit);
+		if (undo.town.has_value())
+		{
+			ledger_mint(unit, treasury_of(*undo.town), m_items.gold_item_id(), sale_total - credit,
+			            ledger_source::sale_proceeds); // HB-0887: the town's cut of what the shop paid
+		}
 		undo.town_gold = undo.town.has_value() ? m_town_treasuries[*undo.town].gold - town_before : 0;
 		world_runtime* const runtime = this;
 		unit.on_refused = [runtime, undo = std::move(undo)]() { runtime->revert_shop_sale(undo); };
@@ -1072,6 +1121,12 @@ namespace hb::server
 		// The charge, the goods and the row's removal (or its smaller remainder) are one atomic unit (db_off_tick
 		// 3d): the row can never be bought back twice, and a refusal leaves the gold, the bag and the pool as they
 		// were in the database.
+		const ledger_account bag = bag_of(session.character_id);
+		if (!ledger_covers(bag, m_items.gold_item_id(), price, cause_of(ledger_sink::shop_charge)))
+		{
+			send_action_notice(session, hb::shared::net::notice_code::cannot_afford); // HB-0887: the ledger refuses
+			return;
+		}
 		write_unit unit = atomic_unit(unit_shop_buyback);
 		// HB-0885: what a refusal puts back - the gold (each stack the charge emptied included), the pool row, the bag
 		const std::optional<std::vector<gold_debit_step>> charge = plan_currency_debit(session, m_items.gold_item_id(), price);
@@ -1098,6 +1153,8 @@ namespace hb::server
 		statistics_note_gold_spent(session, m_items.gold_item_id(), price);
 		m_statistics.add(session.character_id, statistic::gold_spent_buying,
 		             static_cast<std::uint64_t>(std::max<std::int64_t>(0, price))); // HB-0794
+		ledger_burn(unit, bag, m_items.gold_item_id(), price, ledger_sink::shop_charge); // HB-0887: untaxed (HB-0564)
+		const bool stack_row = !pooled_uid.has_value() && !returned_affix.has_value();
 		item_identity identity;
 		identity.uid = pooled_uid;
 		const int granted = grant_item(session, *def, taken, restore_durability, m_item_guids,
@@ -1126,6 +1183,10 @@ namespace hb::server
 			removal.must_match = pooled_uid.has_value(); // HB-0885: a whole copy must still be in the pool
 			unit.ops.push_back(std::move(removal));
 			session.buyback_pool.erase(pooled);
+		}
+		if (stack_row)
+		{
+			ledger_move(unit, buyback_of(buyback_id), bag, item_id, taken, ledger_move_kind::buy_back); // HB-0887
 		}
 		if (pooled_uid.has_value() && granted > 0)
 		{
@@ -1200,7 +1261,9 @@ namespace hb::server
 			{
 				return; // nothing to repair
 			}
-			if (spendable_gold(session) < total)
+			// HB-0887: the ledger is asked before anything is restored
+			if (spendable_gold(session) < total ||
+			    !ledger_covers(bag_of(session.character_id), m_items.gold_item_id(), total, cause_of(ledger_sink::repair)))
 			{
 				send_action_notice(session, hb::shared::net::notice_code::cannot_afford);
 				return;
@@ -1213,7 +1276,7 @@ namespace hb::server
 				}
 			}
 			// Charged after the restores: a debit can erase a spent gold stack, which moves the inventory.
-			if (!spend_gold(session, total, unit))
+			if (!spend_gold(session, total, unit, ledger_sink::repair))
 			{
 				return; // cannot happen after the check above
 			}
@@ -1234,14 +1297,15 @@ namespace hb::server
 		{
 			return; // whole, indestructible, or worthless: nothing to repair for nothing
 		}
-		if (spendable_gold(session) < cost)
+		if (spendable_gold(session) < cost ||
+		    !ledger_covers(bag_of(session.character_id), m_items.gold_item_id(), cost, cause_of(ledger_sink::repair)))
 		{
 			send_action_notice(session, hb::shared::net::notice_code::cannot_afford);
 			return;
 		}
 		// Restored before the charge: a debit can erase a spent gold stack, which would invalidate `found`.
 		restore(*found);
-		if (!spend_gold(session, cost, unit))
+		if (!spend_gold(session, cost, unit, ledger_sink::repair))
 		{
 			return; // cannot happen after the check above
 		}
@@ -1335,17 +1399,21 @@ namespace hb::server
 		return total;
 	}
 
-	bool world_runtime::spend_gold(client_session& session, std::int64_t amount, write_unit& unit)
+	bool world_runtime::spend_gold(client_session& session, std::int64_t amount, write_unit& unit, ledger_sink reason)
 	{
-		return spend_currency(session, m_items.gold_item_id(), amount, unit);
+		return spend_currency(session, m_items.gold_item_id(), amount, unit, reason);
 	}
 
 	bool world_runtime::spend_currency(client_session& session, int currency_item_id, std::int64_t amount,
-	                                   write_unit& unit)
+	                                   write_unit& unit, ledger_sink reason)
 	{
 		if (amount <= 0)
 		{
 			return true; // nothing to charge (a free ware)
+		}
+		if (!ledger_covers(bag_of(session.character_id), currency_item_id, amount, cause_of(reason)))
+		{
+			return false; // HB-0887: more than the ledger holds
 		}
 		const std::optional<std::vector<gold_debit_step>> plan = plan_currency_debit(session, currency_item_id, amount);
 		if (!plan.has_value())
@@ -1356,6 +1424,7 @@ namespace hb::server
 		queue_gold_debit(*plan, unix_time::now_unix_seconds(), unit);
 		apply_gold_debit(session, *plan);
 		statistics_note_gold_spent(session, currency_item_id, amount); // HB-0794
+		ledger_burn(unit, bag_of(session.character_id), currency_item_id, amount, reason); // HB-0887
 		return true;
 	}
 

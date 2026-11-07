@@ -117,6 +117,7 @@ namespace hb::server
 		const hb::shared::db::column_index owner_protect_until_at = ground_rows.column("owner_protect_until");
 		const hb::shared::db::column_index color_id_at = ground_rows.column("color_id");
 		const hb::shared::db::column_index item_uid_at = ground_rows.column(item_uid_column); // HB-0885
+		const std::optional<hb::shared::db::column_index> placed_by_at = ground_rows.find_column("placed_by_character_id");
 		for (const hb::shared::db::row_set::row_view row : ground_rows)
 		{
 			ground_item item;
@@ -143,6 +144,10 @@ namespace hb::server
 			item.owner_character_id = as_nullable_int64(row.cell(owner_character_id_at));
 			item.color_id = static_cast<std::uint16_t>(as_int64(row.cell(color_id_at))); // HB-0603
 			item.item_uid = as_nullable_int64(row.cell(item_uid_at));                     // HB-0885
+			if (placed_by_at.has_value())
+			{
+				item.placed_by_character_id = as_nullable_int64(row.cell(*placed_by_at)); // HB-0887
+			}
 			item.affix = read_affix_columns([&ground_rows, &row](std::string_view column) -> std::optional<std::int64_t>
 			{
 				const std::optional<hb::shared::db::column_index> at = ground_rows.find_column(column);
@@ -305,7 +310,8 @@ namespace hb::server
 		                                 {"color_id", static_cast<std::int64_t>(item.color_id)},
 		                                 {"dropped_at", unix_time::to_db(item.dropped_at)},
 		                                 {"despawn_at", unix_time::to_db(item.despawn_at)},
-		                                 {"owner_protect_until", nullable_cell(stored_protect)}};
+		                                 {"owner_protect_until", nullable_cell(stored_protect)},
+		                                 {"placed_by_character_id", nullable_cell(item.placed_by_character_id)}}; // HB-0887
 		add_affix_fields(values, item.affix); // HB-0840: affix_id, NULL for a plain copy
 		return values;
 	}
@@ -377,6 +383,7 @@ namespace hb::server
 		item.quantity = quantity;
 		item.current_durability = durability;
 		item.owner_character_id = owner_character_id; // the owning CHARACTER; nullopt = free for all
+		item.placed_by_character_id = identity.placed_by; // HB-0887: who put it down; nullopt = the game
 		item.color_id = color_id;                     // HB-0603: the dye travels with the copy
 		item.affix = affix;                           // HB-0840: and so does the affix
 		item.dropped_at = windows.dropped_at;
@@ -488,6 +495,12 @@ namespace hb::server
 				return;
 			}
 		}
+		// HB-0887: never more than the ledger says the bag holds
+		if (!whole && !ledger_covers(bag_of(session.character_id), def->id, drop_qty, cause_of(ledger_move_kind::drop)))
+		{
+			send_inventory_snapshot(session);
+			return;
+		}
 		const bool drop_all = drop_qty >= quantity_local;
 
 		// Place first, then take it from the bag, so a full tile never destroys it. Wear travels with the
@@ -498,6 +511,7 @@ namespace hb::server
 		{
 			identity.uid = uid;
 		}
+		identity.placed_by = session.character_id; // HB-0887
 		const std::uint32_t placed = spawn_ground_item(session.map_id, dx, dy, *def, drop_qty,
 		                                               static_cast<int>(found->current_durability),
 		                                               session.character_id, unit, found->color_id,
@@ -519,6 +533,10 @@ namespace hb::server
 		// split the source: a full drop removes the row + inventory entry; a partial drop keeps the remainder
 		keep_or_remove_owned_stack(session, found, drop_all ? 0 : quantity_local - drop_qty,
 		                           unix_time::now_unix_seconds(), unit, item_departure::dropped);
+		if (!whole)
+		{
+			ledger_move(unit, bag_of(session.character_id), ground_of(placed), def->id, drop_qty, ledger_move_kind::drop);
+		}
 		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session); // the bag (and, if it was worn, the equipped set) lost the item
 		if (was_equipped)
@@ -654,7 +672,9 @@ namespace hb::server
 			                                      session.character_id,
 			                                      unix_time::to_db(std::chrono::floor<std::chrono::seconds>(now_ms))));
 		}
-		if (def->id == m_items.gold_item_id() && taken > 0)
+		// HB-0887: gold the taker put down itself was never gained; a pile the game or another placed is
+		const bool own_pile = original.placed_by_character_id == session.character_id;
+		if (def->id == m_items.gold_item_id() && taken > 0 && !own_pile)
 		{
 			// HB-0794: ground gold is gold gained and its own count.
 			const std::uint64_t gold = static_cast<std::uint64_t>(taken);
@@ -690,6 +710,10 @@ namespace hb::server
 			removal.must_match = picked_uid.has_value(); // HB-0885: a whole copy must still be on the ground
 			unit.ops.push_back(std::move(removal));
 			forget_ground_item(ground_id);
+		}
+		if (!picked_affix.has_value())
+		{
+			ledger_move(unit, ground_of(ground_id), bag_of(session.character_id), def->id, taken, ledger_move_kind::pickup);
 		}
 		// HB-0885: a refused pickup never left the ground and never reached the bag; memory is put back to say so
 		world_runtime* const runtime = this;
@@ -757,6 +781,11 @@ namespace hb::server
 				unit.atomic = true;
 				queue_whole_item_destroyed(unit, *uid, *def, m_ground_items[i].affix.has_value(), item_holder::ground_items);
 				m_ground_item_uids.erase(*uid);
+			}
+			else if (!m_ground_items[i].affix.has_value())
+			{
+				// HB-0887: a stack gone for good; the posting makes the unit atomic with the row's removal
+				ledger_burn(unit, ground_of(id), m_ground_items[i].item_id, m_ground_items[i].quantity, ledger_sink::despawn);
 			}
 			m_persistence.enqueue(std::move(unit));
 			broadcast_ground_item_vanished(id); // observers drop it; does not touch m_ground_items

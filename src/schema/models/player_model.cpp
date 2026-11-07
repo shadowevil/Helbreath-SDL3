@@ -512,6 +512,83 @@ namespace hb::shared::schema::models
 			}
 
 			{
+				// HB-0887: the stackable ledger - one balance per holder per stackable type (no affix, max_stack <> 1), plus the
+				// world's cumulative source and sink per reason. Absence is 0: a side that reaches 0 has its row removed. The
+				// world server is its only writer, in the same atomic unit as each move, always as absolute values.
+				table_builder t("stack_balances");
+				// Identity. holder_kind: 1 bag (characters.id), 2 storage (accounts.id), 3 letter (mail_letters.id), 4 ground
+				// pile (ground_items.ground_instance_id), 5 buy-back (buyback_history.id), 6 treasury (faction), 7 world
+				// source and 8 world sink (holder_id = the reason). The holder spans schemas and kinds, so it has no key.
+				t.integer("holder_kind").key().check("holder_kind BETWEEN 1 AND 8");
+				t.integer("holder_id").key().check("holder_id >= 1");
+				// world items.id: a type's whole ledger goes with it; held units already block the delete (player_items).
+				t.integer("item_id").key();
+				// Balance (kinds 1-6) or cumulative total (7, 8). Never indexed: every posting rewrites it.
+				t.integer("quantity").check("quantity > 0");
+				// Unix seconds of the last posting; NULL = an opening balance, never posted since.
+				t.integer("updated_at").null();
+				// Reason domains: source 1-17, sink 1-15. A new reason widens these with retire_check.
+				t.table_check("ck_stack_balances_source", "holder_kind <> 7 OR holder_id BETWEEN 1 AND 17");
+				t.table_check("ck_stack_balances_sink", "holder_kind <> 8 OR holder_id BETWEEN 1 AND 15");
+				t.references_in("item_id", "world", "items", "id", schemata::ReferentialAction::cascade);
+				// Backs the key; a per-type GM look-up.
+				t.index("idx_stack_balances_item", {"item_id", "holder_kind"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0887: one row per type the ledger covers, so a max_stack change is seen across a restart. A holder's units
+				// with no balance open silently only when they predate opened_at; anything newer is a mismatch.
+				table_builder t("stack_ledger_types");
+				// Identity. world items.id: gone with its type.
+				t.integer("item_id").key();
+				// Unix seconds the type joined the ledger; NULL = opened by player data migration 0009, stamped by the world's
+				// first ledger boot.
+				t.integer("opened_at").null();
+				t.references_in("item_id", "world", "items", "id", schemata::ReferentialAction::cascade);
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0887: one row per ledger mismatch found, in grace and enforce mode alike. Never deleted.
+				table_builder t("stack_corrections");
+				// Identity. Server-minted (no AUTO_INCREMENT), so flag_events can name it in the same unit.
+				t.integer("id").key();
+				// Who: NULL for a holder with no player (ground pile, treasury). The login server nulls character_id when it
+				// deletes the character. The session (connection_ledger row), NULL when none holds the stack.
+				t.integer("account_id").null();
+				t.integer("character_id").null();
+				t.integer("connection_id").null();
+				// What: the ledger account checked (stack_balances kinds 1-6; source and sink are never checked) and world
+				// items.id, no key: the record outlives the type.
+				t.integer("holder_kind").check("holder_kind BETWEEN 1 AND 6");
+				t.integer("holder_id");
+				t.integer("item_id");
+				// The finding. check_point: 1 stack change, 2 world entry, 3 audit (reserved), 4 overdraft. cause: the posting
+				// reason in flight (a source or sink reason), NULL = none. is_enforced: 1 the stack was set to the ledger, 0
+				// grace (the ledger adopted the stack).
+				t.integer("actual_quantity").check("actual_quantity >= 0");
+				t.integer("ledger_quantity").check("ledger_quantity >= 0");
+				t.integer("check_point").check("check_point BETWEEN 1 AND 4");
+				t.integer("cause").null().check("cause >= 1");
+				t.integer("is_enforced").flag();
+				// Unix seconds.
+				t.integer("corrected_at");
+				// A character always comes with its account, or the composite key would switch off (MATCH SIMPLE).
+				t.table_check("ck_stack_corrections_character_has_account", "character_id IS NULL OR account_id IS NOT NULL");
+				t.table_check("ck_stack_corrections_mismatch", "check_point = 4 OR actual_quantity <> ledger_quantity");
+				t.references("account_id", "accounts", "id", schemata::ReferentialAction::no_action);
+				t.references_composite({"character_id", "account_id"}, "characters", {"id", "account_id"},
+				                       schemata::ReferentialAction::no_action);
+				// Ledger rows are never deleted.
+				t.references("connection_id", "connection_ledger", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_stack_corrections_character", {"character_id", "account_id"});
+				t.index("idx_stack_corrections_account_corrected_at", {"account_id", "corrected_at"});
+				t.index("idx_stack_corrections_connection_id", {"connection_id"});
+				model.add_table(t.take());
+			}
+
+			{
 				// HB-0885: one row per flag on one holder (GM view only, never a ban). A holder's count and last event are read
 				// from here, never stored apart.
 				table_builder t("flag_events");
@@ -523,10 +600,13 @@ namespace hb::shared::schema::models
 				// HB-0886: the holder's session (connection_ledger row), for "I didn't do this" disputes; NULL when no
 				// session holds the item.
 				t.integer("connection_id").null();
-				// What: 1 = whole-item dupe quarantine. The item (no key) and the quarantined copy, if any.
-				t.integer("flag_kind").check("flag_kind = 1");
+				// What: 1 = whole-item dupe quarantine, 2 = stack correction (HB-0887; 1 alone until then). The item (no key),
+				// the quarantined copy if any, and the stack correction (kind 2 only).
+				t.integer("flag_kind").check("flag_kind BETWEEN 1 AND 2");
+				t.retire_check("flag_kind = 1");
 				t.integer("item_uid").null();
 				t.integer("quarantine_id").null();
+				t.integer("stack_correction_id").null();
 				// Unix seconds.
 				t.integer("flagged_at");
 				t.references("account_id", "accounts", "id", schemata::ReferentialAction::cascade);
@@ -534,12 +614,16 @@ namespace hb::shared::schema::models
 				                       schemata::ReferentialAction::no_action);
 				// A GM resolve may delete the copy row; the flag keeps its record.
 				t.references("quarantine_id", "item_quarantine", "id", schemata::ReferentialAction::set_null);
+				// Corrections are never deleted, so the subject check below always holds.
+				t.references("stack_correction_id", "stack_corrections", "id", schemata::ReferentialAction::no_action);
+				t.table_check("ck_flag_events_subject", "(flag_kind = 2) = (stack_correction_id IS NOT NULL)");
 				// Ledger rows are never deleted.
 				t.references("connection_id", "connection_ledger", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_flag_events_account_flagged_at", {"account_id", "flagged_at"});
 				t.index("idx_flag_events_character", {"character_id", "account_id"});
 				t.index("idx_flag_events_connection_id", {"connection_id"});
 				t.index("idx_flag_events_quarantine_id", {"quarantine_id"});
+				t.index("idx_flag_events_stack_correction_id", {"stack_correction_id"});
 				model.add_table(t.take());
 			}
 

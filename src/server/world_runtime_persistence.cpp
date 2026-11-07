@@ -223,9 +223,12 @@ namespace hb::server
 		const std::int64_t item_max =
 			item_maxima_read ? std::max({bag_max, provenance_max, quarantine_uid_max}) : hb::shared::db::database::failed_call;
 		if (!m_quarantine_ids.seed(player.max_of(std::string(item_quarantine_table), std::string(item_quarantine_key))) ||
-		    !m_flag_event_ids.seed(player.max_of(std::string(flag_events_table), std::string(flag_events_key))))
+		    !m_flag_event_ids.seed(player.max_of(std::string(flag_events_table), std::string(flag_events_key))) ||
+		    !m_stack_correction_ids.seed(
+				player.max_of(std::string(stack_corrections_table), std::string(stack_corrections_key)))) // HB-0887
 		{
-			log::error("world: could not read the highest item_quarantine / flag_events id - the world will not serve");
+			log::error("world: could not read the highest item_quarantine / flag_events / stack_corrections id - the world "
+			           "will not serve");
 			return false;
 		}
 		const std::int64_t buyback_max =

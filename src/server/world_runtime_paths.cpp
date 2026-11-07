@@ -158,6 +158,9 @@ namespace hb::server
 		{
 			seen.insert(owned.guid);
 		}
+		// HB-0887: the creation set and a chosen path mint under their own reasons
+		const ledger_source reason =
+			creation.kind == item_origin_kind::path_grant ? ledger_source::path_grant : ledger_source::creation_set;
 		for (const starter_item_plan& item : plan)
 		{
 			if (item.topped_up > 0)
@@ -172,12 +175,14 @@ namespace hb::server
 				{
 					record.topped_up.push_back({held_guid, added});
 				}
+				ledger_mint(unit, bag_of(session.character_id), item.def->id, added, reason);
 			}
 			if (item.minted > 0)
 			{
-				static_cast<void>(mint_item_rows(session, *item.def, item.minted, item.new_rows, item.def->max_durability,
-				                                 m_item_guids, now, unit, item_origin::granted, false, 0, std::nullopt,
-				                                 identity));
+				const int minted = mint_item_rows(session, *item.def, item.minted, item.new_rows, item.def->max_durability,
+				                                  m_item_guids, now, unit, item_origin::granted, false, 0, std::nullopt,
+				                                  identity);
+				ledger_mint(unit, bag_of(session.character_id), item.def->id, minted, reason);
 			}
 			bool worn = false;
 			for (hb::shared::net::inventory_item& owned : session.inventory)

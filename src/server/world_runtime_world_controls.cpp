@@ -243,6 +243,7 @@ namespace hb::server
 		}
 		write_unit unit = atomic_unit(unit_world_control_grant);
 		const std::int64_t granted = grant_gold(*session, amount, gold_source::granted, unit);
+		ledger_mint(unit, bag_of(character_id), m_items.gold_item_id(), granted, ledger_source::gm_command); // HB-0887
 		enqueue_player_unit(session->character_id, std::move(unit));
 		send_inventory_snapshot(*session);
 		return granted;
@@ -371,6 +372,7 @@ namespace hb::server
 			// minted directly, so a held (now full) stack never stops the new rows intake approved
 			granted += mint_item_rows(*session, *def, intake.minted, intake.new_rows, def->max_durability, m_item_guids,
 			                          now, unit, item_origin::granted, false, 0, std::nullopt, identity);
+			ledger_mint(unit, bag_of(character_id), item_id, granted, ledger_source::gm_command); // HB-0887
 			enqueue_player_unit(session->character_id, std::move(unit));
 			send_inventory_snapshot(*session);
 		}
@@ -446,7 +448,7 @@ namespace hb::server
 		if (static_cast<item_type>(def->item_type) == item_type::currency)
 		{
 			removed = std::min<std::int64_t>(quantity, spendable_currency(*session, item_id)); // HB-0885: never the escrow
-			if (removed > 0 && !spend_currency(*session, item_id, removed, unit))
+			if (removed > 0 && !spend_currency(*session, item_id, removed, unit, ledger_sink::gm_command))
 			{
 				removed = 0;
 			}
@@ -479,6 +481,10 @@ namespace hb::server
 				const bool affixed = session->item_affixes.contains(guid);
 				keep_or_remove_owned_stack(*session, found, static_cast<int>(held - take), now, unit,
 				                           item_departure::removed);
+				if (!affixed)
+				{
+					ledger_burn(unit, bag_of(character_id), item_id, take, ledger_sink::gm_command); // HB-0887
+				}
 				if (take >= held)
 				{
 					queue_whole_item_destroyed(unit, static_cast<std::int64_t>(guid), *def, affixed, item_holder::player_items); // HB-0885

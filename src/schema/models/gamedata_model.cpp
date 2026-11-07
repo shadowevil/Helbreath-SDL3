@@ -97,6 +97,9 @@ namespace hb::shared::schema::models
 				t.integer("owner_character_id").null();
 				// Unix seconds, as are the two below. NULL exactly when there is no owner.
 				t.integer("owner_protect_until").null();
+				// HB-0887: the character who put the pile down; NULL = placed by the game (creature, resource, spell) or by a
+				// since-deleted character.
+				t.integer("placed_by_character_id").null();
 				t.integer("dropped_at");
 				t.integer("despawn_at");
 				t.table_check("ck_ground_items_owner_has_protection",
@@ -110,6 +113,10 @@ namespace hb::shared::schema::models
 				t.index("idx_ground_items_map_id", {"map_id"});
 				t.index("idx_ground_items_item_id", {"item_id"});
 				t.index("idx_ground_items_owner_character_id", {"owner_character_id"});
+				// SET NULL is safe here: no CHECK names the column.
+				t.references_in("placed_by_character_id", "player", "characters", "id",
+				                schemata::ReferentialAction::set_null);
+				t.index("idx_ground_items_placed_by_character_id", {"placed_by_character_id"});
 				// NO ACTION: a whole copy cannot exist without its provenance row (HB-0885).
 				t.references_in("item_uid", "player", "item_provenance", "item_uid", schemata::ReferentialAction::no_action);
 				t.index("idx_ground_items_item_uid", {"item_uid"});

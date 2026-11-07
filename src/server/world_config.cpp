@@ -734,6 +734,11 @@ namespace hb::server
 			                           "value drops the oldest extras at the next sale or shop open. 0 = no buy-back.",
 			                           "sales"));
 
+			keys.push_back(switch_key("ledger.enforce", world_config{}.ledger_enforce, reload_class::live,
+			                          "Off: a stack that disagrees with its ledger balance is recorded and the ledger "
+			                          "takes the stack's amount. On: the stack is set silently to the ledger's amount and "
+			                          "the holder is flagged. Overdrafts are refused either way. Server-only."));
+
 			const statistics_tuning statistics;
 			keys.push_back(number_key("statistics.flush_seconds", statistics.flush_seconds, statistics_flush_low_seconds,
 			                          one_hour_seconds, reload_class::live,
@@ -983,6 +988,7 @@ namespace hb::server
 		built.buyback_pool_max = std::clamp(shop.value("buyback_pool_max", built.buyback_pool_max), 0,
 		                                    static_cast<int>(hb::shared::net::max_shop_sold));
 
+		built.ledger_enforce = block("ledger").value("enforce", built.ledger_enforce); // HB-0887
 		built.max_players = document.value("max_players", built.max_players);
 		return built;
 	}
@@ -1185,7 +1191,7 @@ namespace hb::server
 			       left.players == right.players && left.chat == right.chat && left.scripts == right.scripts && left.statistics == right.statistics &&
 			       left.summons == right.summons &&
 			       left.shop == right.shop && left.city_tax_percent == right.city_tax_percent &&
-			       left.buyback_pool_max == right.buyback_pool_max &&
+			       left.buyback_pool_max == right.buyback_pool_max && left.ledger_enforce == right.ledger_enforce &&
 			       left.city_hall == right.city_hall &&
 			       left.max_players == right.max_players;
 		}

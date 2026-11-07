@@ -1,5 +1,6 @@
 #pragma once
 
+#include "persistence_ledger.h"
 #include "persistence_provenance.h"
 #include "persistence_unit.h"
 
@@ -169,6 +170,7 @@ namespace hb::server
 		bool is_soulbound = false; // HB-0502: a soulbound_on_equip instance first worn
 		std::int64_t color_id = 0; // HB-0597: this copy's dye, an appearance_colors usage item id; 0 = the type's own
 		std::optional<hb::shared::game::item_affix_roll> affix; // HB-0840: affix_id; nullopt = NULL
+		std::int64_t last_updated = 0; // HB-0887: Unix seconds of the row's last write (S6's "held since")
 	};
 
 	// One hb_player.character_spells row.
@@ -230,6 +232,7 @@ namespace hb::server
 		std::vector<stored_profession> professions; // HB-0645
 		std::vector<std::int64_t> known_recipe_ids; // HB-0834: hb_player character_recipes, the private book
 		item_presence presence; // HB-0885: the bag's and the pool's ids as provenance, ground and buy-back hold them
+		std::vector<stored_balance> ledger; // HB-0887: the bag's (kind 1) and the pool rows' (kind 5) balances
 		std::vector<buyback_pool_row> buyback;
 		// HB-0478: the stored role and the account's gate, both as stored; the enter validates the level against
 		// hb_world roles and derives the effective role. A missing character_roles row is level 0.

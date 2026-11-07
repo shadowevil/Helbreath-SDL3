@@ -1335,6 +1335,11 @@ namespace hb::server
 		const bool critical_shot = bow != nullptr && attack_type == attack_type_critical;
 		hb::shared::net::inventory_item* ammo =
 			bow != nullptr && !critical_shot ? find_ammo_stack(session, bow->ammo_sub_type) : nullptr;
+		if (ammo != nullptr && !session.item_affixes.contains(ammo->guid) &&
+		    !ledger_covers(bag_of(session.character_id), static_cast<int>(ammo->item_id), 1, cause_of(ledger_sink::ammo)))
+		{
+			ammo = nullptr; // HB-0887: an arrow the ledger does not hold is not shot
+		}
 		if (bow != nullptr && !critical_shot && ammo == nullptr)
 		{
 			log::debug("shot: player {} has no ammunition of sub-type {} for target {}", session.entity.id(),
@@ -2429,6 +2434,10 @@ namespace hb::server
 		const std::uint64_t guid = stack.guid; // copied first: the erase below invalidates `stack`
 		const std::int64_t stamped = unix_time::to_db(unix_time::now_unix_seconds());
 		write_unit unit = atomic_unit(unit_ammo_spent);
+		if (!session.item_affixes.contains(guid))
+		{
+			ledger_burn(unit, bag_of(session.character_id), static_cast<int>(stack.item_id), 1, ledger_sink::ammo); // HB-0887
+		}
 		if (stack.quantity > 1)
 		{
 			stack.quantity = static_cast<std::uint32_t>(stack.quantity - 1);

@@ -78,6 +78,7 @@ namespace hb::server
 			parsed.is_soulbound = stored.integer("is_soulbound") != 0;
 			parsed.color_id = stored.integer("color_id");
 			parsed.affix = read_affix_columns([&stored](std::string_view column) { return stored.nullable_integer(column); });
+			parsed.last_updated = stored.nullable_integer("last_updated").value_or(0); // a fixture row may lack it
 			return parsed;
 		}
 
@@ -209,7 +210,7 @@ namespace hb::server
 			const auto items = source.select(schema_kind::player, std::string(player_items_table),
 			                                 with_affix_columns({"guid", "item_id", "quantity", "location", "worn_slot",
 			                                                     "pos_x", "pos_y", "pos_z", "current_durability",
-			                                                     "usage_count", "is_soulbound", "color_id"}),
+			                                                     "usage_count", "is_soulbound", "color_id", "last_updated"}),
 			                                 by_character);
 			if (!items.has_value())
 			{
@@ -329,6 +330,18 @@ namespace hb::server
 				return stored_character_status::read_failed;
 			}
 			if (!read_held_presence(source, loaded))
+			{
+				return stored_character_status::read_failed;
+			}
+			// HB-0887: the bag's balances, and each pool row's
+			std::vector<std::int64_t> pool_ids;
+			pool_ids.reserve(loaded.buyback.size());
+			for (const buyback_pool_row& pooled : loaded.buyback)
+			{
+				pool_ids.push_back(pooled.id);
+			}
+			if (!read_balances(source, ledger_holder::bag, {character_id}, loaded.ledger) ||
+			    !read_balances(source, ledger_holder::buyback, pool_ids, loaded.ledger))
 			{
 				return stored_character_status::read_failed;
 			}

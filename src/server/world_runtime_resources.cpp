@@ -552,6 +552,7 @@ namespace hb::server
 			rolled += placed != 0 ? " (placed)" : " (NOT placed: tile full)";
 			if (placed != 0)
 			{
+				ledger_mint(unit, ground_of(placed), def->id, drop.qty, ledger_source::resource_gather); // HB-0887
 				// HB-0794: mined or chopped, as it lands at the gatherer's feet (a lost one gathered nothing).
 				m_statistics.add(session.character_id, statistic_table::gathered, drop.item_id,
 				             static_cast<std::uint64_t>(std::max(0, drop.qty)));

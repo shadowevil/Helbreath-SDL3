@@ -267,7 +267,8 @@ namespace hb::server
 		// The debit and the row are one atomic unit: they land together or not at all (as a spell's learn).
 		const std::optional<std::vector<gold_debit_step>> debit =
 			plan_currency_debit(session, m_items.gold_item_id(), definition->learn_cost_gold);
-		if (!debit.has_value())
+		if (!debit.has_value() || !ledger_covers(bag_of(session.character_id), m_items.gold_item_id(),
+		                                         definition->learn_cost_gold, cause_of(ledger_sink::profession_learn)))
 		{
 			answer(profession_outcome::cannot_afford);
 			return;
@@ -275,6 +276,8 @@ namespace hb::server
 		write_unit unit = atomic_unit(unit_profession_learn);
 		const hb::shared::util::unix_seconds now_seconds = hb::shared::util::now_unix_seconds();
 		queue_gold_debit(*debit, now_seconds, unit);
+		ledger_burn(unit, bag_of(session.character_id), m_items.gold_item_id(), definition->learn_cost_gold,
+		            ledger_sink::profession_learn); // HB-0887
 		unit.ops.push_back(profession_row_insert(session.character_id, definition->id, game::profession_skill_start, 0,
 		                                         hb::shared::util::to_db(now_seconds)));
 		// HB-0834 C.6: the starters land with the learn; a relearn finds them still known (G: unlearn keeps the book).

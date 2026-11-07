@@ -52,6 +52,7 @@ namespace hb::server
 	enum class flag_kind : std::int64_t
 	{
 		dupe_quarantine = 1,
+		stack_correction = 2, // HB-0887: names its stack_corrections row
 	};
 
 	// How a whole item was made; every field unset is origin unknown (a backfill, an adoption).

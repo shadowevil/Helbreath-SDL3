@@ -411,6 +411,11 @@ namespace hb::server
 		}
 		// HB-0885: every whole id the bag and the pool hold, against what else the database holds of it
 		check_entry_items(session, preloaded.presence, fixups);
+		// HB-0887: the bag and the pool against their ledger balances, before any grant below posts to them. Their own
+		// unit, enqueued first: a ledger refusal never drops the fixups, and a later posting's absolute values land last.
+		write_unit ledger_open = atomic_unit(unit_ledger_open);
+		check_entry_ledger(session, preloaded.items, preloaded.ledger, ledger_open);
+		enqueue_player_unit(session.character_id, std::move(ledger_open));
 		session.defer_level_gold = false;
 		if (session.level_gold_owed > 0)
 		{
@@ -696,6 +701,7 @@ namespace hb::server
 						despawn_pet(*client); // the pet logs out with its owner
 					}
 					unload_inventory(*client); // after the save, which reads the bag
+					ledger_forget_session(*client); // HB-0887: dropped once its queued writes have landed
 				}
 				const bool was_entered = client->entered;
 				client->entered = false; // gone: off the tile it held

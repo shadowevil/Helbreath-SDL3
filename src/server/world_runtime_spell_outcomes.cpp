@@ -110,6 +110,10 @@ namespace hb::server
 					spawn_ground_item(pending.map_id, application.tile_x, application.tile_y, *def,
 					                  outcome.quantity, def->max_durability, std::nullopt, conjured, 0, std::nullopt,
 					                  identity);
+				if (placed != 0)
+				{
+					ledger_mint(conjured, ground_of(placed), def->id, outcome.quantity, ledger_source::spell); // HB-0887
+				}
 				if (!conjured.ops.empty())
 				{
 					m_persistence.enqueue(std::move(conjured));
@@ -1085,6 +1089,7 @@ namespace hb::server
 		const int granted = grant_item(*victim_player, *def, outcome.quantity, def->max_durability, m_item_guids,
 		                               unix_time::now_unix_seconds(), unit, item_origin::granted, false, 0, std::nullopt,
 		                               identity);
+		ledger_mint(unit, bag_of(victim_player->character_id), def->id, granted, ledger_source::spell); // HB-0887
 		enqueue_player_unit(victim_player->character_id, std::move(unit));
 		if (granted > 0)
 		{

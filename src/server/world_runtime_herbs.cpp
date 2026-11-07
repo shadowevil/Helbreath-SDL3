@@ -534,6 +534,7 @@ namespace hb::server
 			granted = grant_item(session, *yield, herb->yield_qty, yield->max_durability, m_item_guids,
 			                     hb::shared::util::now_unix_seconds(), unit, item_origin::granted, false, 0,
 			                     std::nullopt, identity);
+			ledger_mint(unit, bag_of(session.character_id), yield->id, granted, ledger_source::herb_gather); // HB-0887
 			enqueue_player_unit(session.character_id, std::move(unit));
 			// HB-0794: a picked herb is a gathered item.
 			m_statistics.add(session.character_id, statistic_table::gathered, herb->item_id,
