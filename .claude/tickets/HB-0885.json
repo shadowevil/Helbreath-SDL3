@@ -1,7 +1,7 @@
 {
   "id": "HB-0885",
   "summary": "Item fingerprints: provenance, last toucher, dupe detection and quarantine",
-  "status": "in_progress",
+  "status": "done",
   "severity": "high",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,9 +11,11 @@
   ],
   "author": "user",
   "created": "2026-11-07T00:14:26Z",
-  "updated": "2026-11-07T00:43:08Z",
+  "updated": "2026-11-07T04:22:50Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "31332b64"
+    ],
     "files": [
       "src/server/world_runtime_ground_items.cpp:555"
     ],
@@ -55,6 +57,11 @@
       "author": "pm",
       "at": "2026-11-07T00:43:07Z",
       "body": "Scope (user, 2026-11-06): stackables moved to HB-0887. HB-0885 is now whole (non-stackable) items only: stable id, provenance, last toucher, dupe detection at world entry and every hand-off, silent quarantine of all copies, flags on account and character, and a nullable link to the session's connection ledger row (HB-0886, built next). Order: HB-0885, then HB-0886, then HB-0887. Started."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-07T04:22:50Z",
+      "body": "Done on 31332b64. Evidence:\n- Reviews: Opus FAIL -> fixes -> PASS WITH NOTES; escrow delta PASS WITH NOTES; re-entry case self-tested.\n- World self-test 4028/4028; handoff_verify pass; db_migrate_verify 10/10; R2 on real MySQL.\n- DEV boot 2026-11-06 22:01: hb_player tables created, 0008 applied, gamedata keys added by an ordinary boot. Snapshot 20261106-220112-hb0885-before-boot.\n- Break-it test from the client (3 Debug clients + raw wire client, Opus): races, disconnect-in-same-write, sell/buy-back loops, escrow, mail races, forged requests, GM removal. No break: no surviving dupe, no loss, no innocent quarantine, no server error; DB consistency verified (152 bag, 3 buy-back, 11 destroyed; gold matched a hand ledger).\n- Not exercised from the client: the quarantine path itself (nothing the client can do makes the DB refuse a hand-off); covered by self-tests only.\nOpen, outside this ticket: the GM review tool for item_quarantine (TODO design, user), HB-0886, HB-0887."
     }
   ]
 }
