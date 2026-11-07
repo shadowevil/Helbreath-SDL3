@@ -311,6 +311,7 @@
     <ClCompile Include="grass_field.cpp" />
     <ClCompile Include="sdl_grass.cpp" />
     <ClCompile Include="grass_presses.cpp" />
+    <ClCompile Include="grass_press_overlay.cpp" />
     <ClCompile Include="grass_tiles.cpp" />
     <ClCompile Include="water_bake.cpp" />
     <ClCompile Include="water_tiles.cpp" />
@@ -512,6 +513,7 @@
     <ClInclude Include="grass_bake.h" />
     <ClInclude Include="grass_field.h" />
     <ClInclude Include="grass_presses.h" />
+    <ClInclude Include="grass_press_overlay.h" />
     <ClInclude Include="grass_tiles.h" />
     <ClInclude Include="aa_shaders.h" />
     <ClInclude Include="light_source.h" />

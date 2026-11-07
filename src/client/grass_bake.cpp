@@ -308,35 +308,19 @@ namespace hb::client::grass_bake
 
 	namespace
 	{
-		// a press field's padded grid around its mask: how far it reaches past the pixels, and the pad that holds it
-		struct press_layout
-		{
-			double reach = 0.0;
-			int pad = 0;       // left, right and behind the mask
-			int pad_front = 0; // toward the viewer, a blade height further
-		};
-
-		[[nodiscard]] press_layout press_layout_of(int mask_left, int mask_width, int centre_x)
-		{
-			// the reach: half again the shape's own half width about the anchor (press_reach_scale), more toward the viewer
-			const double half_width = std::max(centre_x - mask_left, mask_left + mask_width - centre_x);
-			press_layout layout;
-			layout.reach = std::max(half_width * press_dilation_share, min_press_reach_px);
-			layout.pad = static_cast<int>(std::ceil(layout.reach));
-			layout.pad_front = static_cast<int>(std::ceil(layout.reach + press_front_px));
-			return layout;
-		}
+		// a press field's padded grid round its mask: the reach on every side (HB-0884)
+		constexpr int press_pad = static_cast<int>(body_press_reach_px);
+		static_assert(press_pad == body_press_reach_px, "the pad holds the whole reach");
 
 		// the empty field over the padded grid, its cells on the mask already flat and pushed out from the centre column
-		[[nodiscard]] press_shape blank_press_shape(const press_layout& layout, std::span<const std::uint8_t> mask,
-		                                            int mask_left, int mask_top, int mask_width, int mask_height,
-		                                            int centre_x)
+		[[nodiscard]] press_shape blank_press_shape(std::span<const std::uint8_t> mask, int mask_left, int mask_top,
+		                                            int mask_width, int mask_height, int centre_x)
 		{
 			press_shape shape;
-			shape.left = mask_left - layout.pad;
-			shape.top = mask_top - layout.pad;
-			shape.width = mask_width + 2 * layout.pad;
-			shape.height = mask_height + layout.pad + layout.pad_front;
+			shape.left = mask_left - press_pad;
+			shape.top = mask_top - press_pad;
+			shape.width = mask_width + 2 * press_pad;
+			shape.height = mask_height + 2 * press_pad;
 			const std::size_t cells = static_cast<std::size_t>(shape.width) * shape.height;
 			shape.strength.assign(cells, 0.0f);
 			shape.push.assign(cells, 0.0f);
@@ -348,10 +332,10 @@ namespace hb::client::grass_bake
 					{
 						continue;
 					}
-					const std::size_t at = static_cast<std::size_t>(my + layout.pad) * shape.width + mx + layout.pad;
+					const std::size_t at = static_cast<std::size_t>(my + press_pad) * shape.width + mx + press_pad;
 					const int from_centre = mask_left + mx - centre_x;
 					shape.strength[at] = 1.0f;
-					shape.push[at] = static_cast<float>((from_centre < 0 ? -1.0 : 1.0) * layout.reach);
+					shape.push[at] = static_cast<float>((from_centre < 0 ? -1.0 : 1.0) * body_press_reach_px);
 				}
 			}
 			return shape;
@@ -370,43 +354,38 @@ namespace hb::client::grass_bake
 	press_shape press_shape_of(std::span<const std::uint8_t> mask, int mask_left, int mask_top, int mask_width,
 	                           int mask_height, int centre_x)
 	{
-		// The press's measure is an ellipse: across / reach sideways, along / reach behind and along / (reach +
-		// press_front_px) toward the viewer. Scaled by reach^2 it is dx^2 + (scaled dy)^2, so the nearest touching pixel
+		// The press's measure is a circle of the reach (HB-0884: the same on every side), so the nearest touching pixel
 		// falls out of the Felzenszwalb-Huttenlocher transform: per column the nearest pixel's row cost, then per row
 		// the lower envelope of the parabolas (x - column)^2 + that cost. The nearest touching pixel is always an edge
 		// pixel, so this matches the brute force's nearest edge.
-		const press_layout layout = press_layout_of(mask_left, mask_width, centre_x);
-		press_shape shape = blank_press_shape(layout, mask, mask_left, mask_top, mask_width, mask_height, centre_x);
+		press_shape shape = blank_press_shape(mask, mask_left, mask_top, mask_width, mask_height, centre_x);
 		const int width = shape.width;
 		const int height = shape.height;
-		const double front_scale = layout.reach / (layout.reach + press_front_px);
-		const double front_scale_sq = front_scale * front_scale;
 		constexpr double unreached = std::numeric_limits<double>::infinity();
 		const auto solid = [&](int mx, int my)
 		{
 			return mx >= 0 && my >= 0 && mx < mask_width && my < mask_height &&
 			       mask[static_cast<std::size_t>(my) * mask_width + mx] != 0;
 		};
-		// pass 1, down each mask column: the cost of the nearest touching pixel in it. A cell in front of its pixel (toward
-		// the viewer, dy > 0: the pixel sits above) takes the longer front reach; level with or behind it, the plain reach.
+		// pass 1, down each mask column: the cost of the nearest touching pixel in it, swept from above and from below
 		std::vector<double> column_cost(static_cast<std::size_t>(width) * height, unreached);
 		// and that pixel's mask row: a tie between pixels goes to the topmost, then the leftmost, as the brute force's
 		// row-major scan settled it
 		std::vector<int> column_row(static_cast<std::size_t>(width) * height, 0);
 		for (int mx = 0; mx < mask_width; ++mx)
 		{
-			const int cx = mx + layout.pad;
-			// top down: the nearest pixel strictly above, so the cell is in front of it (dy > 0)
+			const int cx = mx + press_pad;
+			// top down: the nearest pixel strictly above (dy > 0)
 			bool above_seen = false;
 			int above_row = 0;
 			for (int cy = 0; cy < height; ++cy)
 			{
-				const int my = cy - layout.pad;
+				const int my = cy - press_pad;
 				if (above_seen)
 				{
 					const double dy = static_cast<double>(my - above_row);
 					const std::size_t at = static_cast<std::size_t>(cy) * width + cx;
-					column_cost[at] = dy * dy * front_scale_sq;
+					column_cost[at] = dy * dy;
 					column_row[at] = above_row;
 				}
 				if (solid(mx, my))
@@ -420,7 +399,7 @@ namespace hb::client::grass_bake
 			int below_row = 0;
 			for (int cy = height - 1; cy >= 0; --cy)
 			{
-				const int my = cy - layout.pad;
+				const int my = cy - press_pad;
 				if (solid(mx, my))
 				{
 					below_seen = true;
@@ -443,7 +422,7 @@ namespace hb::client::grass_bake
 		// pass 2, along each row: the lower envelope of the columns' parabolas, then each cell's nearest
 		std::vector<int> hull(static_cast<std::size_t>(width));
 		std::vector<double> bounds(static_cast<std::size_t>(width) + 1);
-		const double reach_sq = layout.reach * layout.reach;
+		constexpr double reach_sq = body_press_reach_px * body_press_reach_px;
 		for (int cy = 0; cy < height; ++cy)
 		{
 			const std::size_t row = static_cast<std::size_t>(cy) * width;
@@ -489,7 +468,7 @@ namespace hb::client::grass_bake
 					++at_hull;
 				}
 				const std::size_t at = row + cx;
-				if (solid(cx - layout.pad, cy - layout.pad))
+				if (solid(cx - press_pad, cy - press_pad))
 				{
 					continue; // on the shape
 				}
@@ -523,7 +502,8 @@ namespace hb::client::grass_bake
 					continue;
 				}
 				const double dx = static_cast<double>(cx - hull[best]);
-				press_off_shape(shape, at, std::sqrt(scaled_sq) / layout.reach, dx / layout.reach, layout.reach);
+				press_off_shape(shape, at, std::sqrt(scaled_sq) / body_press_reach_px, dx / body_press_reach_px,
+				                body_press_reach_px);
 			}
 		}
 		return shape;
@@ -533,10 +513,9 @@ namespace hb::client::grass_bake
 	press_shape press_shape_of_reference(std::span<const std::uint8_t> mask, int mask_left, int mask_top,
 	                                     int mask_width, int mask_height, int centre_x, std::size_t* edge_count)
 	{
-		const press_layout layout = press_layout_of(mask_left, mask_width, centre_x);
-		const double reach = layout.reach;
-		const int pad = layout.pad;
-		press_shape shape = blank_press_shape(layout, mask, mask_left, mask_top, mask_width, mask_height, centre_x);
+		constexpr double reach = body_press_reach_px;
+		constexpr int pad = press_pad;
+		press_shape shape = blank_press_shape(mask, mask_left, mask_top, mask_width, mask_height, centre_x);
 		const auto solid = [&](int mx, int my)
 		{
 			return mx >= 0 && my >= 0 && mx < mask_width && my < mask_height &&
@@ -568,7 +547,7 @@ namespace hb::client::grass_bake
 				{
 					continue; // on the shape: blank_press_shape set it
 				}
-				// off it: the nearest edge pixel by the press's own measure (stretched toward the viewer)
+				// off it: the nearest edge pixel by the press's own measure
 				double best_share = 1.0;
 				double best_across = 0.0;
 				for (const std::array<int, 2>& pixel : edge)
@@ -576,7 +555,7 @@ namespace hb::client::grass_bake
 					const double dx = static_cast<double>(mx - pixel[0]);
 					const double dy = static_cast<double>(my - pixel[1]);
 					const double across = dx / reach;
-					const double along = dy / (dy > 0.0 ? reach + press_front_px : reach);
+					const double along = dy / reach;
 					const double share = std::sqrt(across * across + along * along);
 					if (share < best_share)
 					{

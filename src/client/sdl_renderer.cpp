@@ -2294,6 +2294,22 @@ namespace hb::client
 		return m_grass_gpu != nullptr ? m_grass_gpu->press_stamp() : 0;
 	}
 
+#ifdef DEF_CLAUDE_TESTING
+	void sdl_renderer::want_grass_press_map()
+	{
+		if (m_grass_gpu != nullptr)
+		{
+			m_grass_gpu->want_press_readback();
+		}
+	}
+
+	std::span<const float> sdl_renderer::grass_press_map(std::uint64_t& serial)
+	{
+		serial = 0;
+		return m_grass_gpu != nullptr ? m_grass_gpu->press_readback(serial) : std::span<const float>{};
+	}
+#endif
+
 	void sdl_renderer::forget_grass_chunks()
 	{
 		if (m_grass_gpu != nullptr)

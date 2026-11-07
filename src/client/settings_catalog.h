@@ -131,6 +131,7 @@ namespace hb::client::settings_catalog
 		debug_clouds,
 		debug_grass_variation,
 		debug_grass_look,
+		debug_press_overlay,
 
 		count,
 	};

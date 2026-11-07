@@ -552,6 +552,10 @@ namespace hb::client
 			int layer_height = 0;
 		};
 		[[nodiscard]] virtual grass_gpu_stats last_grass_gpu_stats() const = 0;
+		// HB-0884's press map overlay: ask the next draw_grass to copy the map back, and the newest copy that has arrived
+		// (`serial` changes with each): page after page of grass_press_page_px float4s (strength, body strength, push)
+		virtual void want_grass_press_map() = 0;
+		[[nodiscard]] virtual std::span<const float> grass_press_map(std::uint64_t& serial) = 0;
 #endif
 
 		// Collects the union of every textured draw's destination rect (draw space) until the end; false when

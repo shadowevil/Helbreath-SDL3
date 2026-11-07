@@ -68,6 +68,7 @@
 #include "water_tiles.h"     // which tiles show water, for it
 #include "grass_field.h"     // the grass blades (HB-0742)
 #include "grass_presses.h"   // what bends them, over time
+#include "grass_press_overlay.h" // HB-0884: the Debug press map overlay; gated internally
 #include "grass_tiles.h"     // which tiles grow grass, for them
 #include "item_hitmask.h"    // the ground icons' solid pixels, which press the grass
 #include "weather.h"
@@ -2630,6 +2631,9 @@ namespace hb::client
 		// HB-0745: marks a ground item's icon into the depth stamp (grass_ground_item_mark)
 		void stamp_ground_item(renderer& target, const ground_item& item);
 		grass_presses m_grass_presses;
+#ifdef DEF_CLAUDE_TESTING
+		grass_press_overlay m_press_overlay; // HB-0884: Settings > Debug's press map overlay
+#endif
 		item_hitmask m_ground_item_masks; // the ground icons' solid pixels, read on the first frame that presses
 		// the ground icons as silhouettes for the depth stamp, read on the first frame that stamps one
 		shadow_caster m_ground_item_silhouettes{shadow_anchor::foot_center};

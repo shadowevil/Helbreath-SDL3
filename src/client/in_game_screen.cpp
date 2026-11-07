@@ -3402,6 +3402,7 @@ namespace hb::client
 				{
 					target.debug_blit_depth(); // the stamp itself, over the world it describes
 				}
+				m_press_overlay.draw(target, m_grass, m_context.game.debug_press_overlay && m_grass_live);
 #endif
 
 #ifdef DEF_CLAUDE_TESTING

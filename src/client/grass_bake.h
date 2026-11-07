@@ -310,23 +310,18 @@ namespace hb::client::grass_bake
 
 	// Displacement (user, 2026-10-24): blades near what stands in the grass bend away from it - pushed out and
 	// flattened, full on it and fading smoothly to nothing at the reach's edge. An entity presses from the pixels it
-	// touches the ground with (press_shape), reaching press_reach_scale times its own half width and press_front_px
-	// further toward the viewer; a placed object from its footprint tiles, reaching look.object_reach past them (and
-	// object_front_share of that toward the viewer) but pushing as hard as the band below. The press itself runs on the
-	// GPU (grass_compute.hlsl prepare, keep in step).
-	// the reach is half again the shape (user, 2026-10-24: "50% more around the pixels ... a more tightly displacement")
-	inline constexpr double press_reach_scale = 1.5;
-	// the share of a shape's half width a press reaches past its pixels
-	inline constexpr double press_dilation_share = press_reach_scale - 1.0;
-	// a shape too narrow to measure still presses this far past its pixels
-	inline constexpr double min_press_reach_px = 1.0;
-	// an object's push at its footprint: half a tile (user), scaled like a body's
-	inline constexpr double object_press_band_px = press_reach_scale * tile_px / 2.0;
-	// toward the viewer a press reaches this much further, so the blades rooted in front bend round the feet (user,
-	// 2026-10-24). HB-0827: held at the old blade cap, so taller grass never widens the press
-	inline constexpr double press_front_px = legacy_blade_cap_px;
-	// an object's toward-viewer extra, as a share of its reach: a body's ratio of the two
-	inline constexpr double object_front_share = press_front_px / object_press_band_px;
+	// touches the ground with (press_shape), full on those pixels and fading to nothing body_press_reach_px past them on
+	// every side; a placed object from its footprint tiles, reaching look.object_reach past them (and object_front_share
+	// of that toward the viewer) but pushing as hard as the band below. The press itself runs on the GPU
+	// (grass_compute.hlsl press, keep in step).
+	// HB-0884 (user, 2026-11-06): a body's press reaches 6 px past its pixels, the same on every side
+	inline constexpr double body_press_reach_px = 6.0;
+	// an object's push at its footprint: half a tile and half again (user, 2026-10-24)
+	inline constexpr double object_press_scale = 1.5;
+	inline constexpr double object_press_band_px = object_press_scale * tile_px / 2.0;
+	// an object's toward-viewer extra, as a share of its reach (user, 2026-10-24: blades rooted in front bend round it);
+	// HB-0827: from the old blade cap, so taller grass never widens it
+	inline constexpr double object_front_share = legacy_blade_cap_px / object_press_band_px;
 	// the most an object's press reaches past its footprint, a share of the tile (grass_tiles look.object_reach's top)
 	inline constexpr double object_reach_max_share = 0.10;
 	// HB-0808: grass rooted up to this far inside an object's lower edge still draws in front of it (user, 2026-10-31:

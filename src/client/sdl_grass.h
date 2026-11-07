@@ -18,6 +18,7 @@ struct SDL_GPUTexture;
 struct SDL_GPUTransferBuffer;
 struct SDL_GPUComputePipeline;
 struct SDL_GPUCommandBuffer;
+struct SDL_GPUFence;
 
 namespace hb::client
 {
@@ -88,6 +89,10 @@ namespace hb::client
 
 #ifdef DEF_CLAUDE_TESTING
 		[[nodiscard]] const stats& last_stats() const { return m_stats; }
+		// HB-0884's press map overlay: the next run copies the whole map back (one at a time, never waited on), and
+		// press_readback hands out the newest copy that has arrived, page after page of tile px float4s
+		void want_press_readback() { m_press_read_wanted = true; }
+		[[nodiscard]] std::span<const float> press_readback(std::uint64_t& serial);
 #endif
 
 	private:
@@ -214,6 +219,16 @@ namespace hb::client
 
 #ifdef DEF_CLAUDE_TESTING
 		stats m_stats{};
+		// the press map overlay's copy: asked for, in flight (its fence), and the newest arrived
+		void record_press_readback(SDL_GPUCommandBuffer* commands);
+		void release_press_readback();
+		bool m_press_read_wanted = false;
+		SDL_GPUTransferBuffer* m_press_down = nullptr;
+		std::uint32_t m_press_down_bytes = 0;
+		std::uint32_t m_press_down_used = 0;
+		SDL_GPUFence* m_press_fence = nullptr;
+		std::vector<float> m_press_read;
+		std::uint64_t m_press_read_serial = 0;
 #endif
 	};
 }

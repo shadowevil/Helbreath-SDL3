@@ -119,6 +119,13 @@ namespace hb::client
 		// HB-0818: the wind clock held at `seconds` (the bridge's light clock pin), with no new presses, so two
 		// captures match pixel for pixel; nullopt runs it again from there
 		void pin_clock(std::optional<double> seconds) { m_clock_pin = seconds; }
+		// HB-0884's press map overlay: the map tiles holding a page, each one's page, the map's width in tiles and
+		// where world (0, 0) draws this frame
+		[[nodiscard]] std::span<const std::size_t> paged_tiles() const { return m_paged_tiles; }
+		[[nodiscard]] std::uint32_t page_of(std::size_t tile) const { return m_tile_page[tile] - 1; }
+		[[nodiscard]] int map_width() const { return m_width; }
+		[[nodiscard]] int origin_x() const { return m_origin_x; }
+		[[nodiscard]] int origin_y() const { return m_origin_y; }
 #endif
 
 	private:

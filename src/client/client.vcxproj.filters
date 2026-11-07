@@ -447,6 +447,9 @@
     <ClCompile Include="grass_presses.cpp">
       <Filter>helbreath\world\grass</Filter>
     </ClCompile>
+    <ClCompile Include="grass_press_overlay.cpp">
+      <Filter>helbreath\world\grass</Filter>
+    </ClCompile>
     <ClCompile Include="grass_tiles.cpp">
       <Filter>helbreath\world\grass</Filter>
     </ClCompile>
@@ -1413,6 +1416,9 @@
       <Filter>helbreath\world\grass</Filter>
     </ClInclude>
     <ClInclude Include="grass_presses.h">
+      <Filter>helbreath\world\grass</Filter>
+    </ClInclude>
+    <ClInclude Include="grass_press_overlay.h">
       <Filter>helbreath\world\grass</Filter>
     </ClInclude>
     <ClInclude Include="grass_tiles.h">

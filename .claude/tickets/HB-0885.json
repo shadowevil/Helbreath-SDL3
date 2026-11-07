@@ -1,0 +1,45 @@
+{
+  "id": "HB-0885",
+  "summary": "Item fingerprints: provenance, last toucher, dupe detection and quarantine",
+  "status": "open",
+  "severity": "high",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13
+  ],
+  "author": "user",
+  "created": "2026-11-07T00:14:26Z",
+  "updated": "2026-11-07T00:23:18Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_runtime_ground_items.cpp:555"
+    ],
+    "tickets": []
+  },
+  "body": "## Goal (user, 2026-11-06)\nFingerprint items so duplicated items are detected and a suspected dupe is hidden until someone reviews it. Also closes the statistics gap: gold you drop and pick back up counts toward Gold gained and Gold picked up (world_runtime_ground_items.cpp:555), because nothing records who dropped it.\n\nUser: \"Without bloating the player items table, what can we do to fingerprint who created it, the date and time, and general information about the item. We would also want to know the player who last touched it.\" / \"We need to have this so we can detect duplicated items as well as flag them if a suspected dupe item is found. So hiding the item until someone reviews it.\"\n\n## Proposed shape (PM, not yet agreed)\n- One stable item id minted at creation and carried through ground, mail, storage, trade (today player_items.guid is re-minted on pickup / mail / buy-back). player_items keeps its guid column as that id; ground_items and letters gain the one id column.\n- item_provenance side table, one row per item: created_by (character or 0 = game), created_at, how (creature drop + creature id, shop, craft, spell, GM, starting kit), map, base type, last_touched_by, last_touched_at (updated in the same atomic unit as each hand-off).\n- Whole items only (equipment, affixed, dyed). Stackables (gold, arrows, potions) merge and split, so they carry only last_touched_by on the ground row / letter; enough for the statistics fix.\n- Dupe detection: two live rows with one id. Quarantine moves the copies out of play (hidden from the holder) into a review table until a GM resolves them.\n\n## Open decisions (user)\n- Detection points: world entry, every hand-off, periodic sweep.\n- Quarantine: all copies or only the newer; what the holder sees; the review tool (GM command, web tool).\n- Last toucher only vs a full hand-off history.\n- Provenance on destroyed items: keep or delete.\n- Backfill of existing items as \"origin unknown\".\n- Stackable dupes (gold) cannot be caught by id: an economy total audit is a separate idea.\n\n## Coordination\nsql <-> server schema contract agreed before either side is written. Migration + persistence + economy: full review.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-07T00:16:12Z",
+      "body": "User decisions 2026-11-06:\n- Quarantine: ALL copies sharing an id are pulled until reviewed.\n- The holder sees nothing: the item vanishes silently (no notice, so a duper is not tipped off).\n- Detection: at world entry and at every hand-off. No periodic sweep.\n- Review tool: TODO design, undecided (\"unknown for now. Leave it as a todo design\"). Held items stay in the review table until it exists.\nStill open, PM defaults proposed: last toucher only (history log later); keep provenance for equipment on destruction, delete for the rest; backfill existing items as origin unknown."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-07T00:22:16Z",
+      "body": "Stackables (user, 2026-11-06): \"Most items that are stackable aren't really worth a review - so if we can build something to detect and set the amount that it should be upon stack increase or decrease that should be the best way\".\n- Ledger: one balance row per account (bag, storage, ground pile, letter) per stackable type, plus world source and world sink. Every gain, spend and move is a transaction updating both sides in the same atomic unit as the move.\n- On every stack increase or decrease, the actual amount is checked against the ledger balance; a mismatch is silently set to the ledger amount. No quarantine, no review for stackables.\n- Each correction is logged server side (character, type, actual, ledger, where) so repeat offenders and the exploit path can be found later.\n- Whole items keep the id fingerprint + silent quarantine of all copies."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-07T00:22:23Z",
+      "body": "User, 2026-11-06: \"Obvious flagging and logging\". A stackable correction also flags the character (a persistent, GM-visible mark with a count and the last correction), besides the log line. Whole-item quarantines flag every holder the same way. No player-visible effect."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-07T00:23:18Z",
+      "body": "User, 2026-11-06: \"Flag account, character and a machine fingerprint if possible\".\n- A flag (count + last event) is kept per account, per character and per machine fingerprint; a correction or quarantine bumps all three.\n- Machine fingerprint (none exists today, verified by grep): the client sends a salted hash at login, never the raw ids. Source per platform behind one shared interface (minimize Windows-only APIs): Windows MachineGuid (HKLM\\SOFTWARE\\Microsoft\\Cryptography\\MachineGuid), Linux /etc/machine-id. The login server stores the hash per login (account, time, IP) so one machine across several accounts is visible.\n- It is a signal, not proof: spoofable and shared on family PCs or cafes. GM view only, never an automatic ban.\n- Adds a client <-> login server packet contract, agreed before either side is written."
+    }
+  ]
+}

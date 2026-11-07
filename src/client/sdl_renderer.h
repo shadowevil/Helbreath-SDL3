@@ -124,6 +124,8 @@ namespace hb::client
 		[[nodiscard]] std::uint64_t grass_press_stamp() const override;
 #ifdef DEF_CLAUDE_TESTING
 		[[nodiscard]] grass_gpu_stats last_grass_gpu_stats() const override { return m_grass_stats; }
+		void want_grass_press_map() override;
+		[[nodiscard]] std::span<const float> grass_press_map(std::uint64_t& serial) override;
 #endif
 		void begin_draw_bounds() override;
 		[[nodiscard]] bool end_draw_bounds(rect& bounds) override;

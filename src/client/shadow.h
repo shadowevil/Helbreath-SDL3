@@ -146,9 +146,10 @@ namespace hb::client
 
 		// Alpha at or above this is ground CONTACT - a solid midpoint no anti-aliased fringe can move.
 		static constexpr std::uint8_t contact_alpha_threshold = 128;
-		// contact_shape_of's feet read this many rows up from the contact row: a quarter tile, the feet and lower legs,
-		// where a body meets the grass
-		static constexpr int contact_band_rows = hb::shared::game::tile_pixels / 4;
+		// HB-0884 (user, 2026-11-06): a standing body presses the grass with the bottom share of its silhouette's box, by
+		// which side is longer: a tall one (height >= width) its bottom half, a wide one (slimes, crawlers) its bottom third
+		static constexpr int tall_contact_divisor = 2;
+		static constexpr int wide_contact_divisor = 3;
 		// A pixel above this joins the silhouette with its own alpha as coverage, so thin edges cast part-
 		// shadows (16 matches the hitmask opacity threshold).
 		static constexpr std::uint8_t silhouette_min_alpha = 16;
@@ -200,6 +201,9 @@ namespace hb::client
 		// where the art meets its own tile: the anchor band's lowest solid row, else the whole frame's; -1 when empty
 		[[nodiscard]] int detected_contact_row(const alpha_sheet& sheet,
 		                                       const hb::shared::sprite_sheet::sprite_frame& frame) const;
+		// a standing body's first pressing row: the bottom share of its solid silhouette at or above `contact_row`
+		[[nodiscard]] static int standing_contact_top(const alpha_sheet& sheet,
+		                                              const hb::shared::sprite_sheet::sprite_frame& frame, int contact_row);
 
 		// Builds and caches the band for (sheet, frame, knobs) under m_cache_mode; nullptr when the silhouette is
 		// empty.

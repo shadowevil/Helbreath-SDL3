@@ -4,7 +4,6 @@
 - Kills made with spells, splash and lingering fields now count in your kill statistics and the Bestiary.
 - Ice Strike, Mass Ice Strike and Meteor Strike now land exactly when their damage hits, instead of a moment after it.
 - Smoother frames around water, grass and busy spells, with no change to how anything looks.
-
 **Added**
 - Creatures drop items and gold when you kill them: each creature has its own loot, including the parts it would naturally carry.
 - Bosses and large creatures drop several rounds of loot, spread outwards around their body.
@@ -20,5 +19,6 @@
 - Blizzard's description in the spell book now matches how it works.
 - Every spell's damage now earns experience, splash included, except spells that leave a lingering field such as Poison Cloud and Fire Field.
 - City hall knights drop nothing.
+- Grass bends under the lower half of a body, or the lower third of a low creature such as a slime, with a soft edge close around it, instead of a wide ring at the feet.
 
 Summary: Creatures now drop items and gold, every kill and spell hit counts, Blizzard is reworked as a rain of ice shards, and frames run smoother. (2026-11-06)

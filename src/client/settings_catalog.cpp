@@ -690,6 +690,12 @@ namespace hb::client::settings_catalog
 			 {}, [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_grass_look); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_grass_look = chosen.as_bool(); },
 			 session_only},
+			// HB-0884: the press map tinted over the world, read back from the GPU while ticked
+			{setting_id::debug_press_overlay, kind::toggle, "settings.row_debug_press_overlay",
+			 "settings.hint_debug_press_overlay", {},
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_press_overlay); },
+			 [](settings_bundle& values, setting_value chosen) { values.game.debug_press_overlay = chosen.as_bool(); },
+			 session_only},
 		});
 #endif
 

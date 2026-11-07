@@ -70,6 +70,9 @@ namespace hb::client
 			grown->bytes = 0;
 		}
 		m_press_stamp = 0; // the map went with them: the field's next pass remakes every page
+#ifdef DEF_CLAUDE_TESTING
+		release_press_readback();
+#endif
 		if (m_transfer != nullptr)
 		{
 			SDL_ReleaseGPUTransferBuffer(m_device, m_transfer);
@@ -654,7 +657,27 @@ namespace hb::client
 			}
 			dispatch(commands, high ? m_write_high : m_write_standard, row_groups, rows, uniforms, false);
 		}
-		if (!SDL_SubmitGPUCommandBuffer(commands))
+#ifdef DEF_CLAUDE_TESTING
+		const bool reading_back = m_press_read_wanted && m_press_fence == nullptr && m_press_map.buffer != nullptr;
+		if (reading_back)
+		{
+			record_press_readback(commands);
+		}
+		m_press_read_wanted = false;
+		bool submitted = false;
+		if (reading_back && m_press_down_used > 0)
+		{
+			m_press_fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
+			submitted = m_press_fence != nullptr;
+		}
+		else
+		{
+			submitted = SDL_SubmitGPUCommandBuffer(commands);
+		}
+#else
+		const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
+#endif
+		if (!submitted)
 		{
 			log::warning("grass: the compute submit failed: {}", SDL_GetError());
 			m_press_stamp = 0;
@@ -677,4 +700,71 @@ namespace hb::client
 #endif
 		return sent;
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void sdl_grass::record_press_readback(SDL_GPUCommandBuffer* commands)
+	{
+		// after this frame's press jobs, the whole map as it stands
+		const std::uint32_t bytes = m_press_map.bytes;
+		if (bytes > m_press_down_bytes)
+		{
+			if (m_press_down != nullptr)
+			{
+				SDL_ReleaseGPUTransferBuffer(m_device, m_press_down);
+			}
+			SDL_GPUTransferBufferCreateInfo info{};
+			info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+			info.size = bytes;
+			m_press_down = SDL_CreateGPUTransferBuffer(m_device, &info);
+			m_press_down_bytes = m_press_down != nullptr ? bytes : 0;
+		}
+		m_press_down_used = 0;
+		if (m_press_down == nullptr)
+		{
+			return;
+		}
+		SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(commands);
+		const SDL_GPUBufferRegion from{m_press_map.buffer, 0, bytes};
+		const SDL_GPUTransferBufferLocation to{m_press_down, 0};
+		SDL_DownloadFromGPUBuffer(copy, &from, &to);
+		SDL_EndGPUCopyPass(copy);
+		m_press_down_used = bytes;
+	}
+
+	std::span<const float> sdl_grass::press_readback(std::uint64_t& serial)
+	{
+		if (m_press_fence != nullptr && SDL_QueryGPUFence(m_device, m_press_fence))
+		{
+			SDL_ReleaseGPUFence(m_device, m_press_fence);
+			m_press_fence = nullptr;
+			if (const auto* const mapped = static_cast<const float*>(SDL_MapGPUTransferBuffer(m_device, m_press_down, false));
+			    mapped != nullptr)
+			{
+				m_press_read.assign(mapped, mapped + m_press_down_used / sizeof(float));
+				SDL_UnmapGPUTransferBuffer(m_device, m_press_down);
+				++m_press_read_serial;
+			}
+		}
+		serial = m_press_read_serial;
+		return m_press_read;
+	}
+
+	void sdl_grass::release_press_readback()
+	{
+		if (m_press_fence != nullptr)
+		{
+			SDL_WaitForGPUFences(m_device, true, &m_press_fence, 1); // its copy writes the transfer buffer let go below
+			SDL_ReleaseGPUFence(m_device, m_press_fence);
+			m_press_fence = nullptr;
+		}
+		if (m_press_down != nullptr)
+		{
+			SDL_ReleaseGPUTransferBuffer(m_device, m_press_down);
+			m_press_down = nullptr;
+		}
+		m_press_down_bytes = 0;
+		m_press_down_used = 0;
+		m_press_read.clear();
+	}
+#endif
 }

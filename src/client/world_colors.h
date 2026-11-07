@@ -88,5 +88,10 @@ namespace hb::client::world_colors
 	inline constexpr color debug_object_id_plate{8, 8, 8, 200};
 	inline constexpr color debug_object_id_ink{255, 232, 128, 255};
 	inline constexpr color debug_target_outline{140, 235, 255, 255};
+	// HB-0884's press map overlay: a body's press, an object's or tile's, and the push ticks; the alpha is the most a
+	// full press shows, scaled by its strength
+	inline constexpr color debug_press_body{255, 110, 30, 190};
+	inline constexpr color debug_press_object{60, 150, 255, 190};
+	inline constexpr color debug_press_push{255, 255, 255, 230};
 
 } // namespace hb::client::world_colors
