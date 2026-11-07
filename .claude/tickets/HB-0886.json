@@ -1,7 +1,7 @@
 {
   "id": "HB-0886",
   "summary": "Connection ledger, machine fingerprint and three-level bans",
-  "status": "in_progress",
+  "status": "done",
   "severity": "high",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,9 +11,11 @@
   ],
   "author": "user",
   "created": "2026-11-07T00:30:18Z",
-  "updated": "2026-11-07T04:48:48Z",
+  "updated": "2026-11-07T07:01:41Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "44e92335"
+    ],
     "files": [],
     "tickets": [],
     "relates_to": [
@@ -46,6 +48,11 @@
       "author": "pm",
       "at": "2026-11-07T04:48:48Z",
       "body": "User decisions 2026-11-07 (on the server draft .claude/scratch/server/hb0886/contract.md):\n- D1: the SERVER combines the fingerprint with the account token; the client sends only part hashes; the token never leaves the server (no token on the wire, no ledger echo of it).\n- D2: the account-machine id lists and bans an account's own machines; cross-account matching runs on the parts only.\n- Parts (user: \"Go with your suggestion, as long as it's robust enough\"), 8, each hashed by the server with the server salt:\n  strong: system UUID (SMBIOS), boot physical disk serial, physical NIC MAC, OS install id (Windows MachineGuid / Linux /etc/machine-id), primary monitor serial (EDID);\n  generic: CPU model (cpuid), GPU model (SDL), RAM total (SDL).\n  Placeholder values (all zeros, all F, blanks, \"To be filled by O.E.M.\", \"Default string\", \"None\", \"0123456789\" etc.) are dropped client side AND server side, never matched. Per-OS readers behind one interface; no admin rights needed.\n- Match rule: 2 or more STRONG parts matching a banned machine refuses the login; 1 strong or generic-only matches flag the login for a GM.\n- D7: machine bans are always permanent; temporary bans are account-only.\n- D4: Release refuses a login with no fingerprint block or fewer than 2 strong parts present; Debug lets it through (raw-wire test tools).\n- PM defaults: D5 banned accounts get a plain refusal on character create/delete/password change; D6 /ban, /unban, /baninfo need role 50.\n- Privacy: the player-facing policy should state that the client reads hardware serial numbers and sends one-way hashes only."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-07T07:01:40Z",
+      "body": "Done on 44e92335. Evidence:\n- Contracts: server draft, SQL and client reviews, all folded (scratch contract.md).\n- Opus review FAIL (fail-open account bans, ledger replay, ban during handoff, salt, overflow, parser) -> fixes, fail-closed per the user -> PASS WITH NOTES -> notes fixed (IS NULL spend guard, distinct server_error / signed-in-elsewhere texts).\n- Self-tests: world 4039/4039, login startup 115/115, access 139/139; handoff_verify, world_boot_verify (step 5 passes again via 0214's content hash), db_migrate_verify pass.\n- DEV boot 2026-11-07 00:57: hb_player tables created, flag_events.connection_id added, 0214 applied, salt read from loginserver.local.json. Snapshot 20261107-005742-hb0886-before-boot.\n- Live check (Debug clients, pool03/04): login ledger row with all 8 parts, one token, fresh login on re-entry, a 1-hour ban refused with \"Account suspended until <local time>\", /baninfo, /unban then entry; no ERROR, no salt or hardware value in any log. No machine ban run live (it would lock out the dev PC); covered by the access self-test.\nNotes: /baninfo shows UTC while the login refusal shows local time. The world log prints the one-time enter-game ticket on \"preload reserved\" lines (pre-existing, short-lived). Privacy notice deferred to HB-0888; stackables are HB-0887."
     }
   ]
 }
