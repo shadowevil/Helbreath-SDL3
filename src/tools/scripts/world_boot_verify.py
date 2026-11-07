@@ -88,7 +88,8 @@ def run(args) -> int:
 		world = {"bind_address": "127.0.0.1", "port": GAME_PORT, "interserver_port": INTERSERVER_PORT, "max_players": 50,
 			"assets_dir": str(test_dir)}
 		login = {"bind_address": "127.0.0.1", "port": LOGIN_PORT, "max_connections": 10,
-			"password_pepper": "00112233445566778899aabbccddeeff", "assets_dir": str(test_dir), "world_address": "127.0.0.1",
+			"password_pepper": "00112233445566778899aabbccddeeff",
+			"machine_salt": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "assets_dir": str(test_dir), "world_address": "127.0.0.1",
 			"world_interserver_port": INTERSERVER_PORT, "world_game_port": GAME_PORT}
 		world_config = test_dir / "worldserver.json"
 		vs.write_verify_server_config(world_config, world, names, connection)

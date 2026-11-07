@@ -19,6 +19,7 @@
 #include "shared/util/claude_testing.h"
 #include "shared/util/config.h"
 #include "shared/util/database_config.h"
+#include "shared/util/file_source.h"
 #include "shared/util/hash.h"
 #include "shared/util/log.h"
 #include "shared/util/password.h"
@@ -49,6 +50,51 @@ namespace hb::server::login
 	// run()'s helpers: free functions no other file calls, so app.h declares run() and its data types only.
 	namespace
 	{
+
+		// HB-0886: the salt of a server with no machine_salt set, generated and written into `local_file` (never the
+		// tracked loginserver.json) - only while no salted digest exists, since a new salt orphans every one. A local
+		// file that is not plain JSON (comments) is refused rather than rewritten. nullopt = refuse to boot (logged).
+		[[nodiscard]] std::optional<machine_salt> first_run_machine_salt(hb::shared::db::database& player,
+		                                                                const std::filesystem::path& local_file)
+		{
+			const std::optional<bool> history = access_guard::has_machine_history(player);
+			if (history != std::optional<bool>(false))
+			{
+				log::error("config REFUSED: no 'machine_salt' in {} or {}, and hb_player {} - the server will not start. "
+				           "Put the original value back in {}.",
+				           login_config_file_name, local_file.string(),
+				           history.has_value() ? "holds machine history a new salt would orphan" : "could not be read",
+				           local_file.string());
+				return std::nullopt;
+			}
+			nlohmann::ordered_json local = nlohmann::ordered_json::object();
+			std::error_code exists_code;
+			if (std::filesystem::exists(local_file, exists_code))
+			{
+				const std::optional<std::string> text = hb::shared::util::file_source::read_text(local_file);
+				local = text.has_value() ? nlohmann::ordered_json::parse(*text, nullptr, false) : nlohmann::ordered_json{};
+				if (!local.is_object())
+				{
+					log::error("config REFUSED: no 'machine_salt' set, and {} is not plain JSON to add one to - add "
+					           "\"machine_salt\" (64 hex digits) to it by hand.",
+					           local_file.string());
+					return std::nullopt;
+				}
+			}
+			const std::string fresh = access_guard::generate_salt_hex();
+			local["machine_salt"] = fresh;
+			std::string error;
+			if (!hb::shared::config::write_authored_json_atomic(local_file, local, error))
+			{
+				log::error("config REFUSED: the new machine_salt could not be written to {}: {}", local_file.string(),
+				           error);
+				return std::nullopt;
+			}
+			log::warning("no machine_salt was set and hb_player holds no machine history: a new one is in {} - keep that "
+			             "file, since losing the salt orphans every machine ban",
+			             local_file.string());
+			return access_guard::parse_salt(fresh);
+		}
 
 		// loginserver.json's key table: every key is process wiring, read once at boot. `fresh_pepper` is the
 		// default written into a first-run file; empty leaves the pepper with no default, so a file that lost it
@@ -91,6 +137,14 @@ namespace hb::server::login
 			    fresh_pepper.empty() ? nlohmann::json{} : nlohmann::json(fresh_pepper),
 			    "SECRET mixed into every password hash, generated once at first run. Changing or losing it "
 			    "invalidates every stored password. Keep it with this file, never in the database.")
+				.secret = true;
+			// HB-0886: never written with a real value - the tracked file holds the empty placeholder, and the secret
+			// lives in the untracked loginserver.local.json, which overrides it.
+			add("machine_salt", config::value_kind::text, "",
+			    "SECRET mixed into every stored machine-part hash: 64 hex digits, set in loginserver.local.json (never "
+			    "here). Unset in both files, a server with no machine history generates one into loginserver.local.json. "
+			    "Changing or losing it makes every machine ban and the ledger's machine history unmatchable. Never in the "
+			    "database.")
 				.secret = true;
 			config::append_database_keys(keys, hb::shared::channel());
 			add("assets_dir", config::value_kind::text, ".",
@@ -241,6 +295,7 @@ namespace hb::server::login
 			{
 				hb::shared::net::enter_game_response response;
 				response.result = prep.result;
+				response.suspended_until = prep.suspended_until; // HB-0886: only account_suspended carries it
 				client.queue_message(response.serialize());
 				return;
 			}
@@ -261,6 +316,7 @@ namespace hb::server::login
 			pending.preload.account_id = static_cast<std::uint64_t>(prep.account_id);
 			pending.preload.character_id = static_cast<std::uint64_t>(prep.character_id);
 			pending.preload.character_name = request.character;
+			pending.preload.connection_id = static_cast<std::uint64_t>(prep.connection_id);
 			pending.deadline = unix_time::deadline_after(now, interserver_reply_window);
 			work.enter_game.push_back(std::move(pending));
 		}
@@ -1182,7 +1238,7 @@ namespace hb::server::login
 		void run_request(login_client_session& client, hb::shared::net::message request, login_services& services,
 		                 login_world_work& work, unix_time::unix_millis now)
 		{
-			services.accounts.begin_request(client.id);
+			services.accounts.begin_request(client.id, client.conn.peer_address());
 			std::optional<slow_work> slow = next_slow_work_for(services.accounts, request);
 			if (!slow.has_value())
 			{
@@ -1237,7 +1293,7 @@ namespace hb::server::login
 			{
 				return;
 			}
-			services.accounts.begin_request(claimed->client->id);
+			services.accounts.begin_request(claimed->client->id, claimed->client->conn.peer_address());
 			if (outcome.failed)
 			{
 				log::error("login: the password worker failed a job - request refused");
@@ -1324,6 +1380,16 @@ namespace hb::server::login
 			log::error("arrival-gate self-test failed - refusing to start");
 			return 1;
 		}
+		if (!access_guard::self_test_rules())
+		{
+			log::error("access rules self-test failed - refusing to start");
+			return 1;
+		}
+		if (!hb::shared::net::self_test_machine_profile())
+		{
+			log::error("machine profile self-test failed - refusing to start");
+			return 1;
+		}
 		if (!self_test_build_gate())
 		{
 			log::error("build gate self-test failed - refusing to start");
@@ -1375,6 +1441,19 @@ namespace hb::server::login
 			return hb::shared::config::config_refused_exit_code;
 		}
 		const auto pepper = found_pepper->get<std::string>();
+		// HB-0886: the machine salt, refused like the pepper when lost (a new one orphans every machine ban). Unset in
+		// both files, a server with no machine history generates one into the .local.json once the database is open.
+		const auto found_salt = config.find("machine_salt");
+		const std::string salt_text =
+			found_salt != config.end() && found_salt->is_string() ? found_salt->get<std::string>() : std::string{};
+		std::optional<machine_salt> salt = access_guard::parse_salt(salt_text);
+		if (!salt.has_value() && !salt_text.empty())
+		{
+			log::error("config REFUSED: 'machine_salt' in {} or its .local.json is not 64 hex digits - the server will "
+			           "not start. Put the original value back in the .local.json.",
+			           login_config_file_name);
+			return hb::shared::config::config_refused_exit_code;
+		}
 		const auto max_connections = config.at("max_connections").get<std::size_t>();
 		const std::filesystem::path assets_dir = config.value("assets_dir", std::string("."));
 		const std::optional<hb::shared::db::database_config> database_settings =
@@ -1383,6 +1462,17 @@ namespace hb::server::login
 		{
 			return 1;
 		}
+
+#ifdef DEF_CLAUDE_TESTING
+		// --self-test-access writes and lifts bans: a verify copy only, refused before the database is even opened
+		if (std::ranges::find(arguments, std::string_view("--self-test-access")) != arguments.end() &&
+		    !database_settings->schemas.player.starts_with(hb::shared::db::verify_prefix))
+		{
+			log::error("--self-test-access refused: hb_player schema '{}' is not an {} copy",
+			           database_settings->schemas.player, hb::shared::db::verify_prefix);
+			return 1;
+		}
+#endif
 
 		// The login server waits for the world server's world, ensures player, then waits for gamedata (P4), so it
 		// listens only once every schema it reads is ready. world is read-only here: the world server owns it.
@@ -1409,13 +1499,28 @@ namespace hb::server::login
 		hb::shared::db::database& player = database_connection.view(hb::shared::db::schema_kind::player);
 		hb::shared::db::database& world_db = database_connection.view(hb::shared::db::schema_kind::world);
 		hb::shared::db::database& gamedata_db = database_connection.view(hb::shared::db::schema_kind::gamedata);
+		if (!salt.has_value())
+		{
+			salt = first_run_machine_salt(player, hb::shared::config::local_override_of(config_file));
+			if (!salt.has_value())
+			{
+				return hb::shared::config::config_refused_exit_code;
+			}
+		}
 
-		account_service accounts(player, world_db, gamedata_db, pepper);
+		account_service accounts(player, world_db, gamedata_db, pepper, *salt);
 #ifdef DEF_CLAUDE_TESTING
 		// "--self-test-delete-character <name>": HB-0885 verification on hb_verify_ copies - the real delete against
 		// real keys, then exit (0 = deleted).
 		for (std::size_t i = 1; i + 1 < arguments.size(); ++i)
 		{
+			// "--self-test-access <account> <other account>": HB-0886 bans, ledger and match on hb_verify_ copies
+			if (arguments[i] == "--self-test-access" && i + 2 < arguments.size())
+			{
+				const bool passed = accounts.self_test_access(std::string(arguments[i + 1]), std::string(arguments[i + 2]));
+				hb::shared::util::report_self_test_summary("login access self-test");
+				return passed ? 0 : 1;
+			}
 			if (arguments[i] == "--self-test-delete-character")
 			{
 				const bool deleted = accounts.self_test_delete_character(std::string(arguments[i + 1]));
@@ -1592,7 +1697,7 @@ namespace hb::server::login
 					                                      refusal_flush_grace_seconds);
 				if (!alive || !flushed || timed_out || refusal_done)
 				{
-					services.accounts.begin_request(client->id);
+					services.accounts.begin_request(client->id, client->conn.peer_address());
 					services.accounts.end_request();
 					client->conn.close();
 					client = clients.erase(client);

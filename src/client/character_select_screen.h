@@ -53,6 +53,7 @@ namespace hb::client
 			none,
 			delete_character,
 			change_password,
+			entry_login, // HB-0886: the fresh login that mints the ledger row this entry spends
 			enter_game,
 		};
 
@@ -203,6 +204,9 @@ namespace hb::client
 		void send_delete(const std::string& name);
 		void send_password_change(const std::string& old_password, const std::string& new_password);
 		void send_enter_game();
+		// HB-0886: a ledger id admits one world entry, so every entry first logs in afresh for a new one
+		void send_entry_request();
+		bool on_entry_login_response(const hb::shared::net::message& incoming);
 		void submit_password_form();
 		void finish_request(std::string_view lang_id, bool success);
 		// a wait's Cancel: abandons the request in flight and returns to the idle page

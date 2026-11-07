@@ -14,6 +14,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -28,6 +29,8 @@ namespace hb::server
 		// hb_player chat_command_log.arguments is VARCHAR(255)
 		constexpr std::size_t audit_arguments_size = 255;
 		constexpr char audit_argument_separator = ' ';
+		// chat_command_log's result column (chat_command_audit_unit writes it as result_code too)
+		constexpr std::string_view audit_result_column = "result_code";
 	} // namespace
 
 	void world_runtime::load_chat_commands(hb::shared::db::database& world)
@@ -153,6 +156,22 @@ namespace hb::server
 		{
 			session.conn.queue_message(reply.serialize()); // a deferred command answers itself later
 		}
+		if (detail.ban_job.has_value())
+		{
+			// HB-0886: the ban and its audit row commit together on the writer (contract 7.2)
+			std::optional<hb::shared::game::ban_audit> audit;
+			if (audited)
+			{
+				write_unit unit = chat_command_audit_unit(session, request, reason, detail, *log_id);
+				audit = hb::shared::game::ban_audit{std::move(unit.ops[0].table), std::move(unit.ops[0].values),
+				                                    std::string(audit_result_column),
+				                                    static_cast<std::int64_t>(chat_command_reason::ok),
+				                                    static_cast<std::int64_t>(chat_command_reason::command_failed)};
+			}
+			request_ban_command(session.character_id, request.command_id, request.request_id,
+			                    std::move(*detail.ban_job), std::move(audit));
+			return;
+		}
 		if (audited)
 		{
 			enqueue_player_unit(session.character_id, chat_command_audit_unit(session, request, reason, detail, *log_id));
@@ -271,7 +290,7 @@ namespace hb::server
 		             {"role_level", static_cast<std::int64_t>(effective_role(session))},
 		             {"command_id", static_cast<std::int64_t>(request.command_id)},
 		             {"arguments", std::move(arguments)},
-		             {"result_code", static_cast<std::int64_t>(reason)}};
+		             {std::string(audit_result_column), static_cast<std::int64_t>(reason)}};
 		if (detail.target_character_id.has_value())
 		{
 			op.values["target_character_id"] = *detail.target_character_id;

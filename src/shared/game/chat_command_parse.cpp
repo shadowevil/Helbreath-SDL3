@@ -253,6 +253,178 @@ namespace hb::shared::game
 			return static_cast<std::size_t>(std::ranges::find(visible, parameter) - visible.begin());
 		}
 
+		// Whether the command has a text_rest parameter.
+		[[nodiscard]] bool has_text_rest(const chat_command_def& command)
+		{
+			return std::ranges::any_of(command.parameters, [](const chat_command_parameter_def& parameter)
+			                           { return parameter.value_kind == chat_value_kind::text_rest; });
+		}
+
+		// HB-0886: a text_rest command that takes flags reads its words left to right, so the word that starts the
+		// rest of the line is known where it stands (flags after it are text).
+		[[nodiscard]] bool reads_in_order(const chat_command_def& command)
+		{
+			return has_text_rest(command) && chat_command_takes_flags(command);
+		}
+
+		// Reads the flag word at `at`: its parameter (by name, or the --on / --off switch), and the value word it takes,
+		// marked in `readings`. Returns how many words it used (1, or 2 with a value word).
+		std::size_t read_flag_word(std::span<const std::string> words, std::size_t at,
+		                           const std::vector<const chat_command_parameter_def*>& visible,
+		                           std::vector<const chat_command_parameter_def*>& named,
+		                           std::vector<chat_word_reading>& readings)
+		{
+			chat_word_reading& reading = readings[at];
+			reading.role = chat_word_role::flag;
+			const std::optional<std::string> name = chat_flag_name(words[at]);
+			if (!name.has_value())
+			{
+				return 1; // the retired single-dash form names nothing
+			}
+			// a parameter by that name wins over the --on / --off switch
+			reading.parameter = named_parameter(visible, *name);
+			if (reading.parameter == nullptr)
+			{
+				const std::optional<std::int64_t> state = switch_state(*name);
+				if (state.has_value())
+				{
+					reading.parameter = sole_boolean(visible);
+					reading.state = *state;
+				}
+			}
+			if (reading.parameter == nullptr)
+			{
+				return 1;
+			}
+			named.push_back(reading.parameter);
+			const bool takes_value = reading.parameter->value_kind != chat_value_kind::boolean;
+			const bool has_next = at + 1 < words.size() && !is_chat_flag(words[at + 1]);
+			// HB-0840: a value_optional flag takes the next word only when it fits; otherwise it stands alone
+			const bool next_fits = has_next && (!reading.parameter->value_optional ||
+			                                    check_value(words[at + 1], reading.parameter->value_kind).has_value());
+			if (!takes_value || !next_fits)
+			{
+				return 1;
+			}
+			readings[at + 1].role = chat_word_role::flag_value;
+			readings[at + 1].parameter = reading.parameter;
+			return 2;
+		}
+
+		// Whether a plain word may bind to this parameter: a value parameter, never a boolean or a flag_only one.
+		[[nodiscard]] bool is_plain_slot(const chat_command_parameter_def& parameter)
+		{
+			return parameter.value_kind != chat_value_kind::boolean && !parameter.flag_only;
+		}
+
+		// HB-0886: the in-order reading (reads_in_order). A plain word binds to the first value slot neither named nor
+		// filled yet; once one lands on the text_rest slot, every later word is part of the rest (positional, bound to
+		// nothing, so a split line arrives as one argument and a longer one is too_many_arguments).
+		[[nodiscard]] std::vector<chat_word_reading> read_words_in_order(
+			std::span<const std::string> words, const std::vector<const chat_command_parameter_def*>& visible)
+		{
+			std::vector<chat_word_reading> readings(words.size());
+			std::vector<const chat_command_parameter_def*> named;
+			std::vector<const chat_command_parameter_def*> filled;
+			bool rest_started = false;
+			std::size_t at = 0;
+			while (at < words.size())
+			{
+				if (!rest_started && is_chat_flag(words[at]))
+				{
+					at += read_flag_word(words, at, visible, named, readings);
+					continue;
+				}
+				if (!rest_started)
+				{
+					const auto slot = std::ranges::find_if(visible, [&](const chat_command_parameter_def* parameter)
+					{
+						return is_plain_slot(*parameter) && std::ranges::find(named, parameter) == named.end() &&
+						       std::ranges::find(filled, parameter) == filled.end();
+					});
+					if (slot != visible.end())
+					{
+						readings[at].parameter = *slot;
+						filled.push_back(*slot);
+						rest_started = (*slot)->value_kind == chat_value_kind::text_rest;
+						++at;
+						continue;
+					}
+				}
+				++at; // past the last slot, or inside the rest: positional, bound to nothing
+			}
+			return readings;
+		}
+
+		// One word of a line and where it starts.
+		struct line_word
+		{
+			std::string text;
+			std::size_t offset = 0;
+		};
+
+		[[nodiscard]] std::vector<line_word> split_words(std::string_view rest)
+		{
+			std::vector<line_word> words;
+			std::size_t at = 0;
+			while (at < rest.size())
+			{
+				while (at < rest.size() && is_space(rest[at]))
+				{
+					++at;
+				}
+				if (at >= rest.size())
+				{
+					break;
+				}
+				std::size_t end = at;
+				while (end < rest.size() && !is_space(rest[end]))
+				{
+					++end;
+				}
+				words.push_back(line_word{std::string(rest.substr(at, end - at)), at});
+				at = end;
+			}
+			return words;
+		}
+
+		[[nodiscard]] std::string_view trimmed_end(std::string_view text)
+		{
+			std::size_t end = text.size();
+			while (end > 0 && is_space(text[end - 1]))
+			{
+				--end;
+			}
+			return text.substr(0, end);
+		}
+
+		// HB-0886: the in-order split: the words before the one that starts the rest, then the rest of the line whole.
+		[[nodiscard]] std::vector<std::string> split_in_order(std::string_view rest,
+		                                                      const std::vector<const chat_command_parameter_def*>& visible)
+		{
+			const std::vector<line_word> words = split_words(rest);
+			std::vector<std::string> texts;
+			texts.reserve(words.size());
+			for (const line_word& word : words)
+			{
+				texts.push_back(word.text);
+			}
+			const std::vector<chat_word_reading> readings = read_words_in_order(texts, visible);
+			std::vector<std::string> arguments;
+			for (std::size_t at = 0; at < words.size(); ++at)
+			{
+				const chat_word_reading& reading = readings[at];
+				if (reading.role == chat_word_role::positional && reading.parameter != nullptr &&
+				    reading.parameter->value_kind == chat_value_kind::text_rest)
+				{
+					arguments.emplace_back(trimmed_end(rest.substr(words[at].offset)));
+					return arguments;
+				}
+				arguments.push_back(texts[at]);
+			}
+			return arguments;
+		}
+
 		// Splits the text after the invoker; a text_rest parameter at `visible` position takes the remainder whole.
 		[[nodiscard]] std::vector<std::string> split_arguments(std::string_view rest,
 		                                                       const std::vector<const chat_command_parameter_def*>& visible)
@@ -316,64 +488,38 @@ namespace hb::shared::game
 
 	bool chat_command_takes_flags(const chat_command_def& command)
 	{
-		return std::ranges::none_of(command.parameters, [](const chat_command_parameter_def& parameter)
-		                            { return parameter.value_kind == chat_value_kind::text_rest; });
+		// HB-0886: a text_rest command takes flags only when it has a parameter that only a flag can set
+		return !has_text_rest(command) ||
+		       std::ranges::any_of(command.parameters, [](const chat_command_parameter_def& parameter)
+		                           { return parameter.value_kind == chat_value_kind::boolean || parameter.flag_only; });
 	}
 
 	std::vector<chat_word_reading> read_chat_words(std::span<const std::string> words, const chat_command_def& command,
 	                                               std::uint16_t role_level)
 	{
 		const std::vector<const chat_command_parameter_def*> visible = visible_parameters(command, role_level);
+		if (reads_in_order(command))
+		{
+			return read_words_in_order(words, visible);
+		}
 		const bool takes_flags = chat_command_takes_flags(command);
 		std::vector<chat_word_reading> readings(words.size());
 		std::vector<const chat_command_parameter_def*> named;
-		for (std::size_t at = 0; at < words.size(); ++at)
+		std::size_t at = 0;
+		while (at < words.size())
 		{
 			if (!takes_flags || !is_chat_flag(words[at]))
 			{
-				continue; // a plain word: bound below
-			}
-			chat_word_reading& reading = readings[at];
-			reading.role = chat_word_role::flag;
-			const std::optional<std::string> name = chat_flag_name(words[at]);
-			if (!name.has_value())
-			{
-				continue; // the retired single-dash form names nothing
-			}
-			// a parameter by that name wins over the --on / --off switch
-			reading.parameter = named_parameter(visible, *name);
-			if (reading.parameter == nullptr)
-			{
-				const std::optional<std::int64_t> state = switch_state(*name);
-				if (state.has_value())
-				{
-					reading.parameter = sole_boolean(visible);
-					reading.state = *state;
-				}
-			}
-			if (reading.parameter == nullptr)
-			{
+				++at; // a plain word: bound below
 				continue;
 			}
-			named.push_back(reading.parameter);
-			const bool takes_value = reading.parameter->value_kind != chat_value_kind::boolean;
-			const bool has_next = at + 1 < words.size() && !is_chat_flag(words[at + 1]);
-			// HB-0840: a value_optional flag takes the next word only when it fits; otherwise it stands alone
-			const bool next_fits = has_next && (!reading.parameter->value_optional ||
-			                                    check_value(words[at + 1], reading.parameter->value_kind).has_value());
-			if (takes_value && next_fits)
-			{
-				readings[at + 1].role = chat_word_role::flag_value;
-				readings[at + 1].parameter = reading.parameter;
-				++at;
-			}
+			at += read_flag_word(words, at, visible, named, readings);
 		}
 		// the plain words bind, in order, to the value parameters no flag named (never to a flag_only one)
 		std::vector<const chat_command_parameter_def*> slots;
 		for (const chat_command_parameter_def* parameter : visible)
 		{
-			if (parameter->value_kind != chat_value_kind::boolean && !parameter->flag_only &&
-			    std::ranges::find(named, parameter) == named.end())
+			if (is_plain_slot(*parameter) && std::ranges::find(named, parameter) == named.end())
 			{
 				slots.push_back(parameter);
 			}
@@ -416,8 +562,7 @@ namespace hb::shared::game
 		{
 			return notice(chat_command_notice::unknown_command, {std::string(*invoker)});
 		}
-		const std::string_view rest = line.substr(1 + invoker->size());
-		const std::vector<std::string> arguments = split_arguments(rest, visible_parameters(command, role_level));
+		const std::vector<std::string> arguments = chat_command_arguments(line, command, role_level);
 		return validate_chat_command(arguments, command, role_level, out);
 	}
 
@@ -511,6 +656,10 @@ namespace hb::shared::game
 				continue;
 			}
 			const std::size_t index = index_in(visible, readings[at].parameter);
+			if (bound[index].has_value())
+			{
+				return notice(chat_command_notice::too_many_arguments, {too_many}); // a plain word and a flag (HB-0886)
+			}
 			std::optional<parsed_argument> value = check_value(arguments[at], visible[index]->value_kind);
 			if (!value.has_value())
 			{
@@ -549,7 +698,9 @@ namespace hb::shared::game
 		{
 			return {};
 		}
-		return split_arguments(line.substr(1 + invoker->size()), visible_parameters(command, role_level));
+		const std::string_view rest = line.substr(1 + invoker->size());
+		const std::vector<const chat_command_parameter_def*> visible = visible_parameters(command, role_level);
+		return reads_in_order(command) ? split_in_order(rest, visible) : split_arguments(rest, visible);
 	}
 
 	std::vector<std::uint8_t> serialize_chat_commands_blob(std::span<const chat_command_def> commands,

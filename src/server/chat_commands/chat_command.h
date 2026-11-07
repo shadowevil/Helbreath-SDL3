@@ -1,5 +1,6 @@
 #pragma once
 
+#include "shared/game/account_bans.h"
 #include "shared/game/chat_command_parse.h"
 #include "shared/net/protocol.h"
 #include "shared/util/claude_testing.h"
@@ -81,6 +82,9 @@ namespace hb::server::chat_commands
 		std::vector<chat_command_created_item> created_items; // removed rows too, by their direction
 		// The command answers later itself, echoing context.request_id; nothing is sent at dispatch (HB-0477).
 		bool deferred = false;
+		// HB-0886: a ban command's database half. The dispatch runs it off the tick with the audit row in its own
+		// transaction (deferred), so nothing is audited at dispatch.
+		std::optional<hb::shared::game::ban_command> ban_job;
 	};
 
 	// HB-0478: one chat command. Its arguments arrive already validated against its hb_world rows by the shared

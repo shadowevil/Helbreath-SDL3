@@ -2,6 +2,7 @@
 
 #include "persistence_player.h"
 
+#include "chat_commands/cmd_ban.h"
 #include "chat_commands/cmd_gm.h"
 #include "chat_commands/cmd_spawn.h"
 
@@ -10,6 +11,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -158,6 +160,48 @@ namespace hb::server
 			check(game::parse_chat_command("/say Bob  hello there  ", say, 0, args).code == net::chat_command_notice::ok &&
 			          args.size() == 2 && args[1].text == "hello there",
 			      "chat command parse: text_rest takes the remainder, trimmed");
+			check(!game::chat_command_takes_flags(say) &&
+			          game::parse_chat_command("/say Bob --loud hi", say, 0, args).code == net::chat_command_notice::ok &&
+			          args[1].text == "--loud hi",
+			      "chat command parse: a text_rest command with no boolean or flag_only parameter keeps its dash words as text");
+
+			// HB-0886: flags before a trailing text_rest (/ban's shape)
+			game::chat_command_def ban;
+			ban.invoker = "ban";
+			const auto ban_parameter = [&ban](std::uint8_t position, game::chat_value_kind kind, bool optional,
+			                                  bool flag_only, std::string name)
+			{
+				game::chat_command_parameter_def parameter{position, kind, optional, 0, "chatcmd.ban.param." + name, ""};
+				parameter.flag_only = flag_only;
+				ban.parameters.push_back(std::move(parameter));
+			};
+			ban_parameter(0, game::chat_value_kind::player_name, false, false, "player");
+			ban_parameter(1, game::chat_value_kind::unsigned_integer, true, true, "hours");
+			ban_parameter(2, game::chat_value_kind::unsigned_integer, true, true, "days");
+			ban_parameter(3, game::chat_value_kind::boolean, true, false, "machine");
+			ban_parameter(4, game::chat_value_kind::boolean, true, false, "account");
+			ban_parameter(5, game::chat_value_kind::text_rest, false, false, "reason");
+			check(game::parse_chat_command("/ban Bob --days 3 --machine cheating with --bots  ", ban, 0, args).code ==
+			              net::chat_command_notice::ok &&
+			          args.size() == 6 && args[0].text == "Bob" && !args[1].present && args[2].number == 3 &&
+			          args[3].number == 1 && !args[4].present && args[5].text == "cheating with --bots",
+			      "chat command parse: flags, then the reason as the rest of the line (dash words inside it are text)");
+			const std::vector<std::string> ban_words =
+				game::chat_command_arguments("/ban --account bob --hours 2 spam", ban, 0);
+			check(ban_words == std::vector<std::string>{"--account", "bob", "--hours", "2", "spam"} &&
+			          game::validate_chat_command(ban_words, ban, 0, args).code == net::chat_command_notice::ok &&
+			          args[4].number == 1 && args[5].text == "spam",
+			      "chat command parse: the split the client sends validates the same on the server");
+			check(game::parse_chat_command("/ban Bob --days 3", ban, 0, args).code ==
+			          net::chat_command_notice::missing_argument,
+			      "chat command parse: the reason is required");
+			const std::vector<std::string> split_rest = {"Bob", "cheating", "again"};
+			check(game::validate_chat_command(split_rest, ban, 0, args).code ==
+			          net::chat_command_notice::too_many_arguments,
+			      "chat command parse: a rest that arrives split is too many arguments");
+			check(game::parse_chat_command("/ban Bob --player Al spam", ban, 0, args).code ==
+			          net::chat_command_notice::too_many_arguments,
+			      "chat command parse: a slot given plainly and by flag is too many arguments");
 			check(game::chat_command_invoker("/probe 5").value_or("") == "probe" &&
 			          !game::chat_command_invoker("probe").has_value(),
 			      "chat command parse: the invoker is the word after '/'");
@@ -616,6 +660,103 @@ namespace hb::server
 		deferred.deferred = true;
 		check(deferred.deferred && !chat_commands::chat_command_result{}.deferred,
 		      "reload: a command answers at dispatch unless it marks itself deferred");
+
+		// HB-0886: /ban's shape refusals answer at once; a finished ban closes the account's sessions, answers the caller
+		const auto ban_args = [](std::optional<std::int64_t> hours, std::optional<std::int64_t> days, bool machine)
+		{
+			const auto number = [](std::optional<std::int64_t> value)
+			{
+				game::parsed_argument argument{game::chat_value_kind::unsigned_integer, "", value.value_or(0)};
+				argument.present = value.has_value();
+				return argument;
+			};
+			return std::vector<game::parsed_argument>{
+				game::parsed_argument{game::chat_value_kind::player_name, "Target", 0}, number(hours), number(days),
+				game::parsed_argument{game::chat_value_kind::boolean, "", machine ? 1 : 0},
+				game::parsed_argument{game::chat_value_kind::boolean, "", 0},
+				game::parsed_argument{game::chat_value_kind::text_rest, "reason", 0}};
+		};
+		const auto ban_refusal = [&](std::optional<std::int64_t> hours, std::optional<std::int64_t> days, bool machine)
+		{
+			chat_commands::cmd_ban ban;
+			const chat_commands::chat_command_result result = ban.execute(context, ban_args(hours, days, machine));
+			return !result.deferred && result.code == net::chat_command_notice::command_failed && !result.args.empty()
+			           ? result.args[0]
+			           : std::string();
+		};
+		constexpr std::int64_t ban_hours = 2;
+		check(ban_refusal(ban_hours, 1, false) == "chatcmd.ban.fail.duration_both" &&
+		          ban_refusal(ban_hours, std::nullopt, true) == "chatcmd.ban.fail.machine_duration" &&
+		          ban_refusal(std::nullopt, 1, true) == "chatcmd.ban.fail.machine_duration" &&
+		          ban_refusal(0, std::nullopt, false) == "chatcmd.ban.fail.duration" &&
+		          ban_refusal(std::nullopt, game::max_ban_hours / game::hours_per_day + 1, false) ==
+		              "chatcmd.ban.fail.duration" &&
+		          ban_refusal(std::nullopt, std::numeric_limits<std::int64_t>::max(), false) ==
+		              "chatcmd.ban.fail.duration",
+		      "ban: hours with days, a machine ban with a duration, and a zero or over-long duration (no overflow) are "
+		      "refused at once");
+		{
+			chat_commands::cmd_ban ban;
+			const chat_commands::chat_command_result queued =
+				ban.execute(context, ban_args(std::nullopt, game::max_ban_hours / game::hours_per_day, false));
+			check(queued.deferred && queued.ban_job.has_value() &&
+			          queued.ban_job->level == game::ban_level::temporary &&
+			          queued.ban_job->hours == game::max_ban_hours && queued.ban_job->text == std::optional<std::string>("reason"),
+			      "ban: a valid ban is handed to the dispatch as a job (run with its audit row), answered later");
+		}
+		constexpr std::int64_t gm_account = 0x0886;
+		constexpr std::int64_t banned_account = 0x0887;
+		constexpr std::uint16_t ban_request = 0x0B0C;
+		const std::uint16_t ban_id = static_cast<std::uint16_t>(chat_commands::chat_command_id::ban);
+		gm.account_id = gm_account;
+		traveler.account_id = banned_account;
+		// an entry the login server authorized just before the ban: reserved here, not yet claimed
+		pending_entry authorized;
+		authorized.ticket = "0886";
+		authorized.account_id = banned_account;
+		authorized.character_id = traveler_character + 1;
+		authorized.deadline_seconds = std::numeric_limits<double>::max();
+		sim.m_pending.reserve(std::move(authorized));
+		gm_mark = mark_of(gm);
+		game::ban_reply banned;
+		banned.code = net::chat_command_notice::ok;
+		banned.args = {"chatcmd.ban.done.permanent", "Target", "target", "1"};
+		banned.kick_account_id = banned_account;
+		sim.finish_ban_command(gm_sequence, ban_id, ban_request, banned);
+		const std::vector<net::message> ban_answers = received(gm, gm_mark, net::message_id::chat_command_result);
+		const std::optional<net::chat_command_result> ban_answer =
+			ban_answers.size() == 1 ? net::chat_command_result::deserialize(ban_answers[0]) : std::nullopt;
+		check(traveler.ban_kick && !gm.ban_kick && !aresden.ban_kick && ban_answer.has_value() &&
+		          ban_answer->request_id == ban_request && ban_answer->command_id == ban_id &&
+		          ban_answer->arguments == banned.args,
+		      "ban: the banned account's sessions are marked to close, others not, and the caller gets the answer");
+		const auto preload_of = [&](std::int64_t account)
+		{
+			net::preload_request request;
+			request.ticket = "0887";
+			request.account_id = static_cast<std::uint64_t>(account);
+			request.character_id = static_cast<std::uint64_t>(traveler_character + 1);
+			stored_character missing;
+			missing.status = stored_character_status::not_found;
+			return sim.handle_preload(request, 0.0, std::move(missing)).result;
+		};
+		check(!sim.m_pending.has_account(banned_account) && sim.banned_this_run(banned_account) &&
+		          !sim.banned_this_run(gm_account) && preload_of(banned_account) == net::preload_result::server_error &&
+		          preload_of(gm_account) == net::preload_result::character_not_found,
+		      "ban: the account's pending entry is dropped, and a preload still reading for it is refused");
+		game::ban_reply lifted;
+		lifted.code = net::chat_command_notice::ok;
+		lifted.args = {"chatcmd.unban.done", "Target", "target", "1"};
+		lifted.lifted_account_id = banned_account;
+		sim.finish_ban_command(gm_sequence, static_cast<std::uint16_t>(chat_commands::chat_command_id::unban),
+		                       ban_request, lifted);
+		game::ban_reply suspended = banned;
+		suspended.kick_until = 1; // a temporary ban that ended long ago
+		suspended.kick_account_id = gm_account + banned_account;
+		sim.finish_ban_command(gm_sequence, ban_id, ban_request, suspended);
+		check(!sim.banned_this_run(banned_account) && !sim.banned_this_run(gm_account + banned_account),
+		      "ban: an unban frees the account again, and an ended temporary ban holds nothing");
+		traveler.ban_kick = false;
 		return check.ok();
 	}
 

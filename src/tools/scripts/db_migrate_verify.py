@@ -467,6 +467,7 @@ def steps(args, state) -> int:
 		"port": LOGIN_PORT,
 		"max_connections": 10,
 		"password_pepper": "00112233445566778899aabbccddeeff",
+		"machine_salt": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
 		"assets_dir": str(TEST_DIR),
 		"world_address": "127.0.0.1",
 		"world_interserver_port": WORLD_INTERSERVER_PORT,

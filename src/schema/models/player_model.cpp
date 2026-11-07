@@ -520,6 +520,9 @@ namespace hb::shared::schema::models
 				// Who. The login server nulls character_id when it deletes the character; the event stays.
 				t.integer("account_id");
 				t.integer("character_id").null();
+				// HB-0886: the holder's session (connection_ledger row), for "I didn't do this" disputes; NULL when no
+				// session holds the item.
+				t.integer("connection_id").null();
 				// What: 1 = whole-item dupe quarantine. The item (no key) and the quarantined copy, if any.
 				t.integer("flag_kind").check("flag_kind = 1");
 				t.integer("item_uid").null();
@@ -531,9 +534,147 @@ namespace hb::shared::schema::models
 				                       schemata::ReferentialAction::no_action);
 				// A GM resolve may delete the copy row; the flag keeps its record.
 				t.references("quarantine_id", "item_quarantine", "id", schemata::ReferentialAction::set_null);
+				// Ledger rows are never deleted.
+				t.references("connection_id", "connection_ledger", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_flag_events_account_flagged_at", {"account_id", "flagged_at"});
 				t.index("idx_flag_events_character", {"character_id", "account_id"});
+				t.index("idx_flag_events_connection_id", {"connection_id"});
 				t.index("idx_flag_events_quarantine_id", {"quarantine_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0886: one secret per account, minted by the login server at its first successful login and kept for good.
+				// It keys the account-machine id and never leaves the server.
+				table_builder t("account_tokens");
+				// Identity.
+				t.integer("account_id").key();
+				// 16 random bytes; unique, so a collision is refused and the mint retries.
+				t.blob("token").max_length(account_token_bytes).fixed_length().unique();
+				// Unix seconds.
+				t.integer("minted_at");
+				// Accounts are never deleted.
+				t.references("account_id", "accounts", "id", schemata::ReferentialAction::no_action);
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0886: one row per login with a correct password (admitted or refused), and one per character entry from
+				// another address; kept for good. Disputes and machine bans read it. Digests are HMAC-SHA256 with the login
+				// server's machine salt; no raw hardware value is stored.
+				table_builder t("connection_ledger");
+				// Identity. The login server inserts; the world copies the id onto the session.
+				t.integer("id").key().rowid();
+				// Who. The login server nulls character_id when it deletes the character; the row stays.
+				t.integer("account_id");
+				t.integer("character_id").null();
+				// When, Unix seconds: the login, and the character entry (NULL until one; kept if the character goes).
+				t.integer("connected_at");
+				t.integer("character_at").null();
+				// Where from: the peer address and the client's build id (NULL when it sent none).
+				t.text("ip_address").max_length(ip_address_max_length);
+				t.integer("client_build_id").null();
+				// Machine, strong parts (kinds 1-5); NULL = absent or a placeholder.
+				t.blob("part_system_uuid").null().max_length(machine_digest_bytes).fixed_length();
+				t.blob("part_boot_disk_serial").null().max_length(machine_digest_bytes).fixed_length();
+				t.blob("part_nic_mac").null().max_length(machine_digest_bytes).fixed_length();
+				t.blob("part_os_install_id").null().max_length(machine_digest_bytes).fixed_length();
+				t.blob("part_monitor_serial").null().max_length(machine_digest_bytes).fixed_length();
+				// Machine, generic parts (kinds 6-8), and generic_set over all three (NULL unless all three are present).
+				t.blob("part_cpu_model").null().max_length(machine_digest_bytes).fixed_length();
+				t.blob("part_gpu_model").null().max_length(machine_digest_bytes).fixed_length();
+				t.blob("part_ram_total").null().max_length(machine_digest_bytes).fixed_length();
+				t.blob("generic_set").null().max_length(machine_digest_bytes).fixed_length();
+				// Keyed by the account token: lists and bans this account's own machines.
+				t.blob("account_machine_id").null().max_length(machine_digest_bytes).fixed_length();
+				// The profile block as received: its version and masks (bit kind-1); NULL with no block.
+				t.integer("profile_version").null();
+				t.integer("present_mask").null();
+				t.integer("placeholder_mask").null();
+				// Verdict. outcome: 0 admitted, 1 suspended, 2 account banned, 3 machine banned, 4 profile missing.
+				t.integer("outcome").check("outcome BETWEEN 0 AND 4");
+				// machine_flag: 0 none, 1 generic-only match, 2 one strong part matched; > 0 shows to a GM.
+				t.integer("machine_flag").defaults("0").check("machine_flag BETWEEN 0 AND 2");
+				// The ban that refused or flagged it.
+				t.integer("matched_ban_id").null();
+				// A character implies its entry time; the time stays when the character is deleted.
+				t.table_check("ck_connection_ledger_character_at", "character_id IS NULL OR character_at IS NOT NULL");
+				t.references("account_id", "accounts", "id", schemata::ReferentialAction::no_action);
+				t.references_composite({"character_id", "account_id"}, "characters", {"id", "account_id"},
+				                       schemata::ReferentialAction::no_action);
+				// Bans are never deleted.
+				t.references("matched_ban_id", "account_bans", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_connection_ledger_account_connected_at", {"account_id", "connected_at"});
+				// The enter-game check "is this the account's newest admitted login": InnoDB appends id, so MAX(id) or
+				// id > n is one dive.
+				t.index("idx_connection_ledger_account_outcome", {"account_id", "outcome"});
+				t.index("idx_connection_ledger_character", {"character_id", "account_id"});
+				t.index("idx_connection_ledger_ip_address", {"ip_address"});
+				// GM reverse look-ups: who else used this machine. None on the generic parts: too unselective.
+				t.index("idx_connection_ledger_part_system_uuid", {"part_system_uuid"});
+				t.index("idx_connection_ledger_part_boot_disk_serial", {"part_boot_disk_serial"});
+				t.index("idx_connection_ledger_part_nic_mac", {"part_nic_mac"});
+				t.index("idx_connection_ledger_part_os_install_id", {"part_os_install_id"});
+				t.index("idx_connection_ledger_part_monitor_serial", {"part_monitor_serial"});
+				t.index("idx_connection_ledger_account_machine_id", {"account_machine_id"});
+				t.index("idx_connection_ledger_matched_ban_id", {"matched_ban_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0886: every ban, written by the world's /ban; a lift is recorded on the row, which is never deleted.
+				table_builder t("account_bans");
+				// Identity.
+				t.integer("id").key().rowid();
+				// Who.
+				t.integer("account_id");
+				// Level and window: 1 temporary, 2 permanent, 3 account + machine. Only a temporary ban ends (machine bans
+				// are permanent). Unix seconds.
+				t.integer("ban_level").check("ban_level BETWEEN 1 AND 3");
+				t.integer("starts_at");
+				t.integer("ends_at").null();
+				// GM text, never shown to the player. note NULL = none given.
+				t.text("reason").max_length(ban_reason_max_length);
+				t.text("note").null().max_length(ban_note_max_length);
+				// Issuer: the GM's account, and character while it exists.
+				t.integer("issued_by_account_id");
+				t.integer("issued_by_character_id").null();
+				// Lift: Unix seconds and the lifting GM's account (both NULL while active), its character while it exists,
+				// and an optional note.
+				t.integer("lifted_at").null();
+				t.integer("lifted_by_account_id").null();
+				t.integer("lifted_by_character_id").null();
+				t.text("lift_note").null().max_length(ban_note_max_length);
+				t.table_check("ck_account_bans_ends_at", "(ban_level = 1) = (ends_at IS NOT NULL)");
+				t.table_check("ck_account_bans_lift_pair", "(lifted_at IS NULL) = (lifted_by_account_id IS NULL)");
+				// Accounts are never deleted; a deleted GM character leaves the ban in place.
+				t.references("account_id", "accounts", "id", schemata::ReferentialAction::no_action);
+				t.references("issued_by_account_id", "accounts", "id", schemata::ReferentialAction::no_action);
+				t.references("issued_by_character_id", "characters", "id", schemata::ReferentialAction::set_null);
+				t.references("lifted_by_account_id", "accounts", "id", schemata::ReferentialAction::no_action);
+				t.references("lifted_by_character_id", "characters", "id", schemata::ReferentialAction::set_null);
+				t.index("idx_account_bans_account_id", {"account_id"});
+				t.index("idx_account_bans_issued_by_account_id", {"issued_by_account_id"});
+				t.index("idx_account_bans_issued_by_character_id", {"issued_by_character_id"});
+				t.index("idx_account_bans_lifted_by_account_id", {"lifted_by_account_id"});
+				t.index("idx_account_bans_lifted_by_character_id", {"lifted_by_character_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0886: the machines an ACTIVE level-3 ban holds: one machine per distinct account-machine id in the
+				// account's ledger, a row per present strong part plus its generic set. /unban deletes them, so every row is
+				// an active ban and the login match reads this table alone.
+				table_builder t("banned_machine_parts");
+				// Identity. part_kind: 1-5 the strong parts, 9 the generic set.
+				t.integer("ban_id").key();
+				t.integer("machine_index").key().check("machine_index >= 0");
+				t.integer("part_kind").key().check("part_kind BETWEEN 1 AND 5 OR part_kind = 9");
+				// The ledger's stored digest.
+				t.blob("part_digest").max_length(machine_digest_bytes).fixed_length();
+				t.references("ban_id", "account_bans", "id", schemata::ReferentialAction::cascade);
+				// The login match: covering, InnoDB appends the key.
+				t.index("idx_banned_machine_parts_part_digest", {"part_digest", "part_kind"});
 				model.add_table(t.take());
 			}
 

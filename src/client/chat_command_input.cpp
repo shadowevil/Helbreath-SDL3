@@ -6,7 +6,10 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <span>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace hb::client
 {
@@ -87,8 +90,32 @@ namespace hb::client
 			std::vector<hb::shared::game::chat_word_reading> finished_readings; // one per finished word
 			std::string open;                                                   // the word under the caret, empty after a space
 			bool open_is_flag = false;
+			// HB-0886: a finished word already began the text_rest parameter, so the caret word is free text
+			const hb::shared::game::chat_command_parameter_def* rest = nullptr;
 			hb::shared::game::chat_word_reading slot; // how the caret word reads (a flag-shaped one reads as a fresh word)
 		};
+
+		// The text_rest parameter a finished word began, or null: every later word is part of it (/ban's reason).
+		const hb::shared::game::chat_command_parameter_def* rest_begun(
+			std::span<const hb::shared::game::chat_word_reading> readings)
+		{
+			for (const hb::shared::game::chat_word_reading& reading : readings)
+			{
+				if (reading.parameter != nullptr &&
+				    reading.parameter->value_kind == hb::shared::game::chat_value_kind::text_rest)
+				{
+					return reading.parameter;
+				}
+			}
+			return nullptr;
+		}
+
+		// rest_begun() over the finished words themselves
+		const hb::shared::game::chat_command_parameter_def* rest_begun(std::span<const std::string> words,
+		                                                                const hb::shared::game::chat_command_def& entry)
+		{
+			return rest_begun(hb::shared::game::read_chat_words(words, entry, hb::shared::game::player_role_level));
+		}
 
 		caret_state read_caret(std::string_view typed, const hb::shared::game::chat_command_def& entry)
 		{
@@ -99,11 +126,11 @@ namespace hb::client
 				return caret;
 			}
 			std::vector<std::string_view> words = argument_words(typed, first_space);
-			if (!words.empty() && typed.back() != ' ')
+			const bool open_word = !words.empty() && typed.back() != ' ';
+			if (open_word)
 			{
 				caret.open = std::string(words.back());
 				words.pop_back();
-				caret.open_is_flag = hb::shared::game::chat_command_takes_flags(entry) && is_flag_start(caret.open);
 			}
 			std::vector<std::string> list;
 			for (const std::string_view word : words)
@@ -111,10 +138,17 @@ namespace hb::client
 				list.emplace_back(word);
 			}
 			caret.finished = list;
+			caret.rest = rest_begun(list, entry);
+			caret.open_is_flag = open_word && caret.rest == nullptr &&
+			                     hb::shared::game::chat_command_takes_flags(entry) && is_flag_start(caret.open);
 			list.push_back(caret.open_is_flag ? std::string{} : caret.open);
 			std::vector<hb::shared::game::chat_word_reading> readings =
 				hb::shared::game::read_chat_words(list, entry, hb::shared::game::player_role_level);
 			caret.slot = readings.back();
+			if (caret.rest != nullptr)
+			{
+				caret.slot.parameter = caret.rest; // the caret is inside the rest of the line
+			}
 			readings.pop_back();
 			caret.finished_readings = std::move(readings);
 			return caret;
@@ -177,9 +211,9 @@ namespace hb::client
 			return std::nullopt;
 		}
 		const caret_state caret = read_caret(typed, entry);
-		if (caret.slot.parameter == nullptr || caret.open_is_flag)
+		if (caret.slot.parameter == nullptr || caret.open_is_flag || caret.rest != nullptr)
 		{
-			return std::nullopt; // every parameter is filled, or the open word is a flag
+			return std::nullopt; // every parameter is filled, the open word is a flag, or it is inside free text
 		}
 		return caret.open;
 	}
@@ -199,12 +233,16 @@ namespace hb::client
 		{
 			cut = static_cast<std::size_t>(word.data() - typed.data());
 		};
-		if (!words.empty() && typed.back() != ' ' && (completing || (flags && is_flag_start(words.back()))))
+		// HB-0886: inside a begun text_rest, a dash word is text, never a pending flag
+		const bool in_rest = flags && !words.empty() &&
+		                     rest_begun(std::vector<std::string>(words.begin(), words.end() - 1), entry) != nullptr;
+		if (!words.empty() && typed.back() != ' ' &&
+		    (completing || (flags && !in_rest && is_flag_start(words.back()))))
 		{
 			cut_before(words.back());
 			words.pop_back();
 		}
-		if (flags && !words.empty())
+		if (flags && !in_rest && !words.empty())
 		{
 			std::vector<std::string> list(words.begin(), words.end());
 			const hb::shared::game::chat_word_reading last =
@@ -341,7 +379,8 @@ namespace hb::client
 		}
 		const std::size_t word_start = typed.rfind(' ') + 1;
 		const std::string_view word = typed.substr(word_start);
-		if (hb::shared::game::chat_command_takes_flags(*entry) && is_flag_start(word))
+		const caret_state caret = read_caret(typed, *entry);
+		if (caret.open_is_flag)
 		{
 			// HB-0734: complete a parameter's --name; the switches too when exactly one boolean is visible
 			const std::optional<std::string> typed_name =
@@ -353,10 +392,9 @@ namespace hb::client
 			const std::string& name = *typed_name;
 			std::vector<std::string> candidates;
 			std::size_t booleans = 0;
-			const caret_state typed_state = read_caret(typed, *entry);
 			for (const auto& flag_param : entry->parameters)
 			{
-				const bool bound = std::any_of(typed_state.finished_readings.begin(), typed_state.finished_readings.end(),
+				const bool bound = std::any_of(caret.finished_readings.begin(), caret.finished_readings.end(),
 				                               [&flag_param](const hb::shared::game::chat_word_reading& reading)
 				                               { return reading.parameter == &flag_param; });
 				if (bound)
@@ -379,10 +417,9 @@ namespace hb::client
 			}
 			return {};
 		}
-		const caret_state caret = read_caret(typed, *entry);
-		if (caret.slot.parameter == nullptr)
+		if (caret.slot.parameter == nullptr || caret.rest != nullptr)
 		{
-			return {}; // every parameter is filled
+			return {}; // every parameter is filled, or the caret is inside free text
 		}
 		// the top-ranked candidate the typed word is a prefix of
 		const std::vector<std::string> earlier = finished_arguments(typed, *entry);
@@ -529,6 +566,27 @@ namespace hb::client
 		      ghost_suffix(learn_spell_list, "learnspell all --pl") == "ayer",
 		      "chatcmd a flag with its value typed is not offered again");
 		check(ghost_suffix(learn_spell_list, "learnspell all --") == "player", "chatcmd bare dashes complete");
+		// HB-0886: a text_rest command with a flag (/ban) offers flags until its free text starts, then nothing
+		chat_command_def ban;
+		ban.invoker = "ban";
+		ban.parameters.resize(3);
+		ban.parameters[0].value_kind = chat_value_kind::player_name;
+		ban.parameters[0].name_key = "chatcmd.ban.param.player"; // lang-ok: server name_key, resolved through the content cache (server-authored, never lang.json)
+		ban.parameters[1].position = 1;
+		ban.parameters[1].value_kind = chat_value_kind::text_rest;
+		ban.parameters[1].name_key = "chatcmd.ban.param.reason"; // lang-ok: server name_key, resolved through the content cache (server-authored, never lang.json)
+		ban.parameters[2].position = 2;
+		ban.parameters[2].value_kind = chat_value_kind::boolean;
+		ban.parameters[2].is_optional = true;
+		ban.parameters[2].name_key = "chatcmd.ban.param.machine"; // lang-ok: server name_key, resolved through the content cache (server-authored, never lang.json)
+		const chat_command_defs ban_list{ban};
+		check(ghost_suffix(ban_list, "ban Bob --ma") == "chine" && ghost_suffix(ban_list, "ban Bob cheat --ma").empty() &&
+		      ghost_suffix(ban_list, "ban Bob cheat --").empty(),
+		      "chatcmd no flag is offered inside the free text");
+		check(!value_query("ban Bob cheat --ma", ban).has_value() && !value_query("ban Bob cheat ", ban).has_value() &&
+		      argument_index("ban Bob cheat --ma", ban) == 1 &&
+		      checkable_line("ban Bob cheat --ma", ban, false) == "ban Bob cheat --ma",
+		      "chatcmd the free text holds the caret and keeps its dash words");
 		chat_command_def create;
 		create.invoker = "createitem";
 		create.parameters.resize(3);

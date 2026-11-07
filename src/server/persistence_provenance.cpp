@@ -267,7 +267,7 @@ namespace hb::server
 
 	write_op flag_event_insert(std::int64_t id, std::int64_t account_id, std::optional<std::int64_t> character_id,
 	                           flag_kind kind, std::int64_t uid, std::optional<std::int64_t> quarantine_id,
-	                           std::int64_t now)
+	                           std::optional<std::int64_t> connection_id, std::int64_t now)
 	{
 		const std::string key(flag_events_key);
 		return write_op{write_kind::insert,
@@ -276,6 +276,7 @@ namespace hb::server
 		                {{key, id},
 		                 {"account_id", account_id},
 		                 {"character_id", cell_of(character_id)},
+		                 {"connection_id", cell_of(connection_id)},
 		                 {"flag_kind", static_cast<std::int64_t>(kind)},
 		                 {std::string(item_uid_column), uid},
 		                 {"quarantine_id", cell_of(quarantine_id)},

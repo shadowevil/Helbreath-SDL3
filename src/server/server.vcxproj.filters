@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <Filter Include="helbreath\bans">
+      <UniqueIdentifier>{127ae5f3-805f-4501-b930-b22deaa8357d}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\chat\commands\cmd">
       <UniqueIdentifier>{ef9957ef-df5e-4d5e-ac5a-7ed1781dc40c}</UniqueIdentifier>
     </Filter>
@@ -339,6 +342,12 @@
     </ClCompile>
     <ClCompile Include="chat_commands\cmd_reset.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_commands\cmd_ban.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_bans.cpp">
+      <Filter>helbreath\bans</Filter>
     </ClCompile>
     <ClCompile Include="chat_commands\cmd_set_level.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
@@ -750,6 +759,9 @@
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
     <ClInclude Include="chat_commands\cmd_reset.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_commands\cmd_ban.h">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
     <ClInclude Include="chat_commands\cmd_set_level.h">

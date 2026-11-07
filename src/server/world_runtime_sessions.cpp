@@ -82,7 +82,9 @@ namespace hb::server
 		}
 
 		auto claimed = m_pending.claim(request.ticket);
-		if (!claimed.has_value() || claimed->character_name != request.character)
+		// HB-0886: a ban drops the account's reservations; the check here also covers one made since
+		if (!claimed.has_value() || claimed->character_name != request.character ||
+		    banned_this_run(claimed->account_id))
 		{
 			log::warning("world enter rejected: bad/expired ticket or name mismatch [ticket {}]",
 			             request.ticket);
@@ -181,6 +183,7 @@ namespace hb::server
 		session.entered = true;
 		session.character_id = claimed->character_id;
 		session.account_id = claimed->account_id;
+		session.connection_id = claimed->connection_id;
 		session.name = name;
 		session.map_id = claimed->map_id;
 		session.entity.set_id(object_id);
@@ -612,7 +615,11 @@ namespace hb::server
 		{
 			received.clear();
 			const bool alive = client->conn.pump_receive(received);
-			bool drop = false;
+			bool drop = client->ban_kick; // HB-0886: a ban took the account
+			if (drop)
+			{
+				received.clear();
+			}
 			if (!client->entered && !client->enter_request_received)
 			{
 				// Peek before the deadline check, so a request arriving on the tick the deadline trips still counts.

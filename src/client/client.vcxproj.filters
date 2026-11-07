@@ -28,6 +28,12 @@
     <Filter Include="engine\lighting">
       <UniqueIdentifier>{d994a71e-605d-5033-9490-8fa2a3cdbd6f}</UniqueIdentifier>
     </Filter>
+    <Filter Include="engine\platform">
+      <UniqueIdentifier>{a0e1cd57-f8a6-4f3d-a3ba-9a8c554255aa}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\platform\machine_identity">
+      <UniqueIdentifier>{fb2ff3e9-d489-4f65-8b5e-a576cdc1b9c9}</UniqueIdentifier>
+    </Filter>
     <Filter Include="engine\rendering">
       <UniqueIdentifier>{d318e895-b168-5b14-b533-1813ea31c7a4}</UniqueIdentifier>
     </Filter>
@@ -638,6 +644,15 @@
       <Filter>helbreath\screens</Filter>
     </ClCompile>
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="machine_identity.cpp">
+      <Filter>engine\platform\machine_identity</Filter>
+    </ClCompile>
+    <ClCompile Include="machine_identity_linux.cpp">
+      <Filter>engine\platform\machine_identity</Filter>
+    </ClCompile>
+    <ClCompile Include="machine_identity_windows.cpp">
+      <Filter>engine\platform\machine_identity</Filter>
+    </ClCompile>
     <ClCompile Include="main_menu_screen.cpp">
       <Filter>helbreath\screens</Filter>
     </ClCompile>
@@ -1438,6 +1453,12 @@
     </ClInclude>
     <ClInclude Include="login_screen.h">
       <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="machine_identity.h">
+      <Filter>engine\platform\machine_identity</Filter>
+    </ClInclude>
+    <ClInclude Include="machine_identity_os.h">
+      <Filter>engine\platform\machine_identity</Filter>
     </ClInclude>
     <ClInclude Include="main_menu_screen.h">
       <Filter>helbreath\screens</Filter>

@@ -11,7 +11,10 @@
 #include "ui_effects.h"
 #include "ui_press_state.h"
 
+#include "shared/net/protocol.h" // login_response
+
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -33,6 +36,14 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		[[nodiscard]] std::vector<agent_widget> agent_widgets() override;
 #endif
+
+		// HB-0886: "Account suspended until <local date and time>", for a temporary ban's end (Unix seconds UTC);
+		// character select shows the same refusal.
+		[[nodiscard]] static std::string suspended_text(std::int64_t suspended_until);
+		// HB-0886: the text a refused login shows (character select's pre-entry login shows the same)
+		[[nodiscard]] static std::string refusal_text(const hb::shared::net::login_response& response);
+		// A signed login_request for these credentials, carrying the machine profile (read once per process)
+		[[nodiscard]] static server_request::request_builder login_builder(std::string account, std::string password);
 
 	private:
 

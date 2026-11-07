@@ -1,7 +1,7 @@
 {
   "id": "HB-0886",
   "summary": "Connection ledger, machine fingerprint and three-level bans",
-  "status": "open",
+  "status": "in_progress",
   "severity": "high",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-11-07T00:30:18Z",
-  "updated": "2026-11-07T00:40:59Z",
+  "updated": "2026-11-07T04:48:48Z",
   "links": {
     "commits": [],
     "files": [],
@@ -41,6 +41,11 @@
       "author": "pm",
       "at": "2026-11-07T00:40:59Z",
       "body": "User, 2026-11-06: \"per part hash is fine as well. I would say the token is an account token, the machine fingerprint is just hashed with the account ... That means the account token is persistent\".\n- The 128-bit token is per ACCOUNT, minted once by the server and kept for good (stored with its hash). It is sent to the client after login, so the client needs to store nothing and a deleted cache changes nothing.\n- Account-machine id = hash(machine fingerprint + account token): stable per account per machine; lists and bans \"this account's machines\".\n- Per-part hardware hashes use one server-wide salt (not the account token), so the same machine is recognised across accounts; the machine ban (4 of 5 parts) runs on these.\n- Ledger row: account_id, character, datetime, IP, client build, account-machine id, the per-part hashes."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-07T04:48:48Z",
+      "body": "User decisions 2026-11-07 (on the server draft .claude/scratch/server/hb0886/contract.md):\n- D1: the SERVER combines the fingerprint with the account token; the client sends only part hashes; the token never leaves the server (no token on the wire, no ledger echo of it).\n- D2: the account-machine id lists and bans an account's own machines; cross-account matching runs on the parts only.\n- Parts (user: \"Go with your suggestion, as long as it's robust enough\"), 8, each hashed by the server with the server salt:\n  strong: system UUID (SMBIOS), boot physical disk serial, physical NIC MAC, OS install id (Windows MachineGuid / Linux /etc/machine-id), primary monitor serial (EDID);\n  generic: CPU model (cpuid), GPU model (SDL), RAM total (SDL).\n  Placeholder values (all zeros, all F, blanks, \"To be filled by O.E.M.\", \"Default string\", \"None\", \"0123456789\" etc.) are dropped client side AND server side, never matched. Per-OS readers behind one interface; no admin rights needed.\n- Match rule: 2 or more STRONG parts matching a banned machine refuses the login; 1 strong or generic-only matches flag the login for a GM.\n- D7: machine bans are always permanent; temporary bans are account-only.\n- D4: Release refuses a login with no fingerprint block or fewer than 2 strong parts present; Debug lets it through (raw-wire test tools).\n- PM defaults: D5 banned accounts get a plain refusal on character create/delete/password change; D6 /ban, /unban, /baninfo need role 50.\n- Privacy: the player-facing policy should state that the client reads hardware serial numbers and sends one-way hashes only."
     }
   ]
 }

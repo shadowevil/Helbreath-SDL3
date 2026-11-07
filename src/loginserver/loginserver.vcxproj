@@ -49,6 +49,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="accounts.cpp" />
+    <ClCompile Include="access_guard.cpp" />
     <ClCompile Include="app.cpp" />
     <ClCompile Include="cache_reader.cpp" />
     <ClCompile Include="main.cpp" />
@@ -58,6 +59,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="accounts.h" />
+    <ClInclude Include="access_guard.h" />
     <ClInclude Include="app.h" />
     <ClInclude Include="cache_reader.h" />
     <ClInclude Include="password_worker.h" />

@@ -89,6 +89,8 @@
     <ClCompile Include="chat_commands\cmd_god.cpp" />
     <ClCompile Include="chat_commands\cmd_ability_ready.cpp" />
     <ClCompile Include="chat_commands\cmd_reset.cpp" />
+    <ClCompile Include="chat_commands\cmd_ban.cpp" />
+    <ClCompile Include="world_runtime_bans.cpp" />
     <ClCompile Include="chat_commands\cmd_set_level.cpp" />
     <ClCompile Include="chat_commands\cmd_set_stats.cpp" />
     <ClCompile Include="chat_commands\cmd_learn_spell.cpp" />
@@ -234,6 +236,7 @@
     <ClInclude Include="chat_commands\cmd_god.h" />
     <ClInclude Include="chat_commands\cmd_ability_ready.h" />
     <ClInclude Include="chat_commands\cmd_reset.h" />
+    <ClInclude Include="chat_commands\cmd_ban.h" />
     <ClInclude Include="chat_commands\cmd_set_level.h" />
     <ClInclude Include="chat_commands\cmd_set_stats.h" />
     <ClInclude Include="chat_commands\cmd_learn_spell.h" />

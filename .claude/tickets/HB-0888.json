@@ -1,0 +1,24 @@
+{
+  "id": "HB-0888",
+  "summary": "Privacy notice for the machine fingerprint",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4
+  ],
+  "author": "user",
+  "created": "2026-11-07T04:58:48Z",
+  "updated": "2026-11-07T04:58:48Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0886"
+    ]
+  },
+  "body": "## Goal\nTell players that the client reads hardware identifiers (system UUID, disk serial, network card MAC, OS install id, monitor serial, CPU / GPU model, RAM total) and sends only one-way hashes, used for account security and bans (HB-0886).\n\n## Open (user deferred, 2026-11-07)\nWhere it shows: a login-screen Privacy link, a first-launch notice, or the published privacy policy only. Text lives in lang.json if it is in the client.\n"
+}

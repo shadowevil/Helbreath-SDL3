@@ -27,6 +27,7 @@
 #include "scripts/script_text.h"
 
 #include "shared/db/database.h"
+#include "shared/game/account_bans.h"
 #include "shared/game/caster_gear.h"
 #include "shared/game/damage.h"
 #include "shared/game/direction.h"
@@ -208,6 +209,16 @@ namespace hb::server
 		// /reload (HB-0477): the same, and the caller's chat_command_result is sent once that sweep applies, echoing
 		// request_id; a caller gone by then gets nothing.
 		void request_content_reload_for(std::int64_t character_id, std::uint16_t command_id, std::uint16_t request_id);
+		// HB-0886: /ban, /unban, /baninfo - the database half runs on the persistence writer (in queue order); the
+		// caller's chat_command_result follows, echoing request_id, and a ban closes the account's world sessions.
+		void request_ban_command(std::int64_t character_id, std::uint16_t command_id, std::uint16_t request_id,
+		                         hb::shared::game::ban_command command,
+		                         std::optional<hb::shared::game::ban_audit> audit);
+		// The completion's half on the tick: answers the caller (if still here) and applies the kick.
+		void finish_ban_command(std::uint64_t accept_sequence, std::uint16_t command_id, std::uint16_t request_id,
+		                        const hb::shared::game::ban_reply& reply);
+		// Whether a /ban of this run still holds the account (the preload and claim refusal).
+		[[nodiscard]] bool banned_this_run(std::int64_t account_id) const;
 
 		void set_content_fingerprints(const content_fingerprints& loaded_at)
 		{
@@ -964,6 +975,10 @@ namespace hb::server
 			std::string name;
 			hb::shared::game::player entity;
 			double last_move_seconds = 0.0;   // last accepted step (diagnostics, warp settle; NOT the speedhack test)
+			// HB-0886: this session's connection_ledger row, written on every flag (disputes); 0 = none
+			std::int64_t connection_id = 0;
+			// HB-0886: a ban took the account: the session closes at the next client pump
+			bool ban_kick = false;
 			int bow_shots_since_wear = 0;     // HB-0779: shots fired since the bow last wore (combat.durability.bow_shots_per_wear)
 			// HB-0782: set while the world enter loads the bag; the level gold owed by then is paid once it has.
 			bool defer_level_gold = false;
@@ -6881,6 +6896,10 @@ namespace hb::server
 
 		// --- construction parameters kept for reference, and the preload -> enter-game handoff ---
 		pending_entries m_pending;
+		// HB-0886: accounts a /ban took this run, until an /unban frees them: a preload or a claim for one is refused
+		// (the login server refuses their next request from the database)
+		// account id -> the ban's end in Unix seconds (0 = none)
+		std::unordered_map<std::int64_t, std::int64_t> m_banned_accounts;
 		std::atomic<bool> m_stop_requested = false; // request_stop(), read by run()'s loop
 		std::string m_bind_address; // the interface both listeners bind (json bind_address)
 		std::uint16_t m_interserver_port = 0;

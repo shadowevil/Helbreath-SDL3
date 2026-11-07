@@ -2,6 +2,11 @@
 
 ### SQL
 
+**Added (HB-0886)**
+- `hb_player` tables `account_tokens` (`BINARY(16)`), `connection_ledger` (`BINARY(32)` part digests, an index per strong part and `(account_id, outcome)`), `account_bans` (lifts recorded, never deleted), `banned_machine_parts` (`(part_digest, part_kind)` index); `flag_events.connection_id` in the who group with its key. `table_builder::fixed_length()`.
+- Data layer: `greater_than` (with `count`), a filtered `max_of`, and `is_null` updates.
+- hb_world `0214_ban_commands.sql` (0.4.5-alpha): chat commands 19 ban, 20 unban, 21 baninfo with their help and reply text; carries the content-hash lines, so `world_boot_verify` step 5 passes again.
+
 **Added (HB-0885)**
 - `hb_player` tables `item_provenance` (origin, the one live holder, last toucher), `item_quarantine` (pulled duplicate copies awaiting GM review), `flag_events` (one row per account and character flag; counts read from it).
 - `hb_gamedata` `ground_items` and `buyback_history` gain a nullable `item_uid` with an index and a foreign key to `hb_player.item_provenance` (cross-schema keys X27, X28; applied by an ordinary boot, no destructive opt-in).
@@ -27,6 +32,15 @@
 - hb_world `0210_spell_damage_grants_experience.sql` (0.4.5-alpha; HB-0881): `grants_experience` = 1 on every non-field spell damage outcome, Blizzard's included; 0 on the field outcome sets 41-46.
 
 ### Server (login/world)
+
+**Added (HB-0886, connection ledger and bans)**
+- The login server keeps a connection ledger: one row per login and world entry (account, character, IP from the accepted socket, build, the 8 salted machine parts, the account-machine id, outcome, machine flag, matched ban). A per-account 128-bit token, minted once, never leaves the server; the account-machine id is HMAC(token, the strong parts).
+- Bans: temporary (account, `ends_at`), permanent, and account + machine (always permanent; snapshots the account's machines into `banned_machine_parts`). A login matching 2 or more strong parts of a banned machine is refused; 1 strong part or the full generic set flags it. Fail-closed: a ban read failure refuses with `server_error` and writes no row (user ruling). Banned accounts are also refused character create, delete and password change.
+- A ledger row admits exactly one world entry: the account's latest admitted login, same IP, within 30 minutes (`ledger_entry_window_seconds`), spent with an `IS NULL` guarded update; the machine is re-matched at entry.
+- GM `/ban <player> [--hours N | --days N] [--machine] <reason>`, `/unban <player> [note]`, `/baninfo <player>` (role 50). The chat-command parser takes `--` flags before a trailing free-text reason (existing commands unchanged); the audit row commits in the ban's transaction. A ban closes the account's world sessions and drops pending entries; preloads and claims are refused until unban or expiry.
+- `flag_events.connection_id` records the session of every HB-0885 flag. `machine_salt` lives in `loginserver.local.json` (generated on first run only when no machine history exists; otherwise boot is refused without it).
+- `login_request` carries a v1 machine profile (8-16 parts read, first 8 kept, `remaining()` guarded); `login_response` returns `ledger_id`; new refusal codes login 5-7, enter-game 10-11; trailing fields read by result.
+- Self-tests: world 4039/4039, login startup 115/115, access 139/139; live DEV check: login, re-entry, a 1-hour ban refused with the suspension text, `/baninfo`, `/unban`, no ERROR and no hardware value or salt in any log.
 
 **Added (HB-0885, whole-item fingerprints)**
 - A whole item (`max_stack` 1 or affixed) keeps one id for life: drop, pickup, sale, buy-back and mail no longer re-number it; a whole row is always one unit (legacy multi-unit rows split at boot and entry, extra units minted fresh). The id counter seeds from `player_items`, `item_provenance` and `item_quarantine`.
@@ -77,6 +91,10 @@
 - A falling shot on a server beat now lands ON the beat (launch at max(0, beat - fall)) instead of one fall later. A beat set whose earliest beat is under one fall is held back as a whole so its spacing survives. Affects Blizzard, Ice Strike, Mass Ice Strike and Meteor Strike.
 - Measured on a 14-impact Blizzard with 224 splash shots: Release 60.0 fps, `work` p99 3.5 ms; Debug 57.4 fps, `work` p99 22.8 ms (the resolve frame's journaling). No instance cap.
 
+**Added (HB-0886)**
+- `machine_identity` (`engine\platform\machine_identity`, per-OS files): reads 8 hardware parts once per process (system UUID, boot disk serial, PCI NIC permanent MAC, OS install id, primary monitor EDID serial, CPU model, sorted GPU vendor:device ids, RAM rounded up to a GiB), drops placeholders, keeps only digests; links `iphlpapi`, `setupapi`, `dxgi`.
+- Every world entry logs in again first and sends the fresh `ledger_id`. Refusals show suspended (end in local time), banned, computer not identified, server error, or signed in elsewhere (`lang.json` keys in `general.hba`). Chat autocomplete offers no flags once a free-text reason starts.
+
 **Changed (HB-0884, frame time; every item pixel-identical, 0 px on a frozen-frame old/new A/B)**
 - Water: the world-layer copy and the water pass cover only the box around the drawn water chunks (rounded out 1 px), not the whole target; the shader already returned the scene on dry texels. A scaled world keeps the full pass.
 - Spell layers still waiting out their `start_delay` no longer enter `build_draw_items`, the spell light gather or `draw_layer_lights` (depth-lit scope included); their shadow claims are kept. `has_shadow_casters` reads a per-light flag list built after shadows resolve instead of scanning every item.
@@ -98,5 +116,6 @@
 - `gen_creature_tier_migration.py --gold / --gold-out`: generates the gold ranges (slime 1-4 base, Abaddon 1600 top) and refuses to overwrite an existing migration.
 - `dev_servers.py --accept-changed-migration ID` (repeatable): passed to the world server's first start only.
 - `db_migrate_verify.py`: cross-schema keys X27, X28 (HB-0885) and the missing X29 (`special_ability_timers.character_id`, HB-0868).
+- `handoff_verify.py`, `world_boot_verify.py`, `load_measure.py`, `db_migrate_verify.py`: the login config carries a test `machine_salt` (HB-0886).
 - Plans `.claude/design/plans/creature_drops.md` and `.claude/design/plans/blizzard_impacts.md` (HB-0883, the Blizzard rework spec). `effects/schema.md` documents the `splash` block and the beat-arrival rule for falling shots.
 - `environment/5.2-database-contents-and-rebuild.md`: how to accept a changed migration checksum for one DEV boot, and the per-id route, and the CHECK-on-a-new-column rule as of rc.27.

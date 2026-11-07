@@ -28,6 +28,13 @@ namespace hb::server
 		}
 		hb::shared::net::preload_response response;
 		response.ticket = request.ticket;
+		// HB-0886: a ban landed after the login server authorized this entry (no result value names it: a wire change)
+		if (banned_this_run(static_cast<std::int64_t>(request.account_id)))
+		{
+			log::warning("preload refused for account {}: banned since it was authorized", request.account_id);
+			response.result = preload_result::server_error;
+			return response;
+		}
 
 		switch (loaded.status)
 		{
@@ -89,6 +96,7 @@ namespace hb::server
 		entry.account_id = static_cast<std::int64_t>(request.account_id);
 		entry.character_id = static_cast<std::int64_t>(request.character_id);
 		entry.character_name = request.character_name;
+		entry.connection_id = static_cast<std::int64_t>(request.connection_id);
 		entry.map_id = map_id;
 		entry.spawn = spawn;
 		entry.recalled = placement->recalled;

@@ -20,6 +20,8 @@ namespace hb::server
 		std::int64_t account_id = 0;
 		std::int64_t character_id = 0;
 		std::string character_name;
+		// HB-0886: the session's connection_ledger row (preload_request.connection_id); 0 = none
+		std::int64_t connection_id = 0;
 		std::int64_t map_id = 0; // resolved spawn map (hb_world maps.id)
 		spawn_point spawn;
 		bool recalled = false; // the stored position was unusable: the claim saves the landing tile (HB-0483)
@@ -45,6 +47,9 @@ namespace hb::server
 
 		// Drops the reservation for a ticket if present (the login server's explicit cancel).
 		void cancel(std::string_view ticket);
+
+		// Drops every reservation of an account (HB-0886: a ban); how many went.
+		std::size_t cancel_account(std::int64_t account_id);
 
 		[[nodiscard]] bool has_account(std::int64_t account_id) const;
 

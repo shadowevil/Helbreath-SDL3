@@ -3,10 +3,12 @@
 
 #include "ui_slots.h"
 #include "character_select_screen.h"
+#include "chat_history_file.h" // date_time_text
 #include "content_box.h"
 #include "content_cache.h"
 #include "cover_fit.h"
 #include "lang.h"
+#include "machine_identity.h"
 #include "main_menu_screen.h"
 #include "screen_manager.h"
 #include "sound_manager.h"
@@ -22,6 +24,7 @@
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace hb::client
@@ -58,6 +61,47 @@ namespace hb::client
 		std::filesystem::remove(remembered_file(root), ec);
 	}
 
+	std::string login_screen::suspended_text(std::int64_t suspended_until)
+	{
+		return lang::format("login.error_suspended_until", {chat_history_file::date_time_text(suspended_until)});
+	}
+
+	std::string login_screen::refusal_text(const hb::shared::net::login_response& response)
+	{
+		using result = hb::shared::net::login_result;
+		switch (response.result)
+		{
+		case result::build_mismatch:
+		case result::clock_skew:
+			return lang::localized("login.error_build_mismatch");
+		case result::account_suspended:
+			return suspended_text(response.suspended_until);
+		case result::account_banned:
+			return lang::localized("login.error_banned");
+		case result::machine_profile_missing:
+			return lang::localized("login.error_machine_profile");
+		case result::server_error:
+			return lang::localized("account.error_server"); // also the fail-closed answer when bans cannot be read
+		case result::ok:
+		case result::bad_credentials:
+		default:
+			return lang::localized("login.failed_credentials");
+		}
+	}
+
+	server_request::request_builder login_screen::login_builder(std::string account, std::string password)
+	{
+		hb::shared::net::login_request request;
+		request.name = std::move(account);
+		request.password = std::move(password);
+		request.profile = machine_identity::read_parts(); // HB-0886: read once per process; the skew resend reuses it
+		return [request](std::int32_t window_offset) mutable
+		{
+			request.build = hb::shared::net::make_build_token(hb::shared::net::login_request::id, window_offset);
+			return request.serialize();
+		};
+	}
+
 	login_screen::login_screen(screen_context& context)
 		: screen(context),
 		  m_account(rect{field_x, account_field_y, field_width, field_height}, context.font_general, false,
@@ -66,6 +110,7 @@ namespace hb::client
 		             hb::shared::net::account_password_size),
 		  m_overlay(context)
 	{
+		m_context.session.ledger_id = 0; // HB-0886: back at the login screen is signed out; a new login gets a new row
 		m_boxes.add(m_account);
 		m_boxes.add(m_password);
 		m_boxes.activate(0);
@@ -174,15 +219,7 @@ namespace hb::client
 		}
 
 		// the server verifies the credentials and answers with the account's character list
-		hb::shared::net::login_request request;
-		request.name = m_account.get_value();
-		request.password = m_password.get_value();
-		const auto sign = [request](std::int32_t window_offset) mutable
-		{
-			request.build = hb::shared::net::make_build_token(hb::shared::net::login_request::id, window_offset);
-			return request.serialize();
-		};
-		if (!m_request.begin_signed(sign, m_context.session))
+		if (!m_request.begin_signed(login_builder(m_account.get_value(), m_password.get_value()), m_context.session))
 		{
 			m_overlay.show_message(lang::get("login.title"), lang::get("account.error_connect"));
 			return;
@@ -321,16 +358,12 @@ namespace hb::client
 				m_context.session.account = m_account.get_value();
 				m_context.session.password = m_password.get_value();
 				m_context.session.characters = response->characters;
+				m_context.session.ledger_id = response->ledger_id;
 				begin_cache_sync();
-			}
-			else if (response->result == hb::shared::net::login_result::build_mismatch ||
-			         response->result == hb::shared::net::login_result::clock_skew)
-			{
-				m_overlay.show_message(lang::get("login.title"), lang::get("login.error_build_mismatch"));
 			}
 			else
 			{
-				m_overlay.show_message(lang::get("login.title"), lang::get("login.failed_credentials"));
+				m_overlay.show_message(lang::get("login.title"), refusal_text(*response));
 			}
 			return;
 		}

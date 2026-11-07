@@ -166,8 +166,14 @@ namespace hb::server
 			// Every resolved holder once (an account with no character: account storage).
 			if (copy.account_id.has_value() && flagged.insert({*copy.account_id, copy.character_id}).second)
 			{
+				// HB-0886: the holder's session, when one holds it, for "I didn't do this" disputes
+				const client_session* holder =
+					copy.character_id.has_value() ? find_session_by_character(*copy.character_id) : nullptr;
+				const std::optional<std::int64_t> connection_id =
+					holder != nullptr && holder->connection_id > 0 ? std::optional<std::int64_t>(holder->connection_id)
+					                                               : std::nullopt;
 				unit.ops.push_back(flag_event_insert(m_flag_event_ids.take(), *copy.account_id, copy.character_id,
-				                                     flag_kind::dupe_quarantine, uid, quarantine_id, now));
+				                                     flag_kind::dupe_quarantine, uid, quarantine_id, connection_id, now));
 			}
 		}
 		world_runtime* const runtime = this;

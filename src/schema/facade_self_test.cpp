@@ -123,6 +123,13 @@ namespace hb::shared::schema
 			});
 			check(visited == 1 && seen == id, "facade: for_each_row with less_than visits the rows below the bound");
 
+			// greater_than and the filtered max_of (HB-0886): the probe is the only row above id - 1, and the newest it names.
+			check(world.count(table, {}, hb::shared::db::greater_than{"id", id - 1}) == 1 &&
+			          world.count(table, probe, hb::shared::db::greater_than{"id", id}) == 0,
+			      "facade: count with greater_than counts exactly the rows above the bound");
+			check(world.max_of(table, "id", probe) == id && world.max_of(table, "id", {{"id", nullptr}}) == 0,
+			      "facade: max_of over a condition reads its rows' largest value, 0 when none match");
+
 			// The IN list (HB-0624): the probe and the smallest id in one read, key-ordered; an empty list reads nothing.
 			const std::int64_t smallest = first[0].int64(0);
 			const row_set listed = world.select_rows(table, {"id"}, {}, hb::shared::db::one_of{"id", {id, smallest}});
@@ -417,6 +424,15 @@ namespace hb::shared::schema
 			                              {"cooldown_ms", exclude_probe_marker + 1}}) == 1 &&
 			          world.count(table, marked) == 2,
 			      "facade: an exclusion update writes the rows outside the list and leaves the listed and NULL rows as they were");
+			// is_null (HB-0886): only the NULL-colour probe is reached, and a claim that sets the column reaches it once.
+			// A colour needs the dye kind (ck_item_effects_dye_kind), so the claim sets both.
+			using hb::shared::db::is_null;
+			const hb::shared::db::fields claim{{"color_id", exclude_probe_other},
+			                                   {"kind", static_cast<std::int64_t>(game::item_effect::dye_item)}};
+			check(world.update(table, same, marked, is_null{"color_id"}) == 1 &&
+			          world.update(table, claim, marked, is_null{"color_id"}) == 1 &&
+			          world.update(table, claim, marked, is_null{"color_id"}) == 0,
+			      "facade: an is_null update reaches only the NULL rows, so a claim succeeds once");
 		}
 
 		// The exclusion check's probe effects still stored.

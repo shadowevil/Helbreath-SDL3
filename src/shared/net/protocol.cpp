@@ -287,6 +287,77 @@ namespace hb::shared::net
 			return reader.read_u32();
 		}
 
+		// HB-0886: the machine_profile block (machine_profile.h): u8 version, u8 part_count, u16 present_mask, u16
+		// placeholder_mask, then part_count 32-byte digests.
+		void write_machine_profile(payload_writer& writer, const machine_profile& profile)
+		{
+			writer.write_u8(machine_profile_version);
+			writer.write_u8(static_cast<std::uint8_t>(machine_part_count));
+			writer.write_u16(profile.present_mask);
+			writer.write_u16(profile.placeholder_mask);
+			for (const machine_part_digest& digest : profile.parts)
+			{
+				for (const std::uint8_t byte : digest)
+				{
+					writer.write_u8(byte);
+				}
+			}
+		}
+
+		// The block, or nullopt when it is short, of another version, claims fewer parts than this build knows or more
+		// than the cap, or has a bad mask. A newer client's extra parts (part_count 9..16) are read past and dropped.
+		// Checks remaining() before every read, so a bad block never marks the reader invalid (which would drop the
+		// whole request unanswered).
+		std::optional<machine_profile> read_machine_profile(payload_reader& reader)
+		{
+			if (reader.remaining() < machine_profile_header_size)
+			{
+				return std::nullopt;
+			}
+			const std::uint8_t version = reader.read_u8();
+			const std::size_t part_count = reader.read_u8();
+			const std::uint16_t present_mask = reader.read_u16();
+			const std::uint16_t placeholder_mask = reader.read_u16();
+			if (version != machine_profile_version || part_count > machine_profile_max_parts ||
+			    part_count < machine_part_count || reader.remaining() < part_count * machine_part_digest_size)
+			{
+				return std::nullopt;
+			}
+			const std::uint32_t carried_bits = (1u << part_count) - 1u;
+			if ((present_mask & ~carried_bits) != 0 || (placeholder_mask & ~carried_bits) != 0 ||
+			    (present_mask & placeholder_mask) != 0)
+			{
+				return std::nullopt;
+			}
+			constexpr std::uint16_t known_bits = static_cast<std::uint16_t>((1u << machine_part_count) - 1u);
+			machine_profile profile;
+			profile.present_mask = present_mask & known_bits;
+			profile.placeholder_mask = placeholder_mask & known_bits;
+			for (machine_part_digest& digest : profile.parts)
+			{
+				for (std::uint8_t& byte : digest)
+				{
+					byte = reader.read_u8();
+				}
+			}
+			for (std::size_t skipped = 0; skipped < (part_count - machine_part_count) * machine_part_digest_size; ++skipped)
+			{
+				static_cast<void>(reader.read_u8());
+			}
+			return profile;
+		}
+
+		// A signed 64-bit value (a Unix time) travels as its u64 two's-complement bits (mail, HB-0886).
+		void write_i64(payload_writer& writer, std::int64_t value)
+		{
+			writer.write_u64(static_cast<std::uint64_t>(value));
+		}
+
+		[[nodiscard]] std::int64_t read_i64(payload_reader& reader)
+		{
+			return static_cast<std::int64_t>(reader.read_u64());
+		}
+
 		// A tile position on the wire: x then y, each a signed 16-bit.
 		template <typename message_type>
 		void read_tile_position(payload_reader& reader, message_type& value)
@@ -768,6 +839,10 @@ namespace hb::shared::net
 		writer.write_fixed_string(name, account_name_size);
 		writer.write_fixed_string(password, account_password_size);
 		write_build_token(writer, build);
+		if (build.has_value() && profile.has_value())
+		{
+			write_machine_profile(writer, *profile);
+		}
 		return writer.take();
 	}
 
@@ -778,6 +853,10 @@ namespace hb::shared::net
 			request.name = reader.read_fixed_string(account_name_size);
 			request.password = reader.read_fixed_string(account_password_size);
 			request.build = read_build_token(reader);
+			if (request.build.has_value())
+			{
+				request.profile = read_machine_profile(reader);
+			}
 		});
 	}
 
@@ -786,7 +865,20 @@ namespace hb::shared::net
 		payload_writer writer(id);
 		writer.write_u8(static_cast<std::uint8_t>(result));
 		write_character_list(writer, characters);
-		write_server_window(writer, result == login_result::clock_skew, server_window);
+		switch (result)
+		{
+		case login_result::clock_skew:
+			writer.write_u32(server_window);
+			break;
+		case login_result::ok:
+			writer.write_u64(ledger_id);
+			break;
+		case login_result::account_suspended:
+			write_i64(writer, suspended_until);
+			break;
+		default:
+			break;
+		}
 		return writer.take();
 	}
 
@@ -796,7 +888,20 @@ namespace hb::shared::net
 		{
 			response.result = static_cast<login_result>(reader.read_u8());
 			response.characters = read_character_list(reader);
-			response.server_window = read_server_window(reader);
+			switch (response.result)
+			{
+			case login_result::clock_skew:
+				response.server_window = read_server_window(reader);
+				break;
+			case login_result::ok:
+				response.ledger_id = reader.read_u64();
+				break;
+			case login_result::account_suspended:
+				response.suspended_until = read_i64(reader);
+				break;
+			default:
+				break;
+			}
 		});
 	}
 
@@ -954,6 +1059,10 @@ namespace hb::shared::net
 		writer.write_fixed_string(password, account_password_size);
 		writer.write_fixed_string(character, character_name_size);
 		write_build_token(writer, build);
+		if (build.has_value() && ledger_id.has_value())
+		{
+			writer.write_u64(*ledger_id);
+		}
 		return writer.take();
 	}
 
@@ -965,6 +1074,10 @@ namespace hb::shared::net
 			request.password = reader.read_fixed_string(account_password_size);
 			request.character = reader.read_fixed_string(character_name_size);
 			request.build = read_build_token(reader);
+			if (request.build.has_value() && reader.remaining() >= sizeof(std::uint64_t))
+			{
+				request.ledger_id = reader.read_u64();
+			}
 		});
 	}
 
@@ -975,7 +1088,17 @@ namespace hb::shared::net
 		writer.write_fixed_string(world_host, host_name_size);
 		writer.write_u16(world_port);
 		writer.write_fixed_string(ticket, ticket_hex_size);
-		write_server_window(writer, result == enter_game_result::clock_skew, server_window);
+		switch (result)
+		{
+		case enter_game_result::clock_skew:
+			writer.write_u32(server_window);
+			break;
+		case enter_game_result::account_suspended:
+			write_i64(writer, suspended_until);
+			break;
+		default:
+			break;
+		}
 		return writer.take();
 	}
 
@@ -987,7 +1110,17 @@ namespace hb::shared::net
 			response.world_host = reader.read_fixed_string(host_name_size);
 			response.world_port = reader.read_u16();
 			response.ticket = reader.read_fixed_string(ticket_hex_size);
-			response.server_window = read_server_window(reader);
+			switch (response.result)
+			{
+			case enter_game_result::clock_skew:
+				response.server_window = read_server_window(reader);
+				break;
+			case enter_game_result::account_suspended:
+				response.suspended_until = read_i64(reader);
+				break;
+			default:
+				break;
+			}
 		});
 	}
 
@@ -2126,16 +2259,6 @@ namespace hb::shared::net
 				return std::nullopt;
 			}
 			return value;
-		}
-
-		[[nodiscard]] std::int64_t read_i64(payload_reader& reader)
-		{
-			return static_cast<std::int64_t>(reader.read_u64());
-		}
-
-		void write_i64(payload_writer& writer, std::int64_t value)
-		{
-			writer.write_u64(static_cast<std::uint64_t>(value));
 		}
 	} // namespace
 
@@ -6832,6 +6955,7 @@ namespace hb::shared::net
 		writer.write_u64(account_id);
 		writer.write_u64(character_id);
 		writer.write_fixed_string(character_name, character_name_size);
+		writer.write_u64(connection_id);
 		return writer.take();
 	}
 
@@ -6843,6 +6967,7 @@ namespace hb::shared::net
 			request.account_id = reader.read_u64();
 			request.character_id = reader.read_u64();
 			request.character_name = reader.read_fixed_string(character_name_size);
+			request.connection_id = reader.read_u64();
 		});
 	}
 

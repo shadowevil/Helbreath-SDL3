@@ -37,6 +37,11 @@ namespace hb::server
 		std::erase_if(m_entries, [ticket](const pending_entry& entry) { return entry.ticket == ticket; });
 	}
 
+	std::size_t pending_entries::cancel_account(std::int64_t account_id)
+	{
+		return std::erase_if(m_entries, [account_id](const pending_entry& entry) { return entry.account_id == account_id; });
+	}
+
 	bool pending_entries::has_account(std::int64_t account_id) const
 	{
 		return std::ranges::any_of(m_entries,

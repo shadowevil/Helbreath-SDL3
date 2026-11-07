@@ -79,9 +79,11 @@ namespace hb::server
 	[[nodiscard]] write_op provenance_row_remove(std::int64_t uid, item_holder expected);
 	// One pulled copy: `values` are load_item_copies' columns; the builder adds the id and the instant.
 	[[nodiscard]] write_op quarantine_row_insert(std::int64_t id, hb::shared::db::fields values, std::int64_t now);
+	// `connection_id`: the holder's session's connection_ledger row (HB-0886), nullopt when no session holds the item.
 	[[nodiscard]] write_op flag_event_insert(std::int64_t id, std::int64_t account_id,
 	                                         std::optional<std::int64_t> character_id, flag_kind kind, std::int64_t uid,
-	                                         std::optional<std::int64_t> quarantine_id, std::int64_t now);
+	                                         std::optional<std::int64_t> quarantine_id,
+	                                         std::optional<std::int64_t> connection_id, std::int64_t now);
 
 	// One live row holding an item_uid, as the verdict read found it.
 	struct item_copy

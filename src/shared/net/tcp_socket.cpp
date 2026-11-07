@@ -26,6 +26,26 @@ namespace hb::shared::net
 			return static_cast<SOCKET>(handle);
 		}
 
+		// HB-0886: an accepted peer's address as text; empty when the family is neither IPv4 nor IPv6.
+		std::string peer_address_text(const sockaddr_storage& peer)
+		{
+			std::array<char, INET6_ADDRSTRLEN> text{};
+			const void* address = nullptr;
+			if (peer.ss_family == AF_INET)
+			{
+				address = &reinterpret_cast<const sockaddr_in*>(&peer)->sin_addr;
+			}
+			else if (peer.ss_family == AF_INET6)
+			{
+				address = &reinterpret_cast<const sockaddr_in6*>(&peer)->sin6_addr;
+			}
+			if (address == nullptr || inet_ntop(peer.ss_family, address, text.data(), text.size()) == nullptr)
+			{
+				return {};
+			}
+			return std::string(text.data());
+		}
+
 		bool set_non_blocking(SOCKET native)
 		{
 			u_long non_blocking = 1;
@@ -82,7 +102,8 @@ namespace hb::shared::net
 		: m_handle(std::exchange(other.m_handle, invalid_socket_handle)),
 		  m_connecting(std::exchange(other.m_connecting, false)),
 		  m_failure_report(other.m_failure_report),
-		  m_connect_failure(std::move(other.m_connect_failure))
+		  m_connect_failure(std::move(other.m_connect_failure)),
+		  m_peer_address(std::move(other.m_peer_address))
 	{
 	}
 
@@ -95,6 +116,7 @@ namespace hb::shared::net
 			m_connecting = std::exchange(other.m_connecting, false);
 			m_failure_report = other.m_failure_report;
 			m_connect_failure = std::move(other.m_connect_failure);
+			m_peer_address = std::move(other.m_peer_address);
 		}
 		return *this;
 	}
@@ -562,7 +584,9 @@ namespace hb::shared::net
 			return socket_result::closed;
 		}
 
-		const SOCKET native = ::accept(to_native(m_handle), nullptr, nullptr);
+		sockaddr_storage peer{};
+		int peer_length = static_cast<int>(sizeof(peer));
+		const SOCKET native = ::accept(to_native(m_handle), reinterpret_cast<sockaddr*>(&peer), &peer_length);
 		if (native == INVALID_SOCKET)
 		{
 			const int last_error = WSAGetLastError();
@@ -582,6 +606,7 @@ namespace hb::shared::net
 
 		out_client.close();
 		out_client.m_handle = static_cast<std::uintptr_t>(native);
+		out_client.m_peer_address = peer_address_text(peer);
 		return socket_result::ok;
 	}
 

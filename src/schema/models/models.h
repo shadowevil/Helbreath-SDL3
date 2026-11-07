@@ -3,6 +3,7 @@
 #include "shared/game/affix.h"
 #include "shared/game/map_file.h"
 #include "shared/net/protocol.h"
+#include "shared/util/password.h"
 
 #include <schemata/model/model.h>
 
@@ -51,6 +52,14 @@ namespace hb::shared::schema::models
 
 	// player: chat_command_log.arguments, the joined argument values (HB-0478).
 	inline constexpr int chat_command_log_arguments_max_length = 255;
+
+	// player: the connection ledger and bans (HB-0886). A machine part, generic set or account-machine id is an
+	// HMAC-SHA256 digest; the account token is 16 random bytes; an IP is text up to the longest IPv6 form.
+	inline constexpr int machine_digest_bytes = static_cast<int>(hb::shared::password::sha256_digest_bytes);
+	inline constexpr int account_token_bytes = 16;
+	inline constexpr int ip_address_max_length = 45;
+	inline constexpr int ban_reason_max_length = 200;
+	inline constexpr int ban_note_max_length = 500;
 
 	// player: mail_letters (HB-0605), the letter's byte caps on the wire; the visible caps (64 and 512) are the server's.
 	inline constexpr int mail_subject_max_length = 256;
@@ -202,6 +211,13 @@ namespace hb::shared::schema::models
 		table_builder& max_length(int length)
 		{
 			last().max_length = length;
+			return *this;
+		}
+
+		// With max_length(n) <= 255: CHAR(n) for text, BINARY(n) for a blob, every value exactly n (HB-0886 digests).
+		table_builder& fixed_length()
+		{
+			last().fixed_length = true;
 			return *this;
 		}
 

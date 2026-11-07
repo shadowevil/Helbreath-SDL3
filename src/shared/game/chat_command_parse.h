@@ -118,7 +118,9 @@ namespace hb::shared::game
 	//   --<name> <value>  gives any other parameter by name; the next word is its value
 	// The remaining plain words bind, in order, to the value parameters not named. A boolean is never a plain word,
 	// and a single-dash word ("-force", a dash then a letter) is refused; "-5" stays a value. Commands with a
-	// text_rest parameter take no flags.
+	// text_rest parameter take flags only when they also have a boolean or flag_only parameter (HB-0886); such a
+	// command reads its words left to right, and the first plain word that lands on the text_rest slot takes the rest
+	// of the line whole (a dash word after it is text).
 	inline constexpr char chat_flag_dash = '-';
 	// what starts every flag word; a flag's name follows it
 	inline constexpr std::string_view chat_flag_prefix = "--";
@@ -131,7 +133,7 @@ namespace hb::shared::game
 	[[nodiscard]] bool is_chat_flag(std::string_view word);
 	// The name a flag sets a parameter by: its name_key's last segment, lowered.
 	[[nodiscard]] std::string chat_parameter_flag_name(const chat_command_parameter_def& parameter);
-	// Whether the command reads flags at all: false when any parameter is text_rest.
+	// Whether the command reads flags at all: false for a text_rest command with no boolean or flag_only parameter.
 	[[nodiscard]] bool chat_command_takes_flags(const chat_command_def& command);
 
 	// How the parser reads one word (HB-0734); the client's completion walks the same reading.
