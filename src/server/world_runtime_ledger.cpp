@@ -29,11 +29,6 @@ namespace hb::server
 
 	namespace
 	{
-		[[nodiscard]] std::int64_t now_db()
-		{
-			return unix_time::to_db(unix_time::now_unix_seconds());
-		}
-
 		[[nodiscard]] std::string_view holder_name(ledger_holder kind)
 		{
 			switch (kind)
@@ -148,7 +143,7 @@ namespace hb::server
 	void world_runtime::ledger_apply(write_unit& unit, ledger_account from, ledger_account to, int item_id,
 	                                 std::int64_t quantity)
 	{
-		const std::int64_t now = now_db();
+		const std::int64_t now = ledger_now_db();
 		const ledger_key from_key{.account = from, .item_id = item_id};
 		const ledger_key to_key{.account = to, .item_id = item_id};
 		// A source counts what it minted; any other giver passes on only what it held, so a posting never mints.
@@ -268,7 +263,11 @@ namespace hb::server
 		}
 		write_unit unit = atomic_unit(unit_ledger_settle);
 		world_runtime* const owner = this;
-		unit.on_refused = [owner]() { owner->m_ledger_settle_after = owner->m_now_seconds + ledger_refusal_backoff_seconds; };
+		unit.on_refused = [owner]()
+		{
+			++owner->m_ledger_refusals; // HB-0889: an audit read that overlapped it is read again
+			owner->m_ledger_settle_after = owner->m_now_seconds + ledger_refusal_backoff_seconds;
+		};
 		const std::map<ledger_key, std::int64_t> touched = std::move(m_ledger_touched);
 		m_ledger_touched.clear();
 		std::vector<std::int64_t> characters;
@@ -294,6 +293,7 @@ namespace hb::server
 
 	void world_runtime::undo_ledger_postings(const std::vector<ledger_delta>& postings)
 	{
+		++m_ledger_refusals; // HB-0889: an audit read that overlapped the refusal is read again
 		std::set<ledger_key> rewrite;
 		for (auto posting = postings.rbegin(); posting != postings.rend(); ++posting)
 		{
@@ -319,7 +319,7 @@ namespace hb::server
 			return;
 		}
 		write_unit unit = atomic_unit(unit_ledger_settle);
-		const std::int64_t now = now_db();
+		const std::int64_t now = ledger_now_db();
 		std::vector<std::int64_t> characters;
 		std::erase_if(keys, [this](const ledger_key& key) { return !m_ledger.is_loaded(key.account); });
 		if (keys.empty())
@@ -338,6 +338,7 @@ namespace hb::server
 		world_runtime* const owner = this;
 		unit.on_refused = [owner, keys]()
 		{
+			++owner->m_ledger_refusals; // HB-0889
 			owner->m_ledger_rewrite.insert(keys.begin(), keys.end());
 			owner->m_ledger_settle_after = owner->m_now_seconds + ledger_refusal_backoff_seconds;
 		};
@@ -491,7 +492,7 @@ namespace hb::server
 	void world_runtime::correct_ledger(write_unit& unit, const ledger_key& key, std::int64_t actual,
 	                                   ledger_check_point point, std::int64_t cause, client_session* entering)
 	{
-		const std::int64_t now = now_db();
+		const std::int64_t now = ledger_now_db();
 		const std::int64_t ledger = m_ledger.balance(key);
 		const int item_id = static_cast<int>(key.item_id);
 		stack_correction row;
@@ -721,7 +722,8 @@ namespace hb::server
 	}
 
 	void world_runtime::check_entry_ledger(client_session& session, const std::vector<stored_item>& items,
-	                                       const std::vector<stored_balance>& balances, write_unit& fixups)
+	                                       const std::vector<stored_balance>& balances, write_unit& fixups,
+	                                       std::optional<std::int64_t> created_at)
 	{
 		std::unordered_map<std::uint64_t, std::int64_t> written;
 		for (const stored_item& stored : items)
@@ -742,6 +744,11 @@ namespace hb::server
 			m_ledger.set_balance(stored.key, stored.quantity);
 		}
 		m_ledger.mark_loaded(bag);
+		if (created_at.has_value())
+		{
+			// HB-0889: never trusted - a balance from before the character existed was a deleted one's under its id
+			burn_predating_balances(fixups, balances, bag, *created_at);
+		}
 		std::map<std::int64_t, std::int64_t> actual;
 		std::map<std::int64_t, std::int64_t> since;
 		for (const hb::shared::net::inventory_item& held : session.inventory)
@@ -983,6 +990,7 @@ namespace hb::server
 			m_ledger.set_balance(balance.key, balance.quantity);
 		}
 		m_ledger.mark_globals_loaded();
+		raise_ground_ids_past_balances(); // HB-0889
 		write_unit unit = atomic_unit(unit_ledger_open);
 		for (const ground_item& pile : m_ground_items)
 		{

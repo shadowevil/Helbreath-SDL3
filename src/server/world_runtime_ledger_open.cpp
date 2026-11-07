@@ -4,7 +4,6 @@
 #include "persistence_player.h"
 
 #include "shared/util/log.h"
-#include "shared/util/unix_time.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -15,8 +14,6 @@
 namespace hb::server
 {
 
-	namespace unix_time = hb::shared::util;
-
 	bool world_runtime::sync_ledger_types(hb::shared::db::database& player)
 	{
 		const auto stored = read_ledger_types(player);
@@ -25,7 +22,7 @@ namespace hb::server
 			log::error("ledger: stack_ledger_types could not be read - the world will not serve");
 			return false;
 		}
-		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds());
+		const std::int64_t now = ledger_now_db();
 		m_ledger_boot_seconds = now;
 		m_ledger_types.clear();
 		write_unit unit = atomic_unit(unit_ledger_types);

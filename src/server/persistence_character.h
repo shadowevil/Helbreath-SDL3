@@ -44,6 +44,11 @@ namespace hb::server
 		[[nodiscard]] virtual std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
 			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) = 0;
+		// HB-0889: grouped aggregates, one statement; cells are the group columns, then the aggregates, rows ordered by
+		// the group columns. nullopt when the read failed (an empty set is no rows).
+		[[nodiscard]] virtual std::optional<hb::shared::db::row_set> select_grouped(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& group_columns,
+			const std::vector<hb::shared::db::aggregate>& aggregates, const hb::shared::db::where& condition) = 0;
 	};
 
 	// One character row, cells taken STRICTLY by name: a missing column or a wrong type throws, since a tolerant zero
@@ -77,6 +82,9 @@ namespace hb::server
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
 			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) override;
+		[[nodiscard]] std::optional<hb::shared::db::row_set> select_grouped(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& group_columns,
+			const std::vector<hb::shared::db::aggregate>& aggregates, const hb::shared::db::where& condition) override;
 
 	private:
 		hb::shared::db::connection& m_connection;
@@ -116,6 +124,9 @@ namespace hb::server
 		std::int64_t faction = 0;
 		std::int64_t engagement = 0;
 		std::optional<std::int64_t> engagement_changed_at; // HB-0519: unix seconds; NULL = never switched
+		// HB-0889: unix seconds; a ledger balance written before it belonged to a deleted holder of the same id.
+		// nullopt where a stored row lacks it (a scripted store), which trusts every balance.
+		std::optional<std::int64_t> created_at;
 		std::optional<std::int64_t> archetype_id; // HB-0629: the chosen path (hb_world archetypes); NULL = not chosen
 		bool starter_items_granted = false;       // HB-0629: the creation set was granted at a first entry
 		// HB-0563: who may see this character's level and map (net::social_visibility values)
@@ -276,6 +287,11 @@ namespace hb::server
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
 			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) override;
+		// Integer group columns and SUM, COUNT, COUNT(*) or MIN, as the scripted backend's stand-in for the database's
+		// own grouping (NULL skipped as SQL skips it); MAX or a non-integer cell is refused (nullopt).
+		[[nodiscard]] std::optional<hb::shared::db::row_set> select_grouped(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& group_columns,
+			const std::vector<hb::shared::db::aggregate>& aggregates, const hb::shared::db::where& condition) override;
 
 	private:
 		using table_key = std::pair<hb::shared::db::schema_kind, std::string>;
@@ -332,6 +348,18 @@ namespace hb::server
 				return std::nullopt;
 			}
 			return m_inner.select(schema, table, columns, condition, list);
+		}
+
+		[[nodiscard]] std::optional<hb::shared::db::row_set> select_grouped(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& group_columns,
+			const std::vector<hb::shared::db::aggregate>& aggregates, const hb::shared::db::where& condition) override
+		{
+			++m_reads;
+			if (table == m_failing_table)
+			{
+				return std::nullopt;
+			}
+			return m_inner.select_grouped(schema, table, group_columns, aggregates, condition);
 		}
 
 		[[nodiscard]] std::size_t reads() const

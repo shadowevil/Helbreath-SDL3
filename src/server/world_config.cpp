@@ -738,6 +738,12 @@ namespace hb::server
 			                          "Off: a stack that disagrees with its ledger balance is recorded and the ledger "
 			                          "takes the stack's amount. On: the stack is set silently to the ledger's amount and "
 			                          "the holder is flagged. Overdrafts are refused either way. Server-only."));
+			keys.push_back(integer_key("ledger.audit_minutes", world_config::default_ledger_audit_minutes,
+			                           static_cast<double>(world_config::ledger_audit_minutes_min), one_day_minutes,
+			                           reload_class::live,
+			                           "How often the stack ledger's server-wide audit and orphan sweep run, also once "
+			                           "at boot. A change applies from the next cycle. Server-only.",
+			                           "minutes"));
 
 			const statistics_tuning statistics;
 			keys.push_back(number_key("statistics.flush_seconds", statistics.flush_seconds, statistics_flush_low_seconds,
@@ -989,6 +995,9 @@ namespace hb::server
 		                                    static_cast<int>(hb::shared::net::max_shop_sold));
 
 		built.ledger_enforce = block("ledger").value("enforce", built.ledger_enforce); // HB-0887
+		built.ledger_audit_minutes = std::clamp(block("ledger").value("audit_minutes", built.ledger_audit_minutes),
+		                                        world_config::ledger_audit_minutes_min,
+		                                        static_cast<int>(one_day_minutes)); // HB-0889
 		built.max_players = document.value("max_players", built.max_players);
 		return built;
 	}
@@ -1192,6 +1201,7 @@ namespace hb::server
 			       left.summons == right.summons &&
 			       left.shop == right.shop && left.city_tax_percent == right.city_tax_percent &&
 			       left.buyback_pool_max == right.buyback_pool_max && left.ledger_enforce == right.ledger_enforce &&
+			       left.ledger_audit_minutes == right.ledger_audit_minutes &&
 			       left.city_hall == right.city_hall &&
 			       left.max_players == right.max_players;
 		}

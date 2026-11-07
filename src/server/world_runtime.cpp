@@ -150,6 +150,7 @@ namespace hb::server
 	{
 		m_statistics.set_sessions_kept(config.statistics.sessions_kept); // HB-0794: the boot value, not only a reload's
 		m_ledger_enforce = config.ledger_enforce; // HB-0887
+		m_ledger_audit_minutes = config.ledger_audit_minutes; // HB-0889
 		// HB-0887: a refused unit's postings leave the mirror; set before the first pump applies a completion
 		world_runtime* const ledger_owner = this;
 		m_persistence.set_ledger_refusal([ledger_owner](const std::vector<ledger_delta>& postings)
@@ -404,6 +405,7 @@ namespace hb::server
 		m_shop_rates = config.shop;
 		m_buyback_pool_max = config.buyback_pool_max; // a lower cap trims at the next sale or shop open
 		m_ledger_enforce = config.ledger_enforce;     // HB-0887: the next mismatch follows the new mode
+		m_ledger_audit_minutes = config.ledger_audit_minutes; // HB-0889: from the next cycle
 		m_ground = config.ground;
 		if (bag_limit_lowered)
 		{
@@ -981,6 +983,7 @@ namespace hb::server
 			flush_statistics_pushes(now); // HB-0794: one 0x023C per open Statistics tab per push interval, if it moved
 			service_clients(now); // flush queued messages + read/dispatch incoming client packets, every iteration
 			settle_ledger(); // HB-0887: every stack touched this pass against its ledger balance
+			step_ledger_audit(); // HB-0889: the server-wide audit and orphan sweep, one read at a time
 			if (now - m_last_world_save_seconds >= world_save_interval_seconds)
 			{
 				save_world(save_trigger_periodic, false); // safety-net flush of every live player
@@ -1023,6 +1026,7 @@ namespace hb::server
 
 		log::info("world: shutting down ({} player(s), {} login link(s) open)", m_clients.size(),
 		          m_peers.size());
+		m_ledger_audit_closed = true; // HB-0889: no audit read is queued from here on
 		announce_shutdown();
 		// Every script's state, after world_before_shutdown's subscribers ran, landed before the process ends.
 		m_script_state.save_and_drain();

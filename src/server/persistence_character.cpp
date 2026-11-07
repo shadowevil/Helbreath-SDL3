@@ -9,7 +9,9 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -49,6 +51,7 @@ namespace hb::server
 			parsed.faction = stored.integer("faction");
 			parsed.engagement = stored.integer("engagement");
 			parsed.engagement_changed_at = stored.nullable_integer("engagement_changed_at");
+			parsed.created_at = stored.nullable_integer(holder_created_at_column); // HB-0889
 			parsed.archetype_id = stored.nullable_integer("archetype_id");
 			parsed.starter_items_granted = stored.integer("starter_items_granted") != 0;
 			parsed.level_visibility = stored.integer(level_visibility_column);
@@ -162,7 +165,7 @@ namespace hb::server
 				 "hunger", "faction", "engagement", "engagement_changed_at", "archetype_id", "starter_items_granted",
 				 std::string(level_visibility_column),
 				 std::string(map_visibility_column), "criminal_count", "cur_hp", "cur_mp", "cur_sp", "critical_strikes",
-				 "experience"},
+				 "experience", std::string(holder_created_at_column)},
 				{{"id", character_id}});
 			if (!character.has_value())
 			{
@@ -433,6 +436,19 @@ namespace hb::server
 		return rows;
 	}
 
+	std::optional<hb::shared::db::row_set> connection_row_source::select_grouped(
+		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& group_columns,
+		const std::vector<hb::shared::db::aggregate>& aggregates, const hb::shared::db::where& condition)
+	{
+		hb::shared::db::row_set rows = m_connection.view(schema).select_grouped(table, group_columns, aggregates, condition);
+		// a failure and no rows both come back empty: the failure, cleared at the call's start, tells them apart
+		if (m_connection.last_failure().kind != hb::shared::db::failure_kind::none)
+		{
+			return std::nullopt;
+		}
+		return rows;
+	}
+
 	stored_character load_stored_character(row_source& source, std::int64_t character_id, std::int64_t account_id)
 	{
 		stored_character loaded;
@@ -575,6 +591,110 @@ namespace hb::server
 			for (hb::shared::db::column_index at = 0; at < columns.size(); ++at)
 			{
 				cells.push_back(row.cell(at));
+			}
+			found.append(std::move(cells));
+		}
+		return found;
+	}
+
+	std::optional<hb::shared::db::row_set> memory_row_store::select_grouped(
+		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& group_columns,
+		const std::vector<hb::shared::db::aggregate>& aggregates, const hb::shared::db::where& condition)
+	{
+		using hb::shared::db::aggregate_kind;
+		// What SQL does: COUNT(*) counts rows; SUM, COUNT(column) and MIN skip NULL; SUM and MIN of none are NULL.
+		std::vector<std::string> columns = group_columns;
+		for (const hb::shared::db::aggregate& wanted : aggregates)
+		{
+			switch (wanted.kind)
+			{
+			case aggregate_kind::sum:
+				columns.push_back("SUM(" + wanted.column + ")");
+				break;
+			case aggregate_kind::count:
+				columns.push_back("COUNT(" + wanted.column + ")");
+				break;
+			case aggregate_kind::count_all:
+				columns.push_back("COUNT(*)");
+				break;
+			case aggregate_kind::minimum:
+				columns.push_back("MIN(" + wanted.column + ")");
+				break;
+			case aggregate_kind::maximum:
+				return std::nullopt;
+			}
+		}
+		hb::shared::db::row_set found(columns);
+		const std::vector<hb::shared::db::row>* rows = held(schema, table);
+		if (rows == nullptr)
+		{
+			return found;
+		}
+		const auto counts = [](aggregate_kind kind) { return kind == aggregate_kind::count || kind == aggregate_kind::count_all; };
+		// group key -> one running value per aggregate; the map orders the groups as the database would
+		std::map<std::vector<std::int64_t>, std::vector<std::optional<std::int64_t>>> groups;
+		for (const hb::shared::db::row& existing : *rows)
+		{
+			if (!matches(existing, condition))
+			{
+				continue;
+			}
+			std::vector<std::int64_t> key;
+			for (const std::string& column : group_columns)
+			{
+				const auto cell = existing.find(column);
+				if (cell == existing.end() || !std::holds_alternative<std::int64_t>(cell->second))
+				{
+					return std::nullopt;
+				}
+				key.push_back(std::get<std::int64_t>(cell->second));
+			}
+			std::vector<std::optional<std::int64_t>>& running = groups[key];
+			if (running.empty())
+			{
+				for (const hb::shared::db::aggregate& wanted : aggregates)
+				{
+					running.push_back(counts(wanted.kind) ? std::optional<std::int64_t>(0) : std::nullopt);
+				}
+			}
+			for (std::size_t at = 0; at < aggregates.size(); ++at)
+			{
+				const aggregate_kind kind = aggregates[at].kind;
+				if (kind == aggregate_kind::count_all)
+				{
+					running[at] = *running[at] + 1;
+					continue;
+				}
+				const auto cell = existing.find(aggregates[at].column);
+				if (cell == existing.end() || std::holds_alternative<std::nullptr_t>(cell->second))
+				{
+					continue;
+				}
+				if (!std::holds_alternative<std::int64_t>(cell->second))
+				{
+					return std::nullopt;
+				}
+				const std::int64_t held_value = std::get<std::int64_t>(cell->second);
+				if (kind == aggregate_kind::count)
+				{
+					running[at] = *running[at] + 1;
+				}
+				else if (kind == aggregate_kind::sum)
+				{
+					running[at] = running[at].value_or(0) + held_value;
+				}
+				else
+				{
+					running[at] = running[at].has_value() ? std::min(*running[at], held_value) : held_value;
+				}
+			}
+		}
+		for (const auto& [key, running] : groups)
+		{
+			std::vector<hb::shared::db::value> cells(key.begin(), key.end());
+			for (const std::optional<std::int64_t>& total : running)
+			{
+				cells.push_back(total.has_value() ? hb::shared::db::value{*total} : hb::shared::db::value{nullptr});
 			}
 			found.append(std::move(cells));
 		}

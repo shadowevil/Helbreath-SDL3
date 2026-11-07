@@ -24,6 +24,10 @@ namespace hb::server
 	inline constexpr std::string_view placed_gameobjects_table = "placed_gameobjects"; // HB-0660
 	inline constexpr std::string_view placed_gameobjects_key = "id"; // server-assigned, MAX + 1 at boot
 	inline constexpr std::string_view characters_table = "characters";
+	inline constexpr std::string_view characters_key = "id"; // AUTO_INCREMENT, minted by the login server
+	// HB-0889: characters.created_at and accounts.created_at, Unix seconds: an id reused after a counter reset is told
+	// from the holder it once named by this.
+	inline constexpr std::string_view holder_created_at_column = "created_at";
 	inline constexpr std::string_view character_position_table = "character_position";
 	inline constexpr std::string_view character_jail_table = "character_jail"; // HB-0767
 	inline constexpr std::string_view buyback_history_table = "buyback_history";
@@ -33,6 +37,7 @@ namespace hb::server
 	inline constexpr std::string_view town_treasuries_table = "town_treasuries"; // HB-0516, gamedata migration 0001
 	// HB-0478: the role a world enter reads, and the chat command audit the world writes.
 	inline constexpr std::string_view accounts_table = "accounts";
+	inline constexpr std::string_view accounts_key = "id"; // AUTO_INCREMENT, minted by the login server
 	inline constexpr std::string_view character_roles_table = "character_roles";
 	inline constexpr std::string_view chat_command_log_table = "chat_command_log";
 	inline constexpr std::string_view chat_command_log_key = "id"; // server-assigned (HB-0479), MAX + 1 at boot

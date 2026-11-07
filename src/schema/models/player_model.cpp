@@ -589,6 +589,26 @@ namespace hb::shared::schema::models
 			}
 
 			{
+				// HB-0889: one row per type the stack audit found out of balance; a clean audit writes nothing. Never deleted.
+				table_builder t("ledger_audits");
+				// Identity. Server-minted (no AUTO_INCREMENT).
+				t.integer("id").key();
+				// What: world items.id, gone with its type.
+				t.integer("item_id");
+				// The finding: units minted into the world, destroyed, and held across every holder; drift is the gap.
+				t.integer("minted").check("minted >= 0");
+				t.integer("destroyed").check("destroyed >= 0");
+				t.integer("held").check("held >= 0");
+				t.integer("drift");
+				// Unix seconds.
+				t.integer("audited_at");
+				t.table_check("ck_ledger_audits_drift", "drift = minted - destroyed - held AND drift <> 0");
+				t.references_in("item_id", "world", "items", "id", schemata::ReferentialAction::cascade);
+				t.index("idx_ledger_audits_item_id", {"item_id"});
+				model.add_table(t.take());
+			}
+
+			{
 				// HB-0885: one row per flag on one holder (GM view only, never a ban). A holder's count and last event are read
 				// from here, never stored apart.
 				table_builder t("flag_events");

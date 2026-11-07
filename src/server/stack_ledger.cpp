@@ -92,6 +92,32 @@ namespace hb::server
 		m_loaded.erase(account);
 	}
 
+	std::vector<std::int64_t> stack_ledger::holders_of(ledger_holder kind) const
+	{
+		std::vector<std::int64_t> holders;
+		const ledger_key first{.account = {.kind = kind, .id = std::numeric_limits<std::int64_t>::min()},
+		                       .item_id = std::numeric_limits<std::int64_t>::min()};
+		for (auto at = m_balances.lower_bound(first); at != m_balances.end() && at->first.account.kind == kind; ++at)
+		{
+			if (holders.empty() || holders.back() != at->first.account.id)
+			{
+				holders.push_back(at->first.account.id);
+			}
+		}
+		return holders;
+	}
+
+	std::set<std::int64_t> stack_ledger::loaded_of(ledger_holder kind) const
+	{
+		std::set<std::int64_t> loaded;
+		const ledger_account first{.kind = kind, .id = std::numeric_limits<std::int64_t>::min()};
+		for (auto at = m_loaded.lower_bound(first); at != m_loaded.end() && at->kind == kind; ++at)
+		{
+			loaded.insert(at->id);
+		}
+		return loaded;
+	}
+
 #ifdef DEF_CLAUDE_TESTING
 	bool stack_ledger::self_test()
 	{
@@ -115,6 +141,10 @@ namespace hb::server
 		          ledger.is_loaded({.kind = ledger_holder::ground_pile, .id = 1}) &&
 		          ledger.balances_of(bag).size() == 2 && ledger.balance({bag, gold}) == held_gold,
 		      "stack ledger: a loaded holder lists its balances; globals load together");
+		check(ledger.holders_of(ledger_holder::bag) == std::vector<std::int64_t>{character, character + 1} &&
+		          ledger.loaded_of(ledger_holder::bag) == std::set<std::int64_t>{character} &&
+		          ledger.holders_of(ledger_holder::letter).empty(),
+		      "stack ledger: a kind's holders with a balance, once each, and its loaded holders");
 		ledger.set_balance({bag, arrows}, 0);
 		check(ledger.balance({bag, arrows}) == 0 && ledger.balances_of(bag).size() == 1,
 		      "stack ledger: a balance set to 0 is erased (absence is 0)");

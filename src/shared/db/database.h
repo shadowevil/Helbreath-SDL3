@@ -61,6 +61,23 @@ namespace hb::shared::db
 		std::int64_t bound = 0;
 	};
 
+	// What select_grouped computes over a column (HB-0889). count_all is COUNT(*) and names no column.
+	enum class aggregate_kind : std::uint8_t
+	{
+		sum,
+		count,
+		count_all,
+		minimum,
+		maximum,
+	};
+
+	// One aggregate of select_grouped: aggregate{aggregate_kind::sum, "quantity"}; column is empty for count_all.
+	struct aggregate
+	{
+		aggregate_kind kind = aggregate_kind::count_all;
+		std::string column;
+	};
+
 	// One column matching any of a list, AND-combined with a read's where: one_of{"id", {7, 9, 12}} - a whole list of
 	// keys resolved in one statement (HB-0624). An empty list matches no row; a NULL in it matches nothing.
 	struct one_of
@@ -523,6 +540,12 @@ namespace hb::shared::db
 		// The join's rows `condition` matches (its columns named "<alias>.<column>"), one statement. Cells are typed by
 		// the model on a side in this view's schema, otherwise by Schemata. Empty on none or on failure (logged).
 		[[nodiscard]] row_set select_rows(const join_spec& join, const where& condition, int limit = 0);
+
+		// Grouped aggregates over the rows `condition` matches, one statement (HB-0889). Cells are the group columns, then
+		// the aggregates, in the order given; an integer SUM is int64; rows come ordered by the group columns. Columns are
+		// named as Schemata names them ("SUM(quantity)", "COUNT(*)"). Empty on none or on failure (logged).
+		[[nodiscard]] row_set select_grouped(const std::string& table, const std::vector<std::string>& group_columns,
+		                                     const std::vector<aggregate>& aggregates, const where& condition);
 
 		[[nodiscard]] std::int64_t count(const std::string& table, const where& condition);
 		// The rows `condition` AND `range.column > range.bound` matches, one statement; -1 on failure.

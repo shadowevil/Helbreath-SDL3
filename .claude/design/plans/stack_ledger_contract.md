@@ -3,7 +3,7 @@
 Status: FINAL from the server side (2026-11-07), folding in the sql review
 (`.claude/design/plans/stack_ledger_schema_review.md`, C1-C11, R5, R7, R8) and the PM's rulings 1-5. Builds on HB-0885
 (31332b64) and HB-0886 (44e92335). One item for sql to accept before writing: S6 (`stack_ledger_types`, the
-mechanism C10 asks for). The server-wide audit WAITS for R5 (sect. 3).
+mechanism C10 asks for). The server-wide audit and orphan sweep (HB-0889) are sect. 4.10.
 
 ## 0. Facts this rests on (verified by reading the code and the review's measurements, 2026-11-07)
 
@@ -47,10 +47,11 @@ Source reasons (kind 7 `holder_id`, never renumbered): 1 opening, 2 creature_dro
 5 alchemy, 6 cooking, 7 fishing, 8 herb_gather, 9 resource_gather, 10 spell, 11 gm_command, 12 creation_set,
 13 path_grant, 14 system_mail, 15 level_gold, 16 script_bonus, 17 adjustment.
 Sink reasons (kind 8): 1 shop_charge, 2 repair, 3 spell_learn, 4 profession_learn, 5 postage, 6 item_use, 7 ammo,
-8 recipe_input, 9 gm_command, 10 despawn, 11 buyback_trim, 12 holder_gone (reserved for the audit sweep),
+8 recipe_input, 9 gm_command, 10 despawn, 11 buyback_trim, 12 holder_gone (the audit's orphan sweep, 4.10),
 13 retired_type, 15 adjustment. 14 is never posted (it was became_whole; a type turning whole retires through 13),
 and the SQL CHECK keeps 1-15.
-`stack_corrections.check_point`: 1 stack change, 2 world entry, 3 audit (reserved, waits for R5), 4 overdraft.
+`stack_corrections.check_point`: 1 stack change, 2 world entry, 3 audit (reserved, never written: the audit records
+drift in `ledger_audits` and orphans by their sink 12 posting, 4.10), 4 overdraft.
 `flag_events.flag_kind` 2 = stack correction. `ground_items.placed_by_character_id` NULL = placed by the game (or by
 a since-deleted character).
 
@@ -88,9 +89,10 @@ can be flagged; ground / treasury corrections are logged and recorded, not flagg
 int NULL, right after `owner_protect_until` (C8); `references_in(... "player", "characters", "id", set_null)`;
 `idx_ground_items_placed_by_character_id`. Additive; no migration (NULL is the truth for existing piles).
 
-### S5 `ledger_audits` - NOT in this wave
-Its only writer is the audit, which waits for R5; a table with no writer is not shipped. It arrives with the
-audit phase, shaped as the review's C9.
+### S5 `ledger_audits` (HB-0889)
+Shipped with the audit (4.10), shaped as the review's C9: server-minted `id`, `item_id` FK items cascade (a deleted
+type cascades its balances too, X30), `minted` / `destroyed` / `held` >= 0, `ck_ledger_audits_drift`. Its only writer
+is the audit; a clean audit writes nothing.
 
 ### S6 `hb_player.stack_ledger_types` (new; the record C10 asks for - sql to accept)
 One row per type the ledger covers. `item_id` int key, `references_in(... "world", "items", "id", cascade)`;
@@ -119,14 +121,8 @@ The server code requires: S1-S4 and S6 ensured, and player data migration 0009 a
 
 ## 3. Waits for R5 (the user's call; not in this build)
 
-- The server-wide audit (source - sink = sum of balances, per type) at boot and every 15 minutes, its drift
-  adjustment (source 17 / sink 15 from the audit), check point 3, `ledger_audits` (S5).
-- The orphan sweep riding the audit (sink 12 for balances whose holder is gone: deleted characters, cascaded rows).
-  Until it lands, those balances stay as held: harmless, they keep the identity, and nothing reads them.
-- No C++ summing loop, no stub, no config key for it in this build.
-- The Schemata requirement (runtime aggregates over a qualified table; usage: runtime `add_table` models, no entity
-  types, `hb_player`.`stack_balances`, the runtime row API; evidence: raw MySQL 200k rows, grouped 225-800 ms vs
-  read-all 258 ms) is the review's draft, for the PM to file.
+Unblocked by Schemata rc.28 `aggregate_rows`: the audit and the orphan sweep are sect. 4.10 (HB-0889), on the config
+key `ledger.audit_minutes`.
 
 ## 4. Server section (server agent writes it)
 
@@ -206,7 +202,7 @@ handle_use_item_on_item (dyes, tools) (sink 6); 34 world_runtime_combat.cpp:cons
 world_runtime_cooking.cpp:take_recipe_inputs (sink 8); 36 world_runtime_world_controls.cpp:take_item (sink 9); 37
 world_runtime_ground_items.cpp:despawn_ground_items (sink 10; the unit becomes atomic for stackables); 38
 world_runtime_shops.cpp:trim_buyback_pool, sell with the pool off (sink 11); 39 src/loginserver/accounts.cpp:
-delete_character, content cascades (no posting; the sweep waits for R5).
+delete_character, content cascades (no posting; the orphan sweep burns them to sink 12, 4.10).
 Compensations: 40 world_runtime_shops.cpp:revert_shop_sale, revert_shop_buyback; 41 world_runtime_mail.cpp:
 revert_mail_take, revert_mail_send, revert_mail_return, withdraw_bag_units, deposit_bag_units, mint_parked_stack,
 park_mail_bag; 42 world_runtime_paths.cpp:revert_starter_grant, world_runtime_provenance.cpp:drop_undo,
@@ -246,10 +242,152 @@ No packet change. Client FYI: a stack may change with no notice (snapshot resend
 - Enforce does not reset letters, or buy-back rows at entry: those adopt.
 - A live `max_stack` reload is not re-synced to S6 until the next boot.
 
+### 4.10 Audit (HB-0889)
+ACCEPTED 2026-11-07 with the PM's rulings (config key; no correction rows for orphans; adjust on the first sighting;
+the id seeding in this change; the sweep every cycle), then the reviews' fixes (every cycle finishes; reused character
+and account ids, with a clock-skew margin and no double burn). Built in `world_runtime_ledger_audit.cpp`. Builds on the sql side's `database::select_grouped`
+(rc.28 `aggregate_rows`) and `hb_player.ledger_audits` (server-minted `id`; `item_id` FK items cascade;
+`ck_ledger_audits_drift`). No packet change. The server's `row_source` gains a `select_grouped` (the worker's
+`connection.view(schema).select_grouped`; a failure and no rows both come back empty, told apart by `last_failure()`;
+scripted by the self-test store).
+
+**Consistency (why no in-flight posting is miscounted).**
+- Every read is a `read_job` on the persistence queue. The worker runs it on its one connection after every unit queued
+  before it has committed (`plan_batch` ends a batch at a read; `persistence_worker.cpp`, read). The world is the only
+  writer of `stack_balances` (D9) and every posting is an atomic unit moving a quantity between two accounts of ONE
+  item, so between units each type's identity holds exactly. The tick only folds the result: nothing waits on it.
+- Identity is per type and a posting touches one type, so each type is read in its own job and each job is exact.
+- The one known false-drift window is 4.9's: a refused unit, then a later unit's absolute values still counting its
+  delta until the re-write lands. A tick counter `m_ledger_refusals` is raised by the ledger refusal hook and by the
+  settle / re-write `on_refused`. A type job is queued only while `m_ledger_rewrite` is empty, and its result is
+  DISCARDED (nothing written) when the counter moved between its enqueue and its completion; the type is re-read
+  after `ledger_refusal_backoff_seconds`, inside the same cycle. Enough because completions apply in FIFO order: a
+  refusal ahead of the job reaches the tick first, and one handled before the enqueue has its re-write queued ahead
+  (`undo_ledger_postings` enqueues at once) or still waiting (no enqueue).
+- Rejected: a forget-style barrier then a second read (the read job is already the barrier); folding the mirror (it
+  holds only loaded holders); one whole-table statement (below, cost).
+
+**Cycle.** At boot (the first loop pass, queued after the boot opening unit; boot does not wait for it), then every
+`ledger.audit_minutes`. One read in flight at a time; none is queued once the loop has ended.
+1. Type list: `select_grouped(stack_balances, {item_id}, {count_all}, {})` - every type holding any row, including
+   types that left the ledger and still hold balances.
+2. One job per type, the next queued by the first loop pass after the previous one completed (so writes queued
+   meanwhile land between): `select_grouped(stack_balances, {holder_kind}, {sum quantity}, {item_id = t})`. A pure
+   `fold_ledger_audit` maps the at most 8 cells: minted = the kind 7 cell (every source reason), destroyed = the kind 8
+   cell (every sink reason), held = the kind 1-6 cells; a missing cell is 0. drift = minted - destroyed - held.
+3. drift 0: nothing written. Otherwise ONE atomic unit: a `ledger_audits` row (id from `m_ledger_audit_ids`, MAX + 1 at
+   boot; the snapshot's minted, destroyed, held, drift; `audited_at`) and the adjustment of a world counter only:
+   drift > 0 raises sink 15 by drift, drift < 0 raises source 17 by -drift, written as the mirror's current counter
+   plus that amount (postings since the read keep the identity, so the next audit reads 0). The unit carries its
+   `ledger_delta` so a refusal reverts the mirror. Posted on the first sighting: the read is exact, and the
+   `ledger_audits` row is the trail. `log::warning("ledger: audit item {}: minted {} destroyed {} held {} drift {}")`.
+   Ledger-only in grace and enforce alike: no kind 1-6 balance, no stack, no correction, no flag.
+4. The orphan sweep (every cycle), then the next cycle is armed.
+
+**Every cycle finishes, so the sweep always runs.**
+- A type read that fails or is discarded is tried at most `ledger_audit_type_tries_max` (3) times a cycle; past it, one
+  warning and the type waits for the next cycle. The type list gets the same tries; past them, one warning and the
+  cycle only sweeps.
+- A refused re-write holds the type reads at most `ledger_audit_rewrite_wait_max_seconds` (as many back-offs as a read
+  gets tries: 90 s); past it,
+  one warning and the remaining types wait for the next cycle (a re-write refused for good, such as a deleted
+  `world.items` row the X30 FK refuses, would otherwise hold them forever).
+- A read job catches a throw and answers a failure. A read with no completion at all (the worker dropped it) is given
+  up after `ledger_audit_job_timeout_seconds` (600 s), as a failed read; every job carries a serial, so its late
+  completion, if it ever comes, is ignored.
+
+**Orphan sweep (sink 12 holder_gone).**
+- Kinds 4 and 6, on the tick: the mirror holds every pile and treasury balance and the world every pile and
+  treasury, so a kind 4 balance with no `m_ground_items` pile, or a kind 6 balance with no `m_town_treasuries`
+  entry, is an orphan. A pass boundary is consistent: a pile and its posting change in the same pass, and a refused
+  pickup's revert and restore apply in the same pump.
+- Kinds 1, 2, 3, 5, one read job per kind: (a) `select_grouped(stack_balances, {holder_id}, {count_all,
+  count updated_at, minimum updated_at}, {holder_kind = k})` - the distinct holders, whether each has an opening row
+  (no write time) and its earliest write; (b) which exist: `one_of` lists of `ledger_orphan_ids_per_read` (1000)
+  against `characters`, `accounts` (with their `created_at`), `mail_letters` (hb_player) and `buyback_history`
+  (hb_gamedata); (c) `read_balances` of the missing ids, and of the suspects below. Existence and row reads only; the
+  database does every count.
+- Completion: each orphan holder NOT loaded in the mirror gets its read rows loaded, each balance burned to sink 12
+  in one atomic unit, and is forgotten. Orphans from character deletion are routine: the sink 12 posting is the record,
+  with no `stack_corrections` row and no flag; one `log::info` summary per cycle whose sweep found any. A holder
+  loaded when the read was queued or when it completes (a left character's parking or escrow, a letter just sent) is
+  skipped until a later cycle: it may have been written after the read. Grace and enforce alike.
+
+**Reused ids (characters, accounts).** Their ids are AUTO_INCREMENT, minted by the login server. MySQL 8.4 keeps the
+counter across a restart, but a table rebuild that copies rows can reset it, so a new holder can take a deleted
+holder's id while that id still has balances; in enforce mode its world entry would set its stack to the orphan
+amount. The world never trusts such a balance: one written more than `ledger_reused_id_margin_seconds` (600 s, PM
+ruling) before the holder's `created_at` (an opening row, with no write time, counts from its type's S6 `opened_at`)
+belonged to the gone holder and is burned to sink 12, never adopted and never enforced (`balance_predates_holder`).
+The margin is clock skew: `created_at` is the login server's clock, `updated_at` the world's, and a creation set
+written seconds after a login host ahead of the world would otherwise read as older than its character; a reset
+counter's gone holder predates by far more.
+- At world entry (`check_entry_ledger`, from `characters.created_at` read with the character): before the bag's stack
+  check, with one `log::warning` naming the character. A NULL `created_at` (a scripted store) trusts every balance.
+- In the sweep, for kinds 1 and 2: a holder that exists but was created (less the margin) after its earliest write, or
+  after the earliest type opening while it holds an opening row, is a suspect; its rows are read and only those from
+  before its creation are burned. A holder older than the ledger is never a suspect, so the read stays small.
+- No double burn with an entry: an entry burns the same rows from its own preload read, so the sweep leaves a bag alone
+  whose character has a preload reserved (`m_pending.has_character`) or any unit queued since the sweep read was
+  queued (`written_since`: it entered, or an id was reused and entered, inside the read window), as it leaves a loaded
+  holder. Its burn unit counts as each character's write (`enqueue_characters_unit`), so a preload read queued before
+  the burn, which read the rows it removes, is refused as written since (`answer_preload`: `server_error`). The
+  login server maps that straight to `enter_game_result::server_error` with no retry: that enter fails once and the
+  player clicks again. Bounded: once per suspect, or once per cycle while the burn unit keeps being refused.
+- Letter and buy-back ids are the world's own: `m_mail_letter_ids` / `m_buyback_ids` seed at max(table MAX,
+  `max_of(stack_balances, holder_id, {holder_kind})`) and `m_next_ground_item_id` starts past every kind 4 balance in
+  the mirror, so a new letter, buy-back row or pile never takes an orphan's id. (`buyback_history.id` is AUTO_INCREMENT
+  in the schema, but every insert names the id the world seeded.)
+- Creation and load otherwise cannot race the sweep: a holder row is inserted in the same atomic unit as its first
+  posting (sell, mail send) or before any balance (character create), and a load only reads holders that exist.
+
+**Check point 3.** Stays reserved: drift has no holder and lives in `ledger_audits`; an orphan's record is its sink 12
+posting. Nothing writes check point 3.
+
+**Cadence.** `ledger.audit_minutes` in worldserver.json's existing `ledger` block, beside `ledger.enforce` (tunables of
+this kind are config there, e.g. `scripts.state_save_seconds`): default `default_ledger_audit_minutes = 15`, floor 1;
+a reload applies from the next arming.
+
+**Cost.** DEV (measured 2026-11-07, read-only): 118 rows (88 bag, 2 treasury, 28 source) over 28 types; no orphan bag;
+drift 0 on every type; the per-type statement's plan is `ref` on `idx_stack_balances_item`. A cycle there is ~35
+statements. At 200k rows (measured by sql on an `hb_verify_*` copy, minus the connect baseline): gold's per-type read
+209 ms (a non-covering `ref`, 60k rows), a small type's 1 ms; the type list 57 ms (covering); kind 1's distinct
+holders (50k) 96 ms (covering on `PRIMARY`). The R5 trap is a GROUP BY over the whole table, which the audit never
+issues. Each is one job on the worker, never on the tick; acceptable at a 15-minute cadence (sql, PM), no new index
+(`quantity` stays unindexed). Unmeasured: the distinct-holder read now also counts and takes the minimum of
+`updated_at`, which `PRIMARY` does not cover.
+
+**Self-tests (`world_runtime_self_test_ledger.cpp`, `self_test_ledger_audit`, cases 8-20).** The fold and the `finish_`
+completions are driven with scripted values (as `finish_ledger_forget` is) and the outgoing units read.
+8. The fold: kind 7, 8 and 1-6 cells to minted, destroyed, held; a missing cell reads 0. The reads over the scripted
+   store: the type list, one type's sums, a bag and a letter whose row is gone (and not a living bag), a reused id as
+   a suspect (and not an older character), a failed read as nullopt.
+9. A clean type writes no unit.
+10. drift +d: one unit with a `ledger_audits` row (its CHECK holds) and sink 15 raised by d; drift -d: source 17.
+    Bag stacks, kind 1-6 balances and `stack_corrections` untouched, the same with enforce on; re-folding with the
+    adjustment reads 0.
+11. A refusal counted between enqueue and completion discards the type; a waiting re-write holds the enqueue.
+12. A refused adjustment unit: the mirror's counter reverts.
+13. Sweep: an unloaded orphan bag burned to sink 12 with no correction row and no flag; a holder loaded now or at the
+    enqueue skipped; a kind 4 balance with no pile burned on the tick, a lying pile's kept.
+14. Seeding: the letter and buy-back floor past both the table and the balances (a failed read refuses the seed); new
+    ground ids past every pile id a balance names.
+15. Cadence: a whole cycle at the first pass, one read at a time; the next waits `ledger.audit_minutes`.
+16. Budget: a type whose read keeps failing is given up after 3 tries and the cycle sweeps and ends; a failing type
+    list the same, the cycle then only sweeping; a re-write refused past 90 s no longer holds the reads.
+17. A read with no completion is given up after the timeout: the type list is asked again, a type read counts as a
+    failed try, an orphan read leaves its kind for the next cycle; each late completion is ignored.
+18. Reused id: at entry, a dated balance from before the character's creation and an opening from before it are burned
+    to sink 12; one written since is kept, and a character older than the ledger keeps its opening row. In the sweep,
+    a suspect's rows from before its creation are burned, the rest left in the table unloaded.
+19. Clock skew: a row a few seconds before its holder's creation is kept at entry and is no suspect in the sweep.
+20. No double burn: a bag whose character has a preload reserved, or was written since the read was queued, is left to
+    its entry; a burn marks the character written, so an earlier-queued preload is refused.
+
 ## 5. Crash safety
 Every posting is in its move's unit; absolute overwrites replay the same values. The one window where the DB
 identity is off (a refused delta already written by a later unit, before the fix lands) cannot be detected until
-the audit lands (R5); it never changes a player's stack. The mirror is rebuilt from the DB at boot and entry.
+the next audit (4.10), which closes it with an adjustment; it never changes a player's stack. The mirror is rebuilt from the DB at boot and entry.
 
 ## 6. Findings
 F1 (existing, low): a script-raised gold pickup removes the pile with `left < 0` in `take_top_ground_item`, minting
@@ -258,16 +396,27 @@ the raise. Fixed in this build: `on_gold_gaining` refuses a raise at pickup (PM 
 ## 7. Decisions (settled by the PM unless noted)
 D1 account model sect. 1. D2 absence = 0, held by the DB (C2). D3 grace (`ledger.enforce = false`) on DEV; enforce
 after a soak with no unexplained grace rows (the user's call). D4 overdraft refusal on in both modes. D5 no posting
-journal. D6 no batching in this build. D7 the audit waits for R5. D8 the statistic uses `placed_by_character_id`.
+journal. D6 no batching in this build. D7 the audit and orphan sweep are 4.10 (HB-0889). D8 the statistic uses `placed_by_character_id`.
 D9 the login server never writes the ledger. D10 no GM bypass in enforce mode. Open: S6 (sql to accept).
 
 ## 8. Risks
 - R1 The check is only as independent as the chokepoint: a path that posts and writes the same wrong amount is not
   caught. A self-test asserts every path in 4.7 posts.
 - R2 Enforce mode with a missed path removes legitimate units. Grace first.
-- R3 Compensations must re-write touched balances; without the audit, a miss here is invisible until R5 lands.
+- R3 Compensations must re-write touched balances; a miss shows as drift at the next audit (4.10).
 - R4 The mirror lifetime of a left character's bag while parking / escrow exists.
-- R5 No identity check at all until the audit phase: ledger-internal drift goes undetected in this build.
+- R5 Ledger-internal drift is found by the audit (4.10) at boot and every `ledger.audit_minutes`, not as it happens.
 - R6 `max_stack` flips move types in and out (S6); a flip is a burst of openings or retirements at the next loads.
 - R7 +20% worker time per shot (derived); stress-test before release.
-- R8 Deleted characters' balances accumulate until the sweep (rows only; derived small).
+- R8 Deleted characters' balances stay until the next orphan sweep (4.10), at most one cycle.
+- R9 (review finding 4, left as is) A holder loaded and wholly forgotten between a sweep read's enqueue and its
+  completion, and written in between, would have the rows as read burned, older than the table's. No flow reaches it
+  (a gone holder cannot be loaded); were one to, the next audit reads the drift and adjusts it.
+- R10 Before enforce (4.10, not fixed now):
+  (a) a suspect whose rows all prove its own still moves its character's write serial (the burn unit names every
+  suspect, `world_runtime_ledger_audit.cpp` finish_ledger_orphan_sweep), so a preload queued before it is refused
+  for nothing;
+  (b) `m_character_last_write` gains one entry per swept deleted character, never pruned: bounded by deletions;
+  (c) a refused entry `ledger_open` unit puts the predating balances back into the loaded bag through
+  `undo_ledger_postings`, so in enforce mode the settle could trust them for that session. A self-test must drive
+  that refusal before enforce is turned on.

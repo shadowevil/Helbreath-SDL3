@@ -65,7 +65,7 @@ namespace hb::server
 		gm_command = 9,
 		despawn = 10,
 		buyback_trim = 11,
-		holder_gone = 12, // reserved: the audit's orphan sweep (waits for R5)
+		holder_gone = 12, // the audit's orphan sweep: a balance whose holder row is gone (HB-0889)
 		retired_type = 13, // the type left the ledger (whole now, or gone): its balances as each holder loads
 		// 14 is never used: a type that became whole retires through 13
 		adjustment = 15,   // a grace-mode adoption lowered a balance
@@ -88,7 +88,7 @@ namespace hb::server
 	{
 		stack_change = 1,
 		world_entry = 2,
-		audit = 3, // reserved (waits for R5)
+		audit = 3, // reserved: the audit writes ledger_audits, never stack_corrections (HB-0889)
 		overdraft = 4,
 	};
 
@@ -137,6 +137,9 @@ namespace hb::server
 		[[nodiscard]] std::vector<std::pair<std::int64_t, std::int64_t>> balances_of(ledger_account account) const;
 		// A holder reloaded from the database: its old balances go first.
 		void forget_holder(ledger_account account);
+		// HB-0889: the holders of one kind with a nonzero balance, and those marked loaded, in id order.
+		[[nodiscard]] std::vector<std::int64_t> holders_of(ledger_holder kind) const;
+		[[nodiscard]] std::set<std::int64_t> loaded_of(ledger_holder kind) const;
 
 #ifdef DEF_CLAUDE_TESTING
 		[[nodiscard]] static bool self_test();

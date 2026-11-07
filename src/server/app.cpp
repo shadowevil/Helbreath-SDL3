@@ -605,6 +605,9 @@ namespace hb::server
 			check(world_runtime::self_test_ledger(world, maps),
 			      "stack ledger: drop and pickup postings, grace and enforce corrections, the overdraft refusal, a refused "
 			      "unit taken back, the world-entry opening");
+			check(world_runtime::self_test_ledger_audit(world, maps),
+			      "stack ledger audit: the fold and reads, drift and its adjustment, a read overlapping a refusal, the "
+			      "orphan sweep, the id seeding, the cadence");
 			check(world_runtime::self_test_citizenship(world, maps),
 			      "citizenship: traveler cap banking, hall town, a notice per refusal, the grant");
 			check(world_runtime::self_test_recall_scroll(world, maps),

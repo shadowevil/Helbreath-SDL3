@@ -140,6 +140,10 @@ namespace hb::server
 		// HB-0887: ledger.enforce - off (grace): a stack that disagrees with its ledger balance is recorded and the
 		// ledger adopts it; on: the stack is set to the ledger amount and the holder flagged
 		bool ledger_enforce = false;
+		// HB-0889: ledger.audit_minutes - how often the server-wide audit and orphan sweep run (also once at boot)
+		static constexpr int default_ledger_audit_minutes = 15;
+		static constexpr int ledger_audit_minutes_min = 1;
+		int ledger_audit_minutes = default_ledger_audit_minutes;
 		std::size_t max_players = 500;
 	};
 

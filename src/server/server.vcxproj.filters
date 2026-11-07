@@ -319,6 +319,9 @@
     <ClCompile Include="world_runtime_ledger_open.cpp">
       <Filter>helbreath\items</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_ledger_audit.cpp">
+      <Filter>helbreath\items</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_self_test_ledger.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>

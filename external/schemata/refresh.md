@@ -13,33 +13,33 @@ refresh these archives, update the pinned commit below in the same change set.
 | | |
 |---|---|
 | Source | `https://github.com/shadowevil/schemata` (locally `source/entityframeworkcpp`) |
-| Tag | `v0.1.0-rc.27` |
-| Commit | `030da39497be5d3a2056f16ac15fcc6b088dad6f` |
-| Vendored | 2026-11-05 (HB-0879) |
+| Tag | `v0.1.0-rc.28` |
+| Commit | `2eea23eea18db4bbddf707d24f231d66c300370e` |
+| Vendored | 2026-11-07 (HB-0889) |
 | Version | Schemata 0.1.0 (CMake reports the release without its `-rc` suffix) |
 | Backends | `sch_mysql` only (MySQL client from `external/mysql`). `sch_sqlite` was vendored until MySQL plan P6 removed it, 2026-09-30 |
 | Built with | MSVC 19.51.36260.0, Windows SDK 10.0.26100.0, x64, CMake generator "Visual Studio 18 2026" |
-| Previously | `v0.1.0-rc.24` (`ea70255a`, 2026-10-18, HB-0635; rc.25 and rc.26 were never vendored), `v0.1.0-rc.23` (`3e898d7c`, 2026-10-18, HB-0624, straight from rc.20: rc.21 and rc.22 were never vendored), `v0.1.0-rc.20` (`a57b6430`, 2026-10-13, HB-0521), `v0.1.0-rc.19` (`9abe4264`, 2026-10-13, HB-0489), `v0.1.0-rc.18` (`48f4e40c`, 2026-10-12), `v0.1.0-rc.17` (`1fea276d`, 2026-10-11, HB-0451), `v0.1.0-rc.16` (`eb0a1b8a`, 2026-10-01, HB-0257), `v0.1.0-rc.15` (`c008a826`, 2026-10-01, HB-0250), `v0.1.0-rc.14` (`dd9de4c6`, 2026-09-30, HB-0183, straight from rc.11: rc.12 `18797b3e` and rc.13 `dd561117` were never vendored), `v0.1.0-rc.11` (`fed066f9`, 2026-09-29), `v0.1.0-rc.10` (`1da362e9`, 2026-09-29), `v0.1.0-rc.8` (`8f169a9c`, 2026-09-29), `v0.1.0-rc.7` (`2f62d209`, 2026-09-29), `v0.1.0-rc.5` (`3419710f`), `v0.1.0-rc.4` (`a0c07d0`) and `v0.1.0-rc.3` (`fbbbb1a`), 2026-09-16; `v0.1.0-rc.1` (`09900071`), 2026-09-15 |
+| Previously | `v0.1.0-rc.27` (`030da394`, 2026-11-05, HB-0879, straight from rc.24: rc.25 and rc.26 were never vendored), `v0.1.0-rc.24` (`ea70255a`, 2026-10-18, HB-0635), `v0.1.0-rc.23` (`3e898d7c`, 2026-10-18, HB-0624, straight from rc.20: rc.21 and rc.22 were never vendored), `v0.1.0-rc.20` (`a57b6430`, 2026-10-13, HB-0521), `v0.1.0-rc.19` (`9abe4264`, 2026-10-13, HB-0489), `v0.1.0-rc.18` (`48f4e40c`, 2026-10-12), `v0.1.0-rc.17` (`1fea276d`, 2026-10-11, HB-0451), `v0.1.0-rc.16` (`eb0a1b8a`, 2026-10-01, HB-0257), `v0.1.0-rc.15` (`c008a826`, 2026-10-01, HB-0250), `v0.1.0-rc.14` (`dd9de4c6`, 2026-09-30, HB-0183, straight from rc.11: rc.12 `18797b3e` and rc.13 `dd561117` were never vendored), `v0.1.0-rc.11` (`fed066f9`, 2026-09-29), `v0.1.0-rc.10` (`1da362e9`, 2026-09-29), `v0.1.0-rc.8` (`8f169a9c`, 2026-09-29), `v0.1.0-rc.7` (`2f62d209`, 2026-09-29), `v0.1.0-rc.5` (`3419710f`), `v0.1.0-rc.4` (`a0c07d0`) and `v0.1.0-rc.3` (`fbbbb1a`), 2026-09-16; `v0.1.0-rc.1` (`09900071`), 2026-09-15 |
 
 The archives vendored now (sha256; configure printed `sch_sqlite : disabled`, `sch_mysql : enabled`,
-`sch_mariadb : disabled`, and both configurations built with 0 warnings):
+`sch_mariadb : disabled`, and both configurations built with 0 warnings; rc.28):
 
 | file | sha256 |
 |---|---|
-| `lib/x64/debug/sch_cored.lib` | `7b50e885a9117daf14f46974d09cdc4bc9a5588e3944250dde1e6b459138cdad` |
-| `lib/x64/debug/sch_cored.pdb` | `dedc67b966cb5ea61891534b704547d7b2f123447bb02599a19239d19d9e4e9e` |
-| `lib/x64/debug/sch_mysqld.lib` | `9f1c676771ec3d64403c25e6e52246561343cb14bcdb313b45bce23fa069ef48` |
-| `lib/x64/debug/sch_mysqld.pdb` | `1ff22c772228c7cf0adb7205a5f718b4637861d9a31bafd83a22d7fecd8f55d4` |
-| `lib/x64/release/sch_core.lib` | `72f17d5612efb88592eae75b75c3b1303192941c31526d392379b101cdf2d312` |
-| `lib/x64/release/sch_core.pdb` | `6ae98b3b41dc8aabb587dc54aef3f7f6c8059f85bc4e257fc904162a02b1e098` |
-| `lib/x64/release/sch_mysql.lib` | `dac232288b2415f1cfbd79a245818c044e61fcb7878a33fd302facd2a7be148b` |
-| `lib/x64/release/sch_mysql.pdb` | `d19a308080fe204e6974ece49345fd8704ed60b97e7044c116cc3ca15f1089ea` |
+| `lib/x64/debug/sch_cored.lib` | `e85bc941446f961f430d6ee76e0d0e837ab70a2eefda367bdda3664ce254bd99` |
+| `lib/x64/debug/sch_cored.pdb` | `aaba546017b821010edadf2736d3cb45d64b7d080f8036ba5581084b1b312079` |
+| `lib/x64/debug/sch_mysqld.lib` | `eefc7a5919aef3ae60613f1dd8c62922b575e69d52238f142be2f2568c78068c` |
+| `lib/x64/debug/sch_mysqld.pdb` | `730bdf740d968137611f1f08e95accd99eb52b05a784f42e7737de763bbf07b2` |
+| `lib/x64/release/sch_core.lib` | `59200fd12fc512f90d21dffe3571a3d9fd8aea5ba3dc3117acb78c933574cc12` |
+| `lib/x64/release/sch_core.pdb` | `fb2238f6a27d2ca1b9fa27081c4205bb3a9c6a6ae39ca49ed89d906758202da5` |
+| `lib/x64/release/sch_mysql.lib` | `7dbc997f58ad090dc1bab8a32a51ec91a3964eb6cb31735448647ac4e1e8bc9c` |
+| `lib/x64/release/sch_mysql.pdb` | `bc40f1f624f6c01cc0a534a449a1c726e4834fecbacc94aad9c233fc1a3d4e6d` |
 
 The tags are annotated, so a tag object's own SHA is not the commit's. Pin the TAG when
 re-fetching, never a branch, and confirm what it peels to before building:
 
 ```bash
-git -C <schemata> rev-parse "v0.1.0-rc.27^{commit}"   # expect 030da39497be5d3a2056f16ac15fcc6b088dad6f
+git -C <schemata> rev-parse "v0.1.0-rc.28^{commit}"   # expect 2eea23eea18db4bbddf707d24f231d66c300370e
 ```
 
 Run that in Git Bash, not PowerShell - PowerShell mangles `^{commit}` and will hand you the
@@ -186,6 +186,15 @@ their "Upgrading from" notes against these numbers on every refresh:
   fingerprint, so it is for ONE run, never every start. Not wired into our code yet (see the PM report for the
   proposed `--reorder-columns` boot option).
 - The session already needs CREATE TEMPORARY TABLES (rc.17 note below); rc.18 adds no new privilege.
+
+## what rc.28 changes for us (SCH-0065; HB-0889)
+
+Built from `.claude/scratch/sql/schemata_rc28` (deleted after); the recipe above with `sv24` replaced by it. Configure
+printed the three backend lines (MSVC 19.51.36260.0), both configurations built with 0 warnings. Headers changed:
+`context/context.h` and `query/rows.h`; none added or removed (only `sqlite.h` is not copied). Upstream: all additive.
+
+- **Grouped aggregates by name**: `schemata::aggregate_rows` in `query/rows.h`. Ours: `database::select_grouped(table,
+  group_columns, aggregates, where)` (group columns, then aggregates; integer SUM is int64; rows ordered by the group columns).
 
 ## what rc.25 to rc.27 change for us (SCH-0054, SCH-0058, SCH-0061 to SCH-0063; HB-0879)
 

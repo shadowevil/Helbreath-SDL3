@@ -414,7 +414,7 @@ namespace hb::server
 		// HB-0887: the bag and the pool against their ledger balances, before any grant below posts to them. Their own
 		// unit, enqueued first: a ledger refusal never drops the fixups, and a later posting's absolute values land last.
 		write_unit ledger_open = atomic_unit(unit_ledger_open);
-		check_entry_ledger(session, preloaded.items, preloaded.ledger, ledger_open);
+		check_entry_ledger(session, preloaded.items, preloaded.ledger, ledger_open, preloaded.row.created_at);
 		enqueue_player_unit(session.character_id, std::move(ledger_open));
 		session.defer_level_gold = false;
 		if (session.level_gold_owed > 0)

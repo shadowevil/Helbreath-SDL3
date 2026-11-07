@@ -535,6 +535,10 @@ namespace hb::server
 		static constexpr std::string_view unit_ledger_types = "ledger types";       // HB-0887 (S6)
 		static constexpr std::string_view job_ledger_forget = "ledger forget barrier"; // HB-0887
 		static constexpr std::string_view job_ledger_letter_read = "ledger letter read"; // HB-0887
+		static constexpr std::string_view unit_ledger_audit = "ledger audit";            // HB-0889
+		static constexpr std::string_view job_ledger_audit_types = "ledger audit types"; // HB-0889
+		static constexpr std::string_view job_ledger_audit_type = "ledger audit type";   // HB-0889
+		static constexpr std::string_view job_ledger_orphans = "ledger orphan sweep";    // HB-0889
 		static constexpr std::string_view job_cache_recheck = "cache recheck";
 		static constexpr std::string_view job_preload = "preload read";
 		static constexpr std::string_view job_presence_barrier = "presence barrier";
@@ -2786,8 +2790,10 @@ namespace hb::server
 		                        const std::map<std::int64_t, std::int64_t>& held_since,
 		                        client_session* entering = nullptr);
 		// World entry: the bag and the buy-back pool against their balances, into `fixups`.
+		// HB-0889: a bag balance written before `created_at` (the character's) is a reused id's, burned to sink 12.
 		void check_entry_ledger(client_session& session, const std::vector<stored_item>& items,
-		                        const std::vector<stored_balance>& balances, write_unit& fixups);
+		                        const std::vector<stored_balance>& balances, write_unit& fixups,
+		                        std::optional<std::int64_t> created_at = std::nullopt);
 		// A letter this run never held arrives (an expiry return read from the table): the mirror takes its rows as
 		// they stand, since nothing in memory could have moved them.
 		void ledger_adopt_letter(const mail_letter_record& letter);
@@ -2815,6 +2821,62 @@ namespace hb::server
 		[[nodiscard]] bool ledger_predates(int item_id, std::int64_t held_since) const;
 		// A holder with no timestamp (a treasury): the type joined the ledger at this boot.
 		[[nodiscard]] bool ledger_opened_this_boot(int item_id) const;
+		// --- HB-0889 the audit and the orphan sweep (world_runtime_ledger_audit.cpp; contract sect. 4.10) ---
+		// The audit's read in flight, if any.
+		enum class ledger_audit_job
+		{
+			none,
+			types,
+			type,
+			orphans,
+		};
+		// Once per loop pass: starts a cycle when it is due (the first pass after boot, then every ledger.audit_minutes)
+		// and queues its next read once the last one completed. Reads run on the worker; the tick only folds them.
+		void step_ledger_audit();
+		// The read now queued: its serial, which its completion must carry to count.
+		[[nodiscard]] std::uint64_t start_ledger_audit_job(ledger_audit_job job, std::int64_t item_id = 0);
+		// The completion of the read in flight; false for a stale one (given up on, or from another cycle).
+		[[nodiscard]] bool end_ledger_audit_job(std::uint64_t serial);
+		// A read in flight past ledger_audit_job_timeout_seconds: given up on, as a failed read.
+		void expire_ledger_audit_job();
+		void enqueue_ledger_audit_types();
+		void enqueue_ledger_audit_type(std::int64_t item_id);
+		void enqueue_ledger_orphan_sweep(ledger_holder kind);
+		void finish_ledger_audit_types(std::uint64_t serial, const std::optional<std::vector<std::int64_t>>& types);
+		// A read that overlapped a refused ledger write (the counter moved since `refusals_at_enqueue`) is read again.
+		void finish_ledger_audit_type(std::uint64_t serial, std::int64_t item_id, std::uint64_t refusals_at_enqueue,
+		                              const std::optional<ledger_audit_finding>& finding);
+		// A type read failed or was discarded: read again after the back-off, up to ledger_audit_type_tries_max a cycle.
+		void retry_ledger_audit_type(std::int64_t item_id);
+		// The type list failed: read again the same way; past the tries this cycle only sweeps.
+		void retry_ledger_audit_types();
+		// A drift's record and the world counter raised to close it (sink 15 above 0, source 17 below); ledger-only.
+		void post_ledger_drift(const ledger_audit_finding& finding);
+		// Ground piles and treasuries: a balance whose pile or treasury the world no longer has, burned on the tick.
+		void sweep_held_orphans();
+		// A database-checked kind: the read's orphans and reused-id balances burned, skipping any holder loaded at the
+		// enqueue or now and, for a bag, any character with a preload reserved or a unit queued since the enqueue
+		// (`writes_at_enqueue`, m_write_serial then): its entry read the same rows and burns them itself. The burn counts
+		// as the character's write, so a preload queued before it is refused once (server_error, no login retry).
+		void finish_ledger_orphan_sweep(std::uint64_t serial, ledger_holder kind,
+		                                const std::set<std::int64_t>& loaded_at_enqueue, std::uint64_t writes_at_enqueue,
+		                                const std::optional<ledger_orphan_read>& read);
+		// Whether the sweep leaves a holder alone (see finish_ledger_orphan_sweep).
+		[[nodiscard]] bool ledger_sweep_skips(ledger_account account, const std::set<std::int64_t>& loaded_at_enqueue,
+		                                      std::uint64_t writes_at_enqueue) const;
+		// Every balance of one gone holder to sink 12, into `unit`.
+		void burn_orphan_holder(write_unit& unit, ledger_account account);
+		// A holder's balances (as the mirror now holds `balances`) written before it was created, to sink 12: a reused
+		// id's. Logged once per holder.
+		void burn_predating_balances(write_unit& unit, const std::vector<stored_balance>& balances, ledger_account holder,
+		                             std::int64_t created_at);
+		// balance_predates_holder with the type's S6 opening.
+		[[nodiscard]] bool ledger_balance_predates(const stored_balance& balance, std::int64_t created_at) const;
+		// The first type opening (S6); the largest time when none is known.
+		[[nodiscard]] std::int64_t ledger_earliest_opening() const;
+		void end_ledger_audit_cycle();
+		// Boot: new ground ids start past every pile id a balance names, so a new pile never takes an orphan's id.
+		void raise_ground_ids_past_balances();
 
 		// --- persistent ground fields (.claude/design/plans/completed/ground_fields.md) ---
 
@@ -5415,6 +5477,9 @@ namespace hb::server
 		// HB-0887: drop and pickup postings, the settle in grace and enforce mode, the overdraft refusal, a refused
 		// unit's postings taken back, and the world-entry opening against S6.
 		[[nodiscard]] static bool self_test_ledger(hb::shared::db::database& world, map_service& maps);
+		// HB-0889: the audit's fold and reads, drift and its adjustment, a read overlapping a refusal, the orphan sweep,
+		// the id seeding and the cadence.
+		[[nodiscard]] static bool self_test_ledger_audit(hb::shared::db::database& world, map_service& maps);
 		// HB-0603: a dyed copy keeps its colour through drop + pickup and sell + buy-back (self_test_dyes calls it).
 		[[nodiscard]] static bool self_test_dye_round_trips(world_runtime& sim, client_session& dyer,
 		                                                    hb::shared::db::database& world, std::uint64_t dyed_guid,
@@ -7057,6 +7122,42 @@ namespace hb::server
 		std::unordered_map<std::int64_t, std::int64_t> m_ledger_types;
 		std::int64_t m_ledger_boot_seconds = 0;
 		bool m_ledger_enforce = false;
+		// HB-0889: the audit. Refused ledger writes seen on the tick (a read that overlapped one is read again), the
+		// ledger_audits ids, the cadence (ledger.audit_minutes), and the cycle: what is left to read, the read in
+		// flight, when the next read or cycle may start (m_now_seconds), and the sweep's totals for its one log line.
+		std::uint64_t m_ledger_refusals = 0;
+		row_id_sequence m_ledger_audit_ids;
+		int m_ledger_audit_minutes = world_config::default_ledger_audit_minutes;
+		// A cycle always finishes, so the sweep always runs: a type read that fails or overlaps a refusal is tried this
+		// many times, a waiting re-write holds the reads this long, and a read with no completion is given up this late
+		// (its late completion, if any, is ignored by serial).
+		static constexpr int ledger_audit_type_tries_max = 3;
+		// a re-write gets as many back-offs as a read gets tries
+		static constexpr double ledger_audit_rewrite_wait_max_seconds =
+			static_cast<double>(ledger_audit_type_tries_max) * ledger_refusal_backoff_seconds;
+		static constexpr double ledger_audit_job_timeout_seconds = 600.0;
+		struct ledger_audit_cycle
+		{
+			bool running = false;
+			bool listed = false;
+			bool swept_held = false;
+			double resume_at = 0.0; // 0: the first pass after boot
+			std::deque<std::int64_t> types;
+			std::map<std::int64_t, int> tries; // item id -> reads given up on this cycle
+			int list_tries = 0;                // the type list's, the same way
+			std::optional<double> rewrite_wait_since;
+			std::deque<ledger_holder> orphan_kinds;
+			// the read in flight: what it is, its serial, when it was queued
+			ledger_audit_job job = ledger_audit_job::none;
+			std::int64_t job_type = 0;
+			std::uint64_t job_serial = 0;
+			double job_since = 0.0;
+			std::int64_t orphan_holders = 0;
+			std::int64_t orphan_balances = 0;
+			std::int64_t orphan_units = 0;
+		};
+		ledger_audit_cycle m_ledger_audit;
+		bool m_ledger_audit_closed = false; // the loop ended: nothing more is queued
 		// HB-0885: the uids the verdict holds (refused everywhere until it lands), each uid's re-reads after a refused
 		// quarantine (cleared by a repair or an empty verdict), and every whole ground item's uid -> its instance id.
 		// The re-reads one uid may cost before it waits for a restart.
