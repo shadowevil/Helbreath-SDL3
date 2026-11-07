@@ -543,9 +543,12 @@ namespace hb::server
 				             gameobject_id);
 				continue;
 			}
+			item_identity identity; // HB-0885: gathered by this character from this object
+			identity.creation = {.kind = item_origin_kind::resource_gather, .ref = gameobject_id,
+			                     .maker = session.character_id};
 			const std::uint32_t placed =
 				spawn_ground_item(session.map_id, session.entity.tile_x(), session.entity.tile_y(), *def, drop.qty,
-				                  def->max_durability, session.character_id, unit);
+				                  def->max_durability, session.character_id, unit, 0, std::nullopt, identity);
 			rolled += placed != 0 ? " (placed)" : " (NOT placed: tile full)";
 			if (placed != 0)
 			{

@@ -1,0 +1,46 @@
+{
+  "id": "HB-0886",
+  "summary": "Connection ledger, machine fingerprint and three-level bans",
+  "status": "open",
+  "severity": "high",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13
+  ],
+  "author": "user",
+  "created": "2026-11-07T00:30:18Z",
+  "updated": "2026-11-07T00:40:59Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0885"
+    ]
+  },
+  "body": "## Goal (user, 2026-11-06)\n\"Machine Fingerprint isn't for regulation, it's for banning and restricting by machine where necessary. It's mostly a ledger of who machines, IP's have logged into that account ever. And if we ban the account we have 3 levels. temp ban, permanent account ban, account & machine ban\"\n\nSplit out of HB-0885 (item fingerprints / dupes), which keeps account + character flagging and uses this ledger for the machine side.\n\n## Design (agreed in chat, see HB-0885 comment 5)\n- Connection ledger: one row per login, kept for good: account, character (once picked), IP, install-token hash, hardware part hashes, time, client build. Answers \"every machine and IP that ever logged into this account\" and the reverse.\n- Install token issued and signed by the login server, sent down through the cache, stored only in the client's own data folder (logistics json; self-contained, no registry or OS folder).\n- Hardware profile: CPU (cpuid), GPU, RAM, displays (SDL), optional volume serial; each part hashed separately by the server with its own salt.\n\n## Bans: three levels\n1. Temporary ban: account, with an end time.\n2. Permanent account ban.\n3. Account and machine ban: the account, plus any login from that machine on any account is refused.\n\n## Open decisions\n- What counts as \"that machine\" for a machine ban: the token alone, the hardware profile (k of n), or either.\n- Is a reason / issuing GM / appeal note stored with each ban.\n- How GMs issue and lift bans (chat commands, a tool) and what the refused player sees at login.\n- IP bans: not asked for; IPs are recorded only.\n\n## Coordination\nclient <-> login server packet contract (token, hardware values), login server <-> sql schema contract. Security and persistence: full review.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-07T00:33:39Z",
+      "body": "User decisions 2026-11-06:\n- Machine ban match: the install token matches, OR 4 of 5 hardware parts match.\n- Login refusal shows the ban type and end time (\"Account suspended until <date>\" / \"This account is banned\"); a machine ban reads the same as a permanent ban.\nStill open: ban reason / issuing GM / note stored per ban (PM default: yes, GM-only); how GMs issue and lift bans (PM default: GM chat commands with -- flags)."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-07T00:33:47Z",
+      "body": "User, 2026-11-06: \"It's more of a 'I didn't do this.' We check machine id comparison and we can validate.\"\n- The ledger also settles disputes: when a player says an action was not theirs (a stolen account), a GM compares the machine and IP of the session that did it against the account's usual machines.\n- So every flagged event (HB-0885 dupe quarantine, stackable correction, and any ban-worthy action) records the connection ledger row of the session it happened in, not only the account and character."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-07T00:39:04Z",
+      "body": "User design, 2026-11-06 (supersedes the token parts above):\n\"server mints a unique 128bit token hashed token and sends it to the client, the client stores it as cache or something not obvious, mostly obscurity than anything. Then the users client creates a fingerprint hash of their machine appended with the token. We then store the original token, the hashed token, and the fingerprint hash. Along with the account_id, datetime, and anything else we might find useful - a user can login from multiple machines, but we keep track of the machine fingerprints so we can ban all machines if we so choose.\"\n- Server mints a 128-bit token, stores the token and its hash, sends it down; the client keeps it in a non-obvious cache file inside its own folder.\n- The client sends a fingerprint hash of the machine combined with the token.\n- Ledger row: account_id, datetime, token, token hash, fingerprint hash, IP, character, client build.\n- One account, many machines; a ban can take every machine the account ever used.\nPM questions raised: keep a hardware-only hash (per part) beside the token-combined one, so a wiped token still matches the machine (the agreed 4-of-5 rule needs per-part hashes)."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-07T00:40:59Z",
+      "body": "User, 2026-11-06: \"per part hash is fine as well. I would say the token is an account token, the machine fingerprint is just hashed with the account ... That means the account token is persistent\".\n- The 128-bit token is per ACCOUNT, minted once by the server and kept for good (stored with its hash). It is sent to the client after login, so the client needs to store nothing and a deleted cache changes nothing.\n- Account-machine id = hash(machine fingerprint + account token): stable per account per machine; lists and bans \"this account's machines\".\n- Per-part hardware hashes use one server-wide salt (not the account token), so the same machine is recognised across accounts; the machine ban (4 of 5 parts) runs on these.\n- Ledger row: account_id, character, datetime, IP, client build, account-machine id, the per-part hashes."
+    }
+  ]
+}

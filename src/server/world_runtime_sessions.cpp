@@ -406,6 +406,8 @@ namespace hb::server
 		{
 			pooled.affix = live_affix(pooled.affix); // F.8: a deleted affix's copy is the base item
 		}
+		// HB-0885: every whole id the bag and the pool hold, against what else the database holds of it
+		check_entry_items(session, preloaded.presence, fixups);
 		session.defer_level_gold = false;
 		if (session.level_gold_owed > 0)
 		{

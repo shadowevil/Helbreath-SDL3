@@ -95,6 +95,7 @@ namespace hb::server
 	void world_runtime::load_ground_items(hb::shared::db::database& gamedata)
 	{
 		m_ground_items.clear();
+		m_ground_item_uids.clear();
 		std::size_t resumed = 0;
 		std::size_t removed = 0;
 		std::size_t clamped = 0;
@@ -115,6 +116,7 @@ namespace hb::server
 		const hb::shared::db::column_index despawn_at_at = ground_rows.column("despawn_at");
 		const hb::shared::db::column_index owner_protect_until_at = ground_rows.column("owner_protect_until");
 		const hb::shared::db::column_index color_id_at = ground_rows.column("color_id");
+		const hb::shared::db::column_index item_uid_at = ground_rows.column(item_uid_column); // HB-0885
 		for (const hb::shared::db::row_set::row_view row : ground_rows)
 		{
 			ground_item item;
@@ -140,6 +142,7 @@ namespace hb::server
 			}
 			item.owner_character_id = as_nullable_int64(row.cell(owner_character_id_at));
 			item.color_id = static_cast<std::uint16_t>(as_int64(row.cell(color_id_at))); // HB-0603
+			item.item_uid = as_nullable_int64(row.cell(item_uid_at));                     // HB-0885
 			item.affix = read_affix_columns([&ground_rows, &row](std::string_view column) -> std::optional<std::int64_t>
 			{
 				const std::optional<hb::shared::db::column_index> at = ground_rows.find_column(column);
@@ -181,9 +184,14 @@ namespace hb::server
 			{
 				m_next_ground_item_id = item.instance_id + 1; // keep the allocator past every persisted id
 			}
+			if (item.item_uid.has_value())
+			{
+				m_ground_item_uids[*item.item_uid] = item.instance_id;
+			}
 			m_ground_items.push_back(std::move(item));
 			++resumed;
 		}
+		adopt_ground_items(); // HB-0885 (D5): a whole row from before the ids gets one
 		log::info("ground items: resumed {} item(s), removed {} with unknown definitions, clamped {} deadline(s) "
 		          "past the configured window",
 		          resumed, removed, clamped);
@@ -274,15 +282,65 @@ namespace hb::server
 		}
 	}
 
+	hb::shared::db::fields world_runtime::ground_row_fields(const ground_item& item)
+	{
+		std::optional<std::int64_t> stored_durability;
+		if (item.current_durability.has_value())
+		{
+			stored_durability = static_cast<std::int64_t>(*item.current_durability);
+		}
+		std::optional<std::int64_t> stored_protect;
+		if (item.owner_protect_until.has_value())
+		{
+			stored_protect = unix_time::to_db(*item.owner_protect_until);
+		}
+		hb::shared::db::fields values = {{"item_id", static_cast<std::int64_t>(item.item_id)},
+		                                 {"map_id", item.map_id},
+		                                 {"x", static_cast<std::int64_t>(item.x)},
+		                                 {"y", static_cast<std::int64_t>(item.y)},
+		                                 {"z", static_cast<std::int64_t>(item.z)},
+		                                 {"quantity", static_cast<std::int64_t>(item.quantity)},
+		                                 {"current_durability", nullable_cell(stored_durability)},
+		                                 {"owner_character_id", nullable_cell(item.owner_character_id)},
+		                                 {"color_id", static_cast<std::int64_t>(item.color_id)},
+		                                 {"dropped_at", unix_time::to_db(item.dropped_at)},
+		                                 {"despawn_at", unix_time::to_db(item.despawn_at)},
+		                                 {"owner_protect_until", nullable_cell(stored_protect)}};
+		add_affix_fields(values, item.affix); // HB-0840: affix_id, NULL for a plain copy
+		return values;
+	}
+
 	std::uint32_t world_runtime::spawn_ground_item(std::int64_t map_id, int x, int y,
 	                                               const item_definition& def, int quantity,
 	                                               std::optional<int> durability,
 	                                               std::optional<std::int64_t> owner_character_id, write_unit& unit,
 	                                               std::uint16_t color_id,
-	                                               const std::optional<hb::shared::game::item_affix_roll>& affix)
+	                                               const std::optional<hb::shared::game::item_affix_roll>& affix,
+	                                               const item_identity& identity)
 	{
 		// The one way an item reaches the ground (drops and Create Food). Returns the placed id, or 0 when the
 		// tile's stack is at its cap.
+		// HB-0885: a fresh whole item is one row per unit, each with its own id (a handed-off copy is always one unit).
+		const bool whole = is_whole(def, affix.has_value());
+		if (whole && quantity > 1 && !identity.uid.has_value())
+		{
+			// All or nothing: a tile without room for every unit takes none (0), so the caller tries the next tile and
+			// no unit is lost on the way.
+			const auto on_tile = std::ranges::count_if(m_ground_items, [map_id, x, y](const ground_item& existing)
+			                                           { return existing.map_id == map_id && existing.x == x && existing.y == y; });
+			if (on_tile + quantity > m_ground.per_tile_max || m_maps.name_of(map_id) == nullptr)
+			{
+				return 0;
+			}
+			std::uint32_t last_placed = 0;
+			for (int copy = 0; copy < quantity; ++copy)
+			{
+				const std::uint32_t placed =
+					spawn_ground_item(map_id, x, y, def, 1, durability, owner_character_id, unit, color_id, affix, identity);
+				last_placed = placed != 0 ? placed : last_placed;
+			}
+			return last_placed;
+		}
 		int on_tile = 0;
 		int top_z = -1;
 		for (const ground_item& existing : m_ground_items)
@@ -325,30 +383,25 @@ namespace hb::server
 		item.despawn_at = windows.despawn_at;
 		item.owner_protect_until = windows.owner_protect_until; // set exactly when there is an owner
 
-		std::optional<std::int64_t> stored_durability;
-		if (item.current_durability.has_value())
+		item.affix = live_affix(item.affix); // F.8: never a deleted affix's id
+		hb::shared::db::fields ground_values = ground_row_fields(item);
+		if (whole)
 		{
-			stored_durability = static_cast<std::int64_t>(*item.current_durability);
+			// HB-0885: the copy's own id, or a fresh one whose provenance row lands first (the ground row's key needs it)
+			item.item_uid = identity.uid.has_value() ? *identity.uid : m_item_guids.take();
+			if (!identity.uid.has_value())
+			{
+				item_creation creation = identity.creation;
+				if (creation.kind.has_value() && !creation.map_id.has_value())
+				{
+					creation.map_id = map_id;
+				}
+				unit.ops.push_back(provenance_row_insert(*item.item_uid, def.id, creation, item_holder::ground_items,
+				                                         unix_time::to_db(item.dropped_at)));
+			}
+			ground_values[std::string(item_uid_column)] = *item.item_uid;
+			m_ground_item_uids[*item.item_uid] = item.instance_id;
 		}
-		std::optional<std::int64_t> stored_protect;
-		if (item.owner_protect_until.has_value())
-		{
-			stored_protect = unix_time::to_db(*item.owner_protect_until);
-		}
-		hb::shared::db::fields ground_values = {{"item_id", static_cast<std::int64_t>(item.item_id)},
-		                                        {"map_id", map_id},
-		                                        {"x", static_cast<std::int64_t>(item.x)},
-		                                        {"y", static_cast<std::int64_t>(item.y)},
-		                                        {"z", static_cast<std::int64_t>(item.z)},
-		                                        {"quantity", static_cast<std::int64_t>(item.quantity)},
-		                                        {"current_durability", nullable_cell(stored_durability)},
-		                                        {"owner_character_id", nullable_cell(item.owner_character_id)},
-		                                        {"color_id", static_cast<std::int64_t>(item.color_id)},
-		                                        {"dropped_at", unix_time::to_db(item.dropped_at)},
-		                                        {"despawn_at", unix_time::to_db(item.despawn_at)},
-		                                        {"owner_protect_until", nullable_cell(stored_protect)}};
-		item.affix = live_affix(item.affix);           // F.8: never a deleted affix's id
-		add_affix_fields(ground_values, item.affix); // HB-0840: affix_id, NULL for a plain copy
 		unit.ops.push_back(ground_row_insert(static_cast<std::int64_t>(item.instance_id), std::move(ground_values)));
 		const std::uint32_t placed_id = item.instance_id;
 		m_ground_items.push_back(std::move(item));
@@ -412,20 +465,56 @@ namespace hb::server
 		{
 			drop_qty = quantity_local;
 		}
+		// HB-0885: a whole item keeps its id on the ground; a frozen one goes nowhere (the client puts it back).
+		const bool whole = is_whole_held(session, *found);
+		const auto uid = static_cast<std::int64_t>(found->guid);
+		if (whole && item_frozen(uid))
+		{
+			send_inventory_snapshot(session);
+			return;
+		}
+		if (whole)
+		{
+			// the id is the row's guid: a whole row moves whole, never split into two holders of one id
+			drop_qty = quantity_local;
+		}
+		if (def->id == m_items.gold_item_id())
+		{
+			// HB-0885: a sale's credit in escrow never leaves the bag
+			drop_qty = static_cast<int>(std::min<std::int64_t>(drop_qty, spendable_gold(session)));
+			if (drop_qty <= 0)
+			{
+				send_inventory_snapshot(session);
+				return;
+			}
+		}
 		const bool drop_all = drop_qty >= quantity_local;
 
 		// Place first, then take it from the bag, so a full tile never destroys it. Wear travels with the
 		// instance, so the ground cannot launder a broken item. The ground row and the bag change are one unit.
 		write_unit unit = atomic_unit(unit_drop);
+		item_identity identity;
+		if (whole)
+		{
+			identity.uid = uid;
+		}
 		const std::uint32_t placed = spawn_ground_item(session.map_id, dx, dy, *def, drop_qty,
 		                                               static_cast<int>(found->current_durability),
 		                                               session.character_id, unit, found->color_id,
-		                                               item_affix_of(session, found->guid));
+		                                               item_affix_of(session, found->guid), identity);
 		if (placed == 0)
 		{
 			send_action_notice(session, hb::shared::net::notice_code::ground_tile_full);
 			send_inventory_snapshot(session); // the client puts the dragged item back (HB-0511)
 			return;
+		}
+		// HB-0885: a refused drop never left the bag and never reached the ground; memory is put back to say so
+		unit.on_refused = drop_undo(session.character_id, placed, bag_copy_of(session, *found));
+		if (whole)
+		{
+			unit.ops.push_back(provenance_handoff(uid, item_holder::player_items, item_holder::ground_items,
+			                                      session.character_id, unix_time::to_db(unix_time::now_unix_seconds())));
+			watch_handoff(unit, uid); // after the undo: it runs first, then the verdict reads
 		}
 		// split the source: a full drop removes the row + inventory entry; a partial drop keeps the remainder
 		keep_or_remove_owned_stack(session, found, drop_all ? 0 : quantity_local - drop_qty,
@@ -487,6 +576,11 @@ namespace hb::server
 			send_action_notice(session, hb::shared::net::notice_code::item_gone);
 			return false;
 		}
+		if (top->item_uid.has_value() && item_frozen(*top->item_uid))
+		{
+			detail = "the item is held for a verdict"; // HB-0885: refused silently, as if nothing changed
+			return false;
+		}
 
 		const unix_time::unix_millis now_ms = unix_time::now_unix_millis();
 		// Owner window, by character id so a relogged owner keeps the claim. Possession respects it too
@@ -541,13 +635,25 @@ namespace hb::server
 		// The bag's rows and the ground row's removal (or its smaller quantity) are one unit: a crash either
 		// moved the units into the bag or left them on the ground.
 		write_unit unit = atomic_unit(unit_pickup);
+		// HB-0885: a whole item comes back under its own id, its provenance moved only while it still reads "ground".
+		const std::optional<std::int64_t> picked_uid = top->item_uid;
+		item_identity identity;
+		identity.uid = picked_uid;
+		const ground_item original = *top; // the refusal's undo
+		const std::unordered_map<std::uint64_t, std::int64_t> bag_before = row_quantities(session.inventory, def->id);
 		// Gold is gained through the one gold path; anything else arrives as a picked-up row.
 		const int taken =
 			def->id == m_items.gold_item_id()
 				? static_cast<int>(grant_gold(session, intake.accepted, gold_source::pickup, unit))
 				: grant_item(session, *def, intake.accepted, pickup_durability, m_item_guids,
 				             std::chrono::floor<std::chrono::seconds>(now_ms), unit, item_origin::picked_up,
-				             false, top->color_id, picked_affix);
+				             false, top->color_id, picked_affix, identity);
+		if (picked_uid.has_value() && taken > 0)
+		{
+			unit.ops.push_back(provenance_handoff(*picked_uid, item_holder::ground_items, item_holder::player_items,
+			                                      session.character_id,
+			                                      unix_time::to_db(std::chrono::floor<std::chrono::seconds>(now_ms))));
+		}
 		if (def->id == m_items.gold_item_id() && taken > 0)
 		{
 			// HB-0794: ground gold is gold gained and its own count.
@@ -560,13 +666,44 @@ namespace hb::server
 		if (left > 0)
 		{
 			top->quantity = left;
-			unit.ops.push_back(ground_row_update(static_cast<std::int64_t>(ground_id),
-			                                     {{"quantity", static_cast<std::int64_t>(left)}}));
+			hb::shared::db::fields smaller{{"quantity", static_cast<std::int64_t>(left)}};
+			if (picked_uid.has_value())
+			{
+				// HB-0885: the id went into the bag; the units left behind take a fresh one, its provenance first
+				const std::int64_t fresh = m_item_guids.take();
+				unit.ops.push_back(provenance_row_insert(fresh, def->id, {}, item_holder::ground_items,
+				                                         unix_time::to_db(std::chrono::floor<std::chrono::seconds>(now_ms))));
+				smaller[std::string(item_uid_column)] = fresh;
+				const auto indexed = m_ground_item_uids.find(*picked_uid);
+				if (indexed != m_ground_item_uids.end() && indexed->second == ground_id)
+				{
+					m_ground_item_uids.erase(indexed);
+				}
+				m_ground_item_uids[fresh] = ground_id;
+				top->item_uid = fresh;
+			}
+			unit.ops.push_back(ground_row_update(static_cast<std::int64_t>(ground_id), std::move(smaller)));
 		}
 		else
 		{
-			unit.ops.push_back(ground_row_remove(static_cast<std::int64_t>(ground_id)));
-			std::erase_if(m_ground_items, [&](const ground_item& g) { return g.instance_id == ground_id; });
+			write_op removal = ground_row_remove(static_cast<std::int64_t>(ground_id));
+			removal.must_match = picked_uid.has_value(); // HB-0885: a whole copy must still be on the ground
+			unit.ops.push_back(std::move(removal));
+			forget_ground_item(ground_id);
+		}
+		// HB-0885: a refused pickup never left the ground and never reached the bag; memory is put back to say so
+		world_runtime* const runtime = this;
+		const std::int64_t taker = session.character_id;
+		unit.on_refused = [runtime, taker, original, bag_before]()
+		{
+			write_unit fix = atomic_unit(unit_pickup);
+			runtime->withdraw_granted_rows(taker, original.item_id, bag_before, fix);
+			runtime->restore_ground_copy(original);
+			runtime->enqueue_player_unit(taker, std::move(fix));
+		};
+		if (picked_uid.has_value() && taken > 0)
+		{
+			watch_handoff(unit, *picked_uid); // after the undo: it runs first, then the verdict reads
 		}
 		enqueue_player_unit(session.character_id, std::move(unit));
 		broadcast_ground_item_vanished(ground_id);
@@ -603,20 +740,50 @@ namespace hb::server
 		const unix_time::unix_millis now = unix_time::now_unix_millis();
 		for (std::size_t i = 0; i < m_ground_items.size();)
 		{
-			if (now < m_ground_items[i].despawn_at)
+			const std::optional<std::int64_t>& held_uid = m_ground_items[i].item_uid;
+			if (now < m_ground_items[i].despawn_at || (held_uid.has_value() && item_frozen(*held_uid)))
 			{
-				++i;
+				++i; // HB-0885: a frozen copy waits for its verdict
 				continue;
 			}
 			const std::uint32_t id = m_ground_items[i].instance_id;
 			// Its insert went through the same queue (db_off_tick P3), so FIFO order lands the insert first.
-			m_persistence.enqueue(
-				single_statement_unit(unit_ground_despawn, ground_row_remove(static_cast<std::int64_t>(id))));
+			write_unit unit = single_statement_unit(unit_ground_despawn, ground_row_remove(static_cast<std::int64_t>(id)));
+			const std::optional<std::int64_t> uid = m_ground_items[i].item_uid;
+			const item_definition* def = m_items.definition_of(m_ground_items[i].item_id);
+			if (uid.has_value() && def != nullptr)
+			{
+				// HB-0885: a whole item gone for good, the row first (its key points at provenance); one unit
+				unit.atomic = true;
+				queue_whole_item_destroyed(unit, *uid, *def, m_ground_items[i].affix.has_value(), item_holder::ground_items);
+				m_ground_item_uids.erase(*uid);
+			}
+			m_persistence.enqueue(std::move(unit));
 			broadcast_ground_item_vanished(id); // observers drop it; does not touch m_ground_items
 			m_ground_items[i] = std::move(m_ground_items.back());
 			m_ground_items.pop_back();
 			// do not advance i: the swapped-in element still needs checking
 		}
+	}
+
+	void world_runtime::forget_ground_item(std::uint32_t instance_id)
+	{
+		const auto found = std::ranges::find_if(m_ground_items, [instance_id](const ground_item& item)
+		                                        { return item.instance_id == instance_id; });
+		if (found == m_ground_items.end())
+		{
+			return;
+		}
+		if (found->item_uid.has_value())
+		{
+			// only this copy's entry: a second copy of the uid (a dupe the verdict keeps one of) keeps its own
+			const auto indexed = m_ground_item_uids.find(*found->item_uid);
+			if (indexed != m_ground_item_uids.end() && indexed->second == instance_id)
+			{
+				m_ground_item_uids.erase(indexed);
+			}
+		}
+		m_ground_items.erase(found);
 	}
 } // namespace hb::server
 

@@ -1,0 +1,25 @@
+{
+  "id": "HB-0887",
+  "summary": "Stackable item ledger: balance check, silent correction, flag and log",
+  "status": "open",
+  "severity": "high",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13
+  ],
+  "author": "user",
+  "created": "2026-11-07T00:43:00Z",
+  "updated": "2026-11-07T00:43:00Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0885",
+      "HB-0886"
+    ]
+  },
+  "body": "## Goal (user, 2026-11-06)\nSplit out of HB-0885. Stackable items (gold, arrows, potions) are not worth a review: \"if we can build something to detect and set the amount that it should be upon stack increase or decrease that should be the best way\", with \"Obvious flagging and logging\".\n\n## Design (agreed in chat)\n- Ledger: one balance row per account (bag, storage, ground pile, letter) per stackable type, plus world source and world sink. Every gain, spend and move is a transaction updating both sides in the same atomic unit as the move.\n- On every stack increase or decrease, the actual amount is checked against the ledger balance; a mismatch is silently set to the ledger amount. No quarantine or review.\n- Each correction is logged server side (character, type, actual, ledger, where) and flags the account, the character and the session's connection ledger row (HB-0886), using HB-0885's flag tables.\n- Server-wide check: source - sink = the sum of all balances, on a periodic audit.\n- The gold drop / re-pickup statistics gap (world_runtime_ground_items.cpp:555) is fixed with the ground row's last toucher.\n\n## Order\nAfter HB-0885 (non-stackable fingerprints) and HB-0886 (connection ledger), per the user.\n"
+}

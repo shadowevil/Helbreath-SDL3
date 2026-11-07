@@ -76,6 +76,9 @@
     <ClCompile Include="world_runtime_self_test_mail.cpp" />
     <ClCompile Include="world_runtime_mail.cpp" />
     <ClCompile Include="persistence_mail.cpp" />
+    <ClCompile Include="persistence_provenance.cpp" />
+    <ClCompile Include="world_runtime_provenance.cpp" />
+    <ClCompile Include="world_runtime_self_test_provenance.cpp" />
     <ClCompile Include="world_runtime_chat_commands.cpp" />
     <ClCompile Include="chat_commands\chat_command_manager.cpp" />
     <ClCompile Include="chat_commands\cmd_gm.cpp" />
@@ -270,6 +273,7 @@
     <ClInclude Include="persistence_player.h" />
     <ClInclude Include="persistence_social.h" />
     <ClInclude Include="persistence_mail.h" />
+    <ClInclude Include="persistence_provenance.h" />
     <ClInclude Include="persistence_unit.h" />
     <ClInclude Include="persistence_worker.h" />
     <ClInclude Include="atomic_file_writer.h" />

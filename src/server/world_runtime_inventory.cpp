@@ -466,17 +466,35 @@ namespace hb::server
 		// Worn rows already count against the bag, so it only lacks room when over its limit (a lowered limit, a
 		// grant allowed past it). A bound item never leaves (HB-0502), so it stays in the bag even then.
 		const bool bag_full = bag_slots_used(session) > m_ground.inventory_max;
+		// HB-0885: a whole item keeps its id on the ground; a frozen one stays in the bag
+		const bool whole = is_whole_held(session, *found);
+		const auto uid = static_cast<std::int64_t>(guid);
 		const bool may_drop = bag_full && def != nullptr && item_may_leave(*def, *found) &&
-		                      items_may_leave(session, "requirement drop");
+		                      items_may_leave(session, "requirement drop") && !(whole && item_frozen(uid));
 		if (may_drop)
 		{
 			write_unit unit = atomic_unit(unit_drop);
+			item_identity identity;
+			if (whole)
+			{
+				identity.uid = uid;
+			}
 			const std::uint32_t placed =
 				spawn_ground_item(session.map_id, session.entity.tile_x(), session.entity.tile_y(), *def,
 				                  static_cast<int>(found->quantity), static_cast<int>(found->current_durability),
-				                  session.character_id, unit, found->color_id, item_affix_of(session, found->guid));
+				                  session.character_id, unit, found->color_id, item_affix_of(session, found->guid),
+				                  identity);
 			if (placed != 0)
 			{
+				// HB-0885: a refused drop never left the bag and never reached the ground; memory is put back to say so
+				unit.on_refused = drop_undo(session.character_id, placed, bag_copy_of(session, *found));
+				if (whole)
+				{
+					unit.ops.push_back(provenance_handoff(uid, item_holder::player_items, item_holder::ground_items,
+					                                      session.character_id,
+					                                      unix_time::to_db(unix_time::now_unix_seconds())));
+					watch_handoff(unit, uid); // after the undo: it runs first, then the verdict reads
+				}
 				// the row goes in the same unit as the ground item, as a drop's does
 				keep_or_remove_owned_stack(session, found, 0, unix_time::now_unix_seconds(), unit,
 				                           item_departure::dropped);
@@ -511,6 +529,10 @@ namespace hb::server
 			log::warning("use from character {} for unowned item guid {} (ignored)", session.character_id,
 			             request.guid);
 			return;
+		}
+		if (item_frozen(static_cast<std::int64_t>(found->guid)))
+		{
+			return; // HB-0885: held for a verdict; nothing is used or spent
 		}
 		const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id));
 		const effect_definition* effect =
@@ -926,8 +948,10 @@ namespace hb::server
 		}
 		else
 		{
+			const bool affixed = session.item_affixes.contains(guid);
 			session.item_usage_counts.erase(guid);
 			unit.ops.push_back(item_row_remove(guid));
+			queue_whole_item_destroyed(unit, static_cast<std::int64_t>(guid), def, affixed, item_holder::player_items); // HB-0885
 			erase_inventory_item(session, guid, item_departure::consumed);
 		}
 	}
@@ -1185,7 +1209,7 @@ namespace hb::server
 	int world_runtime::grant_item(client_session& session, const item_definition& def, int quantity,
 	                              int durability, row_id_sequence& guids, unix_time::unix_seconds stamp,
 	                              write_unit& unit, item_origin origin, bool soulbound, std::uint16_t color_id,
-	                              const std::optional<item_affix_copy>& affix)
+	                              const std::optional<item_affix_copy>& affix, const item_identity& identity)
 	{
 		if (quantity <= 0)
 		{
@@ -1228,17 +1252,32 @@ namespace hb::server
 		// Mint: one stack of at most max_stack for a stacking item, one row per unit otherwise.
 		if (affix.has_value())
 		{
-			return mint_item_rows(session, def, 1, 1, durability, guids, stamp, unit, origin, soulbound, color_id, affix);
+			return mint_item_rows(session, def, 1, 1, durability, guids, stamp, unit, origin, soulbound, color_id, affix,
+			                      identity);
 		}
 		return mint_item_rows(session, def, quantity, cap > 1 ? 1 : quantity, durability, guids, stamp, unit, origin,
-		                      soulbound, color_id);
+		                      soulbound, color_id, std::nullopt, identity);
+	}
+
+	bool world_runtime::is_whole(const item_definition& def, bool affixed)
+	{
+		return affixed || stack_cap(def) == 1;
 	}
 
 	int world_runtime::mint_item_rows(client_session& session, const item_definition& def, int quantity, int rows,
 	                                  int durability, row_id_sequence& guids, unix_time::unix_seconds stamp,
 	                                  write_unit& unit, item_origin origin, bool soulbound, std::uint16_t color_id,
-	                                  const std::optional<item_affix_copy>& affix)
+	                                  const std::optional<item_affix_copy>& affix, const item_identity& identity)
 	{
+		// HB-0885: a whole row keeps a handed-off id (the caller's compare-and-swap moves its provenance), or mints one
+		// with its provenance row; a stackable row only numbers itself.
+		const bool whole = is_whole(def, affix.has_value());
+		bool kept_uid_used = false;
+		item_creation creation = identity.creation;
+		if (creation.kind.has_value() && !creation.map_id.has_value())
+		{
+			creation.map_id = session.map_id;
+		}
 		namespace game = hb::shared::game;
 		const std::int64_t now = unix_time::to_db(stamp); // row stamp, whole Unix seconds
 		// HB-0840: an affixed copy is one unit in one row, and its own maximum (Strong) bounds its durability
@@ -1253,7 +1292,13 @@ namespace hb::server
 			// Asked per iteration, not hoisted: each mint advances the bag count, or a batch would share one pixel.
 			const bag_slot slot = next_bag_slot(session);
 			// Numbered here, never by MySQL (user Q5): the guid is on the wire before the row lands.
-			const std::int64_t new_guid = guids.take();
+			const bool keeps_uid = whole && identity.uid.has_value() && !kept_uid_used;
+			const std::int64_t new_guid = keeps_uid ? *identity.uid : guids.take();
+			kept_uid_used = kept_uid_used || keeps_uid;
+			if (whole && !keeps_uid)
+			{
+				unit.ops.push_back(provenance_row_insert(new_guid, def.id, creation, item_holder::player_items, now));
+			}
 			hb::shared::db::fields values = {
 				{"account_id", session.account_id},
 				{"character_id", session.character_id},

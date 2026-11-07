@@ -97,7 +97,29 @@ namespace hb::server
 			parsed.is_soulbound = stored.integer("is_soulbound") != 0;
 			parsed.color_id = static_cast<std::uint16_t>(stored.integer("color_id")); // HB-0603
 			parsed.affix = read_affix_columns([&stored](std::string_view column) { return stored.nullable_integer(column); });
+			parsed.item_uid = stored.nullable_integer(item_uid_column); // HB-0885
 			return parsed;
+		}
+
+		// HB-0885: every id the character holds (bag guids, the pool's uids), as the entry check reads them.
+		[[nodiscard]] bool read_held_presence(row_source& source, stored_character& loaded)
+		{
+			std::vector<std::int64_t> uids;
+			std::vector<std::int64_t> buyback_uids;
+			uids.reserve(loaded.items.size() + loaded.buyback.size());
+			for (const stored_item& item : loaded.items)
+			{
+				uids.push_back(item.guid);
+			}
+			for (const buyback_pool_row& pooled : loaded.buyback)
+			{
+				if (pooled.item_uid.has_value())
+				{
+					uids.push_back(*pooled.item_uid);
+					buyback_uids.push_back(*pooled.item_uid);
+				}
+			}
+			return read_item_presence(source, uids, buyback_uids, loaded.presence);
 		}
 
 		// HB-0563: one list's rows, in their stored (key) order, each named by an inner join on characters: one
@@ -252,7 +274,7 @@ namespace hb::server
 			const auto buyback = source.select(
 				schema_kind::gamedata, std::string(buyback_history_table),
 				with_affix_columns({"id", "shop_id", "item_id", "quantity", "sale_value", "current_durability", "sold_at",
-				                    "is_soulbound", "color_id"}),
+				                    "is_soulbound", "color_id", std::string(item_uid_column)}),
 				{{"account_id", account_id}, {"character_id", character_id}});
 			if (!buyback.has_value())
 			{
@@ -303,6 +325,10 @@ namespace hb::server
 			// HB-0563: the friend and ignore lists, read last like the role
 			if (!read_social_list(source, character_friends_table, character_id, loaded.friends) ||
 			    !read_social_list(source, character_ignores_table, character_id, loaded.ignores))
+			{
+				return stored_character_status::read_failed;
+			}
+			if (!read_held_presence(source, loaded))
 			{
 				return stored_character_status::read_failed;
 			}
@@ -375,6 +401,18 @@ namespace hb::server
 		hb::shared::db::schema_kind schema, const hb::shared::db::join_spec& join, const hb::shared::db::where& condition)
 	{
 		hb::shared::db::row_set rows = m_connection.view(schema).select_rows(join, condition);
+		if (m_connection.last_failure().kind != hb::shared::db::failure_kind::none)
+		{
+			return std::nullopt;
+		}
+		return rows;
+	}
+
+	std::optional<hb::shared::db::row_set> connection_row_source::select(
+		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+		const hb::shared::db::where& condition, const hb::shared::db::one_of& list)
+	{
+		hb::shared::db::row_set rows = m_connection.view(schema).select_rows(table, columns, condition, list);
 		if (m_connection.last_failure().kind != hb::shared::db::failure_kind::none)
 		{
 			return std::nullopt;
@@ -492,6 +530,38 @@ namespace hb::server
 			{
 				const auto cell = existing.find(column);
 				cells.push_back(cell != existing.end() ? cell->second : hb::shared::db::value{nullptr});
+			}
+			found.append(std::move(cells));
+		}
+		return found;
+	}
+
+	std::optional<hb::shared::db::row_set> memory_row_store::select(
+		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+		const hb::shared::db::where& condition, const hb::shared::db::one_of& list)
+	{
+		// The list column joins the read's columns, so each row can be tested, then leaves it again.
+		std::vector<std::string> with_list = columns;
+		with_list.push_back(list.column);
+		const std::optional<hb::shared::db::row_set> all = select(schema, table, with_list, condition);
+		hb::shared::db::row_set found(columns);
+		if (!all.has_value())
+		{
+			return found;
+		}
+		const hb::shared::db::column_index list_at = all->column(list.column);
+		for (const hb::shared::db::row_set::row_view row : *all)
+		{
+			const hb::shared::db::value& cell = row.cell(list_at);
+			if (std::holds_alternative<std::nullptr_t>(cell) || std::ranges::find(list.values, cell) == list.values.end())
+			{
+				continue;
+			}
+			std::vector<hb::shared::db::value> cells;
+			cells.reserve(columns.size());
+			for (hb::shared::db::column_index at = 0; at < columns.size(); ++at)
+			{
+				cells.push_back(row.cell(at));
 			}
 			found.append(std::move(cells));
 		}

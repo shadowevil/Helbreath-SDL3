@@ -104,9 +104,12 @@ namespace hb::server
 			{
 				// No owner, so no owner window: a conjured item is free for all, and its row belongs to nobody.
 				write_unit conjured = atomic_unit(unit_ground_conjure);
+				item_identity identity;
+				identity.creation = spell_item_creation(pending); // HB-0885
 				const std::uint32_t placed =
 					spawn_ground_item(pending.map_id, application.tile_x, application.tile_y, *def,
-					                  outcome.quantity, def->max_durability, std::nullopt, conjured);
+					                  outcome.quantity, def->max_durability, std::nullopt, conjured, 0, std::nullopt,
+					                  identity);
 				if (!conjured.ops.empty())
 				{
 					m_persistence.enqueue(std::move(conjured));
@@ -1011,6 +1014,19 @@ namespace hb::server
 		return;
 	}
 
+	item_creation world_runtime::spell_item_creation(const pending_cast& pending)
+	{
+		item_creation creation{.kind = item_origin_kind::spell, .ref = static_cast<std::int64_t>(pending.spell.id)};
+		if (pending.kind == caster_kind::player)
+		{
+			if (const client_session* caster = find_session(pending.caster_id))
+			{
+				creation.maker = caster->character_id;
+			}
+		}
+		return creation;
+	}
+
 	void world_runtime::resolve_create_item_grant_outcome(pending_cast& pending,
 	                                                      const scheduled_application& application,
 	                                                      const spell_definition& spell,
@@ -1064,8 +1080,11 @@ namespace hb::server
 			return;
 		}
 		write_unit unit = atomic_unit(unit_item_grant);
+		item_identity identity;
+		identity.creation = spell_item_creation(pending); // HB-0885
 		const int granted = grant_item(*victim_player, *def, outcome.quantity, def->max_durability, m_item_guids,
-		                               unix_time::now_unix_seconds(), unit);
+		                               unix_time::now_unix_seconds(), unit, item_origin::granted, false, 0, std::nullopt,
+		                               identity);
 		enqueue_player_unit(victim_player->character_id, std::move(unit));
 		if (granted > 0)
 		{

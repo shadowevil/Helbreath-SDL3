@@ -45,6 +45,8 @@ namespace hb::server::chat_commands
 		std::uint16_t role_level = hb::shared::game::player_role_level;
 		std::string_view caller_name;
 		std::uint16_t request_id = 0; // the request's, for a command that answers later (HB-0477)
+		// HB-0885: the chat_command_log id this run's audit row takes; nullopt when none is written (a player's command)
+		std::optional<std::int64_t> log_id;
 #ifdef DEF_CLAUDE_TESTING
 		// HB-0732: a bot running a bot-granted command with no GM role - it may name only bots as its target
 		bool bot_grant = false;

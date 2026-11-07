@@ -903,7 +903,10 @@ namespace hb::server
 		      "mail delete: a letter with attachments goes back to its online sender, returned, unread, never expiring "
 		      "and not counted against the 30");
 		const std::vector<write_unit> returns = units_of(unit_mail_return);
-		const bool return_ops = !returns.empty() && returns.back().atomic && returns.back().ops.size() == 2 &&
+		// the letter, its attachment rows, and (HB-0885) the whole sword's provenance touched by the returner
+		constexpr std::size_t return_op_count = 3;
+		const bool return_ops = !returns.empty() && returns.back().atomic && returns.back().ops.size() == return_op_count &&
+		                        returns.back().ops[2].table == item_provenance_table &&
 		                        returns.back().ops[0].values.at("recipient_character_id") ==
 		                            hb::shared::db::value{alice_character} &&
 		                        returns.back().ops[1].condition.contains(std::string(mail_letter_id_column)) &&

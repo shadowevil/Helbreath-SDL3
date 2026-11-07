@@ -2,6 +2,11 @@
 
 ### SQL
 
+**Added (HB-0885)**
+- `hb_player` tables `item_provenance` (origin, the one live holder, last toucher), `item_quarantine` (pulled duplicate copies awaiting GM review), `flag_events` (one row per account and character flag; counts read from it).
+- `hb_gamedata` `ground_items` and `buyback_history` gain a nullable `item_uid` with an index and a foreign key to `hb_player.item_provenance` (cross-schema keys X27, X28; applied by an ordinary boot, no destructive opt-in).
+- `hb_player` data migration `0008_item_provenance_backfill.sql` (0.4.5-alpha): provenance for every whole item already held, origin unknown. Applied on DEV 2026-11-06 (snapshot `20261106-220112-hb0885-before-boot`).
+
 **Added (HB-0883)**
 - hb_world `0211_blizzard_impacts.sql` (0.4.5-alpha): Blizzard's damage (o1) and chill (o2) outcomes move from target 5 to the new `impact_line` (6); its aim-3x3 (o3) and aim-tile (o4) outcomes are deleted.
 - World model: `spells.impact_lead_ms` INT NOT NULL DEFAULT 0, CHECK >= 0, after `beat_step_ms`. hb_world `0212_blizzard_impact_lead.sql` sets it to 280 for Blizzard (id 7).
@@ -22,6 +27,14 @@
 - hb_world `0210_spell_damage_grants_experience.sql` (0.4.5-alpha; HB-0881): `grants_experience` = 1 on every non-field spell damage outcome, Blizzard's included; 0 on the field outcome sets 41-46.
 
 ### Server (login/world)
+
+**Added (HB-0885, whole-item fingerprints)**
+- A whole item (`max_stack` 1 or affixed) keeps one id for life: drop, pickup, sale, buy-back and mail no longer re-number it; a whole row is always one unit (legacy multi-unit rows split at boot and entry, extra units minted fresh). The id counter seeds from `player_items`, `item_provenance` and `item_quarantine`.
+- `item_provenance` written on 12 creation origins (GM origin_ref = the `chat_command_log` id); 8 hand-offs move its holder in the same atomic unit, guarded on the expected holder. A refused hand-off or an entry duplicate freezes the id and reads every copy: two or more live copies are all quarantined (silent) with a `flag_events` row per holder; one copy is repaired, unflagged. Frozen ids are skipped by crafting inputs, GM `/removeitem` and pool eviction.
+- Refused drop, pickup, sale and buy-back undo memory to match the database, gold and pool included. A sale's gold is held (visible, unspendable) until its write lands, so a refused sale always takes it back, offline included (parked with the mail bag).
+- 8 destruction paths: equipment keeps provenance as holder 5, anything else deletes it, guarded so a quarantined id is never overwritten. The login character delete settles provenance in its transaction and keeps any id still named by ground, buy-back or quarantine.
+- Whole creature drops never lose units on a full tile (a tile without room takes none; the walk moves on).
+- World self-test 4028/4028 (16 + 11 new provenance checks); `handoff_verify` pass; R2 proven on real MySQL via the test-only login flag `--self-test-delete-character` (DEF_CLAUDE_TESTING).
 
 **Added (HB-0883)**
 - New outcome target `impact_line` (6, `src/shared/game/spell.h`). Behaviour stays `ice_linear`, so Earth Shock Wave and Bloody Shock Wave are unchanged. `collect_line_tiles`' walk was moved, unchanged, into `line_step_tile`.
@@ -84,5 +97,6 @@
 **Added**
 - `gen_creature_tier_migration.py --gold / --gold-out`: generates the gold ranges (slime 1-4 base, Abaddon 1600 top) and refuses to overwrite an existing migration.
 - `dev_servers.py --accept-changed-migration ID` (repeatable): passed to the world server's first start only.
+- `db_migrate_verify.py`: cross-schema keys X27, X28 (HB-0885) and the missing X29 (`special_ability_timers.character_id`, HB-0868).
 - Plans `.claude/design/plans/creature_drops.md` and `.claude/design/plans/blizzard_impacts.md` (HB-0883, the Blizzard rework spec). `effects/schema.md` documents the `splash` block and the beat-arrival rule for falling shots.
 - `environment/5.2-database-contents-and-rebuild.md`: how to accept a changed migration checksum for one DEV boot, and the per-id route, and the CHECK-on-a-new-column rule as of rc.27.

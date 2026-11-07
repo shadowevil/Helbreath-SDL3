@@ -110,6 +110,18 @@ namespace hb::server
 			++walk.lost; // the map, or the item since a reload, is gone: the copy is skipped
 			return false;
 		}
+		if (is_whole(*def, copy.affix.has_value()) && copy.quantity > 1)
+		{
+			// HB-0885: whole units walk the spiral one by one, each its own row and id, so a full tile loses none
+			drop_copy one = copy;
+			one.quantity = 1;
+			bool placed_any = false;
+			for (int unit_index = 0; unit_index < copy.quantity; ++unit_index)
+			{
+				placed_any = place_creature_drop(walk, one, unit) || placed_any;
+			}
+			return placed_any;
+		}
 		while (true)
 		{
 			const std::optional<int> index = find_drop_tile(walk.cursor, m_combat.drops.spiral_ring_limit,
@@ -126,10 +138,12 @@ namespace hb::server
 			const game::tile_coord offset = drop_spiral_offset(*index);
 			const int x = walk.corpse_x + offset.x;
 			const int y = walk.corpse_y + offset.y;
-			// Open loot: no owner, so no owner window.
+			// Open loot: no owner, so no owner window. HB-0885: dropped by this creature, made by the game.
+			item_identity identity;
+			identity.creation = {.kind = item_origin_kind::creature_drop, .ref = walk.creature_id};
 			const std::uint32_t placed = spawn_ground_item(walk.map_id, x, y, *def, copy.quantity,
 			                                               fresh_durability(*def, copy.affix), std::nullopt, unit, 0,
-			                                               copy.affix);
+			                                               copy.affix, identity);
 			walk.cursor = *index + 1; // a full tile is passed over too, and so is the tile just filled
 			if (placed != 0)
 			{
@@ -216,7 +230,8 @@ namespace hb::server
 		pending.walk = {.map_id = creature.map_id,
 		                .corpse_x = creature.entity.tile_x(),
 		                .corpse_y = creature.entity.tile_y(),
-		                .cursor = corpse_index};
+		                .cursor = corpse_index,
+		                .creature_id = static_cast<std::int64_t>(creature.creature_id)};
 		drop_walk& walk = pending.walk;
 		write_unit unit = atomic_unit(unit_creature_drop);
 		const int passes = draw(tmpl->drop_passes_min, tmpl->drop_passes_max);

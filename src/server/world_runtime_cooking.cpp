@@ -81,6 +81,21 @@ namespace hb::server
 		return held;
 	}
 
+	int world_runtime::usable_bag_units(const client_session& session, std::int64_t item_id) const
+	{
+		int held = 0;
+		for (const hb::shared::net::inventory_item& item : session.inventory)
+		{
+			// HB-0885: a whole copy the verdict holds is no ingredient
+			if (item.location == location_inventory && static_cast<std::int64_t>(item.item_id) == item_id &&
+			    !item_frozen(static_cast<std::int64_t>(item.guid)))
+			{
+				held += static_cast<int>(item.quantity);
+			}
+		}
+		return held;
+	}
+
 	bool world_runtime::recipe_outputs_fit(const client_session& session, const recipe_definition& recipe) const
 	{
 		int new_slots = 0;
@@ -117,7 +132,7 @@ namespace hb::server
 			return notice_code::profession_skill_too_low;
 		}
 		const bool inputs_held = std::ranges::all_of(
-			recipe.inputs, [&session](const recipe_item& input) { return bag_units_of(session, input.item_id) >= input.qty; });
+			recipe.inputs, [this, &session](const recipe_item& input) { return usable_bag_units(session, input.item_id) >= input.qty; });
 		if (!inputs_held)
 		{
 			return notice_code::cook_missing_ingredients;
@@ -137,30 +152,47 @@ namespace hb::server
 			int left = input.qty;
 			while (left > 0)
 			{
+				// HB-0885: a frozen whole ingredient is never spent (bag_units_of never counted it)
 				const auto stack = std::ranges::find_if(
 					session.inventory,
-					[&input](const hb::shared::net::inventory_item& item)
-					{ return item.location == location_inventory && static_cast<std::int64_t>(item.item_id) == input.item_id; });
+					[this, &input](const hb::shared::net::inventory_item& item)
+					{
+						return item.location == location_inventory &&
+						       static_cast<std::int64_t>(item.item_id) == input.item_id &&
+						       !item_frozen(static_cast<std::int64_t>(item.guid));
+					});
 				if (stack == session.inventory.end())
 				{
 					break; // the caller counted the units: unreachable
 				}
 				const int taken = std::min(left, static_cast<int>(stack->quantity));
+				const bool used_up = taken >= static_cast<int>(stack->quantity);
+				const auto uid = static_cast<std::int64_t>(stack->guid);
+				const bool affixed = session.item_affixes.contains(stack->guid);
 				keep_or_remove_owned_stack(session, stack, static_cast<int>(stack->quantity) - taken, stamp, unit);
+				const item_definition* def = m_items.definition_of(static_cast<int>(input.item_id));
+				if (used_up && def != nullptr)
+				{
+					// HB-0885: a whole ingredient is gone for good
+					queue_whole_item_destroyed(unit, uid, *def, affixed, item_holder::player_items);
+				}
 				left -= taken;
 			}
 		}
 	}
 
 	void world_runtime::grant_recipe_outputs(client_session& session, const recipe_definition& recipe,
-	                                         hb::shared::util::unix_seconds stamp, write_unit& unit)
+	                                         hb::shared::util::unix_seconds stamp, write_unit& unit, item_origin_kind kind)
 	{
+		item_identity identity;
+		identity.creation = {.kind = kind, .ref = recipe.id, .maker = session.character_id};
 		for (const recipe_item& output : recipe.outputs)
 		{
 			const item_definition* def = m_items.definition_of(static_cast<int>(output.item_id));
 			if (def != nullptr)
 			{
-				const int made = grant_item(session, *def, output.qty, def->max_durability, m_item_guids, stamp, unit);
+				const int made = grant_item(session, *def, output.qty, def->max_durability, m_item_guids, stamp, unit,
+				                            item_origin::granted, false, 0, std::nullopt, identity);
 				m_statistics.add(session.character_id, statistic_table::crafted, output.item_id,
 				                 static_cast<std::uint64_t>(std::max(0, made))); // HB-0794
 			}
@@ -303,7 +335,7 @@ namespace hb::server
 		take_recipe_inputs(session, recipe, stamp, unit);
 		if (succeeded)
 		{
-			grant_recipe_outputs(session, recipe, stamp, unit);
+			grant_recipe_outputs(session, recipe, stamp, unit, item_origin_kind::cooking);
 		}
 		m_statistics.add(session.character_id, succeeded ? statistic::crafts_succeeded : statistic::crafts_failed);
 		enqueue_player_unit(session.character_id, std::move(unit));

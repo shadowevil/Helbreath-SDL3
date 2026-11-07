@@ -599,6 +599,9 @@ namespace hb::server
 			check(world_runtime::self_test_mail(world, maps),
 			      "mail: wire, gate, send refusals, atomic send and its revert, open, take, delete-return, expiry, GM and "
 			      "system mail, the 30 and the 100, load and arrivals, buckets");
+			check(world_runtime::self_test_provenance(world, maps),
+			      "item provenance: id kept through drop/pickup and sale/buy-back, mint provenance, the hand-off "
+			      "compare-and-swap, dupe quarantine and flags, one-copy repair, deleted holder, destruction, entry check");
 			check(world_runtime::self_test_citizenship(world, maps),
 			      "citizenship: traveler cap banking, hall town, a notice per refusal, the grant");
 			check(world_runtime::self_test_recall_scroll(world, maps),

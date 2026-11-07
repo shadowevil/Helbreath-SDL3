@@ -289,6 +289,17 @@ namespace hb::shared::game
 		mail = 3, // an attachment of hb_player mail_letters (player_items.mail_letter_id), held by the letter's holder
 	};
 
+	// HB-0885: where a whole item's one live copy is (hb_player item_provenance.holder_kind); item_quarantine.source_kind
+	// uses the first three. Both servers write it. Never renumber a value.
+	enum class item_holder : std::int64_t
+	{
+		player_items = 1,
+		ground_items = 2,
+		buyback_history = 3,
+		quarantined = 4,
+		destroyed = 5, // a destroyed piece of equipment, kept for the record
+	};
+
 	// WHEN a configured item effect fires (item_effects.trigger_type); none = never (an unused row).
 	enum class effect_trigger : std::uint8_t
 	{

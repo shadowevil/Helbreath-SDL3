@@ -6,5 +6,6 @@
 #include "persistence_character.h"
 #include "persistence_mail.h"
 #include "persistence_player.h"
+#include "persistence_provenance.h"
 #include "persistence_unit.h"
 #include "persistence_worker.h"

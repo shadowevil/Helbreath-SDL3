@@ -265,6 +265,7 @@ namespace hb::server
 		undo.account_id = session.account_id;
 		undo.letter_id = letter->id;
 		std::string taken;
+		std::optional<std::int64_t> watched_uid; // HB-0885: a whole row's hand-off, sent to the verdict if refused
 		if (request.item_guid == net::mail_take_gold)
 		{
 			const item_definition* gold = m_items.definition_of(m_items.gold_item_id());
@@ -307,6 +308,11 @@ namespace hb::server
 			if (def == nullptr)
 			{
 				refuse(net::mail_reason::item_missing);
+				return;
+			}
+			if (item_frozen(static_cast<std::int64_t>(attached->item.guid)))
+			{
+				refuse(net::mail_reason::try_again); // HB-0885: held for a verdict
 				return;
 			}
 			const std::uint64_t asked = attached->item.guid;
@@ -383,6 +389,14 @@ namespace hb::server
 					 {"pos_y", static_cast<std::int64_t>(slot.y)},
 					 {"pos_z", static_cast<std::int64_t>(slot.z)},
 					 {"last_updated", now}}));
+				if (is_whole(*def, attached->affix.has_value()))
+				{
+					// HB-0885: the same row, now the taker's: last touched by it, still held in player_items
+					const auto uid = static_cast<std::int64_t>(guid);
+					unit.ops.push_back(provenance_handoff(uid, item_holder::player_items, item_holder::player_items,
+					                                      session.character_id, now));
+					watched_uid = uid;
+				}
 				if (attached->usage_count != 0)
 				{
 					session.item_usage_counts[guid] = attached->usage_count;
@@ -408,6 +422,10 @@ namespace hb::server
 		const std::uint64_t token = ++m_mail_undo_ids;
 		world_runtime* const runtime = this;
 		unit.on_refused = [runtime, token]() { runtime->revert_mail_take(token); };
+		if (watched_uid.has_value())
+		{
+			watch_handoff(unit, *watched_uid); // after the revert: it runs first, then the verdict reads
+		}
 		m_mail_takes.emplace(token, std::move(undo));
 		static_cast<void>(enqueue_mail_unit(std::move(unit), {taker}, {}, 0));
 		// Queued behind the unit: its completion runs once the unit has landed or (after on_refused) been dropped.
@@ -683,6 +701,10 @@ namespace hb::server
 				item_ids.insert(m_items.gold_item_id());
 			}
 		}
+		if (escrowed_gold(character_id) > 0)
+		{
+			item_ids.insert(m_items.gold_item_id()); // HB-0885: a sale in flight - its refusal takes the credit from here
+		}
 		if (item_ids.empty())
 		{
 			return;
@@ -713,7 +735,7 @@ namespace hb::server
 		                                            { return entry.second.character_id == character_id; });
 		const bool sends_left = std::ranges::any_of(m_mail_sends, [character_id](const auto& entry)
 		                                            { return entry.second.sender_id == character_id; });
-		if (!takes_left && !sends_left)
+		if (!takes_left && !sends_left && escrowed_gold(character_id) <= 0)
 		{
 			m_mail_parked.erase(character_id);
 			m_mail_parked_slots.erase(character_id);
@@ -868,13 +890,17 @@ namespace hb::server
 			{
 				return net::mail_reason::item_missing;
 			}
+			if (item_frozen(static_cast<std::int64_t>(guid)))
+			{
+				return net::mail_reason::try_again; // HB-0885: held for a verdict
+			}
 			if (!mail_item_may_travel(*def, *found, true))
 			{
 				return net::mail_reason::item_bound; // the account exception is judged against the recipient
 			}
 		}
 		const std::int64_t postage = as_gm ? 0 : net::mail_postage_gold;
-		if (player_gold(sender) < request.gold + postage)
+		if (spendable_gold(sender) < request.gold + postage)
 		{
 			return net::mail_reason::not_enough_gold;
 		}
@@ -1097,6 +1123,7 @@ namespace hb::server
 		// ONE unit: the letter first (the items' key names it), then each item moved, the debit and the town's tax.
 		write_unit unit = atomic_unit(unit_mail_send);
 		unit.ops.push_back(mail_letter_insert(letter));
+		std::vector<std::int64_t> watched_uids; // HB-0885: the whole items whose hand-off a refusal sends to the verdict
 		for (const std::uint64_t guid : request.item_guids)
 		{
 			const auto found = find_inventory_item(sender, guid);
@@ -1126,7 +1153,18 @@ namespace hb::server
 				// wear the bag held but had not flushed travels with the row
 				moved["current_durability"] = static_cast<std::int64_t>(attached.item.current_durability);
 			}
-			unit.ops.push_back(item_row_update(guid, std::move(moved)));
+			write_op moved_row = item_row_update(guid, std::move(moved));
+			if (is_whole_held(sender, *found))
+			{
+				// HB-0885: the row moves only while the sender still holds it; last touched by the sender
+				const auto uid = static_cast<std::int64_t>(guid);
+				moved_row.condition["character_id"] = sender.character_id;
+				moved_row.must_match = true;
+				unit.ops.push_back(provenance_handoff(uid, item_holder::player_items, item_holder::player_items,
+				                                      sender.character_id, now));
+				watched_uids.push_back(uid);
+			}
+			unit.ops.push_back(std::move(moved_row));
 			sender.worn_item_guids.erase(guid);
 			sender.durability_unsent.erase(guid);
 			sender.item_usage_counts.erase(guid);
@@ -1158,6 +1196,10 @@ namespace hb::server
 		const std::int64_t letter_id = letter.id;
 		world_runtime* const runtime = this;
 		unit.on_refused = [runtime, letter_id]() { runtime->revert_mail_send(letter_id); };
+		for (const std::int64_t uid : watched_uids)
+		{
+			watch_handoff(unit, uid); // after the revert: it runs first, then the verdict reads
+		}
 		m_mail_sends.emplace(letter_id, std::move(undo));
 		static_cast<void>(enqueue_mail_unit(std::move(unit), {sender.character_id, recipient.character_id},
 		                                    {recipient.character_id}, letter_id));
@@ -1447,6 +1489,13 @@ namespace hb::server
 				const int durability = std::clamp(planned.grant->durability.value_or(planned.def->max_durability), 0,
 				                                  planned.def->max_durability);
 				const std::int64_t guid = m_item_guids.take();
+				if (is_whole(*planned.def, false))
+				{
+					// HB-0885: made by the game, carried by this letter
+					unit.ops.push_back(provenance_row_insert(
+						guid, planned.def->id, {.kind = item_origin_kind::system_mail, .ref = letter.id},
+						item_holder::player_items, now));
+				}
 				unit.ops.push_back(item_row_insert(
 					guid, {{"account_id", account_id},
 					       {"character_id", recipient_id},
@@ -1578,6 +1627,21 @@ namespace hb::server
 		}
 		world_runtime* const runtime = this;
 		unit.on_refused = [runtime, from, to, original]() { runtime->revert_mail_return(from, to, original); };
+		if (holder != nullptr)
+		{
+			// HB-0885: a holder sending it home touched each whole attachment last (an expiry touches nothing)
+			const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds());
+			for (const mail_attachment& attached : letter.attachments)
+			{
+				const item_definition* def = m_items.definition_of(static_cast<int>(attached.item.item_id));
+				if (def != nullptr && is_whole(*def, attached.affix.has_value()))
+				{
+					const auto uid = static_cast<std::int64_t>(attached.item.guid);
+					unit.ops.push_back(provenance_handoff(uid, item_holder::player_items, item_holder::player_items, from, now));
+					watch_handoff(unit, uid);
+				}
+			}
+		}
 		enqueue_mail_unit(std::move(unit), {from, to}, {to}, letter.id);
 		log::info("mail audit: letter {} RETURNED from character {} to its sender, character {} ({} gold, {} item(s))",
 		          letter.id, from, to, letter.gold, letter.attachments.size());

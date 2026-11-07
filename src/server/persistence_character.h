@@ -1,5 +1,6 @@
 #pragma once
 
+#include "persistence_provenance.h"
 #include "persistence_unit.h"
 
 #include "shared/db/connection.h"
@@ -38,6 +39,10 @@ namespace hb::server
 		[[nodiscard]] virtual std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const hb::shared::db::join_spec& join,
 			const hb::shared::db::where& condition) = 0;
+		// The rows `condition` AND `list` match: a whole list of keys in one statement (HB-0885's entry read).
+		[[nodiscard]] virtual std::optional<hb::shared::db::row_set> select(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) = 0;
 	};
 
 	// One character row, cells taken STRICTLY by name: a missing column or a wrong type throws, since a tolerant zero
@@ -68,6 +73,9 @@ namespace hb::server
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const hb::shared::db::join_spec& join,
 			const hb::shared::db::where& condition) override;
+		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) override;
 
 	private:
 		hb::shared::db::connection& m_connection;
@@ -199,6 +207,7 @@ namespace hb::server
 		std::int64_t sold_at = 0;
 		std::uint16_t color_id = 0; // HB-0603: the sold copy's dye, kept by the buy-back copy; 0 = the type's own
 		std::optional<hb::shared::game::item_affix_roll> affix; // HB-0840: the sold copy's affix, kept by the buy-back
+		std::optional<std::int64_t> item_uid; // HB-0885: a whole copy's stable id; nullopt = a stackable (or unadopted)
 	};
 
 	// One hb_player character_friends or character_ignores row, with the listed character's name (HB-0563).
@@ -220,6 +229,7 @@ namespace hb::server
 		std::vector<stored_mastery> masteries;
 		std::vector<stored_profession> professions; // HB-0645
 		std::vector<std::int64_t> known_recipe_ids; // HB-0834: hb_player character_recipes, the private book
+		item_presence presence; // HB-0885: the bag's and the pool's ids as provenance, ground and buy-back hold them
 		std::vector<buyback_pool_row> buyback;
 		// HB-0478: the stored role and the account's gate, both as stored; the enter validates the level against
 		// hb_world roles and derives the effective role. A missing character_roles row is level 0.
@@ -259,6 +269,10 @@ namespace hb::server
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const hb::shared::db::join_spec& join,
 			const hb::shared::db::where& condition) override;
+		// The plain read, held to the rows whose list column holds one of its values.
+		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) override;
 
 	private:
 		using table_key = std::pair<hb::shared::db::schema_kind, std::string>;
@@ -303,6 +317,18 @@ namespace hb::server
 				return std::nullopt;
 			}
 			return m_inner.select(schema, join, condition);
+		}
+
+		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) override
+		{
+			++m_reads;
+			if (table == m_failing_table)
+			{
+				return std::nullopt;
+			}
+			return m_inner.select(schema, table, columns, condition, list);
 		}
 
 		[[nodiscard]] std::size_t reads() const

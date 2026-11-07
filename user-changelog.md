@@ -10,6 +10,7 @@
 - Some loot falls a moment later, a second or two after the kill, and the body stays until it lands.
 - Rare recipes can drop from creatures in the region where their ingredients are found.
 - Loot is free for anyone to pick up.
+- Unique items are now tracked from the moment they are made, so duplicated items are found and taken out of play.
 - New graphics option, "No effect light pools": spells and effects stop lighting the ground around them (their own glow stays), for smoother frames in busy fights.
 
 **Changed**

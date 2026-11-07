@@ -15,6 +15,10 @@ Third: `0003_character_resistance_masteries.sql` (HB-0489) gives every existing 
 
 Fourth: `0007_worn_chain_hose_to_bag.sql` (HB-0770) moves every worn `chain_hose` (world item 103) to the inventory, since world 0158 moved that item to the pants slot; it ships no rows.
 
+Fifth: `0008_item_provenance_backfill.sql` (HB-0885) gives every whole item already held (items with max_stack 1, by
+stated id, or any affixed copy) its `item_provenance` row, with the origin unknown; new items get theirs from the world
+server when they are made.
+
 **While the project is in development those contents are DISPOSABLE** (user rule, 2026-09-16:
 "anything in the user-space is temporary, so can be lost"). A change to the model is deployed by
 dropping the schema and letting the login server build it fresh - not by a migration here, and not by

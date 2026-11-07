@@ -415,6 +415,128 @@ namespace hb::shared::schema::models
 				model.add_table(t.take());
 			}
 
+			{
+				// HB-0885: one row per whole item (max_stack 1, or affixed): where it came from, where its ONE live copy is, and who
+				// last handed it off. The world server is its only writer, in the same atomic unit as each move.
+				table_builder t("item_provenance");
+				// Identity. The item's stable id, server-minted with player_items.guid and equal to it while in a bag; no key out,
+				// so ground_items and buyback_history point in here.
+				t.integer("item_uid").key();
+				// What. world items.id with no key: the record outlives a retired item.
+				t.integer("item_id");
+				// Origin. NULL kind = unknown (backfill, adoption), and then every origin column is NULL. origin_ref is the id the
+				// kind names (creature, shop, recipe, gameobject, spell, chat_command_log, archetype, letter); maker and map have
+				// no key. A NULL maker with a kind = made by the game.
+				t.integer("origin_kind").null().check("origin_kind BETWEEN 1 AND 12");
+				t.integer("origin_ref").null();
+				t.integer("created_by_character_id").null();
+				t.integer("created_map_id").null();
+				// Unix seconds; NULL = unknown.
+				t.integer("created_at").null();
+				// Standing. 1 player_items, 2 ground_items, 3 buyback_history, 4 quarantined, 5 destroyed (kept equipment): the
+				// hand-off's compare-and-swap.
+				t.integer("holder_kind").check("holder_kind BETWEEN 1 AND 5");
+				// The last character to hand it off (no key), and when (Unix seconds); both NULL = never handed off.
+				t.integer("last_touched_by_character_id").null();
+				t.integer("last_touched_at").null();
+				t.table_check("ck_item_provenance_unknown_origin_is_blank",
+				              "origin_kind IS NOT NULL OR (origin_ref IS NULL AND created_by_character_id IS NULL AND "
+				              "created_map_id IS NULL)");
+				t.table_check("ck_item_provenance_touch_pair",
+				              "(last_touched_by_character_id IS NULL) = (last_touched_at IS NULL)");
+				// GM look-ups: what a character made, what it last handled.
+				t.index("idx_item_provenance_created_by", {"created_by_character_id"});
+				t.index("idx_item_provenance_last_touched_by", {"last_touched_by_character_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0885: one row per copy pulled out of play when two live copies shared an item_uid, held until a GM reviews it
+				// (the review tool is a TODO design and adds its own columns). Each row is the copy's columns as it stood.
+				table_builder t("item_quarantine");
+				// Identity. Server-minted (no AUTO_INCREMENT), like chat_command_log, so flag_events can name it in the same unit.
+				t.integer("id").key();
+				// The contested id; its provenance (holder_kind 4) stays while a copy is held.
+				t.integer("item_uid");
+				// Where the copy was: 1 player_items, 2 ground_items, 3 buyback_history, and that row's key (guid,
+				// ground_instance_id or buyback id).
+				t.integer("source_kind").check("source_kind BETWEEN 1 AND 3");
+				t.integer("source_row_id");
+				// Who held it; both NULL when no holder resolves (a ground copy never handed off, or a deleted holder). The login
+				// server nulls character_id when it deletes the character.
+				t.integer("account_id").null();
+				t.integer("character_id").null();
+				// What: the copy, as player_items states it. world items.id with no key.
+				t.integer("item_id");
+				t.integer("color_id").defaults("0").check("color_id >= 0");
+				affix_copy_columns(t, "item_quarantine");
+				t.integer("quantity").defaults("1").check("quantity > 0");
+				// NULL = full.
+				t.integer("current_durability").null();
+				t.integer("usage_count").defaults("0");
+				t.integer("is_soulbound").defaults("0").flag();
+				// A player_items copy only: its location, slot and letter (no key; the letter may go).
+				t.integer("location").null().check("location BETWEEN 0 AND 3");
+				t.integer("worn_slot").null().check("worn_slot BETWEEN 0 AND 15");
+				t.integer("mail_letter_id").null();
+				// A ground copy only: world maps.id (no key) and its tile.
+				t.integer("map_id").null();
+				t.integer("x").null();
+				t.integer("y").null();
+				// A buy-back copy only: world shops.id (no key) and what the shop paid.
+				t.integer("shop_id").null();
+				t.integer("sale_value").null();
+				// Unix seconds: when the copy was obtained (player_items copy only), and when it was pulled.
+				t.integer("obtained_when").null();
+				t.integer("quarantined_at");
+				// Each source fills its own group and no other.
+				t.table_check("ck_item_quarantine_bag_copy", "(source_kind = 1) = (location IS NOT NULL)");
+				t.table_check("ck_item_quarantine_bag_slot", "(location IS NULL) = (worn_slot IS NULL)");
+				t.table_check("ck_item_quarantine_bag_obtained", "(location IS NULL) = (obtained_when IS NULL)");
+				t.table_check("ck_item_quarantine_mail_letter_on_mail",
+				              "(mail_letter_id IS NOT NULL) = (location IS NOT NULL AND location = 3)");
+				t.table_check("ck_item_quarantine_ground_copy", "(source_kind = 2) = (map_id IS NOT NULL)");
+				t.table_check("ck_item_quarantine_ground_x", "(map_id IS NULL) = (x IS NULL)");
+				t.table_check("ck_item_quarantine_ground_y", "(map_id IS NULL) = (y IS NULL)");
+				t.table_check("ck_item_quarantine_buyback_copy", "(source_kind = 3) = (shop_id IS NOT NULL)");
+				t.table_check("ck_item_quarantine_buyback_value", "(shop_id IS NULL) = (sale_value IS NULL)");
+				t.references("item_uid", "item_provenance", "item_uid", schemata::ReferentialAction::no_action);
+				// The redundant account_id is tied to the character's; a NULL character switches the key off (MATCH SIMPLE).
+				t.references_composite({"character_id", "account_id"}, "characters", {"id", "account_id"},
+				                       schemata::ReferentialAction::no_action);
+				t.references("account_id", "accounts", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_item_quarantine_item_uid", {"item_uid"});
+				t.index("idx_item_quarantine_character", {"character_id", "account_id"});
+				t.index("idx_item_quarantine_account_id", {"account_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0885: one row per flag on one holder (GM view only, never a ban). A holder's count and last event are read
+				// from here, never stored apart.
+				table_builder t("flag_events");
+				// Identity. Server-minted (no AUTO_INCREMENT), so the flag lands in the quarantine's unit.
+				t.integer("id").key();
+				// Who. The login server nulls character_id when it deletes the character; the event stays.
+				t.integer("account_id");
+				t.integer("character_id").null();
+				// What: 1 = whole-item dupe quarantine. The item (no key) and the quarantined copy, if any.
+				t.integer("flag_kind").check("flag_kind = 1");
+				t.integer("item_uid").null();
+				t.integer("quarantine_id").null();
+				// Unix seconds.
+				t.integer("flagged_at");
+				t.references("account_id", "accounts", "id", schemata::ReferentialAction::cascade);
+				t.references_composite({"character_id", "account_id"}, "characters", {"id", "account_id"},
+				                       schemata::ReferentialAction::no_action);
+				// A GM resolve may delete the copy row; the flag keeps its record.
+				t.references("quarantine_id", "item_quarantine", "id", schemata::ReferentialAction::set_null);
+				t.index("idx_flag_events_account_flagged_at", {"account_id", "flagged_at"});
+				t.index("idx_flag_events_character", {"character_id", "account_id"});
+				t.index("idx_flag_events_quarantine_id", {"quarantine_id"});
+				model.add_table(t.take());
+			}
+
 			model.retire_table(retired_history_table);
 			model.add_table(database_environment_table());
 

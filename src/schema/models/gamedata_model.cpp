@@ -22,6 +22,9 @@ namespace hb::shared::schema::models
 			{
 				table_builder t("buyback_history");
 				t.integer("id").key().rowid();
+				// HB-0885: a whole item's stable id (player item_provenance), kept from the bag through the sale; NULL = a
+				// stackable, which has none.
+				t.integer("item_uid").null();
 				t.integer("account_id");
 				t.integer("character_id");
 				// world shops(id): the shop the item was sold to; its buy-back list is per shop (HB-0538).
@@ -46,6 +49,9 @@ namespace hb::shared::schema::models
 				t.references_in("account_id", "player", "accounts", "id", schemata::ReferentialAction::cascade);
 				t.references_in("item_id", "world", "items", "id", schemata::ReferentialAction::cascade);
 				t.references_in("shop_id", "world", "shops", "id", schemata::ReferentialAction::cascade);
+				// NO ACTION: a whole copy cannot exist without its provenance row (HB-0885).
+				t.references_in("item_uid", "player", "item_provenance", "item_uid", schemata::ReferentialAction::no_action);
+				t.index("idx_buyback_history_item_uid", {"item_uid"});
 				// character_id first: it backs the composite key above; shop_id serves a character's list at one shop.
 				t.index("idx_buyback_history_character", {"character_id", "account_id", "shop_id"});
 				t.index("idx_buyback_history_shop_id", {"shop_id"});
@@ -69,6 +75,9 @@ namespace hb::shared::schema::models
 			{
 				table_builder t("ground_items");
 				t.integer("ground_instance_id").key().rowid();
+				// HB-0885: a whole item's stable id (player item_provenance), kept from the bag to the ground and back; NULL = a
+				// stackable, which has none. Not unique: one live copy is held by provenance's holder_kind.
+				t.integer("item_uid").null();
 				// world items(id) and maps(id): CASCADE, a ground item goes with its item or its map (X7, X8).
 				t.integer("item_id");
 				t.integer("map_id");
@@ -101,6 +110,9 @@ namespace hb::shared::schema::models
 				t.index("idx_ground_items_map_id", {"map_id"});
 				t.index("idx_ground_items_item_id", {"item_id"});
 				t.index("idx_ground_items_owner_character_id", {"owner_character_id"});
+				// NO ACTION: a whole copy cannot exist without its provenance row (HB-0885).
+				t.references_in("item_uid", "player", "item_provenance", "item_uid", schemata::ReferentialAction::no_action);
+				t.index("idx_ground_items_item_uid", {"item_uid"});
 				model.add_table(t.take());
 			}
 

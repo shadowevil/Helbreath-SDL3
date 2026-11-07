@@ -6,6 +6,7 @@
 #include "shared/game/affix.h"
 #include "shared/game/affix_catalog.h"
 #include "shared/net/protocol.h"
+#include "shared/util/claude_testing.h"
 #include "shared/util/password.h" // sha256_digest - the session-proof cache below stores one per account
 
 #include <array>
@@ -83,6 +84,10 @@ namespace hb::server::login
 		// the account was authenticated (a bad_credentials refusal carries no list, as it always has).
 		[[nodiscard]] hb::shared::net::delete_character_response
 		answer_delete(const delete_character_prep& prep, hb::shared::net::delete_character_result result);
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0885 verification: step 2 for the named character, its credentials skipped; true when it was deleted.
+		[[nodiscard]] bool self_test_delete_character(const std::string& name);
+#endif
 
 		// --- off-tick password work ---
 		// The next slow hash `request` still needs before its handler can run without hashing, or nullopt when it needs
@@ -161,6 +166,10 @@ namespace hb::server::login
 		                                              const std::string& password);
 		[[nodiscard]] std::vector<hb::shared::net::character_summary>
 		characters_of(std::int64_t account_id);
+		// HB-0885 (D9), inside delete_character's transaction: the character's whole items leave with it - equipment
+		// keeps its provenance as destroyed, the rest loses it (its buy-back rows go first, their key points there) -
+		// and its flags and quarantined copies keep their rows with the character unnamed. False on a failed call.
+		[[nodiscard]] bool settle_deleted_items(std::int64_t character_id);
 
 		// Input validation - stateless, so private static rather than instance methods.
 		[[nodiscard]] static bool is_valid_password(const std::string& password);

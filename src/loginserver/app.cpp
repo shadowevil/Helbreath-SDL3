@@ -1411,6 +1411,19 @@ namespace hb::server::login
 		hb::shared::db::database& gamedata_db = database_connection.view(hb::shared::db::schema_kind::gamedata);
 
 		account_service accounts(player, world_db, gamedata_db, pepper);
+#ifdef DEF_CLAUDE_TESTING
+		// "--self-test-delete-character <name>": HB-0885 verification on hb_verify_ copies - the real delete against
+		// real keys, then exit (0 = deleted).
+		for (std::size_t i = 1; i + 1 < arguments.size(); ++i)
+		{
+			if (arguments[i] == "--self-test-delete-character")
+			{
+				const bool deleted = accounts.self_test_delete_character(std::string(arguments[i + 1]));
+				log::info("self-test delete: character '{}' {}", arguments[i + 1], deleted ? "DELETED" : "NOT deleted");
+				return deleted ? 0 : 1;
+			}
+		}
+#endif
 		// PBKDF2 runs here, never on the tick; stopped (and joined) on every exit path by its destructor.
 		password_worker passwords(pepper);
 		passwords.start();

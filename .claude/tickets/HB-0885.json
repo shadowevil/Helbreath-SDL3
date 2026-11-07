@@ -1,7 +1,7 @@
 {
   "id": "HB-0885",
   "summary": "Item fingerprints: provenance, last toucher, dupe detection and quarantine",
-  "status": "open",
+  "status": "in_progress",
   "severity": "high",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-11-07T00:14:26Z",
-  "updated": "2026-11-07T00:23:18Z",
+  "updated": "2026-11-07T00:43:08Z",
   "links": {
     "commits": [],
     "files": [
@@ -40,6 +40,21 @@
       "author": "pm",
       "at": "2026-11-07T00:23:18Z",
       "body": "User, 2026-11-06: \"Flag account, character and a machine fingerprint if possible\".\n- A flag (count + last event) is kept per account, per character and per machine fingerprint; a correction or quarantine bumps all three.\n- Machine fingerprint (none exists today, verified by grep): the client sends a salted hash at login, never the raw ids. Source per platform behind one shared interface (minimize Windows-only APIs): Windows MachineGuid (HKLM\\SOFTWARE\\Microsoft\\Cryptography\\MachineGuid), Linux /etc/machine-id. The login server stores the hash per login (account, time, IP) so one machine across several accounts is visible.\n- It is a signal, not proof: spoofable and shared on family PCs or cafes. GM view only, never an automatic ban.\n- Adds a client <-> login server packet contract, agreed before either side is written."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-07T00:27:40Z",
+      "body": "Machine identity, revised (user, 2026-11-06), superseding the MachineGuid idea:\n- Install token issued by the login server: minted on a login that brings none, signed with the server's secret (HMAC), sent down through the cache; the client presents it on every login. The server records when and to which account it was issued; an unsigned or foreign token is a flag of its own.\n- Stored ONLY inside the self-contained client folder (user: an app-data copy \"fails the self-containing thing I prefer\"): the client's logistics json in its data folder (client.json stays settings only). No registry, no per-user OS folder. A reinstall or deletion loses it; the hardware profile covers that.\n- Hardware profile, each part hashed separately and matched k of n (4 of 5): CPU vendor/model/cores (cpuid), GPU vendor/device id/name (SDL), total RAM (SDL), displays and native resolutions (SDL), optionally the volume serial (per-OS call behind one interface). No token + a hardware match = \"known machine, token wiped\", a GM-visible flag.\n- Connection ledger table, one row per login: account, character (once picked), IP, token hash, hardware part hashes, time, client build. The client sends raw values; the server hashes them with its own salt before storing.\n- A signal for GMs, never an automatic ban."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-07T00:33:48Z",
+      "body": "User, 2026-11-06: \"It's more of a 'I didn't do this.' We check machine id comparison and we can validate.\"\n- The ledger also settles disputes: when a player says an action was not theirs (a stolen account), a GM compares the machine and IP of the session that did it against the account's usual machines.\n- So every flagged event (HB-0885 dupe quarantine, stackable correction, and any ban-worthy action) records the connection ledger row of the session it happened in, not only the account and character."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-07T00:43:07Z",
+      "body": "Scope (user, 2026-11-06): stackables moved to HB-0887. HB-0885 is now whole (non-stackable) items only: stable id, provenance, last toucher, dupe detection at world entry and every hand-off, silent quarantine of all copies, flags on account and character, and a nullable link to the session's connection ledger row (HB-0886, built next). Order: HB-0885, then HB-0886, then HB-0887. Started."
     }
   ]
 }

@@ -102,6 +102,10 @@ namespace hb::server
 		chat_commands::chat_command_result detail;
 		net::chat_command_result reply;
 		reply.command_id = request.command_id;
+		// The audit row's id, taken before the command runs so what it makes can name it (HB-0885 origin_ref)
+		const bool audited = role > hb::shared::game::player_role_level;
+		const std::optional<std::int64_t> log_id =
+			audited ? std::optional<std::int64_t>(m_command_log_ids.take()) : std::nullopt;
 		if (!take_chat_token(session, now))
 		{
 			reason = chat_command_reason::rate_limited;
@@ -115,7 +119,7 @@ namespace hb::server
 			if (reason == chat_command_reason::ok)
 			{
 				chat_commands::chat_command_context context{*this, session.character_id, session.account_id, role,
-				                                            session.name, request.request_id};
+				                                            session.name, request.request_id, log_id};
 #ifdef DEF_CLAUDE_TESTING
 				// a bot below the command's own role runs it by the grant alone (HB-0732)
 				context.bot_grant = role > effective_role(session);
@@ -149,10 +153,9 @@ namespace hb::server
 		{
 			session.conn.queue_message(reply.serialize()); // a deferred command answers itself later
 		}
-		if (role > hb::shared::game::player_role_level)
+		if (audited)
 		{
-			enqueue_player_unit(session.character_id, chat_command_audit_unit(session, request, reason, detail,
-			                                                                  m_command_log_ids.take()));
+			enqueue_player_unit(session.character_id, chat_command_audit_unit(session, request, reason, detail, *log_id));
 		}
 	}
 

@@ -8055,8 +8055,10 @@ namespace hb::server
 		queue_gold_debit(debit, stamp, buy);
 		apply_gold_debit(buyer, debit);
 		const int granted = grant_item(buyer, sword, swords_bought, sword_durability, guids, stamp, buy);
-		check(buy.atomic && granted == swords_bought && buy.ops.size() == 1 + swords_bought,
-		      "player writes: a shop buy is ONE atomic unit - the gold statement and one insert per sword");
+		// Each whole sword also takes its item_provenance row (HB-0885) in the same unit.
+		constexpr int ops_per_whole_sword = 2;
+		check(buy.atomic && granted == swords_bought && buy.ops.size() == 1 + ops_per_whole_sword * swords_bought,
+		      "player writes: a shop buy is ONE atomic unit - the gold statement, one insert per sword and its provenance");
 
 		// Idempotent by construction (R4): the debit writes what is LEFT, and every insert is keyed by its own guid.
 		const write_op& charge = buy.ops.front();
@@ -8067,7 +8069,7 @@ namespace hb::server
 		std::vector<std::int64_t> minted;
 		for (const write_op& op : buy.ops)
 		{
-			if (op.kind != write_kind::insert)
+			if (op.kind != write_kind::insert || op.table != player_items_table)
 			{
 				continue;
 			}
@@ -8112,7 +8114,9 @@ namespace hb::server
 			worker.pump();
 			worker.stop_and_drain();
 			const std::vector<std::string> once{std::format("player_items:{}", gold_guid),
+			                                    std::format("item_provenance:{}", guid_table_max + 1),
 			                                    std::format("player_items:{}", guid_table_max + 1),
+			                                    std::format("item_provenance:{}", guid_table_max + 2),
 			                                    std::format("player_items:{}", guid_table_max + 2)};
 			check(fake.landed() == once && fake.replayed_executes() == buy.ops.size() && fake.commits() == 1,
 			      "player writes: a replayed purchase lands each statement exactly once");

@@ -212,8 +212,22 @@ namespace hb::server
 	bool world_runtime::seed_row_id_sequences(hb::shared::db::database& player, hb::shared::db::database& gamedata)
 	{
 		// MAX + 1, read once before the world serves; the world is the one writer of both tables (user Q5).
+		// HB-0885: an item id is never issued twice while provenance or quarantine remembers it (a sold or dropped
+		// top id is gone from player_items, and ground / buy-back ids are a subset of provenance).
+		const std::int64_t bag_max = player.max_of(std::string(player_items_table), std::string(player_items_key));
+		const std::int64_t provenance_max =
+			player.max_of(std::string(item_provenance_table), std::string(item_uid_column));
+		const std::int64_t quarantine_uid_max =
+			player.max_of(std::string(item_quarantine_table), std::string(item_uid_column));
+		const bool item_maxima_read = bag_max >= 0 && provenance_max >= 0 && quarantine_uid_max >= 0;
 		const std::int64_t item_max =
-			player.max_of(std::string(player_items_table), std::string(player_items_key));
+			item_maxima_read ? std::max({bag_max, provenance_max, quarantine_uid_max}) : hb::shared::db::database::failed_call;
+		if (!m_quarantine_ids.seed(player.max_of(std::string(item_quarantine_table), std::string(item_quarantine_key))) ||
+		    !m_flag_event_ids.seed(player.max_of(std::string(flag_events_table), std::string(flag_events_key))))
+		{
+			log::error("world: could not read the highest item_quarantine / flag_events id - the world will not serve");
+			return false;
+		}
 		const std::int64_t buyback_max =
 			gamedata.max_of(std::string(buyback_history_table), std::string(buyback_history_key));
 		const std::int64_t command_log_max =
