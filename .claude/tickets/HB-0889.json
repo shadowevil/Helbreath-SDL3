@@ -1,0 +1,25 @@
+{
+  "id": "HB-0889",
+  "summary": "Stack ledger server-wide audit and orphan sweep (waits for Schemata R52)",
+  "status": "blocked",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13,
+    14
+  ],
+  "author": "pm",
+  "created": "2026-11-07T08:34:32Z",
+  "updated": "2026-11-07T08:34:32Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0887"
+    ]
+  },
+  "body": "The HB-0887 stack ledger's server-wide audit: at boot and every 15 minutes, compare per item type minted (source, kind 7) - destroyed (sink, kind 8) - held (kinds 1-6), write ledger_audits (shape in stack_ledger_schema_review.md C9), the drift adjustment, and the orphan sweep (sink 12 holder_gone: balances of deleted characters, letters and accounts).\n\nBlocked on Schemata R52 (runtime aggregates, SUM/GROUP BY for add_table models): .claude/design/plans/completed/mysql_transition/schemata_requirements.md, report schemata_reports/2026-11-07-runtime-aggregates.md. Per the no-workarounds rule, no C++ summing loop.\n\nSpec: .claude/design/plans/stack_ledger_contract.md sect. 3 (\"Waits for R5\").\n"
+}
