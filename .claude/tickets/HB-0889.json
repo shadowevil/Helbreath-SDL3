@@ -1,7 +1,7 @@
 {
   "id": "HB-0889",
   "summary": "Stack ledger server-wide audit and orphan sweep (waits for Schemata R52)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -12,9 +12,11 @@
   ],
   "author": "pm",
   "created": "2026-11-07T08:34:32Z",
-  "updated": "2026-11-07T15:09:43Z",
+  "updated": "2026-11-07T16:17:14Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "c84d456f"
+    ],
     "files": [],
     "tickets": [],
     "relates_to": [
@@ -37,6 +39,11 @@
       "author": "pm",
       "at": "2026-11-07T15:09:43Z",
       "body": "Schemata v0.1.0-rc.28 tagged (2eea23ee, peel verified). User approved vendoring + building the audit 2026-11-07. Wave 1: sql vendors rc.28, adds the facade select_grouped and ledger_audits; server drafts the audit contract. Wave 2: server implements."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-07T16:17:14Z",
+      "body": "Done on c84d456f. Evidence: Debug build clean; world self-test PASS (self_test_ledger_audit cases 8-20); db_migrate_verify PASS (32 cross-schema keys, X33 new); three Opus reviews, the third PASS (findings 1-3 of round two fixed, round-three nits recorded as 4.10 risk R10 \"before enforce\"). DEV boot 10:14 (snapshot 20261107-101415-hb0889-before-boot): 162 types, 30 balances resumed, grace, no ERROR; ledger_audits 0 rows and no adjustment or holder_gone postings, so the books balance. The first cycle running was not separately logged (a clean audit writes nothing). Not live-tested with clients."
     }
   ]
 }
