@@ -351,6 +351,7 @@ namespace hb::server
 			return;
 		}
 
+		close_warehouse(session, true); // HB-0896: one window at a time inside an interaction
 		session.shop_id = static_cast<std::uint32_t>(shop->id);
 		session.spell_shop_id = 0; // one shop at a time inside an interaction
 		session.talk_node_id = 0; // the shop replaces any talk node the conversation stood at
@@ -521,6 +522,7 @@ namespace hb::server
 			return;
 		}
 
+		close_warehouse(session, true); // HB-0896: one window at a time inside an interaction
 		session.shop_id = 0; // one shop at a time inside an interaction
 		session.spell_shop_id = static_cast<std::uint32_t>(shop->id);
 		session.talk_node_id = 0; // the shop replaces any talk node the conversation stood at

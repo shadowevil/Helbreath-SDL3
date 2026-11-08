@@ -607,6 +607,9 @@
     <ClCompile Include="in_game_screen_shop.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
+    <ClCompile Include="in_game_screen_warehouse.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
     <ClCompile Include="in_game_screen_cooking.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
@@ -737,6 +740,9 @@
     <ClCompile Include="shop_dialog.cpp">
       <Filter>helbreath\dialogs\shop</Filter>
     </ClCompile>
+    <ClCompile Include="warehouse_dialog.cpp">
+      <Filter>helbreath\dialogs\shop</Filter>
+    </ClCompile>
     <ClCompile Include="cooking_dialog.cpp">
       <Filter>helbreath\dialogs\character</Filter>
     </ClCompile>
@@ -822,6 +828,9 @@
       <Filter>engine\ui\widgets</Filter>
     </ClCompile>
     <ClCompile Include="ui_item_row.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_stage_cells.cpp">
       <Filter>engine\ui\widgets</Filter>
     </ClCompile>
     <ClCompile Include="ui_message_popup.cpp">
@@ -1240,6 +1249,9 @@
     <ClInclude Include="shop_dialog.h">
       <Filter>helbreath\dialogs\shop</Filter>
     </ClInclude>
+    <ClInclude Include="warehouse_dialog.h">
+      <Filter>helbreath\dialogs\shop</Filter>
+    </ClInclude>
     <ClInclude Include="cooking_dialog.h">
       <Filter>helbreath\dialogs\character</Filter>
     </ClInclude>
@@ -1295,6 +1307,9 @@
       <Filter>engine\ui\widgets</Filter>
     </ClInclude>
     <ClInclude Include="ui_item_row.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_stage_cells.h">
       <Filter>engine\ui\widgets</Filter>
     </ClInclude>
     <ClInclude Include="ui_message_popup.h">

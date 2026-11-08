@@ -27,6 +27,8 @@ namespace hb::shared::game
 		path_choice = 8,
 		// HB-0645: a profession trainer; profession_id names hb_world professions.id (learn: profession_learn_request)
 		profession_trainer = 9,
+		// HB-0896: Howard's warehouse (no typed key: the tabs are the player's own); opened with warehouse_open_request
+		warehouse = 10,
 	};
 
 	// What picking a talk-tree choice does: branch to next_node_id, or end the conversation.

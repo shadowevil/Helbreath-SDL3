@@ -599,6 +599,11 @@ namespace hb::server
 			check(world_runtime::self_test_mail(world, maps),
 			      "mail: wire, gate, send refusals, atomic send and its revert, open, take, delete-return, expiry, GM and "
 			      "system mail, the 30 and the 100, load and arrivals, buckets");
+			check(world_runtime::self_test_warehouse_wire(),
+			      "warehouse wire: ids, notices, layouts and refusals, the stage table's rules, the move causes");
+			check(world_runtime::self_test_warehouse(world, maps),
+			      "warehouse: entry keeps storage out of the bag, storage read, open, store, merge, full, revert, expand, "
+			      "take, bag full, the Shared tab across two characters, ledger, leave");
 			check(world_runtime::self_test_provenance(world, maps),
 			      "item provenance: id kept through drop/pickup and sale/buy-back, mint provenance, the hand-off "
 			      "compare-and-swap, dupe quarantine and flags, one-copy repair, deleted holder, destruction, entry check");

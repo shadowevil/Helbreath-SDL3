@@ -159,9 +159,9 @@ namespace hb::client
 
 	bool in_game_screen::drop_item_on_player_tile(const drag_payload& payload)
 	{
-		if (m_player_dead)
+		if (m_player_dead || payload.source_kind == drag_source_kind::warehouse_row)
 		{
-			return false; // no dropping while dead (the source snaps the icon back)
+			return false; // no dropping while dead; a stored row is not in the bag (the source leaves it put)
 		}
 		// Drop on the player's tile only when released over the world, not over a window.
 		if (m_dialogs.point_over_any_open_window(m_context))

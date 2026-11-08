@@ -198,3 +198,14 @@ const int amount = m_count.value();
 `fit_button_width(label_width)` (`content_box.h`): the smallest kit preset (m -> l -> xl) that holds the label with
 `button_label_air` (8) either side; a label wider than xl takes xl. Measure the label once (at layout), never per
 frame. User: the NPC dialogue bar's offering and choice buttons.
+
+## A button that carries a price (HB-0896)
+
+`kit_button` has a cost property: `kit_button_cost{currency_item_id, amount, affordable}` and
+`render_with_cost(target, ctx, buttons, label_font, label, cost)` draw the label at the left of the frame and the price
+- the currency item's icon and the amount, through `gold_price::draw_currency`, in `ui_colors::gold_label` (red when
+not `affordable`) - right-aligned inside the same frame. `kit_button::costed_width(ctx, label_font, label, cost)` answers
+the smallest preset that holds both (set it with `set_width` when the price changes, as the warehouse's Expand does).
+Disabled, the button draws through the plain `render`: the greyed label, no price. Hit-testing, the click and
+`cancel_press` are the button's own and unchanged. The first user is the warehouse's Expand; a shop Buy or a repair
+button would pass its price the same way (user, 2026-11-08: the price belongs inside the button, as a kit feature).

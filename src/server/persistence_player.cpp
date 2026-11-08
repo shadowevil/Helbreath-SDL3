@@ -165,6 +165,12 @@ namespace hb::server
 		                std::move(values), {{"id", character_id}}};
 	}
 
+	write_op account_row_update(std::int64_t account_id, hb::shared::db::fields values)
+	{
+		return write_op{write_kind::update, hb::shared::db::schema_kind::player, std::string(accounts_table),
+		                std::move(values), {{std::string(accounts_key), account_id}}};
+	}
+
 	write_op position_row_update(std::int64_t character_id, hb::shared::db::fields values)
 	{
 		return write_op{write_kind::update, hb::shared::db::schema_kind::player,

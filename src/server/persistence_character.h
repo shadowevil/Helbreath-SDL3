@@ -168,6 +168,7 @@ namespace hb::server
 		std::optional<std::int64_t> cur_sp;
 		std::int64_t critical_strikes = 0; // HB-0424; clamped to the level's cap on load
 		std::int64_t experience = 0;
+		std::int64_t warehouse_stage = 0; // HB-0896: the bought stage of the Character warehouse tab; 0 = the base
 	};
 
 	// hb_player.character_position; absent = the starting map's initial point.
@@ -292,6 +293,28 @@ namespace hb::server
 	// failure, a malformed cell included, is read_failed.
 	[[nodiscard]] stored_character load_stored_character(row_source& source, std::int64_t character_id,
 	                                                     std::int64_t account_id);
+
+	// HB-0896: one hb_player player_items row at location 2 (storage) of an account: a Character tab row (its
+	// character_id) or a Shared tab row (character_id NULL).
+	struct stored_storage_row
+	{
+		stored_item item;
+		std::optional<std::int64_t> character_id;
+	};
+
+	// HB-0896: what an account's first warehouse open reads, on the writer in queue order: every storage row of the
+	// account (both tabs of every character), the Shared tab's stage, and the ids and balances the checks need.
+	struct stored_warehouse
+	{
+		bool loaded = false;                   // false = a read failed; nothing partial is kept
+		std::vector<stored_storage_row> rows;  // in the order the read returned them
+		std::int64_t shared_stage = 0;         // accounts.warehouse_stage
+		std::optional<std::int64_t> created_at; // accounts.created_at (HB-0889); nullopt where a scripted store lacks it
+		item_presence presence;                // the rows' guids against provenance, ground and buy-back
+		std::vector<stored_balance> ledger;    // the account's storage balances (ledger kind 2)
+	};
+	// Never throws: any failure, a malformed cell included, is loaded = false.
+	[[nodiscard]] stored_warehouse load_stored_warehouse(row_source& source, std::int64_t account_id);
 
 	// Rows held in memory: what a scripted or volatile backend committed, as rows a character load can read.
 	class memory_row_store final : public row_source

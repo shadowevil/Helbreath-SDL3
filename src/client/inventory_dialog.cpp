@@ -303,8 +303,17 @@ namespace hb::client
 	}
 
 	bool inventory_dialog::accept_drop(const drag_payload& payload, int /*local_x*/, int /*local_y*/,
-	                                   screen_context& /*ctx*/)
+	                                   screen_context& ctx)
 	{
+		// a stored row from the warehouse: take it into the bag (the server picks the position and answers)
+		if (payload.source_kind == drag_source_kind::warehouse_row)
+		{
+			if (m_on_warehouse_take)
+			{
+				m_on_warehouse_take(payload.guid, ctx.shift_down);
+			}
+			return true;
+		}
 		// a worn item from the Character window: unequip it (the server returns it to its stored slot; guid only)
 		if (payload.source_kind == drag_source_kind::equip_slot)
 		{

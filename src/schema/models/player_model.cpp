@@ -35,6 +35,8 @@ namespace hb::shared::schema::models
 				// Standing: HB-0478. 1 = the account is eligible to act as a GM, so its character role applies; 0 = always treated
 				// as a player. Set in the database, not chosen by the player.
 				t.integer("is_gm_available").defaults("0").flag();
+				// HB-0896: the bought stage of the account's Shared warehouse tab (hb_world warehouse_stages, tab 2); 0 = base.
+				t.integer("warehouse_stage").defaults("0").check("warehouse_stage >= 0");
 				// Unix seconds.
 				t.integer("created_at");
 				// Unix seconds, or NULL for an account that has never logged in.
@@ -321,6 +323,8 @@ namespace hb::shared::schema::models
 				// How many times the character has been branded criminal. Replaces the old is_criminal, which
 				// was a count in all but name - a flag cannot say "twice".
 				t.integer("criminal_count").defaults("0").check("criminal_count >= 0");
+				// HB-0896: the bought stage of this character's warehouse tab (hb_world warehouse_stages, tab 1); 0 = base.
+				t.integer("warehouse_stage").defaults("0").check("warehouse_stage >= 0");
 				// Unix seconds.
 				t.integer("created_at");
 				t.references("account_id", "accounts", "id", schemata::ReferentialAction::no_action);

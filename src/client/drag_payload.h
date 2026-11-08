@@ -13,6 +13,7 @@ namespace hb::client
 	{
 		bag_slot,   // dragged out of the inventory's free-float bag
 		equip_slot, // dragged off a character-sheet equip slot or the paper-doll figure
+		warehouse_row, // dragged out of a warehouse list (HB-0896): dropped on the bag it is a take
 	};
 
 	// The item held on the cursor: filled by the source dialog, carried across windows by the drag_broker,

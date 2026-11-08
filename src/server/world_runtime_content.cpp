@@ -638,7 +638,8 @@ namespace hb::server
 				continue;
 			}
 			const bool shows_old_rows = stale.conversations || (stale.item_shops && session.shop_id != 0) ||
-			                            (stale.spell_shops && session.spell_shop_id != 0);
+			                            (stale.spell_shops && session.spell_shop_id != 0) ||
+			                            (stale.item_shops && session.warehouse_offering_id != 0); // HB-0896: its stages
 			if (shows_old_rows)
 			{
 				end_npc_interaction(session, true);

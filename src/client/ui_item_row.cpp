@@ -96,6 +96,21 @@ namespace hb::client
 			draw_row_wash(target, card, wash);
 		}
 
+		if (m_density == item_row_density::compact)
+		{
+			const rect well{card.x + compact_card_pad, card.y + (card.height - compact_icon_dim) / 2, compact_icon_dim,
+			                compact_icon_dim};
+			draw_item_row_icon(target, ctx, well, item, wearer_sex);
+			font& face = ctx.dialog_font_regular;
+			const int left = text_x(card, m_density);
+			const std::string& name = fitted(face, item_text::instance_name(ctx.content, item.name, item.affix_id),
+			                                 std::max(0, name_right - left));
+			const color ink = name_ink.value_or(
+				item_text::copy_name_ink(ctx.content, item.item_id, item.color_id, item.affix_id, ui_colors::shop_name));
+			face.draw_text_shadowed(target, name, left, card.y + (card.height - face.get_line_height()) / 2, ink,
+			                        ui_colors::text_shadow);
+			return;
+		}
 		const rect icon_area{card.x + card_pad, card.y + (card.height - icon_dim) / 2, icon_dim, icon_dim};
 		draw_item_row_icon(target, ctx, icon_area, item, wearer_sex);
 

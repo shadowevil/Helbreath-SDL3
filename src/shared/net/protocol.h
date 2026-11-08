@@ -293,6 +293,14 @@ namespace hb::shared::net
 		// HB-0857 special abilities (layouts at the structs). Ids MEASURED free on 2026-11-04.
 		special_ability_request = 0x0247, // client: switch on my worn item's special ability
 		special_ability_state = 0x0248,   // server -> the OWNER ONLY: the worn ability's phase and time left
+		// HB-0896 warehouse (layouts at the structs). Ids MEASURED free on 2026-11-08.
+		warehouse_open_request = 0x0249,   // client: open the warehouse behind this offering of the NPC I talk to
+		warehouse_open = 0x024A,           // server -> the OWNER ONLY: both tabs and their stage tables; open the dialog
+		warehouse_store_request = 0x024B,  // client: move this bag item (or part of its stack) into a tab
+		warehouse_take_request = 0x024C,   // client: move this warehouse row (or part of it) into the bag
+		warehouse_expand_request = 0x024D, // client: buy the next stage of a tab
+		warehouse_tab_update = 0x024E,     // server -> the OWNER ONLY: one tab's fresh snapshot after a change
+		warehouse_closed = 0x024F,         // server -> the OWNER ONLY: the interaction ended; close the dialog
 #ifdef DEF_CLAUDE_TESTING
 		// Debug-only id. Every id is explicit, so Release keeps every other id unchanged. Compiled on both sides in
 		// Debug builds only.
@@ -3795,6 +3803,15 @@ namespace hb::shared::net
 		special_ability_already_active = 82,
 		special_item_equip_limit = 83,
 		special_item_unequipped = 84,
+		// HB-0896 warehouse: a store needing a new row met a full tab (85); an expand found no further stage or a stale
+		// next_stage (86); the bag holds less than the stage's cost (87, subject = the cost item); a take found no bag
+		// room (88); a request came with no open warehouse, or the Shared tab is held by another of the account's
+		// characters (89). subject_item_id 0 and required_value 0 where not named.
+		warehouse_full = 85,
+		warehouse_no_stage = 86,
+		warehouse_cannot_afford = 87,
+		warehouse_bag_full = 88,
+		warehouse_not_open = 89,
 	};
 
 	// Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
@@ -4922,6 +4939,167 @@ namespace hb::shared::net
 	};
 	// special_ability_state's payload size in bytes.
 	inline constexpr std::size_t special_ability_state_payload_bytes = 10;
+
+	//============================================================================
+	// warehouse (HB-0896; .claude/design/plans/warehouse_contracts.md sect. A)
+	//============================================================================
+	// Opened inside the NPC interaction (Howard's offering kind 10); every message is owner-only and immediate. A tab
+	// changes by ONE snapshot of that tab, never a message per row.
+
+	// The warehouse tab, on the wire and in hb_world warehouse_stages.tab. Wire enum: stable values.
+	enum class warehouse_tab : std::uint8_t
+	{
+		character = 1, // this character's own storage (player_items.character_id = the character)
+		shared = 2,    // the account's storage (player_items.character_id IS NULL)
+	};
+	[[nodiscard]] constexpr bool is_warehouse_tab(std::uint8_t value)
+	{
+		return value == static_cast<std::uint8_t>(warehouse_tab::character) ||
+		       value == static_cast<std::uint8_t>(warehouse_tab::shared);
+	}
+
+	// The most stages one tab may define past stage 0 (the base); warehouse_stages.stage is 0..this.
+	inline constexpr std::size_t warehouse_stages_max = 32;
+	// One stage entry on the wire: u16 slots, u32 cost_item_id, u32 cost_quantity.
+	inline constexpr std::size_t warehouse_stage_wire_size = 10;
+	// One tab state's fixed part: u8 tab, u8 bought_stage, u8 stage count, u16 row count.
+	inline constexpr std::size_t warehouse_tab_header_size = 5;
+	// warehouse_open's fixed part: the u16 id and u32 offering_id.
+	inline constexpr std::size_t warehouse_open_header_size = 6;
+	// The most rows one tab may hold or send: warehouse_open carries both tabs, so two full tabs fit one frame. The
+	// server refuses a stages table whose base and every stage add up past it (measured 2026-11-08: a 1000-row cap
+	// would not fit max_payload_size).
+	inline constexpr std::size_t warehouse_rows_max = 600;
+	inline constexpr std::size_t warehouse_tab_max_bytes =
+		warehouse_tab_header_size + (warehouse_stages_max + 1) * warehouse_stage_wire_size +
+		warehouse_rows_max * inventory_item_wire_size;
+	static_assert(warehouse_open_header_size + 2 * warehouse_tab_max_bytes <= max_payload_size,
+	              "a warehouse_open with both tabs full must fit one frame");
+
+	struct warehouse_stage_entry
+	{
+		std::uint16_t slots = 0;         // the rows this stage adds (stage 0: the base size)
+		std::uint32_t cost_item_id = 0;  // hb_world items.id paid for it; 0 for stage 0
+		std::uint32_t cost_quantity = 0; // how many; 0 for stage 0
+
+		[[nodiscard]] bool operator==(const warehouse_stage_entry&) const = default;
+	};
+
+	// One tab as the client shows it. Layout: u8 tab, u8 bought_stage, u8 stage count (<= warehouse_stages_max + 1),
+	// stage entries, u16 row count (<= warehouse_rows_max), then inventory_item rows (location 2, positions 0). Rows
+	// go in the order the server's load returned them, a new row last; the client sorts its own view.
+	struct warehouse_tab_state
+	{
+		warehouse_tab tab = warehouse_tab::character;
+		std::uint8_t bought_stage = 0;               // 0 = base only
+		std::vector<warehouse_stage_entry> stages;   // [0] = the base, then 1..N
+		std::vector<inventory_item> rows;
+
+		// Whether the lists are within their bounds; a sender checks it first.
+		[[nodiscard]] bool fits() const
+		{
+			return stages.size() <= warehouse_stages_max + 1 && rows.size() <= warehouse_rows_max;
+		}
+	};
+
+	// Client -> server: open the warehouse behind this offering of the NPC the player is talking to. Layout: u32
+	// offering_id. Trailing bytes refused.
+	struct warehouse_open_request
+	{
+		static constexpr message_id id = message_id::warehouse_open_request;
+
+		std::uint32_t offering_id = 0; // npc_offerings.id (kind = warehouse)
+
+		[[nodiscard]] bool operator==(const warehouse_open_request&) const = default;
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<warehouse_open_request> deserialize(const message& received);
+	};
+
+	// Server -> the OWNER ONLY: the warehouse is open. Layout: u32 offering_id, tab state character, tab state shared.
+	// Trailing bytes refused.
+	struct warehouse_open
+	{
+		static constexpr message_id id = message_id::warehouse_open;
+
+		std::uint32_t offering_id = 0;
+		warehouse_tab_state character{.tab = warehouse_tab::character};
+		warehouse_tab_state shared{.tab = warehouse_tab::shared};
+
+		[[nodiscard]] bool fits() const
+		{
+			return character.fits() && shared.fits();
+		}
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<warehouse_open> deserialize(const message& received);
+	};
+
+	// Client -> server: move `quantity` of bag item `guid` into tab `tab`. Layout: u64 guid, u32 quantity (0 = the
+	// whole stack; more than the stack is clamped), u8 tab. Trailing bytes and an unknown tab refused.
+	struct warehouse_store_request
+	{
+		static constexpr message_id id = message_id::warehouse_store_request;
+
+		std::uint64_t guid = 0;
+		std::uint32_t quantity = 0;
+		warehouse_tab tab = warehouse_tab::character;
+
+		[[nodiscard]] bool operator==(const warehouse_store_request&) const = default;
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<warehouse_store_request> deserialize(const message& received);
+	};
+
+	// Client -> server: move `quantity` of warehouse row `guid` of tab `tab` into the bag; the server picks the bag
+	// position. Layout: u64 guid, u32 quantity (0 = the whole row), u8 tab. Trailing bytes and an unknown tab refused.
+	struct warehouse_take_request
+	{
+		static constexpr message_id id = message_id::warehouse_take_request;
+
+		std::uint64_t guid = 0;
+		std::uint32_t quantity = 0;
+		warehouse_tab tab = warehouse_tab::character;
+
+		[[nodiscard]] bool operator==(const warehouse_take_request&) const = default;
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<warehouse_take_request> deserialize(const message& received);
+	};
+
+	// Client -> server: buy stage `next_stage` of tab `tab`. Layout: u8 tab, u8 next_stage (must be bought_stage + 1: a
+	// stale click is refused, never charged twice). Trailing bytes and an unknown tab refused.
+	struct warehouse_expand_request
+	{
+		static constexpr message_id id = message_id::warehouse_expand_request;
+
+		warehouse_tab tab = warehouse_tab::character;
+		std::uint8_t next_stage = 0;
+
+		[[nodiscard]] bool operator==(const warehouse_expand_request&) const = default;
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<warehouse_expand_request> deserialize(const message& received);
+	};
+
+	// Server -> the OWNER ONLY: one tab's fresh snapshot after a store, take or expand (0x024E; the contract's A.2 named
+	// it warehouse_tab, which the enum above holds). Layout: tab state, u8 stage_bought (0 = none; else the stage just
+	// bought, which the client plays its Burst on). Trailing bytes refused.
+	struct warehouse_tab_update
+	{
+		static constexpr message_id id = message_id::warehouse_tab_update;
+
+		warehouse_tab_state state;
+		std::uint8_t stage_bought = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<warehouse_tab_update> deserialize(const message& received);
+	};
+
+	// Server -> the OWNER ONLY: the interaction the warehouse lived in ended (walked away, conversation closed, another
+	// window opened); close the dialog. Empty payload; trailing bytes refused.
+	struct warehouse_closed
+	{
+		static constexpr message_id id = message_id::warehouse_closed;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<warehouse_closed> deserialize(const message& received);
+	};
 
 	// The server warped the player to another map: load it, reset world state and snap to (x, y). Coords are
 	// already resolved and the object id is unchanged.

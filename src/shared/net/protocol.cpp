@@ -3430,6 +3430,197 @@ namespace hb::shared::net
 		});
 	}
 
+	//----------------------------------------------------------------------------
+	// warehouse (HB-0896)
+	//----------------------------------------------------------------------------
+
+	namespace
+	{
+		// A tab state as warehouse_tab_state lays it out; the caller checked fits(), so every entry is written.
+		void write_warehouse_tab_state(payload_writer& writer, const warehouse_tab_state& state)
+		{
+			writer.write_u8(static_cast<std::uint8_t>(state.tab));
+			writer.write_u8(state.bought_stage);
+			writer.write_u8(static_cast<std::uint8_t>(state.stages.size()));
+			for (const warehouse_stage_entry& stage : state.stages)
+			{
+				writer.write_u16(stage.slots);
+				writer.write_u32(stage.cost_item_id);
+				writer.write_u32(stage.cost_quantity);
+			}
+			writer.write_u16(static_cast<std::uint16_t>(state.rows.size()));
+			for (const inventory_item& row : state.rows)
+			{
+				write_inventory_item(writer, row);
+			}
+		}
+
+		// False for an unknown tab or a list past its bound: refused, never clamped.
+		[[nodiscard]] bool read_warehouse_tab_state(payload_reader& reader, warehouse_tab_state& state)
+		{
+			const std::uint8_t tab = reader.read_u8();
+			if (!is_warehouse_tab(tab))
+			{
+				return false;
+			}
+			state.tab = static_cast<warehouse_tab>(tab);
+			state.bought_stage = reader.read_u8();
+			const std::size_t stage_count = reader.read_u8();
+			if (stage_count > warehouse_stages_max + 1)
+			{
+				return false;
+			}
+			state.stages.reserve(stage_count);
+			for (std::size_t i = 0; i < stage_count && reader.is_valid(); ++i)
+			{
+				warehouse_stage_entry stage;
+				stage.slots = reader.read_u16();
+				stage.cost_item_id = reader.read_u32();
+				stage.cost_quantity = reader.read_u32();
+				state.stages.push_back(stage);
+			}
+			const std::size_t row_count = reader.read_u16();
+			if (row_count > warehouse_rows_max)
+			{
+				return false;
+			}
+			state.rows.reserve(row_count);
+			for (std::size_t i = 0; i < row_count && reader.is_valid(); ++i)
+			{
+				inventory_item row;
+				read_inventory_item(reader, row);
+				state.rows.push_back(row);
+			}
+			return true;
+		}
+
+		// The u64 guid, u32 quantity, u8 tab body store and take share.
+		template <typename request_type>
+		[[nodiscard]] bool read_warehouse_move(payload_reader& reader, request_type& request)
+		{
+			request.guid = reader.read_u64();
+			request.quantity = reader.read_u32();
+			const std::uint8_t tab = reader.read_u8();
+			request.tab = static_cast<warehouse_tab>(tab);
+			return is_warehouse_tab(tab);
+		}
+	} // namespace
+
+	message warehouse_open_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(offering_id);
+		return writer.take();
+	}
+
+	std::optional<warehouse_open_request> warehouse_open_request::deserialize(const message& received)
+	{
+		return read_exact_message<warehouse_open_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.offering_id = reader.read_u32();
+			return true;
+		});
+	}
+
+	message warehouse_open::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(offering_id);
+		write_warehouse_tab_state(writer, character);
+		write_warehouse_tab_state(writer, shared);
+		return writer.take();
+	}
+
+	std::optional<warehouse_open> warehouse_open::deserialize(const message& received)
+	{
+		return read_exact_message<warehouse_open>(received, [](payload_reader& reader, auto& value)
+		{
+			value.offering_id = reader.read_u32();
+			return read_warehouse_tab_state(reader, value.character) && read_warehouse_tab_state(reader, value.shared);
+		});
+	}
+
+	message warehouse_store_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u64(guid);
+		writer.write_u32(quantity);
+		writer.write_u8(static_cast<std::uint8_t>(tab));
+		return writer.take();
+	}
+
+	std::optional<warehouse_store_request> warehouse_store_request::deserialize(const message& received)
+	{
+		return read_exact_message<warehouse_store_request>(
+			received, [](payload_reader& reader, auto& value) { return read_warehouse_move(reader, value); });
+	}
+
+	message warehouse_take_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u64(guid);
+		writer.write_u32(quantity);
+		writer.write_u8(static_cast<std::uint8_t>(tab));
+		return writer.take();
+	}
+
+	std::optional<warehouse_take_request> warehouse_take_request::deserialize(const message& received)
+	{
+		return read_exact_message<warehouse_take_request>(
+			received, [](payload_reader& reader, auto& value) { return read_warehouse_move(reader, value); });
+	}
+
+	message warehouse_expand_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(static_cast<std::uint8_t>(tab));
+		writer.write_u8(next_stage);
+		return writer.take();
+	}
+
+	std::optional<warehouse_expand_request> warehouse_expand_request::deserialize(const message& received)
+	{
+		return read_exact_message<warehouse_expand_request>(received, [](payload_reader& reader, auto& value)
+		{
+			const std::uint8_t tab = reader.read_u8();
+			value.tab = static_cast<warehouse_tab>(tab);
+			value.next_stage = reader.read_u8();
+			return is_warehouse_tab(tab);
+		});
+	}
+
+	message warehouse_tab_update::serialize() const
+	{
+		payload_writer writer(id);
+		write_warehouse_tab_state(writer, state);
+		writer.write_u8(stage_bought);
+		return writer.take();
+	}
+
+	std::optional<warehouse_tab_update> warehouse_tab_update::deserialize(const message& received)
+	{
+		return read_exact_message<warehouse_tab_update>(received, [](payload_reader& reader, auto& value)
+		{
+			if (!read_warehouse_tab_state(reader, value.state))
+			{
+				return false;
+			}
+			value.stage_bought = reader.read_u8();
+			return true;
+		});
+	}
+
+	message warehouse_closed::serialize() const
+	{
+		payload_writer writer(id);
+		return writer.take();
+	}
+
+	std::optional<warehouse_closed> warehouse_closed::deserialize(const message& received)
+	{
+		return read_exact_message<warehouse_closed>(received, [](payload_reader&, auto&) { return true; });
+	}
+
 	message mail_unread::serialize() const
 	{
 		payload_writer writer(id);

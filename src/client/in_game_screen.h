@@ -120,6 +120,7 @@
 namespace hb::client
 {
 #ifdef DEF_CLAUDE_TESTING
+	class warehouse_dialog; // HB-0896: Howard's storage window
 	class object_editor_dialog; // HB-0802: the Object Editor the Place / Pivot glue wires
 #endif
 
@@ -3764,6 +3765,29 @@ namespace hb::client
 		int m_player_gold = 0;     // summed bag gold stacks (the shop wallet read-out + affordability tints)
 		int m_repair_all_cost = 0; // summed shared repair cost over every damaged owned + equipped item
 		hb::shared::game::shop_rates m_shop_rates; // the world_rules shop rates; shared defaults until they arrive
+
+		// --- warehouse (HB-0896): Howard's storage; the window holds no authority, every move goes to the server ---
+		[[nodiscard]] std::unique_ptr<dialog> make_warehouse_dialog();
+		void send_warehouse_open_request(std::uint32_t npc_guid, std::uint32_t offering_id);
+		void handle_warehouse_open(const hb::shared::net::warehouse_open& open);
+		void handle_warehouse_tab_update(const hb::shared::net::warehouse_tab_update& update);
+		// the interaction ended (the server's warehouse_closed or npc_interact_end): the window and its prompts go
+		void close_warehouse();
+		// one tab's snapshot into the window; `stage_bought` (0 = none) plays the Burst on that stage's cell
+		void apply_warehouse_tab(warehouse_dialog& dialog, const hb::shared::net::warehouse_tab_state& state,
+		                         int stage_bought) const;
+		// a bag item stored into the open page (a stack asks the amount unless `whole`) and a row taken out of it
+		void request_warehouse_store(std::uint64_t guid, bool whole);
+		void request_warehouse_take(int page, std::uint64_t guid, bool whole);
+		void send_warehouse_store(std::uint64_t guid, std::uint32_t quantity, int page);
+		void send_warehouse_take(std::uint64_t guid, std::uint32_t quantity, int page);
+		void ask_warehouse_expand(int page);
+		void on_warehouse_expand_confirm(bool confirmed);
+		std::uint32_t m_warehouse_npc_guid = 0;         // the keeper whose warehouse is open (0 = none)
+		std::uint32_t m_warehouse_pending_npc_guid = 0; // the keeper an open request was sent to
+		bool m_warehouse_prompt_open = false;           // a store / take amount prompt is up
+		int m_warehouse_expand_page = 0;                // the Expand confirm's tab page ...
+		std::uint8_t m_warehouse_expand_stage = 0;      // ... and the stage it asks to buy
 
 		// --- paths (HB-0629): the path NPC's choice window ---
 		// The path_choice offering: builds the window's paths from the archetypes cache and opens it (the server keeps

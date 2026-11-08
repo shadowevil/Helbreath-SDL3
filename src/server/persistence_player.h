@@ -28,6 +28,8 @@ namespace hb::server
 	// HB-0889: characters.created_at and accounts.created_at, Unix seconds: an id reused after a counter reset is told
 	// from the holder it once named by this.
 	inline constexpr std::string_view holder_created_at_column = "created_at";
+	// HB-0896: characters.warehouse_stage (the Character tab) and accounts.warehouse_stage (the Shared tab).
+	inline constexpr std::string_view warehouse_stage_column = "warehouse_stage";
 	inline constexpr std::string_view character_position_table = "character_position";
 	inline constexpr std::string_view character_jail_table = "character_jail"; // HB-0767
 	inline constexpr std::string_view buyback_history_table = "buyback_history";
@@ -104,6 +106,8 @@ namespace hb::server
 
 	// --- hb_player.characters and character_position, one row per character ---
 	[[nodiscard]] write_op character_row_update(std::int64_t character_id, hb::shared::db::fields values);
+	// HB-0896: hb_player.accounts by id (the Shared warehouse tab's stage).
+	[[nodiscard]] write_op account_row_update(std::int64_t account_id, hb::shared::db::fields values);
 	[[nodiscard]] write_op position_row_update(std::int64_t character_id, hb::shared::db::fields values);
 	// The whole position row as an upsert: also puts back a row a character lacks (HB-0483's recall).
 	[[nodiscard]] write_op position_row_overwrite(std::int64_t character_id, std::int64_t map_id, std::int64_t x,

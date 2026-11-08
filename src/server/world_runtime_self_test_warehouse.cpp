@@ -1,0 +1,902 @@
+#include "world_runtime.h"
+
+#include "persistence_character.h"
+#include "persistence_ledger.h"
+#include "persistence_player.h"
+#include "persistence_provenance.h"
+#include "shop_service.h"
+
+#include "shared/game/dialogue.h"
+#include "shared/game/item.h"
+#include "shared/util/self_test.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// HB-0896: the warehouse - the seven wire messages, the stage table's validation, the world entry keeping storage
+// rows out of the bag, the account's storage read, open, store (whole, part, merge, full), take (whole, stack, bag
+// full), expand (charged, raised, stale), the Shared tab across two characters of one account, a refused store put
+// back, and the ledger and provenance through it all. Debug builds only. Members declared in world_runtime.h.
+
+#ifdef DEF_CLAUDE_TESTING
+
+namespace hb::server
+{
+
+	bool world_runtime::self_test_warehouse_wire()
+	{
+		namespace net = hb::shared::net;
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+		constexpr std::uint64_t guid = 0x0896'0001;
+		constexpr std::uint32_t quantity = 7;
+		constexpr std::size_t id_bytes = net::message_id_size;
+		constexpr std::size_t move_bytes = 8 + 4 + 1; // u64 guid, u32 quantity, u8 tab
+		constexpr std::uint8_t bad_tab = 3;
+
+		check(static_cast<int>(net::message_id::warehouse_open_request) == 0x0249 &&
+		          static_cast<int>(net::message_id::warehouse_open) == 0x024A &&
+		          static_cast<int>(net::message_id::warehouse_store_request) == 0x024B &&
+		          static_cast<int>(net::message_id::warehouse_take_request) == 0x024C &&
+		          static_cast<int>(net::message_id::warehouse_expand_request) == 0x024D &&
+		          static_cast<int>(net::message_id::warehouse_tab_update) == 0x024E &&
+		          static_cast<int>(net::message_id::warehouse_closed) == 0x024F,
+		      "warehouse wire: ids 0x0249..0x024F as contracted");
+		check(static_cast<int>(net::notice_code::warehouse_full) == 85 &&
+		          static_cast<int>(net::notice_code::warehouse_no_stage) == 86 &&
+		          static_cast<int>(net::notice_code::warehouse_cannot_afford) == 87 &&
+		          static_cast<int>(net::notice_code::warehouse_bag_full) == 88 &&
+		          static_cast<int>(net::notice_code::warehouse_not_open) == 89 &&
+		          static_cast<int>(game::offering_kind::warehouse) == 10 &&
+		          static_cast<int>(net::warehouse_tab::character) == 1 && static_cast<int>(net::warehouse_tab::shared) == 2,
+		      "warehouse wire: notices 85..89, offering kind 10, tabs 1 and 2");
+
+		const net::warehouse_open_request open_request{.offering_id = 4115};
+		net::message open_request_trailing = open_request.serialize();
+		open_request_trailing.payload.push_back(0);
+		const std::optional<net::warehouse_open_request> open_request_back =
+			net::warehouse_open_request::deserialize(open_request.serialize());
+		check(open_request_back.has_value() && open_request_back->offering_id == 4115 &&
+		          open_request.serialize().payload.size() == id_bytes + sizeof(std::uint32_t) &&
+		          !net::warehouse_open_request::deserialize(open_request_trailing).has_value(),
+		      "warehouse wire: the open request is a u32 offering id, trailing bytes refused");
+
+		const net::warehouse_store_request store{.guid = guid, .quantity = quantity, .tab = net::warehouse_tab::shared};
+		const net::warehouse_take_request take{.guid = guid, .quantity = 0, .tab = net::warehouse_tab::character};
+		net::message store_bad_tab = store.serialize();
+		store_bad_tab.payload.back() = bad_tab;
+		net::message take_no_tab = take.serialize();
+		take_no_tab.payload.back() = 0;
+		net::message take_trailing = take.serialize();
+		take_trailing.payload.push_back(0);
+		const auto store_back = net::warehouse_store_request::deserialize(store.serialize());
+		const auto take_back = net::warehouse_take_request::deserialize(take.serialize());
+		check(store_back == store && take_back == take && store.serialize().payload.size() == id_bytes + move_bytes &&
+		          !net::warehouse_store_request::deserialize(store_bad_tab).has_value() &&
+		          !net::warehouse_take_request::deserialize(take_no_tab).has_value() &&
+		          !net::warehouse_take_request::deserialize(take_trailing).has_value(),
+		      "warehouse wire: store and take are u64 guid + u32 quantity + u8 tab; tab 0 or 3 and trailing bytes refused");
+
+		const net::warehouse_expand_request expand{.tab = net::warehouse_tab::shared, .next_stage = 2};
+		net::message expand_bad_tab = expand.serialize();
+		expand_bad_tab.payload[id_bytes] = bad_tab;
+		check(net::warehouse_expand_request::deserialize(expand.serialize()) == expand &&
+		          expand.serialize().payload.size() == id_bytes + 2 &&
+		          !net::warehouse_expand_request::deserialize(expand_bad_tab).has_value(),
+		      "warehouse wire: expand is u8 tab + u8 next_stage, an unknown tab refused");
+
+		net::warehouse_tab_update update;
+		update.state.tab = net::warehouse_tab::shared;
+		update.state.bought_stage = 1;
+		update.state.stages = {{.slots = 50}, {.slots = 25, .cost_item_id = 1, .cost_quantity = 5000}};
+		net::inventory_item row;
+		row.guid = guid;
+		row.item_id = 77;
+		row.quantity = quantity;
+		row.location = static_cast<std::uint8_t>(game::item_location::storage);
+		row.color_id = 9;
+		update.state.rows = {row};
+		update.stage_bought = 1;
+		const net::message update_message = update.serialize();
+		const std::optional<net::warehouse_tab_update> update_back = net::warehouse_tab_update::deserialize(update_message);
+		constexpr std::size_t count_offset = id_bytes + 2; // past u8 tab and u8 bought_stage
+		net::message update_over_stages = update_message;
+		update_over_stages.payload[count_offset] = static_cast<std::uint8_t>(net::warehouse_stages_max + 2);
+		net::message update_trailing = update_message;
+		update_trailing.payload.push_back(0);
+		check(update_back.has_value() && update_back->state.tab == net::warehouse_tab::shared &&
+		          update_back->state.bought_stage == 1 && update_back->state.stages == update.state.stages &&
+		          update_back->state.rows.size() == 1 && update_back->state.rows[0].guid == guid &&
+		          update_back->state.rows[0].quantity == quantity && update_back->state.rows[0].color_id == 9 &&
+		          update_back->stage_bought == 1 &&
+		          update_message.payload.size() == id_bytes + net::warehouse_tab_header_size +
+		                                               2 * net::warehouse_stage_wire_size + net::inventory_item_wire_size + 1,
+		      "warehouse wire: warehouse_tab_update round-trips the tab state and stage_bought at its contracted size");
+		check(!net::warehouse_tab_update::deserialize(update_over_stages).has_value() &&
+		          !net::warehouse_tab_update::deserialize(update_trailing).has_value(),
+		      "warehouse wire: 34 stages and trailing bytes are refused");
+
+		net::warehouse_open open;
+		open.offering_id = 4115;
+		open.character.stages = {{.slots = 50}};
+		open.shared = update.state;
+		const std::optional<net::warehouse_open> open_back = net::warehouse_open::deserialize(open.serialize());
+		check(open_back.has_value() && open_back->offering_id == 4115 &&
+		          open_back->character.tab == net::warehouse_tab::character && open_back->character.rows.empty() &&
+		          open_back->shared.tab == net::warehouse_tab::shared && open_back->shared.rows.size() == 1,
+		      "warehouse wire: warehouse_open carries the character then the shared tab state");
+		net::warehouse_closed closed;
+		net::message closed_trailing = closed.serialize();
+		closed_trailing.payload.push_back(0);
+		check(closed.serialize().payload.size() == id_bytes && net::warehouse_closed::deserialize(closed.serialize()).has_value() &&
+		          !net::warehouse_closed::deserialize(closed_trailing).has_value(),
+		      "warehouse wire: warehouse_closed is the id alone");
+		check(cause_of(ledger_move_kind::store) == 208 && cause_of(ledger_move_kind::take) == 209,
+		      "warehouse wire: the ledger's store and take causes append past tax");
+
+		// The stage table's rules (as the seed: base 50, six stages of +25).
+		const std::vector<warehouse_stage> seeded = {{0, 50, 0, 0},      {1, 25, 1, 5000},  {2, 25, 1, 10000},
+		                                             {3, 25, 1, 20000},  {4, 25, 1, 40000}, {5, 25, 1, 80000},
+		                                             {6, 25, 1, 160000}};
+		std::vector<warehouse_stage> gap = seeded;
+		gap.erase(gap.begin() + 2);
+		std::vector<warehouse_stage> costed_base = seeded;
+		costed_base[0].cost_item_id = 1;
+		costed_base[0].cost_quantity = 1;
+		std::vector<warehouse_stage> free_stage = seeded;
+		free_stage[3].cost_quantity = 0;
+		const std::vector<warehouse_stage> past_rows = {{0, static_cast<int>(net::warehouse_rows_max), 0, 0},
+		                                                {1, 1, 1, 1}};
+		std::vector<warehouse_stage> too_many;
+		for (std::size_t stage = 0; stage <= net::warehouse_stages_max + 1; ++stage)
+		{
+			too_many.push_back({static_cast<int>(stage), 1, stage == 0 ? 0 : 1, stage == 0 ? 0 : 1});
+		}
+		check(shop_service::warehouse_stages_fault(seeded).empty() && shop_service::warehouse_stages_fault({}).empty() &&
+		          !shop_service::warehouse_stages_fault(gap).empty() &&
+		          !shop_service::warehouse_stages_fault(costed_base).empty() &&
+		          !shop_service::warehouse_stages_fault(free_stage).empty() &&
+		          !shop_service::warehouse_stages_fault(past_rows).empty() &&
+		          !shop_service::warehouse_stages_fault(too_many).empty(),
+		      "warehouse stages: the seed and no stages pass; a gap, a costed base, a free stage, rows past the cap and "
+		      "34 stages are refused");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_warehouse(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace net = hb::shared::net;
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+		constexpr int field_half = 4;
+		constexpr std::size_t sessions = 4;
+		constexpr std::int64_t loaded_character = 98960;
+		constexpr std::int64_t alice_character = 98961;
+		constexpr std::int64_t alt_character = 98962;
+		constexpr std::int64_t account = 8961;
+		constexpr std::int64_t guid_floor = 896000;
+		constexpr std::int64_t opened_at = 1'000'000;
+		constexpr std::uint32_t keeper_guid = creature_guid_base + 8961;
+		constexpr int keeper_creature = 1; // self_test_creature's type
+		constexpr int offering_id = 990896;
+		constexpr int sword_id = 990961;
+		constexpr int arrows_id = 990962;
+		constexpr int arrows_stack = 100;
+		constexpr std::uint64_t gold_guid = 895001;
+		constexpr std::uint64_t sword_guid = 895002;
+		constexpr std::uint64_t spare_sword_guid = 895003;
+		constexpr std::uint64_t arrows_guid = 895004;
+		constexpr std::uint64_t shared_arrows_guid = 895005;
+		constexpr std::int64_t gold_held = 1000;
+		constexpr std::int64_t arrows_held = 60;
+		constexpr std::int64_t shared_arrows = 10;
+		constexpr int base_slots = 3;
+		constexpr int stage_slots = 2;
+		constexpr int stage_cost = 100;
+		constexpr std::uint32_t whole = 0; // a request's 0 = the whole stack
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
+		const item_definition* gold_def = rig.items.definition_of(rig.items.gold_item_id());
+		check(rig.loaded && field.has_value() && gold_def != nullptr, "warehouse: the catalogs load, a map is clear, gold exists");
+		if (!rig.loaded || !field.has_value() || gold_def == nullptr)
+		{
+			return check.ok();
+		}
+		const int gold_id = gold_def->id;
+		item_definition sword;
+		sword.id = sword_id;
+		sword.item_name = "warehouse_test_sword";
+		sword.item_type = static_cast<int>(game::item_type::weapon);
+		sword.max_durability = 40;
+		rig.items.self_test_define(sword);
+		item_definition arrows;
+		arrows.id = arrows_id;
+		arrows.item_name = "warehouse_test_arrows";
+		arrows.item_type = static_cast<int>(game::item_type::resource);
+		arrows.max_stack = arrows_stack;
+		rig.items.self_test_define(arrows);
+		constexpr int ore_id = 990963; // a stack only the round-3 tests touch
+		item_definition ore = arrows;
+		ore.id = ore_id;
+		ore.item_name = "warehouse_test_ore";
+		rig.items.self_test_define(ore);
+		const std::vector<warehouse_stage> character_stages = {{0, base_slots, 0, 0}, {1, stage_slots, gold_id, stage_cost}};
+		const std::vector<warehouse_stage> shared_stages = {{0, base_slots, 0, 0}};
+		rig.shops.self_test_set_warehouse_stages(net::warehouse_tab::character, character_stages);
+		rig.shops.self_test_set_warehouse_stages(net::warehouse_tab::shared, shared_stages);
+		npc_offering offering;
+		offering.id = offering_id;
+		offering.creature_id = keeper_creature;
+		offering.kind = static_cast<int>(game::offering_kind::warehouse);
+		rig.dialogue.self_test_define_offering(offering);
+
+		world_runtime& sim = *rig.sim;
+		check(sim.m_item_guids.seed(guid_floor), "warehouse: the guid sequence seeded");
+		sim.m_ledger_types[gold_id] = opened_at;
+		sim.m_ledger_types[arrows_id] = opened_at;
+		sim.m_ledger_types[ore_id] = opened_at;
+		sim.m_ledger.mark_globals_loaded();
+		sim.m_clients.reserve(sessions);
+
+		// --- C.2: the world entry keeps storage rows out of the bag ---
+		const auto stored_row = [](std::uint64_t row_guid, int item_id, std::int64_t row_quantity, game::item_location where)
+		{
+			stored_item row;
+			row.guid = static_cast<std::int64_t>(row_guid);
+			row.item_id = item_id;
+			row.quantity = row_quantity;
+			row.location = static_cast<std::int64_t>(where);
+			return row;
+		};
+		constexpr std::uint64_t entry_bag_guid = 895101;
+		constexpr std::uint64_t entry_storage_guid = 895102;
+		constexpr std::uint64_t entry_mail_guid = 895103;
+		const client_session* entered = sim.self_test_log_in(
+			loaded_character, field->identity, {field->centre.x - 2, field->centre.y},
+			{stored_row(entry_bag_guid, arrows_id, 5, game::item_location::inventory),
+			 stored_row(entry_storage_guid, arrows_id, 6, game::item_location::storage),
+			 stored_row(entry_mail_guid, arrows_id, 7, game::item_location::mail)});
+		const auto holds = [](const client_session& who, std::uint64_t row_guid)
+		{
+			return std::ranges::any_of(who.inventory, [row_guid](const net::inventory_item& held) { return held.guid == row_guid; });
+		};
+		check(entered != nullptr && holds(*entered, entry_bag_guid) && !holds(*entered, entry_storage_guid) &&
+		          !holds(*entered, entry_mail_guid) &&
+		          std::ranges::none_of(entered->inventory, [](const net::inventory_item& held)
+		                               { return held.location == static_cast<std::uint8_t>(game::item_location::storage); }),
+		      "warehouse entry (C.2): a storage row and a letter's row stay out of the bag; the bag row loads");
+
+		// --- the account's storage read: every location 2 row, a NULL character the Shared tab ---
+		memory_row_store store;
+		const auto put_row = [&store](std::uint64_t row_guid, std::optional<std::int64_t> character, std::int64_t location)
+		{
+			store.apply(item_row_insert(static_cast<std::int64_t>(row_guid),
+			                            {{"account_id", account},
+			                             {"character_id", character.has_value() ? hb::shared::db::value{*character}
+			                                                                    : hb::shared::db::value{nullptr}},
+			                             {"item_id", std::int64_t{arrows_id}},
+			                             {"quantity", std::int64_t{3}},
+			                             {"location", location},
+			                             {"worn_slot", std::int64_t{0}},
+			                             {"pos_x", std::int64_t{0}},
+			                             {"pos_y", std::int64_t{0}},
+			                             {"pos_z", std::int64_t{0}},
+			                             {"usage_count", std::int64_t{0}},
+			                             {"is_soulbound", std::int64_t{0}},
+			                             {"color_id", std::int64_t{0}}}));
+		};
+		constexpr auto storage_location = static_cast<std::int64_t>(game::item_location::storage);
+		put_row(895201, alice_character, storage_location);
+		put_row(895202, alt_character, storage_location);
+		put_row(895203, std::nullopt, storage_location);
+		put_row(895204, alice_character, static_cast<std::int64_t>(game::item_location::inventory));
+		store.apply(write_op{write_kind::insert, hb::shared::db::schema_kind::player, std::string(accounts_table),
+		                     {{"id", account}, {std::string(warehouse_stage_column), std::int64_t{2}}}, {{"id", account}}});
+		const stored_warehouse read = load_stored_warehouse(store, account);
+		const auto shared_rows = std::ranges::count_if(read.rows, [](const stored_storage_row& stored)
+		                                               { return !stored.character_id.has_value(); });
+		check(read.loaded && read.rows.size() == 3 && shared_rows == 1 && read.shared_stage == 2,
+		      "warehouse read: both characters' storage rows and the NULL-character row load, a bag row does not, the "
+		      "Shared stage reads");
+
+		// --- the rig: Howard, Alice and Alt of one account ---
+		client_session& alice = sim.self_test_enter_player(static_cast<std::uint32_t>(alice_character), alice_character,
+		                                                   field->identity, field->centre.x, field->centre.y);
+		client_session& alt = sim.self_test_enter_player(static_cast<std::uint32_t>(alt_character), alt_character,
+		                                                 field->identity, field->centre.x, field->centre.y + 1);
+		for (client_session* who : {&alice, &alt})
+		{
+			who->account_id = account;
+			who->entity.set_faction(game::faction::aresden);
+			who->talk_npc_guid = keeper_guid;
+			sim.m_ledger.mark_loaded(bag_of(who->character_id));
+		}
+		alice.name = "Alice";
+		alt.name = "Alt";
+		static_cast<void>(sim.add_npc(self_test_creature(keeper_guid, field->identity.id, field->centre.x + 1, field->centre.y), 0.0));
+		const auto hold = [](client_session& who, std::uint64_t row_guid, const item_definition& def, std::int64_t row_quantity)
+		{
+			net::inventory_item row;
+			row.guid = row_guid;
+			row.item_id = static_cast<std::uint32_t>(def.id);
+			row.quantity = static_cast<std::uint32_t>(row_quantity);
+			row.location = location_inventory;
+			row.max_durability = static_cast<std::uint16_t>(def.max_durability);
+			row.current_durability = row.max_durability;
+			who.inventory.push_back(row);
+		};
+		hold(alice, gold_guid, *gold_def, gold_held);
+		hold(alice, sword_guid, sword, 1);
+		hold(alice, spare_sword_guid, sword, 1);
+		hold(alice, arrows_guid, arrows, arrows_held);
+		const ledger_account alice_bag = bag_of(alice_character);
+		const ledger_account alt_bag = bag_of(alt_character);
+		const ledger_account storage = storage_of(account);
+		sim.m_ledger.set_balance({.account = alice_bag, .item_id = gold_id}, gold_held);
+		sim.m_ledger.set_balance({.account = alice_bag, .item_id = arrows_id}, arrows_held);
+		const auto balance = [&sim](ledger_account holder, int item_id)
+		{ return sim.m_ledger.balance({.account = holder, .item_id = item_id}); };
+		const auto mark_of = [](const client_session& who) { return who.conn.queued_bytes().size(); };
+		const auto received = [](const client_session& who, std::size_t mark, net::message_id id)
+		{
+			std::vector<net::message> found;
+			for (const net::message& sent : self_test_queued_messages(who, mark))
+			{
+				if (net::peek_message_id(sent) == id)
+				{
+					found.push_back(sent);
+				}
+			}
+			return found;
+		};
+		const auto last_notice = [&received](const client_session& who, std::size_t mark) -> int
+		{
+			const std::vector<net::message> found = received(who, mark, net::message_id::action_notice);
+			const std::optional<net::action_notice> notice =
+				found.empty() ? std::nullopt : net::action_notice::deserialize(found.back());
+			return notice.has_value() ? static_cast<int>(notice->code) : 0;
+		};
+		const auto last_tab = [&received](const client_session& who, std::size_t mark)
+		{
+			const std::vector<net::message> found = received(who, mark, net::message_id::warehouse_tab_update);
+			return found.empty() ? std::nullopt : net::warehouse_tab_update::deserialize(found.back());
+		};
+		const auto units_of = [&rig](std::string_view label)
+		{
+			std::vector<write_unit> found;
+			for (write_unit& unit : rig.writer.self_test_outgoing_units())
+			{
+				if (unit.label == label)
+				{
+					found.push_back(std::move(unit));
+				}
+			}
+			return found;
+		};
+		const auto writes = [](const write_unit& unit, std::string_view table)
+		{
+			return std::ranges::count_if(unit.ops, [table](const write_op& op) { return unshaped(op).table == table; });
+		};
+		const auto bag_units = [](const client_session& who, int item_id)
+		{
+			std::int64_t units = 0;
+			for (const net::inventory_item& held : who.inventory)
+			{
+				if (static_cast<int>(held.item_id) == item_id && held.location == location_inventory)
+				{
+					units += held.quantity;
+				}
+			}
+			return units;
+		};
+		const auto tab_rows = [&sim, account](std::optional<std::int64_t> character) -> const std::vector<warehouse_row>*
+		{
+			const auto held = sim.m_warehouses.find(account);
+			if (held == sim.m_warehouses.end())
+			{
+				return nullptr;
+			}
+			if (!character.has_value())
+			{
+				return &held->second.shared;
+			}
+			const auto rows = held->second.characters.find(*character);
+			return rows != held->second.characters.end() ? &rows->second : nullptr;
+		};
+		const auto row_of = [&tab_rows](std::optional<std::int64_t> character, std::uint64_t row_guid) -> const warehouse_row*
+		{
+			const std::vector<warehouse_row>* rows = tab_rows(character);
+			if (rows == nullptr)
+			{
+				return nullptr;
+			}
+			const auto found = std::ranges::find_if(*rows, [row_guid](const warehouse_row& row) { return row.item.guid == row_guid; });
+			return found != rows->end() ? &*found : nullptr;
+		};
+		const auto stack_row_of = [&tab_rows](std::optional<std::int64_t> character, int item_id) -> const warehouse_row*
+		{
+			const std::vector<warehouse_row>* rows = tab_rows(character);
+			if (rows == nullptr)
+			{
+				return nullptr;
+			}
+			const auto found = std::ranges::find_if(*rows, [item_id](const warehouse_row& row)
+			                                        { return static_cast<int>(row.item.item_id) == item_id; });
+			return found != rows->end() ? &*found : nullptr;
+		};
+		// -1 when the tab holds no such row, so a failed check reads as a mismatch, never a null dereference
+		const auto stack_quantity = [&stack_row_of](std::int64_t character) -> std::int64_t
+		{
+			const warehouse_row* row = stack_row_of(character, arrows_id);
+			return row != nullptr ? static_cast<std::int64_t>(row->item.quantity) : -1;
+		};
+		const auto stack_guid = [&stack_row_of](std::int64_t character) -> std::uint64_t
+		{
+			const warehouse_row* row = stack_row_of(character, arrows_id);
+			return row != nullptr ? row->item.guid : 0;
+		};
+		// The workers never start here, so a unit "lands" when the test settles its held rows.
+		const auto land = [&sim]()
+		{
+			std::vector<std::uint64_t> tokens;
+			for (const auto& [token, guids] : sim.m_warehouse_in_flight)
+			{
+				tokens.push_back(token);
+			}
+			for (const std::uint64_t token : tokens)
+			{
+				sim.settle_warehouse_unit(token);
+			}
+		};
+		const auto store_now = [&sim](client_session& who, std::uint64_t row_guid, std::uint32_t amount, net::warehouse_tab tab)
+		{ sim.handle_warehouse_store(who, net::warehouse_store_request{.guid = row_guid, .quantity = amount, .tab = tab}); };
+		const auto take_now = [&sim](client_session& who, std::uint64_t row_guid, std::uint32_t amount, net::warehouse_tab tab)
+		{ sim.handle_warehouse_take(who, net::warehouse_take_request{.guid = row_guid, .quantity = amount, .tab = tab}); };
+		// A move whose unit lands at once.
+		const auto store_into = [&store_now, &land](client_session& who, std::uint64_t row_guid, std::uint32_t amount,
+		                                            net::warehouse_tab tab)
+		{
+			store_now(who, row_guid, amount, tab);
+			land();
+		};
+		const auto take_from = [&take_now, &land](client_session& who, std::uint64_t row_guid, std::uint32_t amount,
+		                                          net::warehouse_tab tab)
+		{
+			take_now(who, row_guid, amount, tab);
+			land();
+		};
+		// The database refusing the last store unit: the worker's ledger hook, then its on_refused, then the release.
+		const auto refuse_last_store = [&sim, &units_of, &land]()
+		{
+			std::vector<write_unit> stores = units_of(unit_warehouse_store);
+			if (!stores.empty() && stores.back().on_refused)
+			{
+				sim.undo_ledger_postings(stores.back().ledger);
+				stores.back().on_refused();
+			}
+			land();
+		};
+		const auto refuse_last_take = [&sim, &units_of, &land]()
+		{
+			std::vector<write_unit> takes_queued = units_of(unit_warehouse_take);
+			if (!takes_queued.empty() && takes_queued.back().on_refused)
+			{
+				sim.undo_ledger_postings(takes_queued.back().ledger);
+				takes_queued.back().on_refused();
+			}
+			land();
+		};
+		const auto bag_guid_of = [](const client_session& who, int item_id) -> std::uint64_t
+		{
+			const auto found = std::ranges::find_if(who.inventory, [item_id](const net::inventory_item& held)
+			                                        { return static_cast<int>(held.item_id) == item_id; });
+			return found != who.inventory.end() ? found->guid : 0;
+		};
+		// Another bag operation on the same stack (a use, a pickup): memory and its ledger, as that path posts them.
+		const auto adjust_bag_row = [&sim](client_session& who, std::uint64_t row_guid, std::int64_t delta)
+		{
+			const auto row = std::ranges::find_if(who.inventory, [row_guid](const net::inventory_item& held)
+			                                      { return held.guid == row_guid; });
+			if (row == who.inventory.end())
+			{
+				return;
+			}
+			row->quantity = static_cast<std::uint32_t>(static_cast<std::int64_t>(row->quantity) + delta);
+			const ledger_key key{.account = bag_of(who.character_id), .item_id = static_cast<std::int64_t>(row->item_id)};
+			sim.m_ledger.set_balance(key, sim.m_ledger.balance(key) + delta);
+		};
+		// The last revert unit writes this bag row's quantity as `quantity` (absolute, after the other path's write).
+		const auto revert_writes = [&units_of](std::uint64_t row_guid, std::int64_t quantity)
+		{
+			const std::vector<write_unit> reverts = units_of(unit_warehouse_revert);
+			if (reverts.empty())
+			{
+				return false;
+			}
+			const hb::shared::db::value key{static_cast<std::int64_t>(row_guid)};
+			const hb::shared::db::value wanted{quantity};
+			return std::ranges::any_of(reverts.back().ops, [&key, &wanted](const write_op& op)
+			                           {
+				                           const auto guid = op.condition.find(std::string(player_items_key));
+				                           const auto written = op.values.find("quantity");
+				                           return op.table == player_items_table && guid != op.condition.end() &&
+				                                  guid->second == key && written != op.values.end() &&
+				                                  written->second == wanted;
+			                           });
+		};
+
+		// --- open: the first open reads the account's storage, its answer opens the dialog ---
+		std::size_t mark = mark_of(alice);
+		sim.handle_warehouse_open(alice, net::warehouse_open_request{.offering_id = offering_id});
+		check(alice.warehouse_offering_id == static_cast<std::uint32_t>(offering_id) &&
+		          received(alice, mark, net::message_id::warehouse_open).empty() &&
+		          rig.writer.self_test_outgoing_reads(job_warehouse_load).size() == 1,
+		      "warehouse open: the account's storage is read first (one read job), nothing answered yet");
+		stored_warehouse loaded;
+		loaded.loaded = true;
+		stored_storage_row shared_row;
+		shared_row.item = stored_row(shared_arrows_guid, arrows_id, shared_arrows, game::item_location::storage);
+		loaded.rows.push_back(shared_row);
+		loaded.ledger.push_back(stored_balance{.key = {.account = storage, .item_id = arrows_id}, .quantity = shared_arrows});
+		sim.finish_warehouse_load(account, loaded);
+		const std::vector<net::message> opened = received(alice, mark, net::message_id::warehouse_open);
+		const std::optional<net::warehouse_open> open =
+			opened.size() == 1 ? net::warehouse_open::deserialize(opened[0]) : std::nullopt;
+		check(open.has_value() && open->offering_id == static_cast<std::uint32_t>(offering_id) &&
+		          open->character.rows.empty() && open->character.stages.size() == character_stages.size() &&
+		          open->shared.rows.size() == 1 && open->shared.rows[0].quantity == shared_arrows &&
+		          open->shared.bought_stage == 0 && sim.m_ledger.is_loaded(storage) &&
+		          balance(storage, arrows_id) == shared_arrows && sim.m_warehouse_loads.empty(),
+		      "warehouse open: the load's answer opens it with both tabs and the stage tables; the storage ledger opened");
+
+		// --- store (C.4) ---
+		mark = mark_of(alice);
+		store_into(alice, sword_guid, whole, net::warehouse_tab::character);
+		const std::vector<write_unit> sword_stores = units_of(unit_warehouse_store);
+		const std::optional<net::warehouse_tab_update> after_sword = last_tab(alice, mark);
+		check(!holds(alice, sword_guid) && row_of(alice_character, sword_guid) != nullptr && sword_stores.size() == 1 &&
+		          writes(sword_stores[0], item_provenance_table) == 1 && after_sword.has_value() &&
+		          after_sword->state.tab == net::warehouse_tab::character && after_sword->state.rows.size() == 1 &&
+		          after_sword->state.rows[0].guid == sword_guid &&
+		          !received(alice, mark, net::message_id::inventory_update).empty(),
+		      "warehouse store: a whole item moves as its own row (same guid), its provenance hand-off stamped; the tab "
+		      "and the bag are sent");
+		constexpr std::int64_t first_part = 25;
+		store_into(alice, arrows_guid, static_cast<std::uint32_t>(first_part), net::warehouse_tab::character);
+		const warehouse_row* stored_arrows = stack_row_of(alice_character, arrows_id);
+		check(bag_units(alice, arrows_id) == arrows_held - first_part && stored_arrows != nullptr &&
+		          stored_arrows->item.quantity == first_part && stored_arrows->item.guid != arrows_guid &&
+		          balance(alice_bag, arrows_id) == arrows_held - first_part &&
+		          balance(storage, arrows_id) == shared_arrows + first_part,
+		      "warehouse store: part of a stack takes a new row; the ledger moves the units bag -> storage");
+		constexpr std::int64_t second_part = 15;
+		store_into(alice, arrows_guid, static_cast<std::uint32_t>(second_part), net::warehouse_tab::character);
+		check(tab_rows(alice_character) != nullptr && tab_rows(alice_character)->size() == 2 &&
+		          stack_quantity(alice_character) == first_part + second_part &&
+		          bag_units(alice, arrows_id) == arrows_held - first_part - second_part,
+		      "warehouse store: a stack merges into the tab's row of the same item, no new row");
+		constexpr std::int64_t gold_stored = 100;
+		store_into(alice, gold_guid, static_cast<std::uint32_t>(gold_stored), net::warehouse_tab::character);
+		mark = mark_of(alice);
+		store_into(alice, spare_sword_guid, whole, net::warehouse_tab::character);
+		check(tab_rows(alice_character) != nullptr && tab_rows(alice_character)->size() == static_cast<std::size_t>(base_slots) && holds(alice, spare_sword_guid) &&
+		          last_notice(alice, mark) == static_cast<int>(net::notice_code::warehouse_full) &&
+		          bag_units(alice, gold_id) == gold_held - gold_stored,
+		      "warehouse store: gold takes a row; a store needing a fourth row of three is warehouse_full, the item kept");
+		constexpr std::int64_t merged_when_full = 10;
+		store_into(alice, arrows_guid, static_cast<std::uint32_t>(merged_when_full), net::warehouse_tab::character);
+		check(stack_quantity(alice_character) == first_part + second_part + merged_when_full &&
+		          tab_rows(alice_character) != nullptr && tab_rows(alice_character)->size() == static_cast<std::size_t>(base_slots),
+		      "warehouse store (C.7): a full tab still takes a merge");
+
+		// --- a refused store is put back: the bag, the row and the ledger as they were ---
+		constexpr std::int64_t refused_part = 5;
+		const std::int64_t bag_before_refusal = bag_units(alice, arrows_id);
+		const std::int64_t stored_before_refusal = stack_quantity(alice_character);
+		store_now(alice, arrows_guid, static_cast<std::uint32_t>(refused_part), net::warehouse_tab::character);
+		refuse_last_store();
+		check(bag_units(alice, arrows_id) == bag_before_refusal &&
+		          stack_quantity(alice_character) == stored_before_refusal &&
+		          balance(alice_bag, arrows_id) == bag_before_refusal &&
+		          balance(storage, arrows_id) == shared_arrows + stored_before_refusal,
+		      "warehouse store: a refused unit gives the bag its units back and the row its old count; the ledger too");
+
+		// --- expand (C.6) ---
+		mark = mark_of(alice);
+		sim.handle_warehouse_expand(alice, net::warehouse_expand_request{.tab = net::warehouse_tab::character, .next_stage = 1});
+		const std::vector<write_unit> expands = units_of(unit_warehouse_expand);
+		const std::optional<net::warehouse_tab_update> after_expand = last_tab(alice, mark);
+		const bool stage_written =
+			expands.size() == 1 && std::ranges::any_of(expands[0].ops, [](const write_op& op)
+			                                           {
+				                                           return op.table == characters_table &&
+				                                                  op.values.contains(std::string(warehouse_stage_column)) &&
+				                                                  op.condition.contains(std::string(warehouse_stage_column)) &&
+				                                                  op.must_match;
+			                                           });
+		check(alice.warehouse_stage == 1 && bag_units(alice, gold_id) == gold_held - gold_stored - stage_cost &&
+		          balance(alice_bag, gold_id) == gold_held - gold_stored - stage_cost && stage_written &&
+		          after_expand.has_value() && after_expand->stage_bought == 1 && after_expand->state.bought_stage == 1 &&
+		          balance(sink_account(ledger_sink::shop_charge), gold_id) >= stage_cost,
+		      "warehouse expand: the cost leaves the bag and burns to the sink, the stage is raised (guarded on the old "
+		      "one) and the tab names the stage bought");
+		store_into(alice, spare_sword_guid, whole, net::warehouse_tab::character);
+		check(!holds(alice, spare_sword_guid) && row_of(alice_character, spare_sword_guid) != nullptr,
+		      "warehouse expand: the new stage's rows take the store refused before");
+		mark = mark_of(alice);
+		sim.handle_warehouse_expand(alice, net::warehouse_expand_request{.tab = net::warehouse_tab::character, .next_stage = 1});
+		const int stale = last_notice(alice, mark);
+		mark = mark_of(alice);
+		sim.handle_warehouse_expand(alice, net::warehouse_expand_request{.tab = net::warehouse_tab::character, .next_stage = 2});
+		check(stale == static_cast<int>(net::notice_code::warehouse_no_stage) &&
+		          last_notice(alice, mark) == static_cast<int>(net::notice_code::warehouse_no_stage) &&
+		          alice.warehouse_stage == 1 && units_of(unit_warehouse_expand).size() == 1 &&
+		          bag_units(alice, gold_id) == gold_held - gold_stored - stage_cost,
+		      "warehouse expand: a stale next_stage and one past the table are warehouse_no_stage, never charged");
+
+		// --- take (C.5) ---
+		const std::size_t takes_before = units_of(unit_warehouse_take).size();
+		take_from(alice, sword_guid, whole, net::warehouse_tab::character);
+		const std::vector<write_unit> takes = units_of(unit_warehouse_take);
+		check(holds(alice, sword_guid) && row_of(alice_character, sword_guid) == nullptr &&
+		          takes.size() == takes_before + 1 && writes(takes.back(), item_provenance_table) == 1,
+		      "warehouse take: a whole row comes back into the bag under its guid, its hand-off stamped");
+		constexpr std::int64_t taken_part = 30;
+		const std::int64_t bag_arrows = bag_units(alice, arrows_id);
+		const std::uint64_t stored_arrows_guid = stack_guid(alice_character);
+		const std::int64_t stored_arrows_before = stack_quantity(alice_character);
+		take_from(alice, stored_arrows_guid, static_cast<std::uint32_t>(taken_part), net::warehouse_tab::character);
+		check(bag_units(alice, arrows_id) == bag_arrows + taken_part &&
+		          stack_quantity(alice_character) == stored_arrows_before - taken_part &&
+		          balance(alice_bag, arrows_id) == bag_arrows + taken_part,
+		      "warehouse take: stack units top up the bag's stack; the row keeps the rest");
+		const int limit_before = sim.m_ground.inventory_max;
+		sim.m_ground.inventory_max = sim.bag_slots_used(alice);
+		mark = mark_of(alice);
+		take_from(alice, spare_sword_guid, whole, net::warehouse_tab::character);
+		sim.m_ground.inventory_max = limit_before;
+		check(!holds(alice, spare_sword_guid) && row_of(alice_character, spare_sword_guid) != nullptr &&
+		          last_notice(alice, mark) == static_cast<int>(net::notice_code::warehouse_bag_full),
+		      "warehouse take: a full bag is warehouse_bag_full and the row stays");
+
+		// --- the Shared tab across two characters of one account (C.3) ---
+		constexpr std::int64_t shared_part = 5;
+		store_into(alice, arrows_guid, static_cast<std::uint32_t>(shared_part), net::warehouse_tab::shared);
+		check(row_of(std::nullopt, shared_arrows_guid) != nullptr &&
+		          row_of(std::nullopt, shared_arrows_guid)->item.quantity == shared_arrows + shared_part &&
+		          sim.m_warehouses.at(account).shared_holder == alice_character,
+		      "warehouse shared: Alice's store merges into the account's row and holds the Shared tab");
+		mark = mark_of(alt);
+		sim.handle_warehouse_open(alt, net::warehouse_open_request{.offering_id = offering_id});
+		const std::vector<net::message> alt_opened = received(alt, mark, net::message_id::warehouse_open);
+		const std::optional<net::warehouse_open> alt_open =
+			alt_opened.size() == 1 ? net::warehouse_open::deserialize(alt_opened[0]) : std::nullopt;
+		mark = mark_of(alt);
+		take_from(alt, shared_arrows_guid, whole, net::warehouse_tab::shared);
+		check(alt_open.has_value() && alt_open->character.rows.empty() && alt_open->shared.rows.size() == 1 &&
+		          alt_open->shared.rows[0].quantity == shared_arrows + shared_part &&
+		          last_notice(alt, mark) == static_cast<int>(net::notice_code::warehouse_not_open) &&
+		          bag_units(alt, arrows_id) == 0,
+		      "warehouse shared: Alt opens at once (the account is loaded) and sees the same row, but may not change "
+		      "the tab while Alice holds it");
+		sim.close_warehouse(alice, true);
+		take_from(alt, shared_arrows_guid, whole, net::warehouse_tab::shared);
+		check(bag_units(alt, arrows_id) == shared_arrows + shared_part && row_of(std::nullopt, shared_arrows_guid) == nullptr &&
+		          sim.m_warehouses.at(account).shared_holder == alt_character &&
+		          balance(alt_bag, arrows_id) == shared_arrows + shared_part,
+		      "warehouse shared: once Alice closes, Alt takes what Alice stored; the ledger moves storage -> Alt's bag");
+		mark = mark_of(alice);
+		store_into(alice, arrows_guid, whole, net::warehouse_tab::character);
+		check(last_notice(alice, mark) == static_cast<int>(net::notice_code::warehouse_not_open),
+		      "warehouse: a request with no warehouse open is warehouse_not_open");
+
+		// --- review fix 1 (a): a row with a store in flight is not taken; the refused store then puts back exactly ---
+		sim.handle_warehouse_open(alice, net::warehouse_open_request{.offering_id = offering_id});
+		const std::uint64_t tab_stack = stack_guid(alice_character);
+		const std::int64_t tab_stack_before = stack_quantity(alice_character);
+		const std::int64_t bag_stack_before = bag_units(alice, arrows_id);
+		store_now(alice, arrows_guid, whole, net::warehouse_tab::character); // merges the whole bag stack into the row
+		const bool merged_in = !holds(alice, arrows_guid) && stack_quantity(alice_character) == tab_stack_before + bag_stack_before &&
+		                       sim.warehouse_guid_in_flight(tab_stack) && sim.warehouse_guid_in_flight(arrows_guid);
+		mark = mark_of(alice);
+		const std::size_t takes_queued = units_of(unit_warehouse_take).size();
+		take_now(alice, tab_stack, whole, net::warehouse_tab::character);
+		check(merged_in && bag_units(alice, arrows_id) == 0 &&
+		          stack_quantity(alice_character) == tab_stack_before + bag_stack_before &&
+		          units_of(unit_warehouse_take).size() == takes_queued &&
+		          !received(alice, mark, net::message_id::warehouse_tab_update).empty(),
+		      "warehouse in flight: a take of a row whose store has not landed waits (no unit, the tab resent)");
+		refuse_last_store();
+		check(bag_units(alice, arrows_id) == bag_stack_before && stack_quantity(alice_character) == tab_stack_before &&
+		          balance(alice_bag, arrows_id) == bag_stack_before && !sim.warehouse_guid_in_flight(tab_stack) &&
+		          sim.ledger_storage_actual(account, arrows_id) == balance(storage, arrows_id),
+		      "warehouse in flight: the refused merge comes back as a delta - the bag stack and the row as before, the "
+		      "ledger with them");
+		constexpr std::int64_t retaken = 5;
+		take_from(alice, tab_stack, static_cast<std::uint32_t>(retaken), net::warehouse_tab::character);
+		check(bag_units(alice, arrows_id) == bag_stack_before + retaken &&
+		          stack_quantity(alice_character) == tab_stack_before - retaken,
+		      "warehouse in flight: once released, the row is taken as usual");
+
+		// --- review fix 1 (b): a Shared row Alt's store has in flight is not Alice's to take; no ghost after ---
+		const std::int64_t alt_stack = bag_units(alt, arrows_id);
+		const std::uint64_t alt_row = bag_guid_of(alt, arrows_id); // a stack taken comes as a fresh row of its own
+		store_now(alt, alt_row, whole, net::warehouse_tab::shared); // the bag row itself moves into Shared
+		const bool alt_stored = alt_row != 0 && alt_row != shared_arrows_guid && !holds(alt, alt_row) &&
+		                        row_of(std::nullopt, alt_row) != nullptr;
+		sim.close_warehouse(alt, true);
+		const std::int64_t alice_arrows = bag_units(alice, arrows_id);
+		take_now(alice, alt_row, whole, net::warehouse_tab::shared);
+		check(alt_stored && bag_units(alice, arrows_id) == alice_arrows && row_of(std::nullopt, alt_row) != nullptr &&
+		          sim.m_warehouses.at(account).shared_holder == alice_character,
+		      "warehouse in flight: Alice holds the Shared tab once Alt closes, but Alt's row in flight waits");
+		refuse_last_store();
+		mark = mark_of(alice);
+		take_from(alice, alt_row, whole, net::warehouse_tab::shared);
+		check(holds(alt, alt_row) && bag_units(alt, arrows_id) == alt_stack && row_of(std::nullopt, alt_row) == nullptr &&
+		          bag_units(alice, arrows_id) == alice_arrows &&
+		          last_notice(alice, mark) == static_cast<int>(net::notice_code::item_gone) &&
+		          sim.ledger_storage_actual(account, arrows_id) == balance(storage, arrows_id),
+		      "warehouse in flight: Alt's refused store goes back to Alt's bag, and the Shared tab keeps no ghost row");
+
+		// --- round 2 (1): a take of gold in flight, then a stage bought with gold - the charge waits ---
+		const std::vector<warehouse_stage> three_stages = {
+			{0, base_slots, 0, 0}, {1, stage_slots, gold_id, stage_cost}, {2, stage_slots, gold_id, stage_cost}};
+		rig.shops.self_test_set_warehouse_stages(net::warehouse_tab::character, three_stages);
+		constexpr std::int64_t gold_taken = 50;
+		const warehouse_row* tab_gold = stack_row_of(alice_character, gold_id);
+		const std::uint64_t tab_gold_guid = tab_gold != nullptr ? tab_gold->item.guid : 0;
+		const std::int64_t tab_gold_before = tab_gold != nullptr ? static_cast<std::int64_t>(tab_gold->item.quantity) : -1;
+		const std::int64_t purse = bag_units(alice, gold_id);
+		const std::size_t expands_before = units_of(unit_warehouse_expand).size();
+		take_now(alice, tab_gold_guid, static_cast<std::uint32_t>(gold_taken), net::warehouse_tab::character);
+		const bool topped = bag_units(alice, gold_id) == purse + gold_taken;
+		sim.handle_warehouse_expand(alice, net::warehouse_expand_request{.tab = net::warehouse_tab::character, .next_stage = 2});
+		check(topped && alice.warehouse_stage == 1 && units_of(unit_warehouse_expand).size() == expands_before &&
+		          bag_units(alice, gold_id) == purse + gold_taken,
+		      "warehouse in flight: a stage charged in gold waits while a take of gold has not landed");
+		refuse_last_take();
+		const warehouse_row* tab_gold_after = stack_row_of(alice_character, gold_id);
+		check(bag_units(alice, gold_id) == purse && tab_gold_after != nullptr &&
+		          static_cast<std::int64_t>(tab_gold_after->item.quantity) == tab_gold_before &&
+		          balance(alice_bag, gold_id) == purse && sim.ledger_storage_actual(account, gold_id) == balance(storage, gold_id),
+		      "warehouse in flight: the refused gold take leaves the purse and the tab as they were");
+		rig.shops.self_test_set_warehouse_stages(net::warehouse_tab::character, character_stages);
+
+		// --- round 2 (2): store part of a stack, use one before the refusal - the undo is a delta over the use ---
+		constexpr std::int64_t stored_part = 4;
+		constexpr std::int64_t used_one = 1;
+		const std::uint64_t quiver = bag_guid_of(alice, arrows_id);
+		const std::int64_t quiver_before = bag_units(alice, arrows_id);
+		const std::int64_t tab_arrows_before = stack_quantity(alice_character);
+		store_now(alice, quiver, static_cast<std::uint32_t>(stored_part), net::warehouse_tab::character);
+		const bool stored_some = bag_units(alice, arrows_id) == quiver_before - stored_part;
+		adjust_bag_row(alice, quiver, -used_one); // an arrow shot: its own absolute write lands after the refused unit
+		refuse_last_store();
+		check(stored_some && bag_units(alice, arrows_id) == quiver_before - used_one &&
+		          stack_quantity(alice_character) == tab_arrows_before &&
+		          revert_writes(quiver, quiver_before - used_one) && balance(alice_bag, arrows_id) == quiver_before - used_one,
+		      "warehouse undo: a refused store gives back exactly what it stored, over an arrow used since (no unit minted)");
+
+		// --- round 2 (3): take into a stack, pick one up before the refusal - the pickup survives the undo ---
+		constexpr std::int64_t taken_units = 5;
+		constexpr std::int64_t picked_one = 1;
+		const std::int64_t before_take = bag_units(alice, arrows_id);
+		take_now(alice, tab_stack, static_cast<std::uint32_t>(taken_units), net::warehouse_tab::character);
+		const bool took_some = bag_units(alice, arrows_id) == before_take + taken_units;
+		adjust_bag_row(alice, quiver, picked_one); // a pickup topping up the same stack
+		refuse_last_take();
+		check(took_some && bag_units(alice, arrows_id) == before_take + picked_one &&
+		          stack_quantity(alice_character) == tab_arrows_before &&
+		          revert_writes(quiver, before_take + picked_one) && balance(alice_bag, arrows_id) == before_take + picked_one &&
+		          sim.ledger_storage_actual(account, arrows_id) == balance(storage, arrows_id),
+		      "warehouse undo: a refused take withdraws exactly what it added; the pickup since is kept");
+
+		// --- round 3 (1): take into an empty bag, sell it all, then the take is refused ---
+		constexpr std::uint64_t ore_row_guid = 895401;
+		constexpr std::int64_t ore_units = 10;
+		warehouse_row ore_row;
+		ore_row.item.guid = ore_row_guid;
+		ore_row.item.item_id = static_cast<std::uint32_t>(ore_id);
+		ore_row.item.quantity = static_cast<std::uint32_t>(ore_units);
+		ore_row.item.location = static_cast<std::uint8_t>(game::item_location::storage);
+		sim.m_warehouses.at(account).characters[alice_character].push_back(ore_row);
+		sim.m_ledger.set_balance({.account = storage, .item_id = ore_id}, balance(storage, ore_id) + ore_units);
+		take_now(alice, ore_row_guid, whole, net::warehouse_tab::character);
+		const bool ore_taken = bag_units(alice, ore_id) == ore_units;
+		std::erase_if(alice.inventory, [](const net::inventory_item& held) { return static_cast<int>(held.item_id) == ore_id; });
+		sim.m_ledger.set_balance({.account = alice_bag, .item_id = ore_id}, 0); // the sale moved the units on
+		refuse_last_take();
+		check(ore_taken && bag_units(alice, ore_id) == 0 && balance(alice_bag, ore_id) == 0 &&
+		          row_of(alice_character, ore_row_guid) == nullptr &&
+		          sim.ledger_storage_actual(account, ore_id) == balance(storage, ore_id),
+		      "warehouse undo: a take spent before its refusal shortens the row; bag and storage balances read their "
+		      "holders (nothing minted)");
+
+		// --- round 3 (2): a refused store whose units no longer fit the bag stays stored, never lost ---
+		const std::int64_t quiver_now = bag_units(alice, arrows_id);
+		const std::size_t tab_rows_before = tab_rows(alice_character) != nullptr ? tab_rows(alice_character)->size() : 0;
+		constexpr std::int64_t overflow_part = 4;
+		store_now(alice, quiver, static_cast<std::uint32_t>(overflow_part), net::warehouse_tab::character);
+		const std::int64_t to_cap = arrows_stack - (quiver_now - overflow_part);
+		adjust_bag_row(alice, quiver, to_cap); // a pickup fills the stack before the refusal comes back
+		refuse_last_store();
+		const bool overflow_kept = bag_units(alice, arrows_id) == arrows_stack && tab_rows(alice_character) != nullptr &&
+		                           tab_rows(alice_character)->size() == tab_rows_before + 1 &&
+		                           tab_rows(alice_character)->back().item.quantity == overflow_part &&
+		                           balance(alice_bag, arrows_id) == arrows_stack &&
+		                           sim.ledger_storage_actual(account, arrows_id) == balance(storage, arrows_id);
+		adjust_bag_row(alice, quiver, -to_cap); // dropped again, so the arrows' total below stays as seeded
+		check(overflow_kept,
+		      "warehouse undo: a refused store's units that do not fit the full stack stay as a tab row of their own");
+
+		// --- round 3 (3): a whole item on its way holds its bag slot ---
+		const int limit_kept = sim.m_ground.inventory_max;
+		sim.m_ground.inventory_max = sim.bag_slots_used(alice) + 1;
+		take_now(alice, spare_sword_guid, whole, net::warehouse_tab::character);
+		const bool slot_held = !holds(alice, spare_sword_guid) &&
+		                       sim.bag_slots_used(alice) == sim.m_ground.inventory_max &&
+		                       sim.bag_intake_of(alice, sword, 1, false).accepted == 0;
+		land();
+		const bool arrived = holds(alice, spare_sword_guid) && sim.bag_slots_used(alice) == sim.m_ground.inventory_max;
+		sim.m_ground.inventory_max = limit_kept;
+		check(slot_held && arrived,
+		      "warehouse take: a whole item in flight counts in the bag, so a pickup into the last slot is refused");
+		sim.close_warehouse(alice, true);
+
+		// --- the ledger: every balance equals what its holder holds, and no unit was minted or lost ---
+		const std::int64_t arrows_total = bag_units(alice, arrows_id) + bag_units(alt, arrows_id) +
+		                                  sim.ledger_storage_actual(account, arrows_id).value_or(-1);
+		check(sim.ledger_storage_actual(account, arrows_id) == balance(storage, arrows_id) &&
+		          sim.ledger_storage_actual(account, gold_id) == balance(storage, gold_id) &&
+		          balance(alice_bag, arrows_id) == bag_units(alice, arrows_id) &&
+		          balance(alt_bag, arrows_id) == bag_units(alt, arrows_id) &&
+		          balance(alice_bag, gold_id) == bag_units(alice, gold_id) && arrows_total == arrows_held + shared_arrows,
+		      "warehouse ledger: storage and both bags read their balances; the arrows' total is unchanged");
+		sim.settle_ledger();
+		std::size_t corrections = 0;
+		for (const write_unit& unit : units_of(unit_ledger_settle))
+		{
+			corrections += static_cast<std::size_t>(writes(unit, stack_corrections_table));
+		}
+		check(corrections == 0, "warehouse ledger: the settle finds nothing to correct after every move");
+
+		// --- review fix 4: a character the login server may now delete takes its Character tab out of memory ---
+		constexpr std::int64_t deleted_character = 98963;
+		constexpr std::int64_t deleted_units = 7;
+		warehouse_row deleted_row;
+		deleted_row.item.guid = 895301;
+		deleted_row.item.item_id = static_cast<std::uint32_t>(arrows_id);
+		deleted_row.item.quantity = static_cast<std::uint32_t>(deleted_units);
+		deleted_row.item.location = static_cast<std::uint8_t>(game::item_location::storage);
+		sim.m_warehouses.at(account).characters[deleted_character].push_back(deleted_row);
+		const std::int64_t storage_arrows = balance(storage, arrows_id);
+		sim.m_ledger.set_balance({.account = storage, .item_id = arrows_id}, storage_arrows + deleted_units);
+		const std::size_t forgets_before = units_of(unit_warehouse_forget).size();
+		sim.forget_warehouse_character(account, deleted_character);
+		check(!sim.m_warehouses.at(account).characters.contains(deleted_character) &&
+		          balance(storage, arrows_id) == storage_arrows &&
+		          sim.ledger_storage_actual(account, arrows_id) == balance(storage, arrows_id) &&
+		          units_of(unit_warehouse_forget).size() == forgets_before + 1,
+		      "warehouse delete: an absent character's Character tab leaves memory and its units burn to holder_gone");
+
+		// --- leaving: the last of the account takes the storage out of memory ---
+		sim.leave_warehouse(alt);
+		const bool kept_for_alice = sim.m_warehouses.contains(account) && sim.m_warehouses.at(account).shared_holder == 0;
+		alt.entered = false;
+		sim.leave_warehouse(alice);
+		alice.entered = false;
+		check(kept_for_alice && !sim.m_warehouses.contains(account),
+		      "warehouse leave: one character leaving keeps the account's storage for the other; the last drops it");
+		return check.ok();
+	}
+
+} // namespace hb::server
+
+#endif

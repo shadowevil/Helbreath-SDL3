@@ -152,8 +152,9 @@ namespace hb::server
 		check(!ledger.is_loaded(bag) && ledger.balances_of(bag).empty() && ledger.balance({other, gold}) == held_gold,
 		      "stack ledger: forgetting a holder drops only its own balances");
 		check(cause_of(ledger_source::adjustment) == 17 && cause_of(ledger_sink::ammo) == 107 &&
-		          cause_of(ledger_move_kind::tax) == 207,
-		      "stack ledger: causes keep their stored ranges (source, 100 + sink, 200 + move)");
+		          cause_of(ledger_move_kind::tax) == 207 && cause_of(ledger_move_kind::store) == 208 &&
+		          cause_of(ledger_move_kind::take) == 209,
+		      "stack ledger: causes keep their stored ranges (source, 100 + sink, 200 + move; HB-0896 store 208, take 209)");
 		return check.ok();
 	}
 #endif

@@ -1023,6 +1023,15 @@ namespace hb::server
 			}
 			slots += row_slots(m_items.definition_of(static_cast<int>(item.item_id)), static_cast<int>(item.quantity));
 		}
+		// HB-0896: a whole item taken from the warehouse holds its slot from the take, before its unit lands
+		for (const auto& [token, flight] : m_warehouse_in_flight)
+		{
+			if (flight.character_id == session.character_id && flight.arriving.has_value())
+			{
+				slots += row_slots(m_items.definition_of(static_cast<int>(flight.arriving->item.item_id)),
+				                   static_cast<int>(flight.arriving->item.quantity));
+			}
+		}
 		return slots;
 	}
 

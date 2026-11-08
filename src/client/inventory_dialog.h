@@ -32,6 +32,11 @@ namespace hb::client
 		void set_move_handler(std::function<void(std::uint64_t, int, int, int)> handler) { m_on_move = std::move(handler); }
 		void set_equip_handler(std::function<void(std::uint64_t)> handler) { m_on_equip = std::move(handler); }
 		void set_unequip_handler(std::function<void(std::uint64_t)> handler) { m_on_unequip = std::move(handler); }
+		// a warehouse row dropped here (HB-0896): the row's guid and whether Shift asked for the whole row
+		void set_warehouse_take_handler(std::function<void(std::uint64_t, bool)> handler)
+		{
+			m_on_warehouse_take = std::move(handler);
+		}
 		// double-clicking a consumable uses it (guid); the owner sends the use_item_request
 		void set_use_handler(std::function<void(std::uint64_t)> handler) { m_on_use = std::move(handler); }
 		// a double-click is offered to the owner first (as the drag payload); returning true consumes it (a shop sale)
@@ -130,6 +135,7 @@ namespace hb::client
 		std::function<void(std::uint64_t, int, int, int)> m_on_move;
 		std::function<void(std::uint64_t)> m_on_equip;
 		std::function<void(std::uint64_t)> m_on_unequip; // fired when a worn item is dropped here from the doll
+		std::function<void(std::uint64_t, bool)> m_on_warehouse_take; // fired when a warehouse row is dropped here
 		std::function<void(std::uint64_t)> m_on_use;     // fired when a consumable is double-clicked (use it)
 		std::function<bool(const drag_payload&)> m_on_double_click; // owner override, tried before use/equip
 		item_hitmask m_item_masks;      // pixel-perfect inventory-icon hit masks, lazily loaded

@@ -330,6 +330,7 @@ namespace hb::server
 		{
 			return;
 		}
+		close_warehouse(session, notify); // HB-0896: the warehouse lives inside the interaction (warehouse_closed first)
 		if (notify)
 		{
 			hb::shared::net::npc_interact_end end;

@@ -1159,6 +1159,11 @@ namespace hb::server
 			// The open spell shop (magic-shop.md sect. 8; 0 = none), held like shop_id; opening either closes
 			// the other.
 			std::uint32_t spell_shop_id = 0;
+			// HB-0896: the open warehouse's npc_offerings id (0 = none), inside the NPC interaction like shop_id; set
+			// while the account's storage load is in flight too, which answers the open when it lands.
+			std::uint32_t warehouse_offering_id = 0;
+			// HB-0896: the bought stage of this character's Character tab (characters.warehouse_stage; 0 = the base).
+			int warehouse_stage = 0;
 			// The placed object whose window is open (HB-0326; 0 = none), never persisted. One at a time; ended by
 			// range, a warp, death, the player closing it, or another interaction opening.
 			std::uint32_t dialog_object_id = 0;
@@ -1477,6 +1482,7 @@ namespace hb::server
 			granted,       // made by the game: a spell's create_item
 			sale_proceeds, // the gold a sale paid, minted as a new stack
 			mailed,        // taken out of a letter (HB-0605), or put back after a refused send
+			withdrawn,     // taken out of the warehouse (HB-0896)
 		};
 		// HB-0885: the id a whole item arriving in a bag or on the ground carries - its own, kept through a hand-off, or
 		// a fresh one minted with its origin. A stackable takes neither.
@@ -1497,6 +1503,7 @@ namespace hb::server
 			unloaded, // the character left the world holding it
 			removed,  // taken by a GM command (HB-0593 /removeitem)
 			mailed,   // attached to a letter (HB-0605)
+			stored,   // put into the warehouse (HB-0896)
 		};
 		// Why a worn item went back to the bag.
 		enum class unequip_cause : std::uint8_t
@@ -2746,6 +2753,7 @@ namespace hb::server
 		[[nodiscard]] bool is_ledgered_type(int item_id) const;
 		[[nodiscard]] static ledger_account bag_of(std::int64_t character_id);
 		[[nodiscard]] static ledger_account letter_of(std::int64_t letter_id);
+		[[nodiscard]] static ledger_account storage_of(std::int64_t account_id); // HB-0896: both warehouse tabs
 		[[nodiscard]] static ledger_account ground_of(std::uint32_t instance_id);
 		[[nodiscard]] static ledger_account buyback_of(std::int64_t row_id);
 		[[nodiscard]] static ledger_account treasury_of(hb::shared::game::faction town);
@@ -2784,6 +2792,9 @@ namespace hb::server
 		[[nodiscard]] std::int64_t ledger_ground_actual(std::uint32_t instance_id, int item_id) const;
 		[[nodiscard]] std::optional<std::int64_t> ledger_buyback_actual(std::int64_t row_id, int item_id) const;
 		[[nodiscard]] std::optional<std::int64_t> ledger_treasury_actual(std::int64_t faction, int item_id) const;
+		// HB-0896: every storage row of the account in memory (both tabs of every character), affixed copies aside;
+		// nullopt while its warehouse is not loaded.
+		[[nodiscard]] std::optional<std::int64_t> ledger_storage_actual(std::int64_t account_id, int item_id) const;
 		// The session holding an account, for a correction's who; nullptr for ground and treasury, or offline.
 		[[nodiscard]] const client_session* ledger_holder_session(ledger_account account) const;
 		// A mismatch: recorded and logged; grace (ledger.enforce off) adopts the stack, enforce sets the stack to the
@@ -5510,6 +5521,13 @@ namespace hb::server
 		// a refused send put back, open, take (gold and item, bag full), delete and its return, expiry and keep, GM and
 		// system mail, the 30 and the 100, the inbox load and its arrivals, and the buckets.
 		[[nodiscard]] static bool self_test_mail(hb::shared::db::database& world, map_service& maps);
+		// HB-0896: the seven warehouse messages, notices 85..89, the stage table's rules and the move causes.
+		[[nodiscard]] static bool self_test_warehouse_wire();
+		// HB-0896: storage rows kept out of the bag at entry, the account's storage read, open, store (whole, part,
+		// merge, full), a refused store put back, expand (charged, stale), take (whole, stack, bag full), the Shared
+		// tab across two characters of one account, rows held while a unit is in flight (own and Shared), the ledger
+		// through it all, a deleted character's tab forgotten, and the leave.
+		[[nodiscard]] static bool self_test_warehouse(hb::shared::db::database& world, map_service& maps);
 		// HB-0885: an id kept through drop / pickup and sale / buy-back, provenance on a mint, the hand-off's
 		// compare-and-swap, a dupe quarantined with both holders flagged, a one-copy refusal repaired, a deleted
 		// holder, equipment kept and the rest deleted on destruction, the entry check.
@@ -6447,6 +6465,177 @@ namespace hb::server
 		// the one copy of the rule the auto-end and every shop action share.
 		[[nodiscard]] const npc* in_range_interaction_partner(client_session& session);
 
+		// --- HB-0896 the warehouse (world_runtime_warehouse.cpp; .claude/design/plans/warehouse_contracts.md) ---
+		// One stored row: the wire row (location 2, positions 0) and what a bag keeps beside its rows.
+		struct warehouse_row
+		{
+			hb::shared::net::inventory_item item;
+			std::optional<hb::shared::game::item_affix_roll> affix;
+			int usage_count = 0;
+		};
+		// One account's storage, in memory from its first warehouse open until the last of its characters leaves:
+		// every character's Character tab and the Shared tab, each in load order (a new row last). One copy per
+		// account, so two of its characters in the world see the same rows.
+		struct account_warehouse
+		{
+			std::vector<warehouse_row> shared;
+			std::map<std::int64_t, std::vector<warehouse_row>> characters; // by character id
+			int shared_stage = 0;           // accounts.warehouse_stage
+			std::int64_t shared_holder = 0; // C.3: the character whose open warehouse holds the Shared tab; 0 = free
+			// Characters whose tab left memory at a delete's "absent" (the delete may still fail): read again on their
+			// next open, never shown as empty.
+			std::set<std::int64_t> unloaded_characters;
+
+			// Every list with its character (nullopt = the Shared tab).
+			template <typename visit_type>
+			void for_each_list(visit_type&& visit)
+			{
+				visit(shared, std::optional<std::int64_t>{});
+				for (auto& [character_id, rows] : characters)
+				{
+					visit(rows, std::optional<std::int64_t>(character_id));
+				}
+			}
+			template <typename visit_type>
+			void for_each_list(visit_type&& visit) const
+			{
+				visit(shared, std::optional<std::int64_t>{});
+				for (const auto& [character_id, rows] : characters)
+				{
+					visit(rows, std::optional<std::int64_t>(character_id));
+				}
+			}
+		};
+		// The bought stage goes on the wire as a u8.
+		static constexpr std::int64_t warehouse_stage_ceiling = std::numeric_limits<std::uint8_t>::max();
+		// A picked Warehouse offering in an open interaction: replies warehouse_open now, or once the account's storage
+		// load lands.
+		void handle_warehouse_open(client_session& session, const hb::shared::net::warehouse_open_request& request);
+		// Bag -> tab (C.4): a stackable merges into a matching row up to its stack, the rest takes a new row.
+		void handle_warehouse_store(client_session& session, const hb::shared::net::warehouse_store_request& request);
+		// Tab -> bag (C.5) at a position the server picks; a stack takes what the bag's one stack has room for.
+		void handle_warehouse_take(client_session& session, const hb::shared::net::warehouse_take_request& request);
+		// Buy the next stage (C.6): the cost burned and the stage raised in one unit.
+		void handle_warehouse_expand(client_session& session, const hb::shared::net::warehouse_expand_request& request);
+		// The storage every warehouse request runs against: open, its partner in range, the account loaded. nullptr
+		// (answered warehouse_not_open, or the interaction ended) otherwise.
+		[[nodiscard]] account_warehouse* validate_warehouse_action(client_session& session);
+		// C.3: whether `session` may change the Shared tab; claims it when it is free or its holder closed its window.
+		[[nodiscard]] bool claim_shared_tab(account_warehouse& held, const client_session& session);
+		// Ends the open warehouse (if any) and frees the Shared tab; `notify` sends warehouse_closed.
+		void close_warehouse(client_session& session, bool notify);
+		// The session leaves the world: its hold goes, and the last of its account drops the storage from memory.
+		void leave_warehouse(const client_session& session);
+		// Another entered session of the same account.
+		[[nodiscard]] bool account_has_other_session(const client_session& session) const;
+		// The rows of one tab as `session` sees them (its own Character tab, or the account's Shared tab).
+		[[nodiscard]] static std::vector<warehouse_row>& warehouse_rows_of(account_warehouse& held,
+		                                                                   const client_session& session,
+		                                                                   hb::shared::net::warehouse_tab tab);
+		// The same read-only; a Character tab the account never used reads as an empty list.
+		[[nodiscard]] static const std::vector<warehouse_row>& warehouse_rows_of(const account_warehouse& held,
+		                                                                         const client_session& session,
+		                                                                         hb::shared::net::warehouse_tab tab);
+		[[nodiscard]] static int warehouse_stage_of(const account_warehouse& held, const client_session& session,
+		                                            hb::shared::net::warehouse_tab tab);
+		// The rows a tab holds at `stage`: the slots of its stages 0..stage (a stage gone from the table adds nothing).
+		[[nodiscard]] std::int64_t warehouse_capacity(hb::shared::net::warehouse_tab tab, int stage) const;
+		[[nodiscard]] hb::shared::net::warehouse_tab_state warehouse_tab_state_of(const account_warehouse& held,
+		                                                                        const client_session& session,
+		                                                                        hb::shared::net::warehouse_tab tab) const;
+		// One store or take unit in flight: the rows a later store or take may not touch until it lands or is put back,
+		// the item types its undo may correct on a parked bag, and a whole item taken, which reaches the bag on landing.
+		struct warehouse_flight
+		{
+			std::int64_t character_id = 0;
+			std::vector<std::uint64_t> guids;
+			std::vector<int> item_ids;
+			std::optional<warehouse_row> arriving; // a whole item's row, enlisted when the unit lands
+		};
+		[[nodiscard]] bool warehouse_guid_in_flight(std::uint64_t guid) const;
+		// A unit of this character holds a bag row of `item_id` (an expand never pays from units that may not exist).
+		[[nodiscard]] bool warehouse_item_in_flight(std::int64_t character_id, int item_id) const;
+		// Holds a unit just queued under `token`, and queues its settle behind it on the writer.
+		void hold_warehouse_unit(std::uint64_t token, warehouse_flight flight);
+		// The unit landed (or was refused and put back): a whole item taken joins the bag; the hold goes.
+		void settle_warehouse_unit(std::uint64_t token);
+		// HB-0896: a character the login server may delete - its Character tab leaves the account's memory (its units
+		// burned to holder_gone) and is read again if it opens once more; a load in flight drops it on arrival.
+		void forget_warehouse_character(std::int64_t account_id, std::int64_t character_id);
+		// The stack units of rows by item id (affixed copies are not ledgered).
+		[[nodiscard]] static std::map<int, std::int64_t> stack_units_of(const std::vector<warehouse_row>& rows);
+		// One tab's warehouse_tab_update; `stage_bought` names a stage just bought (0 = none).
+		void send_warehouse_tab(client_session& session, account_warehouse& held, hb::shared::net::warehouse_tab tab,
+		                        std::uint8_t stage_bought);
+		// Sends warehouse_open to a session whose open is set and whose account is loaded.
+		void finish_warehouse_open(client_session& session);
+		// The account's storage read, on the writer in queue order (one per account in flight).
+		void begin_warehouse_load(const client_session& session);
+		// The read's answer on the tick: the rows into memory, the storage ledger opened against them, the whole rows'
+		// provenance checked, and every waiting open answered. A failed read refuses the waiting opens.
+		void finish_warehouse_load(std::int64_t account_id, const stored_warehouse& loaded);
+		// One stored row as the tab holds it; nullopt for an item type the catalog lacks.
+		[[nodiscard]] std::optional<warehouse_row> warehouse_row_of(const stored_storage_row& stored) const;
+		// A first load: every tab into memory, the whole rows checked, the storage ledger opened against them.
+		void adopt_warehouse(std::int64_t account_id, const stored_warehouse& loaded, client_session& first_holder);
+		// The account already loaded: each unloaded tab whose character is in the world is read again.
+		void reload_unloaded_tabs(account_warehouse& held, std::int64_t account_id, const stored_warehouse& loaded,
+		                          const std::vector<client_session*>& holders);
+		// HB-0885 at a warehouse load: each whole row against what else holds its id; contested ones go to the verdict.
+		void check_warehouse_items(const account_warehouse& held, const item_presence& presence, write_unit& fixups);
+		// What a refused store, take or expand puts back in memory (the database never changed). Every bag side that
+		// stays in the bag is a DELTA, so a later use, pickup or sale of the same stack composes with it.
+		struct warehouse_store_undo
+		{
+			std::int64_t character_id = 0;
+			std::int64_t account_id = 0;
+			hb::shared::net::warehouse_tab tab = hb::shared::net::warehouse_tab::character;
+			bag_copy source;               // the bag row as it stood (put back whole only when it left the bag)
+			bool source_left_bag = false;  // the bag row went (moved or emptied); else `stored_units` left it
+			std::int64_t stored_units = 0;
+			std::uint64_t merged_guid = 0;  // the row the store topped up; 0 = none
+			std::uint32_t merged_units = 0; // what the top-up added (taken back as a delta)
+			std::uint64_t added_guid = 0;   // the row the store added to the tab; 0 = none
+		};
+		void revert_warehouse_store(const warehouse_store_undo& undo);
+		// A refused store's units that no longer fit the bag: a storage row of their own in the tab they were sent to.
+		void store_overflow(const warehouse_store_undo& undo, const item_definition& def, std::int64_t units,
+		                    write_unit& fix);
+		struct warehouse_take_undo
+		{
+			std::uint64_t token = 0; // its flight: a whole item still arriving is called off there
+			std::int64_t character_id = 0;
+			std::int64_t account_id = 0;
+			hb::shared::net::warehouse_tab tab = hb::shared::net::warehouse_tab::character;
+			warehouse_row row;            // the warehouse row as it stood
+			bool whole = false;           // a whole item: it never reached the bag
+			std::int64_t taken_units = 0; // a stackable: what the bag gained
+			std::uint64_t minted_guid = 0; // a stackable: the bag row the take minted (never landed); 0 = topped up
+		};
+		void revert_warehouse_take(const warehouse_take_undo& undo);
+		struct warehouse_expand_undo
+		{
+			std::int64_t character_id = 0;
+			std::int64_t account_id = 0;
+			hb::shared::net::warehouse_tab tab = hb::shared::net::warehouse_tab::character;
+			int stage_before = 0;
+			int stage_after = 0;
+			int cost_item_id = 0;
+			std::int64_t cost_quantity = 0;
+			std::vector<std::uint64_t> spent_guids; // stackable stacks the charge emptied
+			std::vector<bag_copy> whole_rows;       // whole copies the charge consumed
+		};
+		void revert_warehouse_expand(const warehouse_expand_undo& undo);
+		static constexpr std::string_view job_warehouse_load = "warehouse load";
+		static constexpr std::string_view job_warehouse_settle = "warehouse settle";
+		static constexpr std::string_view unit_warehouse_open = "warehouse open";
+		static constexpr std::string_view unit_warehouse_store = "warehouse store";
+		static constexpr std::string_view unit_warehouse_take = "warehouse take";
+		static constexpr std::string_view unit_warehouse_expand = "warehouse expand";
+		static constexpr std::string_view unit_warehouse_revert = "warehouse revert";
+		static constexpr std::string_view unit_warehouse_forget = "warehouse forget";
+		static constexpr std::string_view unit_warehouse_arrival = "warehouse arrival";
+
 		// --- the Wizard Tower magic shop (.claude/design/plans/completed/magic-shop.md sect. 8) ---
 		// An in-range Spell Shop offering: sets spell_shop_id (closing an item shop), replies spell_shop_open.
 		void handle_spell_shop_open(client_session& session,
@@ -6791,11 +6980,13 @@ namespace hb::server
 		// Up to `amount` units of `def` out of the character's bag stack - its session, or what was parked when it
 		// left - into `fix`; `unlanded_guid` names a stack whose row never landed (re-minted with what stays). Returns
 		// the units it could not find.
+		// `departure` / `origin` name the fire-point cause (HB-0896 warehouse undos pass their own).
 		std::int64_t withdraw_bag_units(std::int64_t character_id, std::int64_t account_id, const item_definition& def,
-		                                std::int64_t amount, std::uint64_t unlanded_guid, write_unit& fix);
+		                                std::int64_t amount, std::uint64_t unlanded_guid, write_unit& fix,
+		                                item_departure departure = item_departure::mailed);
 		// Up to `amount` units of `def` back onto the character's bag stack, the same way; returns what did not fit.
 		std::int64_t deposit_bag_units(std::int64_t character_id, std::int64_t account_id, const item_definition& def,
-		                               std::int64_t amount, write_unit& fix);
+		                               std::int64_t amount, write_unit& fix, item_origin origin = item_origin::mailed);
 		// A parked stack row holding `quantity`, inserted afresh (its earlier row never landed or was spent).
 		void mint_parked_stack(std::int64_t character_id, std::int64_t account_id, const item_definition& def,
 		                       std::optional<hb::shared::net::inventory_item>& parked, std::int64_t quantity,
@@ -7248,6 +7439,14 @@ namespace hb::server
 		std::unordered_map<std::int64_t, bag_slot> m_mail_parked_slots; // the free place a re-made stack takes
 		// The serial of each character's last mail unit (never erased by a delete barrier); pruned by the sweep.
 		std::unordered_map<std::int64_t, std::uint64_t> m_mail_written;
+		// HB-0896: each loaded account's storage (by account id), and the accounts whose storage read is in flight.
+		std::map<std::int64_t, account_warehouse> m_warehouses;
+		std::set<std::int64_t> m_warehouse_loads;
+		// Each store or take unit until it lands (by m_warehouse_unit_ids token).
+		std::unordered_map<std::uint64_t, warehouse_flight> m_warehouse_in_flight;
+		// Characters a delete's "absent" named while their account's storage read was in flight, dropped on arrival.
+		std::map<std::int64_t, std::set<std::int64_t>> m_warehouse_forget_on_load;
+		std::uint64_t m_warehouse_unit_ids = 0;
 #ifdef DEF_CLAUDE_TESTING
 		// Test seam (HB-0605): no mailbox is placed in the world (HB-0581), so the mail tests stand every session at one.
 		bool m_self_test_mailbox_in_reach = false;

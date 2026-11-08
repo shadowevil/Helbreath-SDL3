@@ -130,6 +130,11 @@ namespace hb::client
 				send_spell_shop_open_request(guid, id);
 				return;
 			}
+			if (kind == game::offering_kind::warehouse)
+			{
+				send_warehouse_open_request(guid, id); // HB-0896: the window opens on the server's warehouse_open
+				return;
+			}
 			if (kind == game::offering_kind::citizenship)
 			{
 				ask_citizenship(guid, id);
@@ -1247,6 +1252,22 @@ namespace hb::client
 		case hb::shared::net::notice_code::brew_interrupted:
 			id = "world.notice.brew_interrupted";
 			break;
+		// HB-0896 warehouse (85-89): a refused store, take or expansion
+		case hb::shared::net::notice_code::warehouse_full:
+			id = "world.notice.warehouse_full";
+			break;
+		case hb::shared::net::notice_code::warehouse_no_stage:
+			id = "world.notice.warehouse_no_stage";
+			break;
+		case hb::shared::net::notice_code::warehouse_cannot_afford:
+			id = "world.notice.warehouse_cannot_afford";
+			break;
+		case hb::shared::net::notice_code::warehouse_bag_full:
+			id = "world.notice.warehouse_bag_full";
+			break;
+		case hb::shared::net::notice_code::warehouse_not_open:
+			id = "world.notice.warehouse_not_open";
+			break;
 		case hb::shared::net::notice_code::none:
 		default:
 			return; // nothing to show
@@ -1921,6 +1942,16 @@ namespace hb::client
 			// The user closed the shop window: leave the keeper. Server ends clear the guid first.
 			send_npc_leave_request(m_shop_npc_guid);
 			clear_shop_state();
+		}
+		// HB-0896: the warehouse follows the shop - the live sex for the icons; a window the user closed leaves the keeper
+		if (auto* warehouse = m_dialogs.find_as<warehouse_dialog>(dialog_id::warehouse))
+		{
+			warehouse->set_wearer_sex(m_player.look().sex);
+		}
+		else if (m_warehouse_npc_guid != 0)
+		{
+			send_npc_leave_request(m_warehouse_npc_guid);
+			close_warehouse();
 		}
 		// HB-0629: the path window closed (the X, Escape, or a result): leave the NPC. Server ends clear the guid first.
 		if (m_path_npc_guid != 0 && !m_dialogs.is_open(dialog_id::path_choice))

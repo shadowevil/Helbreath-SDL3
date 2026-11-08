@@ -3,8 +3,10 @@
 #include "service_util.h"
 
 #include "shared/db/database.h"
+#include "shared/net/protocol.h"
 #include "shared/util/claude_testing.h"
 
+#include <array>
 #include <limits>
 #include <optional>
 #include <cstddef>
@@ -50,11 +52,24 @@ namespace hb::server
 		std::vector<listing_cost> costs; // <= hb::shared::net::max_shop_costs, never gold, always currency items
 	};
 
+	// HB-0896: one warehouse capacity stage (hb_world warehouse_stages). A tab's capacity is the sum of `slots` of its
+	// stages 0..bought; stage 0 is the base and costs nothing.
+	struct warehouse_stage
+	{
+		int stage = 0;
+		int slots = 0;         // the rows this stage adds
+		int cost_item_id = 0;  // hb_world items.id; 0 on stage 0
+		int cost_quantity = 0; // 0 on stage 0
+	};
+
 	// Loads the shop authoring tables from hb_world and answers lookups. Read-only, mirroring
 	// dialogue_service; per-player shop state lives on the world_runtime session.
 	class shop_service
 	{
 	public:
+		// The tabs warehouse_stages holds (warehouse_tab 1 and 2).
+		static constexpr std::size_t warehouse_tab_count = 2;
+
 		// Loads both tables whole and buckets the listings under their shop ids. Returns false only on a hard
 		// failure; empty tables are fine (no shops authored yet).
 		[[nodiscard]] bool load(hb::shared::db::database& world);
@@ -64,7 +79,18 @@ namespace hb::server
 		[[nodiscard]] const std::vector<shop_item>& items_of(int shop_id) const;
 		// THIS shop's listing of an item, or nullptr (a forged id for another shop's stock finds nothing)
 		[[nodiscard]] const shop_item* listing_of(int shop_id, int item_id) const;
+		// HB-0896: one tab's stages in stage order, [0] the base; empty when the tab has none authored.
+		[[nodiscard]] const std::vector<warehouse_stage>& warehouse_stages_of(hb::shared::net::warehouse_tab tab) const;
+		// HB-0896: why one tab's stages (in stage order) may not serve, or empty: contiguous from 0, at most
+		// warehouse_stages_max past the base, no cost on stage 0 and a cost on every other, each slots 1..u16, and
+		// every slot together within warehouse_rows_max.
+		[[nodiscard]] static std::string warehouse_stages_fault(const std::vector<warehouse_stage>& stages);
 #ifdef DEF_CLAUDE_TESTING
+		// HB-0896: a tab's stages authored in memory (validated by the caller).
+		void self_test_set_warehouse_stages(hb::shared::net::warehouse_tab tab, std::vector<warehouse_stage> stages)
+		{
+			m_warehouse_stages[warehouse_tab_index(tab)] = std::move(stages);
+		}
 		// Self-tests author a listing in memory (HB-0506).
 		void self_test_add_listing(shop_definition shop, std::vector<shop_item> listings)
 		{
@@ -106,9 +132,16 @@ namespace hb::server
 		// fault; the count dropped.
 		std::size_t prune_listings(const std::unordered_set<int>& priced, const std::unordered_set<int>& over_cap,
 		                           const std::unordered_set<int>& repeated);
+		// HB-0896: warehouse_stages, bucketed per tab and validated; false (boot or reload refused) on a fault.
+		[[nodiscard]] bool load_warehouse_stages(hb::shared::db::database& world);
+		[[nodiscard]] static std::size_t warehouse_tab_index(hb::shared::net::warehouse_tab tab)
+		{
+			return static_cast<std::size_t>(tab) - static_cast<std::size_t>(hb::shared::net::warehouse_tab::character);
+		}
 
 		std::unordered_map<int, shop_definition> m_shops;          // by shop id
 		std::unordered_map<int, std::vector<shop_item>> m_items;   // by shop_id, sorted by sort_order
+		std::array<std::vector<warehouse_stage>, warehouse_tab_count> m_warehouse_stages; // by tab, in stage order
 		load_report m_report;
 	};
 

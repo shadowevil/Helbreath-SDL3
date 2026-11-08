@@ -624,6 +624,12 @@
     <ClCompile Include="world_runtime_shops.cpp">
       <Filter>helbreath\shops</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_warehouse.cpp">
+      <Filter>helbreath\shops</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_warehouse.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_spawns.cpp">
       <Filter>helbreath\creatures</Filter>
     </ClCompile>

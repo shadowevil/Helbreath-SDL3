@@ -199,6 +199,7 @@ namespace hb::server
 		session.entity.set_engagement(
 			static_cast<hb::shared::game::engagement>(static_cast<std::uint8_t>(row.engagement)));
 		session.engagement_changed_at = row.engagement_changed_at;
+		session.warehouse_stage = static_cast<int>(std::min<std::int64_t>(row.warehouse_stage, warehouse_stage_ceiling));
 		// A count, never a flag (was is_criminal until the standards wave). A traveler is never a criminal (user,
 		// 2026-10-07): a stored count on one is dropped, said once, and saved as 0 with the character.
 		const bool traveler = player_faction == hb::shared::game::faction::traveler;
@@ -274,6 +275,10 @@ namespace hb::server
 			if (item_row.location == static_cast<std::int64_t>(hb::shared::game::item_location::mail))
 			{
 				continue; // a letter's attachment (HB-0605): the inbox load holds it, never the bag
+			}
+			if (item_row.location == static_cast<std::int64_t>(hb::shared::game::item_location::storage))
+			{
+				continue; // HB-0896: a warehouse row; the account's warehouse load holds it, never the bag
 			}
 			const int item_id = static_cast<int>(item_row.item_id);
 			const item_definition* def = m_items.definition_of(item_id);
@@ -703,6 +708,7 @@ namespace hb::server
 					}
 					unload_inventory(*client); // after the save, which reads the bag
 					ledger_forget_session(*client); // HB-0887: dropped once its queued writes have landed
+					leave_warehouse(*client);       // HB-0896: the Shared tab freed; the last of the account drops it
 				}
 				const bool was_entered = client->entered;
 				client->entered = false; // gone: off the tile it held
@@ -898,6 +904,18 @@ namespace hb::server
 			break;
 		case message_id::spell_shop_open_request:
 			route_request<spell_shop_open_request, &world_runtime::handle_spell_shop_open>(session, incoming);
+			break;
+		case message_id::warehouse_open_request:
+			route_request<warehouse_open_request, &world_runtime::handle_warehouse_open>(session, incoming);
+			break;
+		case message_id::warehouse_store_request:
+			route_request<warehouse_store_request, &world_runtime::handle_warehouse_store>(session, incoming);
+			break;
+		case message_id::warehouse_take_request:
+			route_request<warehouse_take_request, &world_runtime::handle_warehouse_take>(session, incoming);
+			break;
+		case message_id::warehouse_expand_request:
+			route_request<warehouse_expand_request, &world_runtime::handle_warehouse_expand>(session, incoming);
 			break;
 		case message_id::spell_learn_request:
 			route_request<spell_learn_request, &world_runtime::handle_spell_learn>(session, incoming);

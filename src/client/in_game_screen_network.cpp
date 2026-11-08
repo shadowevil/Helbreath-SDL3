@@ -1628,6 +1628,11 @@ namespace hb::client
 						{
 							end_spell_study(false);
 						}
+						// ...and the warehouse (HB-0896): its guid clears inside, so the close is not a second leave
+						if (m_warehouse_npc_guid == end->npc_guid)
+						{
+							close_warehouse();
+						}
 						// ...and the path window (HB-0629): the guid clears first, so the close is not a second leave
 						if (m_path_npc_guid == end->npc_guid)
 						{
@@ -1666,6 +1671,26 @@ namespace hb::client
 					{
 						begin_spell_study(*open);
 					}
+				}
+				else if (id == hb::shared::net::message_id::warehouse_open)
+				{
+					// the picked Warehouse offering was honoured: both tabs' snapshots and the stage tables (HB-0896)
+					if (const auto open = hb::shared::net::warehouse_open::deserialize(incoming))
+					{
+						handle_warehouse_open(*open);
+					}
+				}
+				else if (id == hb::shared::net::message_id::warehouse_tab_update)
+				{
+					// one tab's fresh snapshot after a store, take or expansion
+					if (const auto update = hb::shared::net::warehouse_tab_update::deserialize(incoming))
+					{
+						handle_warehouse_tab_update(*update);
+					}
+				}
+				else if (id == hb::shared::net::message_id::warehouse_closed)
+				{
+					close_warehouse(); // the interaction ended (walked away, conversation closed)
 				}
 				else if (id == hb::shared::net::message_id::shop_open)
 				{

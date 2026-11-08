@@ -135,6 +135,13 @@ namespace hb::client
 		// shop's capability flags and every action routes back over the wire.
 		m_dialogs.register_dialog(dialog_id::shop, [this]() { return make_shop_dialog(); });
 		m_dialogs.register_dialog(dialog_id::spell_book, [this]() { return make_spell_book_dialog(); });
+		// the warehouse (HB-0896): opened by the server's warehouse_open; its Expand asks first, then sends
+		m_dialogs.register_dialog(dialog_id::warehouse, [this]() { return make_warehouse_dialog(); });
+		m_dialogs.register_dialog(dialog_id::warehouse_expand_confirm, [this]()
+		                          { return std::make_unique<yes_no_dialog>(
+		                                yes_no_spec{dialog_id::warehouse_expand_confirm, "warehouse.expand_title",
+		                                             "warehouse.expand_yes", "warehouse.expand_no", {}},
+		                                [this](bool confirmed, bool) { on_warehouse_expand_confirm(confirmed); }); });
 		// the Skills and Mastery window (HB-0487): the Mastery tab is fed each frame from the roster (HB-0489)
 		m_dialogs.register_dialog(dialog_id::skills, []() { return std::make_unique<skills_dialog>(); });
 		// the Chat dialog (HB-0561): reads and sends through the overlay's own history and send path
@@ -273,6 +280,11 @@ namespace hb::client
 		// (same confirm/picker/refusals)
 		inv->set_double_click_handler([this](const drag_payload& payload)
 		                              {
+			                              // an open warehouse takes the double-click first: it stores the item (HB-0896)
+			                              if (auto* warehouse = m_dialogs.find_as<warehouse_dialog>(dialog_id::warehouse))
+			                              {
+				                              return warehouse->accept_bag_double_click(payload, m_context);
+			                              }
 			                              auto* shop = m_dialogs.find_as<shop_dialog>(dialog_id::shop);
 			                              if (shop == nullptr)
 			                              {
@@ -282,6 +294,15 @@ namespace hb::client
 		                              });
 		// the bag is a drop target too: dropping a WORN item (dragged off the Character doll) here unequips it.
 		inv->set_unequip_handler([this](std::uint64_t guid) { send_unequip(guid); });
+		// a warehouse row dropped on the bag is a take (HB-0896); Shift moves the whole row with no prompt
+		inv->set_warehouse_take_handler(
+			[this](std::uint64_t guid, bool whole)
+			{
+				if (const auto* warehouse = m_dialogs.find_as<warehouse_dialog>(dialog_id::warehouse))
+				{
+					request_warehouse_take(warehouse->active_tab_page(), guid, whole);
+				}
+			});
 		return inv;
 	}
 

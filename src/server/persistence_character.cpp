@@ -4,6 +4,7 @@
 #include "persistence_player.h"
 #include "persistence_social.h"
 
+#include "shared/game/item.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
 
@@ -62,6 +63,8 @@ namespace hb::server
 			parsed.cur_sp = stored.nullable_integer("cur_sp");
 			parsed.critical_strikes = stored.integer("critical_strikes");
 			parsed.experience = stored.integer("experience");
+			// HB-0896: NOT NULL DEFAULT 0 in the model; a scripted store's row may lack it, which reads as the base
+			parsed.warehouse_stage = std::max<std::int64_t>(0, stored.nullable_integer(warehouse_stage_column).value_or(0));
 			return parsed;
 		}
 
@@ -165,7 +168,7 @@ namespace hb::server
 				 "hunger", "faction", "engagement", "engagement_changed_at", "archetype_id", "starter_items_granted",
 				 std::string(level_visibility_column),
 				 std::string(map_visibility_column), "criminal_count", "cur_hp", "cur_mp", "cur_sp", "critical_strikes",
-				 "experience", std::string(holder_created_at_column)},
+				 "experience", std::string(holder_created_at_column), std::string(warehouse_stage_column)},
 				{{"id", character_id}});
 			if (!character.has_value())
 			{
@@ -544,6 +547,68 @@ namespace hb::server
 			const stored_character_status status = loaded.status;
 			loaded = stored_character{};
 			loaded.status = status;
+		}
+		return loaded;
+	}
+
+	namespace
+	{
+		// load_stored_warehouse's reads; false when one failed.
+		[[nodiscard]] bool read_warehouse(row_source& source, std::int64_t account_id, stored_warehouse& loaded)
+		{
+			constexpr auto storage = static_cast<std::int64_t>(hb::shared::game::item_location::storage);
+			const auto rows = source.select(
+				schema_kind::player, std::string(player_items_table),
+				with_affix_columns({"guid", "item_id", "quantity", "location", "worn_slot", "pos_x", "pos_y", "pos_z",
+				                    "current_durability", "usage_count", "is_soulbound", "color_id", "last_updated",
+				                    "character_id"}),
+				{{"account_id", account_id}, {"location", storage}});
+			if (!rows.has_value())
+			{
+				return false;
+			}
+			loaded.rows.reserve(rows->size());
+			std::vector<std::int64_t> guids;
+			guids.reserve(rows->size());
+			for (const row_set::row_view stored : *rows)
+			{
+				const strict_row row(*rows, stored);
+				loaded.rows.push_back(stored_storage_row{parse_item(row), row.nullable_integer("character_id")});
+				guids.push_back(loaded.rows.back().item.guid);
+			}
+			const auto account = source.select(schema_kind::player, std::string(accounts_table),
+			                                   {std::string(warehouse_stage_column), std::string(holder_created_at_column)},
+			                                   {{"id", account_id}});
+			if (!account.has_value())
+			{
+				return false;
+			}
+			if (!account->empty())
+			{
+				const strict_row row(*account, (*account)[0]);
+				loaded.shared_stage = std::max<std::int64_t>(0, row.nullable_integer(warehouse_stage_column).value_or(0));
+				loaded.created_at = row.nullable_integer(holder_created_at_column);
+			}
+			return read_item_presence(source, guids, {}, loaded.presence) &&
+			       read_balances(source, ledger_holder::storage, {account_id}, loaded.ledger);
+		}
+	} // namespace
+
+	stored_warehouse load_stored_warehouse(row_source& source, std::int64_t account_id)
+	{
+		stored_warehouse loaded;
+		try
+		{
+			loaded.loaded = read_warehouse(source, account_id, loaded);
+		}
+		catch (const std::exception& failure)
+		{
+			log::error("warehouse: reading account {} storage failed: {}", account_id, failure.what());
+			loaded.loaded = false;
+		}
+		if (!loaded.loaded)
+		{
+			loaded = stored_warehouse{}; // nothing partial travels
 		}
 		return loaded;
 	}

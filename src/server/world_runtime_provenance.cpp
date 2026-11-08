@@ -243,6 +243,17 @@ namespace hb::server
 				}
 			}
 		}
+		// HB-0896: every warehouse copy, but the one the database holds (a Shared tab row has no character)
+		for (auto& [account_id, held] : m_warehouses)
+		{
+			held.for_each_list([&](std::vector<warehouse_row>& rows, std::optional<std::int64_t> character)
+			{
+				if (!keeps(item_holder::player_items, character))
+				{
+					std::erase_if(rows, [guid](const warehouse_row& row) { return row.item.guid == guid; });
+				}
+			});
+		}
 		// Every ground copy, not only the one the uid index names: the kept one is the database's row.
 		std::vector<std::uint32_t> ground_copies;
 		for (const ground_item& item : m_ground_items)

@@ -208,6 +208,27 @@ namespace hb::server
 				++reverted;
 			}
 		}
+		// HB-0896: warehouse rows carry their roll beside the row; the snapshot resolves the block when it is sent
+		for (auto& [account_id, held] : m_warehouses)
+		{
+			held.for_each_list([&](std::vector<warehouse_row>& rows, std::optional<std::int64_t>)
+			{
+				for (warehouse_row& row : rows)
+				{
+					if (gone(row.affix))
+					{
+						row.affix.reset();
+						// as a letter's copy above: the affix's raised maximum goes with it, wear clamped under it
+						if (const item_definition* def = m_items.definition_of(static_cast<int>(row.item.item_id)))
+						{
+							row.item.max_durability = static_cast<std::uint16_t>(def->max_durability);
+							row.item.current_durability = std::min(row.item.current_durability, row.item.max_durability);
+						}
+						++reverted;
+					}
+				}
+			});
+		}
 		if (reverted > 0)
 		{
 			log::info("content: {} copy(ies) reverted to their base item - their affix left hb_world", reverted);

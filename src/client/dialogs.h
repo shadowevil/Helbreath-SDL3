@@ -19,6 +19,7 @@
 #include "settings_dialog.h"
 #include "shop_confirm_dialog.h"
 #include "shop_dialog.h"
+#include "warehouse_dialog.h"
 #include "chat_dialog.h"
 #include "skills_dialog.h"
 #include "spell_book_dialog.h"

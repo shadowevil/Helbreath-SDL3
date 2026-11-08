@@ -166,7 +166,8 @@ namespace hb::server
 			std::vector<table_read>{{"shops", {}},
 		                            {"shop_items", {}},
 		                            {"shop_item_costs", {}},
-		                            {"items", {"id", "item_type"}}},
+		                            {"items", {"id", "item_type"}},
+		                            {"warehouse_stages", {}}}, // HB-0896: the warehouse capacity stages
 			std::vector<table_read>{{"spell_shops", {}}, {"spell_shop_spells", {}}},
 			std::vector<table_read>{{"gameobjects", {"id", "display_id", "category", "no_see_through"}},
 		                            {"gameobject_use_rules", {}},

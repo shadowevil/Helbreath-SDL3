@@ -1,0 +1,53 @@
+{
+  "id": "HB-0896",
+  "summary": "Warehouse: per-character and shared item storage at Howard",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13,
+    4,
+    17
+  ],
+  "author": "user",
+  "created": "2026-11-08T17:41:57Z",
+  "updated": "2026-11-08T19:25:41Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "working/analysis/warehouse/warehouse_list.png",
+      "stage/server/db/player/0008_player_items.sql"
+    ],
+    "tickets": []
+  },
+  "body": "A warehouse where players store items, opened at Howard, the warehouse keeper.\n\n## Decided (user, 2026-11-08)\n\n- **Layout: list** - rows of icon, name and count with a scrollbar, in a content box titled \"Warehouse\"; mockup `working/analysis/warehouse/warehouse_list.png` (built from the real kit art, item icons and fonts).\n- **Two tabs: Character and Shared** - one storage per character, plus one shared by every character on the account.\n- **Capacity is upgradable** - a base size that grows; the details are still open.\n\n## Storage model (existing)\n\n`hb_player.player_items` already carries it: `location = 2` (storage) is reserved and nothing writes it yet; `character_id IS NULL` is an account-wide row (the Shared tab) that survives character deletion. The ledger already counts storage rows; `carries_item` and the shops already skip them.\n\n## Open\n\n- Upgrade steps, cost and limits, per tab or shared.\n- How items move: drag between bag and list, a Take / Store button, right-click.\n- Whether gold can be stored and how it shows.\n- Rules for the Shared tab (bound or quest items, faction items).\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-08T17:43:43Z",
+      "body": "Decided (user, 2026-11-08):\n- Capacity: buy size steps from Howard with gold; the Character tab upgrades per character, the Shared tab once per account.\n- Moving items: drag and drop both ways; with the warehouse open, double-click a bag item to store it, single-click a warehouse row to take it out; moving part of a stack asks for an amount.\n- Shared tab takes anything a character can store, gold included.\n- Tabs sit where every dialog's tabs sit: hanging below the bottom border from the left (dialog.cpp compute_layout). Mockup updated.\n- Still open: base size, step sizes and costs; whether the Sort and Expand footer buttons stay."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-08T17:45:34Z",
+      "body": "Decided (user, 2026-11-08), mockup approved (\"Looks good\"):\n- Footer keeps Sort and Expand; Expand shows the next stage's price (the resource item's icon and amount). At the last stage it has nothing to buy.\n- Capacity stages live in a database table: zero or N stages, each a size step priced in a resource item id and quantity; no hardcoded sizes or prices. The Character and Shared tabs track their stage separately.\n- Mockup: working/analysis/warehouse/warehouse_list.png."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-08T17:50:14Z",
+      "body": "Decided (user, 2026-11-08):\n- Sort and Expand are smaller (22 px tall).\n- Capacity shows at the top as stage cells (style D of working/analysis/warehouse/warehouse_stage_styles.png): one cell for the base and one per stage, each showing its size; bought cells filled, unbought ones carry the kit lock glyph (ui_icons::lock), the next one to buy has a gold rim. Above it, \"Stored N / owned\". The cell count follows the stages table (zero stages = one base cell).\n- Mockup: working/analysis/warehouse/warehouse_list.png."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-08T17:56:29Z",
+      "body": "Decided (user, 2026-11-08): buying a stage plays the Burst animation (B of working/analysis/warehouse/warehouse_expand_anim.gif).\n\nPlan and contracts written: .claude/design/plans/warehouse.md and .claude/design/plans/warehouse_contracts.md. Ids measured free: messages 0x0249-0x024F, notice codes 85-89, offering kind 10."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-08T19:25:41Z",
+      "body": "Built, reviewed and verified (2026-11-08):\n- Reviews: schema PASS (Sonnet); client PASS with lows fixed (Sonnet); server PASS on round 4 (Opus) after three rounds fixing in-flight holds, delta undos, the take-spent ledger burn, overflow into the tab and arriving whole items.\n- World self-test 4159/4159 (51 warehouse checks); world_boot_verify PASS (0215 content sha256 2f9057bb...).\n- DEV snapshot 20261108-131611-hb0896-before-boot, then booted: 0215 applied, 7 + 7 stages loaded, 0 ERROR.\n- Live client (Pool01): open/close at Howard, store/take whole and stack, amount prompt, merge, Shift store/take, Shared tab store (character_id NULL), expand refused without gold and bought with it (stage 1, 5,000 charged, Burst seen), bag-full take refused, relog keeps everything, 0 stack_corrections, 0 ERROR.\n- Not run: taking from Shared on a second character of the same account (the pool has one character per account; covered by self-test).\n- Noted: the inventory opens on top of the warehouse dialog at the same position."
+    }
+  ]
+}

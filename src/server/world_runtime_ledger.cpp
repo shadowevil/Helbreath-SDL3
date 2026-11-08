@@ -71,6 +71,11 @@ namespace hb::server
 		return {.kind = ledger_holder::letter, .id = letter_id};
 	}
 
+	ledger_account world_runtime::storage_of(std::int64_t account_id)
+	{
+		return {.kind = ledger_holder::storage, .id = account_id};
+	}
+
 	ledger_account world_runtime::ground_of(std::uint32_t instance_id)
 	{
 		return {.kind = ledger_holder::ground_pile, .id = static_cast<std::int64_t>(instance_id)};
@@ -410,6 +415,7 @@ namespace hb::server
 		case ledger_holder::treasury:
 			return ledger_treasury_actual(account.id, item_id);
 		case ledger_holder::storage:
+			return ledger_storage_actual(account.id, item_id);
 		case ledger_holder::world_source:
 		case ledger_holder::world_sink:
 			return std::nullopt;
@@ -509,6 +515,27 @@ namespace hb::server
 		return held != m_town_treasuries.end() ? held->second.gold : 0;
 	}
 
+	std::optional<std::int64_t> world_runtime::ledger_storage_actual(std::int64_t account_id, int item_id) const
+	{
+		const auto held = m_warehouses.find(account_id);
+		if (held == m_warehouses.end())
+		{
+			return std::nullopt; // not loaded: nobody here to count it
+		}
+		std::int64_t units = 0;
+		held->second.for_each_list([&units, item_id](const std::vector<warehouse_row>& rows, std::optional<std::int64_t>)
+		{
+			for (const warehouse_row& row : rows)
+			{
+				if (static_cast<int>(row.item.item_id) == item_id && !row.affix.has_value())
+				{
+					units += static_cast<std::int64_t>(row.item.quantity);
+				}
+			}
+		});
+		return units;
+	}
+
 	const world_runtime::client_session* world_runtime::ledger_holder_session(ledger_account account) const
 	{
 		if (account.kind == ledger_holder::bag)
@@ -520,6 +547,10 @@ namespace hb::server
 			if (!session.entered)
 			{
 				continue;
+			}
+			if (account.kind == ledger_holder::storage && session.account_id == account.id)
+			{
+				return &session; // HB-0896: any character of the account names the warehouse's holder
 			}
 			const bool holds_letter = account.kind == ledger_holder::letter &&
 			                          std::ranges::any_of(session.mail, [&account](const mail_letter_record& held)
@@ -862,6 +893,11 @@ namespace hb::server
 		{
 			leaving.accounts.push_back(letter_of(letter.id));
 		}
+		// HB-0896: the account's storage goes with the last of its characters to leave
+		if (m_ledger.is_loaded(storage_of(session.account_id)) && !account_has_other_session(session))
+		{
+			leaving.accounts.push_back(storage_of(session.account_id));
+		}
 		arm_ledger_forget(session.character_id);
 	}
 
@@ -915,6 +951,10 @@ namespace hb::server
 			if (account.kind == ledger_holder::letter && ledger_holder_session(account) != nullptr)
 			{
 				continue; // returned to its sender, who is online and holds it now
+			}
+			if (account.kind == ledger_holder::storage && ledger_holder_session(account) != nullptr)
+			{
+				continue; // HB-0896: another character of the account came in meanwhile and holds the warehouse now
 			}
 			m_ledger.forget_holder(account);
 			m_ledger_load_generations.erase(account);

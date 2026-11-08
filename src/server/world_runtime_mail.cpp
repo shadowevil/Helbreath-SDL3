@@ -544,7 +544,7 @@ namespace hb::server
 
 	std::int64_t world_runtime::withdraw_bag_units(std::int64_t character_id, std::int64_t account_id,
 	                                               const item_definition& def, std::int64_t amount,
-	                                               std::uint64_t unlanded_guid, write_unit& fix)
+	                                               std::uint64_t unlanded_guid, write_unit& fix, item_departure departure)
 	{
 		const unix_time::unix_seconds stamp = unix_time::now_unix_seconds();
 		const std::int64_t now = unix_time::to_db(stamp);
@@ -565,7 +565,7 @@ namespace hb::server
 			if (before.guid == unlanded_guid)
 			{
 				// Its row never landed: the bag drops it, and what stays (gained since) is minted afresh.
-				erase_inventory_item(*session, before.guid, item_departure::mailed);
+				erase_inventory_item(*session, before.guid, departure);
 				if (left > 0)
 				{
 					static_cast<void>(grant_item(*session, def, static_cast<int>(left), before.current_durability,
@@ -575,7 +575,7 @@ namespace hb::server
 			}
 			else if (left <= 0)
 			{
-				erase_inventory_item(*session, before.guid, item_departure::mailed);
+				erase_inventory_item(*session, before.guid, departure);
 				fix.ops.push_back(item_row_remove(before.guid));
 			}
 			else
@@ -617,7 +617,8 @@ namespace hb::server
 	}
 
 	std::int64_t world_runtime::deposit_bag_units(std::int64_t character_id, std::int64_t account_id,
-	                                              const item_definition& def, std::int64_t amount, write_unit& fix)
+	                                              const item_definition& def, std::int64_t amount, write_unit& fix,
+	                                              item_origin origin)
 	{
 		if (amount <= 0)
 		{
@@ -627,7 +628,7 @@ namespace hb::server
 		if (client_session* session = find_session_by_character(character_id))
 		{
 			const int granted = grant_item(*session, def, static_cast<int>(amount), def.max_durability, m_item_guids,
-			                               stamp, fix, item_origin::mailed);
+			                               stamp, fix, origin);
 			return amount - granted;
 		}
 		const auto parked_bag = m_mail_parked.find(character_id);
@@ -726,6 +727,13 @@ namespace hb::server
 		{
 			item_ids.insert(m_items.gold_item_id()); // HB-0885: a sale in flight - its refusal takes the credit from here
 		}
+		for (const auto& [token, flight] : m_warehouse_in_flight)
+		{
+			if (flight.character_id == character_id)
+			{
+				item_ids.insert(flight.item_ids.begin(), flight.item_ids.end()); // HB-0896: its undo corrects from here
+			}
+		}
 		if (item_ids.empty())
 		{
 			return;
@@ -756,7 +764,9 @@ namespace hb::server
 		                                            { return entry.second.character_id == character_id; });
 		const bool sends_left = std::ranges::any_of(m_mail_sends, [character_id](const auto& entry)
 		                                            { return entry.second.sender_id == character_id; });
-		if (!takes_left && !sends_left && escrowed_gold(character_id) <= 0)
+		const bool warehouse_left = std::ranges::any_of(m_warehouse_in_flight, [character_id](const auto& entry)
+		                                                { return entry.second.character_id == character_id; });
+		if (!takes_left && !sends_left && !warehouse_left && escrowed_gold(character_id) <= 0)
 		{
 			m_mail_parked.erase(character_id);
 			m_mail_parked_slots.erase(character_id);
