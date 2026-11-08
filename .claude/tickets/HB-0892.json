@@ -1,0 +1,24 @@
+{
+  "id": "HB-0892",
+  "summary": "Item copied by a new row in bag/storage/letters is adopted as origin unknown, not flagged",
+  "status": "open",
+  "severity": "high",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    2,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-11-08T03:07:59Z",
+  "updated": "2026-11-08T03:07:59Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0885"
+    ]
+  },
+  "body": "Found by the dupe simulation 2026-11-07 (code read, not yet run live). A whole item copied inside player_items (bag, storage, letters) gets a new guid, which IS its item_uid. On entry `check_entry_items` (`src/server/world_runtime_provenance.cpp:286-291`) finds no provenance row, adopts it as origin unknown, logs a warning and flags nothing: the copy is kept. The same-uid check only fires for ground and buy-back copies. Planned test 6 confirms it live.\n"
+}

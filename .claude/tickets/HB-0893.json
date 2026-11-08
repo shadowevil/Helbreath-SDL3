@@ -1,0 +1,24 @@
+{
+  "id": "HB-0893",
+  "summary": "Stack row with a backdated last_updated opens silently as an opening balance",
+  "status": "open",
+  "severity": "high",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    2,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-11-08T03:07:59Z",
+  "updated": "2026-11-08T03:07:59Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0887"
+    ]
+  },
+  "body": "Found by the dupe simulation 2026-11-07 (code read, not yet run live). A new stack row of a type the character has no balance for, with `last_updated` set before that type's `stack_ledger_types.opened_at`, is opened silently as an opening balance: `open_ledger_holder` (`src/server/world_runtime_ledger.cpp:763`) credits source 1, logs info, writes no correction or flag. The timestamp is forgeable, so any amount is accepted. Planned test 6 confirms it live.\n"
+}
