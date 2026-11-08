@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -894,6 +895,499 @@ namespace hb::server
 		alice.entered = false;
 		check(kept_for_alice && !sim.m_warehouses.contains(account),
 		      "warehouse leave: one character leaving keeps the account's storage for the other; the last drops it");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_warehouse_overflow(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace net = hb::shared::net;
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+		constexpr int field_half = 4;
+		constexpr std::int64_t alice_character = 98971;
+		constexpr std::int64_t alt_character = 98972;
+		constexpr std::size_t sessions = 2;
+		constexpr std::int64_t account = 8971;
+		constexpr std::int64_t guid_floor = 897000;
+		constexpr std::int64_t letter_floor = 897500;
+		constexpr std::int64_t opened_at = 1'000'000;
+		constexpr std::uint32_t keeper_guid = creature_guid_base + 8971;
+		constexpr int keeper_creature = 1; // self_test_creature's type
+		constexpr int offering_id = 990897;
+		constexpr int sword_id = 990971;
+		constexpr int arrows_id = 990972;
+		constexpr int arrows_stack = 100;
+		constexpr int character_slots = 3;
+		constexpr int shared_slots = 2;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
+		const item_definition* gold_def = rig.items.definition_of(rig.items.gold_item_id());
+		check(rig.loaded && field.has_value() && gold_def != nullptr,
+		      "warehouse overflow: the catalogs load, a map is clear, gold exists");
+		if (!rig.loaded || !field.has_value() || gold_def == nullptr)
+		{
+			return check.ok();
+		}
+		const int gold_id = gold_def->id;
+		item_definition sword;
+		sword.id = sword_id;
+		sword.item_name = "warehouse_overflow_sword";
+		sword.item_type = static_cast<int>(game::item_type::weapon);
+		constexpr int sword_durability = 40; // any wear: a weapon has some, and the test never reads it
+		sword.max_durability = sword_durability;
+		rig.items.self_test_define(sword);
+		item_definition arrows;
+		arrows.id = arrows_id;
+		arrows.item_name = "warehouse_overflow_arrows";
+		arrows.item_type = static_cast<int>(game::item_type::resource);
+		arrows.max_stack = arrows_stack;
+		rig.items.self_test_define(arrows);
+		const std::vector<warehouse_stage> character_stages = {{0, character_slots, 0, 0}};
+		const std::vector<warehouse_stage> shared_stages = {{0, shared_slots, 0, 0}};
+		rig.shops.self_test_set_warehouse_stages(net::warehouse_tab::character, character_stages);
+		rig.shops.self_test_set_warehouse_stages(net::warehouse_tab::shared, shared_stages);
+		npc_offering offering;
+		offering.id = offering_id;
+		offering.creature_id = keeper_creature;
+		offering.kind = static_cast<int>(game::offering_kind::warehouse);
+		rig.dialogue.self_test_define_offering(offering);
+
+		world_runtime& sim = *rig.sim;
+		check(sim.m_item_guids.seed(guid_floor) && sim.m_mail_letter_ids.seed(letter_floor),
+		      "warehouse overflow: the id sequences seeded");
+		sim.m_ledger_types[gold_id] = opened_at;
+		sim.m_ledger_types[arrows_id] = opened_at;
+		sim.m_ledger.mark_globals_loaded();
+		sim.m_clients.reserve(sessions); // the references below stay valid as Alt enters
+		client_session& alice = sim.self_test_enter_player(static_cast<std::uint32_t>(alice_character), alice_character,
+		                                                   field->identity, field->centre.x, field->centre.y);
+		client_session& alt = sim.self_test_enter_player(static_cast<std::uint32_t>(alt_character), alt_character,
+		                                                 field->identity, field->centre.x, field->centre.y + 1);
+		for (client_session* who : {&alice, &alt})
+		{
+			who->account_id = account;
+			who->talk_npc_guid = keeper_guid;
+			who->mail_loaded = true;
+			sim.m_ledger.mark_loaded(bag_of(who->character_id));
+		}
+		alice.name = "Alice";
+		alt.name = "Alt";
+		static_cast<void>(sim.add_npc(self_test_creature(keeper_guid, field->identity.id, field->centre.x + 1, field->centre.y), 0.0));
+
+		// The stored order: the Character tab holds 9 rows of 3, the Shared tab 5 of 2.
+		struct seeded_row
+		{
+			std::uint64_t guid = 0;
+			int item_id = 0;
+			std::int64_t quantity = 0;
+			bool shared = false;
+		};
+		const std::vector<seeded_row> seeded = {
+			{897101, arrows_id, 10, false}, {897102, sword_id, 1, false},  {897103, arrows_id, 11, false},
+			{897104, arrows_id, 12, false}, {897105, gold_id, 300, false}, {897106, sword_id, 1, false},
+			{897107, sword_id, 1, false},   {897108, arrows_id, 13, false}, {897109, arrows_id, 14, false},
+			{897201, arrows_id, 5, true},   {897202, arrows_id, 6, true},   {897203, gold_id, 40, true},
+			{897204, arrows_id, 7, true},   {897205, gold_id, 50, true}};
+		stored_warehouse loaded;
+		loaded.loaded = true;
+		std::map<int, std::int64_t> stored_units;
+		// stored a second apart in seeded order, long before any store this test makes (those stamp now)
+		constexpr std::int64_t first_stored_at = 1000;
+		std::int64_t next_stored_at = first_stored_at;
+		for (const seeded_row& row : seeded)
+		{
+			stored_storage_row stored;
+			stored.item.guid = static_cast<std::int64_t>(row.guid);
+			stored.item.item_id = row.item_id;
+			stored.item.quantity = row.quantity;
+			stored.item.location = static_cast<std::int64_t>(game::item_location::storage);
+			stored.character_id = row.shared ? std::nullopt : std::optional<std::int64_t>(alice_character);
+			stored.stored_at = next_stored_at++;
+			loaded.rows.push_back(stored);
+			if (row.item_id == sword_id)
+			{
+				loaded.presence.provenance[static_cast<std::int64_t>(row.guid)] = item_holder::player_items;
+			}
+			else
+			{
+				stored_units[row.item_id] += row.quantity;
+			}
+		}
+		const ledger_account storage = storage_of(account);
+		for (const auto& [item_id, quantity] : stored_units)
+		{
+			loaded.ledger.push_back(stored_balance{.key = {.account = storage, .item_id = item_id}, .quantity = quantity});
+		}
+
+		const auto guids_of = [](const std::vector<net::inventory_item>& rows)
+		{
+			std::vector<std::uint64_t> guids;
+			for (const net::inventory_item& row : rows)
+			{
+				guids.push_back(row.guid);
+			}
+			return guids;
+		};
+		const auto tab_guids = [&sim, account, alice_character](bool shared)
+		{
+			std::vector<std::uint64_t> guids;
+			const auto held = sim.m_warehouses.find(account);
+			if (held == sim.m_warehouses.end())
+			{
+				return guids;
+			}
+			const auto rows = held->second.characters.find(alice_character);
+			const std::vector<warehouse_row>* list =
+				shared ? &held->second.shared : (rows != held->second.characters.end() ? &rows->second : nullptr);
+			for (const warehouse_row& row : list != nullptr ? *list : std::vector<warehouse_row>{})
+			{
+				guids.push_back(row.item.guid);
+			}
+			return guids;
+		};
+		const auto units_of = [&rig](std::string_view label)
+		{
+			std::vector<write_unit> found;
+			for (write_unit& unit : rig.writer.self_test_outgoing_units())
+			{
+				if (unit.label == label)
+				{
+					found.push_back(std::move(unit));
+				}
+			}
+			return found;
+		};
+		const auto writes = [](const write_unit& unit, std::string_view table)
+		{
+			return std::ranges::count_if(unit.ops, [table](const write_op& op) { return unshaped(op).table == table; });
+		};
+		const auto balance = [&sim](ledger_account holder, int item_id)
+		{ return sim.m_ledger.balance({.account = holder, .item_id = item_id}); };
+		// Each returned letter in Alice's inbox, oldest id first.
+		const auto returned_letters = [&alice]()
+		{
+			std::vector<const mail_letter_record*> found;
+			for (const mail_letter_record& letter : alice.mail)
+			{
+				if (letter.subject == items_returned_subject && letter.sender_kind == net::mail_sender_kind::system)
+				{
+					found.push_back(&letter);
+				}
+			}
+			std::ranges::sort(found, {}, &mail_letter_record::id);
+			return found;
+		};
+		const auto attachment_guids = [](const mail_letter_record& letter)
+		{
+			std::vector<std::uint64_t> guids;
+			for (const mail_attachment& attached : letter.attachments)
+			{
+				guids.push_back(attached.item.guid);
+			}
+			return guids;
+		};
+		// Every storage and letter balance of both types equals what its holder holds.
+		const auto ledger_reads_rows = [&sim, &balance, &storage, gold_id, account,
+		                                arrows_id](const std::vector<std::int64_t>& letters)
+		{
+			bool equal = true;
+			for (const int item_id : {gold_id, arrows_id})
+			{
+				equal = equal && sim.ledger_storage_actual(account, item_id) == balance(storage, item_id);
+				for (const std::int64_t letter_id : letters)
+				{
+					equal = equal && sim.ledger_letter_actual(letter_id, item_id).value_or(0) ==
+					                     balance(letter_of(letter_id), item_id);
+				}
+			}
+			return equal;
+		};
+		const auto land = [&sim]()
+		{
+			std::vector<std::uint64_t> tokens;
+			for (const auto& [token, flight] : sim.m_warehouse_in_flight)
+			{
+				tokens.push_back(token);
+			}
+			for (const std::uint64_t token : tokens)
+			{
+				sim.settle_warehouse_unit(token);
+			}
+		};
+
+		// --- the load orders a tab by stored_at, then guid, never by guid alone ---
+		{
+			constexpr std::int64_t ordered_account = 8972;
+			struct ordered_row
+			{
+				std::int64_t guid = 0;
+				std::optional<std::int64_t> stored_at;
+			};
+			// guids rising, stored_at not: a row stored back or topped up later reads later; NULL (a row the backfill
+			// missed) reads first, as MySQL orders it
+			const std::vector<ordered_row> inserted = {
+				{897401, 300}, {897402, 100}, {897403, 200}, {897404, 100}, {897405, std::nullopt}};
+			memory_row_store ordered_store;
+			for (const ordered_row& row : inserted)
+			{
+				const hb::shared::db::value stored_at =
+					row.stored_at.has_value() ? hb::shared::db::value{*row.stored_at} : hb::shared::db::value{nullptr};
+				ordered_store.apply(item_row_insert(
+					row.guid, {{"account_id", ordered_account},
+					           {"character_id", nullptr},
+					           {"item_id", std::int64_t{arrows_id}},
+					           {"quantity", std::int64_t{1}},
+					           {"location", static_cast<std::int64_t>(game::item_location::storage)},
+					           {"worn_slot", std::int64_t{0}},
+					           {"pos_x", std::int64_t{0}},
+					           {"pos_y", std::int64_t{0}},
+					           {"pos_z", std::int64_t{0}},
+					           {"usage_count", std::int64_t{0}},
+					           {"is_soulbound", std::int64_t{0}},
+					           {"color_id", std::int64_t{0}},
+					           {std::string(stored_at_column), stored_at}}));
+			}
+			const stored_warehouse read = load_stored_warehouse(ordered_store, ordered_account);
+			std::vector<std::int64_t> read_order;
+			for (const stored_storage_row& stored : read.rows)
+			{
+				read_order.push_back(stored.item.guid);
+			}
+			check(read.loaded && read_order == std::vector<std::int64_t>{897405, 897402, 897404, 897403, 897401} &&
+			          !read.rows.empty() && !read.rows.front().stored_at.has_value() &&
+			          read.rows.back().stored_at == std::optional<std::int64_t>{300},
+			      "warehouse order: the load reads stored_at ascending, NULL first, the guid breaking a tie, and keeps "
+			      "each row's stored_at");
+		}
+
+		// --- the open: both tabs over capacity, their newest rows mailed before the window is sent ---
+		const std::size_t mark = alice.conn.queued_bytes().size();
+		sim.handle_warehouse_open(alice, net::warehouse_open_request{.offering_id = offering_id});
+		sim.finish_warehouse_load(account, loaded);
+		std::optional<net::warehouse_open> open;
+		std::size_t unread_sent = 0;
+		for (const net::message& sent : self_test_queued_messages(alice, mark))
+		{
+			if (net::peek_message_id(sent) == net::message_id::warehouse_open)
+			{
+				open = net::warehouse_open::deserialize(sent);
+			}
+			unread_sent += net::peek_message_id(sent) == net::message_id::mail_unread ? 1 : 0;
+		}
+		const std::vector<std::uint64_t> character_kept = {897101, 897102, 897103};
+		const std::vector<std::uint64_t> shared_kept = {897201, 897202};
+		check(open.has_value() && guids_of(open->character.rows) == character_kept &&
+		          guids_of(open->shared.rows) == shared_kept && tab_guids(false) == character_kept &&
+		          tab_guids(true) == shared_kept,
+		      "warehouse overflow: the open shows the oldest rows of each tab, up to its capacity; the newest left");
+
+		const std::vector<write_unit> sent_units = units_of(unit_warehouse_overflow);
+		const std::vector<const mail_letter_record*> letters = returned_letters();
+		constexpr std::size_t letters_expected = 4; // Character: 5 rows + 1 row; Shared: two purses
+		const bool split_right =
+			letters.size() == letters_expected && sent_units.size() == letters_expected &&
+			letters[0]->gold == 300 &&
+			attachment_guids(*letters[0]) == std::vector<std::uint64_t>{897104, 897106, 897107, 897108} &&
+			letters[1]->gold == 0 && attachment_guids(*letters[1]) == std::vector<std::uint64_t>{897109} &&
+			letters[2]->gold == 40 && attachment_guids(*letters[2]) == std::vector<std::uint64_t>{897204} &&
+			letters[3]->gold == 50 && letters[3]->attachments.empty() &&
+			std::ranges::all_of(letters, [alice_character](const mail_letter_record* letter)
+			                    { return letter->holder_character_id == alice_character && letter->pending; });
+		check(split_right && unread_sent == 1,
+		      "warehouse overflow: five rows a letter with the gold row one of them, one purse a letter, all to the "
+		      "opener in stored order; ONE unread count for the four letters");
+		const auto row_ops_guarded = [](const write_unit& unit)
+		{
+			return std::ranges::all_of(unit.ops, [](const write_op& op)
+			                           { return unshaped(op).table != player_items_table || op.must_match; });
+		};
+		const auto moves_to_letter = [alice_character](const write_unit& unit, std::uint64_t row_guid, std::int64_t letter_id)
+		{
+			const hb::shared::db::value key{static_cast<std::int64_t>(row_guid)};
+			return std::ranges::any_of(unit.ops, [&key, letter_id, alice_character](const write_op& op)
+			                           {
+				                           const auto guid = op.condition.find(std::string(player_items_key));
+				                           const auto letter = op.values.find(std::string(mail_letter_id_column));
+				                           const auto holder = op.values.find("character_id");
+				                           const auto stored_at = op.values.find(std::string(stored_at_column));
+				                           return op.table == player_items_table && guid != op.condition.end() &&
+				                                  guid->second == key && letter != op.values.end() &&
+				                                  letter->second == hb::shared::db::value{letter_id} &&
+				                                  holder != op.values.end() &&
+				                                  holder->second == hb::shared::db::value{alice_character} &&
+				                                  stored_at != op.values.end() &&
+				                                  stored_at->second == hb::shared::db::value{nullptr}; // CHECK: NULL off 2
+			                           });
+		};
+		check(split_right && std::ranges::all_of(sent_units, row_ops_guarded) &&
+		          writes(sent_units[0], item_provenance_table) == 2 && writes(sent_units[1], item_provenance_table) == 0 &&
+		          moves_to_letter(sent_units[0], 897106, letters[0]->id) &&
+		          moves_to_letter(sent_units[2], 897204, letters[2]->id) && sim.warehouse_guid_in_flight(897104) &&
+		          sim.warehouse_guid_in_flight(897205),
+		      "warehouse overflow: each letter is one unit whose row moves are guarded and clear stored_at, the swords "
+		      "handed off, a Shared row given to the opener; the rows held until it lands");
+		std::vector<std::int64_t> letter_ids;
+		for (const mail_letter_record* letter : letters)
+		{
+			letter_ids.push_back(letter->id);
+		}
+		check(ledger_reads_rows(letter_ids) && balance(storage, arrows_id) == 10 + 11 + 5 + 6 &&
+		          balance(storage, gold_id) == 0 && balance(letter_of(letter_ids.empty() ? 0 : letter_ids[0]), arrows_id) == 12 + 13,
+		      "warehouse overflow: the storage and every letter balance equal their rows");
+
+		// --- while the letter is pending, a merge stores the oldest stack again: stored_at now, the row to the tail ---
+		constexpr std::uint64_t quiver_guid = 897301;
+		constexpr std::int64_t quiver_units = 4;
+		net::inventory_item quiver;
+		quiver.guid = quiver_guid;
+		quiver.item_id = static_cast<std::uint32_t>(arrows_id);
+		quiver.quantity = static_cast<std::uint32_t>(quiver_units);
+		quiver.location = location_inventory;
+		alice.inventory.push_back(quiver);
+		sim.m_ledger.set_balance({.account = bag_of(alice_character), .item_id = arrows_id}, quiver_units);
+		sim.handle_warehouse_store(alice, net::warehouse_store_request{.guid = quiver_guid, .quantity = 0,
+		                                                               .tab = net::warehouse_tab::character});
+		const std::vector<write_unit> merges = units_of(unit_warehouse_store);
+		const bool stamped = merges.size() == 1 && std::ranges::any_of(merges[0].ops, [](const write_op& op)
+		                                                               {
+			                                                               return op.values.contains(std::string(stored_at_column)) &&
+			                                                                      op.values.contains("quantity");
+		                                                               });
+		const std::vector<std::uint64_t> after_merge = {897102, 897103, 897101};
+		check(stamped && tab_guids(false) == after_merge,
+		      "warehouse order: a merge into the oldest stack writes its stored_at and moves it to the tail");
+
+		// --- the database refuses the first letter: its rows back in load order, before the row stored since ---
+		const auto refuse = [&sim](const write_unit& unit)
+		{
+			write_unit refused = unit;
+			sim.undo_ledger_postings(refused.ledger);
+			if (refused.on_refused)
+			{
+				refused.on_refused();
+			}
+		};
+		if (split_right)
+		{
+			refuse(sent_units[0]);
+		}
+		const std::vector<std::uint64_t> character_after = {897102, 897103, 897104, 897105, 897106, 897107, 897108, 897101};
+		const std::int64_t refused_letter = letter_ids.empty() ? 0 : letter_ids[0];
+		check(split_right && tab_guids(false) == character_after && returned_letters().size() == letters_expected - 1 &&
+		          std::ranges::none_of(alice.mail, [refused_letter](const mail_letter_record& letter)
+		                               { return letter.id == refused_letter; }) &&
+		          balance(storage, arrows_id) == 10 + 11 + 5 + 6 + 12 + 13 + quiver_units &&
+		          balance(storage, gold_id) == 300 && balance(letter_of(refused_letter), arrows_id) == 0 &&
+		          balance(letter_of(refused_letter), gold_id) == 0,
+		      "warehouse overflow: a refused letter leaves the inbox and its rows go back where the load reads them - "
+		      "before the stack topped up while it was pending - and the ledger reads them in storage again");
+
+		// --- a refused Shared letter refreshes the Shared tab's holder now (Alt), not the opener (Alice) ---
+		sim.close_warehouse(alice, true);
+		sim.handle_warehouse_open(alt, net::warehouse_open_request{.offering_id = offering_id});
+		const std::size_t alice_mark = alice.conn.queued_bytes().size();
+		const std::size_t alt_mark = alt.conn.queued_bytes().size();
+		if (split_right)
+		{
+			refuse(sent_units[2]);
+		}
+		const auto shared_refreshes = [](const client_session& who, std::size_t from)
+		{
+			std::vector<net::warehouse_tab_update> found;
+			for (const net::message& sent : self_test_queued_messages(who, from))
+			{
+				const std::optional<net::warehouse_tab_update> update =
+					net::peek_message_id(sent) == net::message_id::warehouse_tab_update
+						? net::warehouse_tab_update::deserialize(sent)
+						: std::nullopt;
+				if (update.has_value() && update->state.tab == net::warehouse_tab::shared)
+				{
+					found.push_back(*update);
+				}
+			}
+			return found;
+		};
+		const std::vector<net::warehouse_tab_update> to_alt = shared_refreshes(alt, alt_mark);
+		const std::vector<std::uint64_t> shared_after = {897201, 897202, 897203, 897204};
+		check(split_right && sim.m_warehouses.at(account).shared_holder == alt_character && to_alt.size() == 1 &&
+		          guids_of(to_alt[0].state.rows) == shared_after && shared_refreshes(alice, alice_mark).empty() &&
+		          tab_guids(true) == shared_after,
+		      "warehouse overflow: a refused Shared letter puts its rows back and refreshes the holder's window only");
+		land();
+		std::vector<std::int64_t> landed_letters;
+		for (std::size_t index = 0; index < letter_ids.size(); ++index)
+		{
+			if (index != 0 && index != 2)
+			{
+				landed_letters.push_back(letter_ids[index]); // the second Character letter and the second purse
+			}
+		}
+		check(ledger_reads_rows(landed_letters) &&
+		          balance(storage, arrows_id) == 10 + 11 + 5 + 6 + 12 + 13 + 7 + quiver_units &&
+		          balance(storage, gold_id) == 300 + 40 && !sim.warehouse_guid_in_flight(897104) &&
+		          !sim.warehouse_guid_in_flight(897203),
+		      "warehouse overflow: after both refusals the storage and the landed letters read their rows; nothing held");
+
+		// --- Alice opens again: the tail now ends on the merged stack, so it is mailed and the next oldest stay ---
+		const std::size_t reopen_mark = alice.conn.queued_bytes().size();
+		sim.handle_warehouse_open(alice, net::warehouse_open_request{.offering_id = offering_id});
+		std::size_t reopen_unread = 0;
+		for (const net::message& sent : self_test_queued_messages(alice, reopen_mark))
+		{
+			reopen_unread += net::peek_message_id(sent) == net::message_id::mail_unread ? 1 : 0;
+		}
+		const std::vector<const mail_letter_record*> after_reopen = returned_letters();
+		const bool merged_mailed = std::ranges::any_of(after_reopen, [](const mail_letter_record* letter)
+		                                               {
+			                                               return std::ranges::any_of(letter->attachments, [](const mail_attachment& attached)
+			                                                                          { return attached.item.guid == 897101; });
+		                                               });
+		const std::vector<std::uint64_t> reopen_kept = tab_guids(false);
+		check(merged_mailed && reopen_unread == 1 && reopen_kept.size() >= static_cast<std::size_t>(character_slots) &&
+		          std::vector<std::uint64_t>(reopen_kept.begin(), reopen_kept.begin() + character_slots) ==
+		              std::vector<std::uint64_t>{897102, 897103, 897104} &&
+		          std::ranges::find(reopen_kept, 897101) == reopen_kept.end() && ledger_reads_rows({}),
+		      "warehouse overflow: the re-open mails the tail, the merged stack among it, with one unread count; the "
+		      "three oldest stay and the storage reads its rows");
+		land();
+
+		// --- a whole take clears stored_at; refused, the row goes back where its unchanged stored_at reads ---
+		constexpr std::uint64_t oldest_guid = 897102;
+		const std::size_t takes_before = units_of(unit_warehouse_take).size();
+		sim.handle_warehouse_take(alice, net::warehouse_take_request{.guid = oldest_guid, .quantity = 0,
+		                                                             .tab = net::warehouse_tab::character});
+		const std::vector<write_unit> takes = units_of(unit_warehouse_take);
+		// the memory store enforces no CHECK, so the value itself is read: NULL in the write that leaves location 2
+		const auto moves_to_bag_unstored = [](const write_op& op)
+		{
+			const hb::shared::db::value bag_location{static_cast<std::int64_t>(location_inventory)};
+			const auto stored_at = op.values.find(std::string(stored_at_column));
+			const auto location = op.values.find("location");
+			return stored_at != op.values.end() && location != op.values.end() &&
+			       stored_at->second == hb::shared::db::value{nullptr} && location->second == bag_location;
+		};
+		const bool cleared =
+			takes.size() == takes_before + 1 && std::ranges::any_of(takes.back().ops, moves_to_bag_unstored);
+		const std::vector<std::uint64_t> taken_out = tab_guids(false);
+		const bool left_tab = std::ranges::find(taken_out, oldest_guid) == taken_out.end();
+		if (takes.size() == takes_before + 1)
+		{
+			refuse(takes.back());
+		}
+		land();
+		const std::vector<std::uint64_t> taken_back = tab_guids(false);
+		check(cleared && left_tab && taken_back.size() >= static_cast<std::size_t>(character_slots) &&
+		          std::vector<std::uint64_t>(taken_back.begin(), taken_back.begin() + character_slots) ==
+		              std::vector<std::uint64_t>{897102, 897103, 897104},
+		      "warehouse order: a whole take writes stored_at NULL with the move to the bag; refused, the row goes back "
+		      "first, where the load reads it, not to the tail");
+		for (client_session* who : {&alice, &alt})
+		{
+			sim.close_warehouse(*who, true);
+			sim.leave_warehouse(*who);
+			who->entered = false;
+		}
 		return check.ok();
 	}
 

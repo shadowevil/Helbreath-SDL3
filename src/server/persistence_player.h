@@ -30,6 +30,9 @@ namespace hb::server
 	inline constexpr std::string_view holder_created_at_column = "created_at";
 	// HB-0896: characters.warehouse_stage (the Character tab) and accounts.warehouse_stage (the Shared tab).
 	inline constexpr std::string_view warehouse_stage_column = "warehouse_stage";
+	// HB-0897: player_items.stored_at, Unix seconds a row entered the warehouse or was last topped up there; NULL
+	// outside location 2 (a CHECK refuses it set elsewhere). Player migration 0010.
+	inline constexpr std::string_view stored_at_column = "stored_at";
 	inline constexpr std::string_view character_position_table = "character_position";
 	inline constexpr std::string_view character_jail_table = "character_jail"; // HB-0767
 	inline constexpr std::string_view buyback_history_table = "buyback_history";

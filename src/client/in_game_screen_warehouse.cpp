@@ -108,8 +108,15 @@ namespace hb::client
 		{
 			m_dialogs.open(dialog_id::warehouse);
 		}
+		// a bag already open keeps its place and the warehouse goes beside it (update() handles a bag opened later)
+		const dialog* bag = m_dialogs.find(dialog_id::inventory);
+		m_bag_was_open_for_warehouse = bag != nullptr;
 		if (auto* warehouse = m_dialogs.find_as<warehouse_dialog>(dialog_id::warehouse))
 		{
+			if (bag != nullptr)
+			{
+				warehouse->place_clear_of(bag->drawn_bounds(m_context), m_context);
+			}
 			apply_warehouse_tab(*warehouse, open.character, 0);
 			apply_warehouse_tab(*warehouse, open.shared, 0);
 		}

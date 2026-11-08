@@ -1947,6 +1947,13 @@ namespace hb::client
 		if (auto* warehouse = m_dialogs.find_as<warehouse_dialog>(dialog_id::warehouse))
 		{
 			warehouse->set_wearer_sex(m_player.look().sex);
+			// a bag opened over the warehouse goes beside it: the player stores by double-clicking bag items
+			dialog* bag = m_dialogs.find(dialog_id::inventory);
+			if (bag != nullptr && !m_bag_was_open_for_warehouse)
+			{
+				bag->place_clear_of(warehouse->drawn_bounds(m_context), m_context);
+			}
+			m_bag_was_open_for_warehouse = bag != nullptr;
 		}
 		else if (m_warehouse_npc_guid != 0)
 		{

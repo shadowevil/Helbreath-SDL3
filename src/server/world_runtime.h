@@ -5528,6 +5528,10 @@ namespace hb::server
 		// tab across two characters of one account, rows held while a unit is in flight (own and Shared), the ledger
 		// through it all, a deleted character's tab forgotten, and the leave.
 		[[nodiscard]] static bool self_test_warehouse(hb::shared::db::database& world, map_service& maps);
+		// HB-0897: tabs over capacity at an open mail exactly their newest rows (Character and Shared) and the oldest
+		// stay; the letter split (five rows, gold one of them, one purse a letter); storage and letter balances equal
+		// their rows; a refused letter puts its rows back.
+		[[nodiscard]] static bool self_test_warehouse_overflow(hb::shared::db::database& world, map_service& maps);
 		// HB-0885: an id kept through drop / pickup and sale / buy-back, provenance on a mint, the hand-off's
 		// compare-and-swap, a dupe quarantined with both holders flagged, a one-copy refusal repaired, a deleted
 		// holder, equipment kept and the rest deleted on destruction, the entry check.
@@ -6472,7 +6476,12 @@ namespace hb::server
 			hb::shared::net::inventory_item item;
 			std::optional<hb::shared::game::item_affix_roll> affix;
 			int usage_count = 0;
+			// HB-0897: player_items.stored_at as the database holds it (nullopt = NULL, which orders first); a tab is
+			// kept in (stored_at, guid) order, the load's order.
+			std::optional<std::int64_t> stored_at;
 		};
+		// Puts `row` into `rows` where the load would read it: after every row with a lower (stored_at, guid).
+		static void place_in_stored_order(std::vector<warehouse_row>& rows, warehouse_row row);
 		// One account's storage, in memory from its first warehouse open until the last of its characters leaves:
 		// every character's Character tab and the Shared tab, each in load order (a new row last). One copy per
 		// account, so two of its characters in the world see the same rows.
@@ -6595,6 +6604,7 @@ namespace hb::server
 			std::int64_t stored_units = 0;
 			std::uint64_t merged_guid = 0;  // the row the store topped up; 0 = none
 			std::uint32_t merged_units = 0; // what the top-up added (taken back as a delta)
+			std::optional<std::int64_t> merged_stored_at; // the topped-up row's stored_at before (HB-0897)
 			std::uint64_t added_guid = 0;   // the row the store added to the tab; 0 = none
 		};
 		void revert_warehouse_store(const warehouse_store_undo& undo);
@@ -6626,6 +6636,31 @@ namespace hb::server
 			std::vector<bag_copy> whole_rows;       // whole copies the charge consumed
 		};
 		void revert_warehouse_expand(const warehouse_expand_undo& undo);
+		// HB-0897: a tab holding more rows than its stages give, at an open by `session`: the rows past capacity, the
+		// tail of the stored order (never sorted here: the client orders its own view), go to `session` as "Items
+		// returned" letters. A row in flight, held for a verdict, or past what the storage ledger holds stays for a later
+		// open. Returns the letters sent; the caller pushes the unread count once for all of them.
+		[[nodiscard]] std::size_t mail_warehouse_overflow(client_session& session, account_warehouse& held,
+		                                                  hb::shared::net::warehouse_tab tab);
+		// One letter of them (at most max_mail_attachments rows, a gold row as one of them, one gold row a letter):
+		// the rows move storage -> letter in one atomic unit, held until it lands.
+		void mail_warehouse_letter(client_session& session, hb::shared::net::warehouse_tab tab,
+		                           std::vector<warehouse_row> rows);
+		struct warehouse_overflow_undo
+		{
+			std::int64_t character_id = 0;
+			std::int64_t account_id = 0;
+			hb::shared::net::warehouse_tab tab = hb::shared::net::warehouse_tab::character;
+			std::int64_t letter_id = 0;
+			std::vector<warehouse_row> rows; // as they stood in the tab, in stored order
+		};
+		// The letter never landed: it leaves the inbox and its rows go back to the tail of their tab.
+		void revert_warehouse_overflow(const warehouse_overflow_undo& undo);
+		// The subject of every letter that hands back what had no room where it stood (HB-0892, HB-0897).
+		static constexpr std::string_view items_returned_subject = "Items returned";
+		static constexpr std::string_view warehouse_overflow_body =
+			"Your warehouse held more than it has room for. These are the newest of what it held.";
+		static constexpr std::string_view unit_warehouse_overflow = "warehouse overflow";
 		static constexpr std::string_view job_warehouse_load = "warehouse load";
 		static constexpr std::string_view job_warehouse_settle = "warehouse settle";
 		static constexpr std::string_view unit_warehouse_open = "warehouse open";
@@ -7005,7 +7040,8 @@ namespace hb::server
 		void keep_expired_letter(std::int64_t holder_id, std::int64_t letter_id);
 		// A letter now held by its holder_character_id: into that session's inbox (or its arrivals while the load is in
 		// flight), with the unread and, at an open mailbox, the inbox pushed. Nothing for a holder not in the world.
-		void place_arrived_letter(mail_letter_record letter);
+		// `announce` false leaves the push to a caller placing many letters at once (HB-0897: one push for them all).
+		void place_arrived_letter(mail_letter_record letter, bool announce = true);
 		// The letter taken out of the session's inbox (or arrivals), or nullopt.
 		[[nodiscard]] static std::optional<mail_letter_record> take_held_letter(client_session& session,
 		                                                                        std::int64_t letter_id);

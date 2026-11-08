@@ -401,8 +401,11 @@ namespace hb::shared::schema::models
 				t.integer("pos_x").defaults("0");
 				t.integer("pos_y").defaults("0");
 				t.integer("pos_z").defaults("1");
-				// Unix seconds, both.
+				// Unix seconds, all three.
 				t.integer("obtained_when");
+				// HB-0897: when the row entered storage (location 2) or its stack was last topped up there; NULL
+				// elsewhere. The warehouse loads ORDER BY stored_at, guid.
+				t.integer("stored_at").null();
 				t.integer("last_updated");
 				t.references_composite({"character_id", "account_id"}, "characters", {"id", "account_id"},
 				                       schemata::ReferentialAction::cascade);
@@ -410,8 +413,13 @@ namespace hb::shared::schema::models
 				t.references_in("item_id", "world", "items", "id", schemata::ReferentialAction::no_action);
 				t.references("mail_letter_id", "mail_letters", "id", schemata::ReferentialAction::cascade);
 				t.table_check("ck_player_items_mail_letter_on_mail", "(location = 3) = (mail_letter_id IS NOT NULL)");
+				// HB-0897: only a stored row (location 2) carries a storage time.
+				t.table_check("ck_player_items_stored_at_in_storage", "stored_at IS NULL OR location = 2");
 				// Both columns, in order: it backs the composite key above, and serves every read by character_id.
 				t.index("idx_player_items_character", {"character_id", "account_id"});
+				// HB-0897: the warehouse load, rows in order with no filesort. Both tabs read it: every location-2 row
+				// of the account, ORDER BY stored_at, guid, split into the Shared and Character tabs in memory.
+				t.index("idx_player_items_account_stored", {"account_id", "location", "stored_at", "guid"});
 				t.index("idx_player_items_account_id", {"account_id"});
 				t.index("idx_player_items_item_id", {"item_id"});
 				// A letter's attachments, and its key.

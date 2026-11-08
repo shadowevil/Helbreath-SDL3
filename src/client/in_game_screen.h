@@ -3784,6 +3784,7 @@ namespace hb::client
 		void ask_warehouse_expand(int page);
 		void on_warehouse_expand_confirm(bool confirmed);
 		std::uint32_t m_warehouse_npc_guid = 0;         // the keeper whose warehouse is open (0 = none)
+		bool m_bag_was_open_for_warehouse = false;      // the bag as last seen, to catch it opening over the warehouse
 		std::uint32_t m_warehouse_pending_npc_guid = 0; // the keeper an open request was sent to
 		bool m_warehouse_prompt_open = false;           // a store / take amount prompt is up
 		int m_warehouse_expand_page = 0;                // the Expand confirm's tab page ...

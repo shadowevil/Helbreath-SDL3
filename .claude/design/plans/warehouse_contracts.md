@@ -137,8 +137,12 @@ never appended.
 - **C.6 Expand**: `next_stage == bought_stage + 1` and it exists; the bag holds the cost; one write unit takes the cost
   (a `ledger_burn` to the world sink for a stackable cost; a whole-item cost is consumed with its provenance closed)
   and raises the stage column; then `warehouse_tab{stage_bought}` + `inventory_update`.
-- **C.7 Over capacity** (a stage removed from the table): nothing is deleted; stores that need a new row are refused
-  until under capacity; merges and takes still work.
+- **C.7 Over capacity** (a stage removed or shrunk, or overflow rows from a refused store) - REPLACED 2026-11-08
+  (HB-0897, user: "if we detect a warehouse overcapacity, mail remaining contents"): when a character opens the
+  warehouse, each tab's rows past capacity - the NEWEST, i.e. the tail of the SQL load order, never a server-side sort -
+  are mailed to the opener as "Items returned" system letters (the HB-0893 split: five rows a letter, a gold row one of
+  them), before the window is sent. The Shared tab is mailed only while the opener holds it. One atomic unit per letter,
+  rows held until it lands, a refusal puts them back at the tail.
 - **C.8 Ledger**: add `storage_of(account_id)` and a storage `ledger_actual`; new `ledger_move_kind` values `store` and
   `take` (append; `cause_of` maps them past the existing causes). The audit stops listing storage as an orphan.
 - **C.9 Content reload**: `warehouse_stages` joins the `content_reload.cpp` table list; validation as at boot.
@@ -171,7 +175,11 @@ Every new value goes to the wiki session with its table, column and defining fil
 
 - **F.1 Sort is a view order**, client-side only, by item type then name; not stored, no message (accepted). The
   default order is the SQL order the server sends the rows in (user ruling, 2026-11-08: "Order should be SQL order when
-  bulk sent"); the server never sorts.
+  bulk sent"); the server never sorts. The load SQL orders rows `ORDER BY stored_at, guid` (user, 2026-11-08: "when
+  stored"; `player_items.stored_at` is Unix seconds, set on store and top-up, NULL outside the warehouse, indexed with
+  `(account_id, location, stored_at, guid)`), so the most recently stored or topped-up rows sit at the end; memory keeps
+  the same order (a store or merge moves the row to the tail; a partial take leaves it in place), and "newest" for C.7
+  is that tail.
 - **F.2 Every stack move asks for an amount** (user ruling, 2026-11-08, replacing the PM's "click takes the whole
   stack"): store and take, by any gesture (double-click, click, drag), open the amount prompt for a stack of more than
   one. Holding **Shift** with the gesture moves the whole stack with no prompt. Whole items never prompt.

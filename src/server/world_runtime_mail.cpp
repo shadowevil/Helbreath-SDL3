@@ -1771,7 +1771,7 @@ namespace hb::server
 		}
 	}
 
-	void world_runtime::place_arrived_letter(mail_letter_record letter)
+	void world_runtime::place_arrived_letter(mail_letter_record letter, bool announce)
 	{
 		ledger_adopt_letter(letter); // HB-0887
 		client_session* holder = find_session_by_character(letter.holder_character_id);
@@ -1785,6 +1785,10 @@ namespace hb::server
 			return;
 		}
 		insert_oldest_first(holder->mail, std::move(letter));
+		if (!announce)
+		{
+			return;
+		}
 		send_mail_unread(*holder);
 		if (mailbox_in_reach(*holder))
 		{

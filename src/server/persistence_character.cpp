@@ -29,6 +29,58 @@ namespace hb::server
 		using hb::shared::db::row_set;
 		using hb::shared::db::schema_kind;
 
+		// A read with no LIMIT: the facade's limit 0, named where a row order follows it.
+		constexpr int every_row = 0;
+
+		// One cell before another of the same column: NULL first (as MySQL orders it ascending), then by value.
+		[[nodiscard]] bool cell_before(const hb::shared::db::value& a, const hb::shared::db::value& b)
+		{
+			if (a.index() != b.index())
+			{
+				return a.index() < b.index(); // NULL is the first alternative
+			}
+			if (const auto* number = std::get_if<std::int64_t>(&a))
+			{
+				return *number < std::get<std::int64_t>(b);
+			}
+			if (const auto* real = std::get_if<double>(&a))
+			{
+				return *real < std::get<double>(b);
+			}
+			if (const auto* text = std::get_if<std::string>(&a))
+			{
+				return *text < std::get<std::string>(b);
+			}
+			if (const auto* blob = std::get_if<std::vector<std::uint8_t>>(&a))
+			{
+				return *blob < std::get<std::vector<std::uint8_t>>(b);
+			}
+			return false; // both NULL
+		}
+
+		// HB-0897: whether `left` comes before `right` in `order`; a column a row lacks reads as NULL.
+		[[nodiscard]] bool ordered_before(const hb::shared::db::row& left, const hb::shared::db::row& right,
+		                                  const hb::shared::db::row_order& order)
+		{
+			const hb::shared::db::value null_cell{nullptr};
+			for (const hb::shared::db::order_term& term : order)
+			{
+				const auto left_cell = left.find(term.column);
+				const auto right_cell = right.find(term.column);
+				const hb::shared::db::value& a = left_cell != left.end() ? left_cell->second : null_cell;
+				const hb::shared::db::value& b = right_cell != right.end() ? right_cell->second : null_cell;
+				if (cell_before(a, b))
+				{
+					return !term.descending;
+				}
+				if (cell_before(b, a))
+				{
+					return term.descending;
+				}
+			}
+			return false;
+		}
+
 		[[nodiscard]] stored_character_row parse_character_row(const strict_row& stored)
 		{
 			stored_character_row parsed;
@@ -405,9 +457,10 @@ namespace hb::server
 
 	std::optional<hb::shared::db::row_set> connection_row_source::select(
 		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-		const hb::shared::db::where& condition)
+		const hb::shared::db::where& condition, const hb::shared::db::row_order& order)
 	{
-		hb::shared::db::row_set rows = m_connection.view(schema).select_rows(table, columns, condition);
+		hb::shared::db::row_set rows =
+			m_connection.view(schema).select_rows(table, columns, condition, every_row, order);
 		// select clears the failure first, so a failure now is this read's own.
 		if (m_connection.last_failure().kind != hb::shared::db::failure_kind::none)
 		{
@@ -429,9 +482,11 @@ namespace hb::server
 
 	std::optional<hb::shared::db::row_set> connection_row_source::select(
 		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-		const hb::shared::db::where& condition, const hb::shared::db::one_of& list)
+		const hb::shared::db::where& condition, const hb::shared::db::one_of& list,
+		const hb::shared::db::row_order& order)
 	{
-		hb::shared::db::row_set rows = m_connection.view(schema).select_rows(table, columns, condition, list);
+		hb::shared::db::row_set rows =
+			m_connection.view(schema).select_rows(table, columns, condition, list, every_row, order);
 		if (m_connection.last_failure().kind != hb::shared::db::failure_kind::none)
 		{
 			return std::nullopt;
@@ -484,14 +539,14 @@ namespace hb::server
 
 	std::optional<hb::shared::db::row_set> database_row_source::select(
 		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-		const hb::shared::db::where& condition)
+		const hb::shared::db::where& condition, const hb::shared::db::row_order& order)
 	{
 		hb::shared::db::database* db = view(schema);
 		if (db == nullptr)
 		{
 			return std::nullopt;
 		}
-		return checked(*db, db->select_rows(table, columns, condition));
+		return checked(*db, db->select_rows(table, columns, condition, every_row, order));
 	}
 
 	std::optional<hb::shared::db::row_set> database_row_source::select(
@@ -507,14 +562,15 @@ namespace hb::server
 
 	std::optional<hb::shared::db::row_set> database_row_source::select(
 		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-		const hb::shared::db::where& condition, const hb::shared::db::one_of& list)
+		const hb::shared::db::where& condition, const hb::shared::db::one_of& list,
+		const hb::shared::db::row_order& order)
 	{
 		hb::shared::db::database* db = view(schema);
 		if (db == nullptr)
 		{
 			return std::nullopt;
 		}
-		return checked(*db, db->select_rows(table, columns, condition, list));
+		return checked(*db, db->select_rows(table, columns, condition, list, every_row, order));
 	}
 
 	std::optional<hb::shared::db::row_set> database_row_source::select_grouped(
@@ -556,13 +612,17 @@ namespace hb::server
 		// load_stored_warehouse's reads; false when one failed.
 		[[nodiscard]] bool read_warehouse(row_source& source, std::int64_t account_id, stored_warehouse& loaded)
 		{
+			// HB-0897: the stored order is when each row entered (or was last topped up), oldest first; the guid
+			// breaks a tie within a second. The overflow mail takes the tail.
+			const hb::shared::db::row_order warehouse_load_order = {{std::string(stored_at_column)}, {"guid"}};
 			constexpr auto storage = static_cast<std::int64_t>(hb::shared::game::item_location::storage);
 			const auto rows = source.select(
 				schema_kind::player, std::string(player_items_table),
 				with_affix_columns({"guid", "item_id", "quantity", "location", "worn_slot", "pos_x", "pos_y", "pos_z",
 				                    "current_durability", "usage_count", "is_soulbound", "color_id", "last_updated",
-				                    "character_id"}),
-				{{"account_id", account_id}, {"location", storage}});
+				                    "character_id", std::string(stored_at_column)}),
+				{{"account_id", account_id}, {"location", storage}},
+				warehouse_load_order);
 			if (!rows.has_value())
 			{
 				return false;
@@ -573,7 +633,8 @@ namespace hb::server
 			for (const row_set::row_view stored : *rows)
 			{
 				const strict_row row(*rows, stored);
-				loaded.rows.push_back(stored_storage_row{parse_item(row), row.nullable_integer("character_id")});
+				loaded.rows.push_back(stored_storage_row{parse_item(row), row.nullable_integer("character_id"),
+				                                         row.nullable_integer(stored_at_column)});
 				guids.push_back(loaded.rows.back().item.guid);
 			}
 			const auto account = source.select(schema_kind::player, std::string(accounts_table),
@@ -681,7 +742,7 @@ namespace hb::server
 
 	std::optional<hb::shared::db::row_set> memory_row_store::select(
 		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-		const hb::shared::db::where& condition)
+		const hb::shared::db::where& condition, const hb::shared::db::row_order& order)
 	{
 		hb::shared::db::row_set found(columns);
 		const std::vector<hb::shared::db::row>* rows = held(schema, table);
@@ -689,12 +750,20 @@ namespace hb::server
 		{
 			return found;
 		}
+		std::vector<const hb::shared::db::row*> picked;
 		for (const hb::shared::db::row& existing : *rows)
 		{
-			if (!matches(existing, condition))
+			if (matches(existing, condition))
 			{
-				continue;
+				picked.push_back(&existing);
 			}
+		}
+		// stored order stands in for the key order; a named order sorts stably over it, as the database would
+		std::ranges::stable_sort(picked, [&order](const hb::shared::db::row* left, const hb::shared::db::row* right)
+		                         { return ordered_before(*left, *right, order); });
+		for (const hb::shared::db::row* chosen : picked)
+		{
+			const hb::shared::db::row& existing = *chosen;
 			std::vector<hb::shared::db::value> cells;
 			cells.reserve(columns.size());
 			for (const std::string& column : columns)
@@ -709,12 +778,13 @@ namespace hb::server
 
 	std::optional<hb::shared::db::row_set> memory_row_store::select(
 		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-		const hb::shared::db::where& condition, const hb::shared::db::one_of& list)
+		const hb::shared::db::where& condition, const hb::shared::db::one_of& list,
+		const hb::shared::db::row_order& order)
 	{
 		// The list column joins the read's columns, so each row can be tested, then leaves it again.
 		std::vector<std::string> with_list = columns;
 		with_list.push_back(list.column);
-		const std::optional<hb::shared::db::row_set> all = select(schema, table, with_list, condition);
+		const std::optional<hb::shared::db::row_set> all = select(schema, table, with_list, condition, order);
 		hb::shared::db::row_set found(columns);
 		if (!all.has_value())
 		{

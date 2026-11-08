@@ -1,0 +1,48 @@
+{
+  "id": "HB-0898",
+  "summary": "Items get their own 32-bit UID, split from the player_items row key; Debug tooltips show UID",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13,
+    14,
+    4
+  ],
+  "author": "user",
+  "created": "2026-11-08T20:56:56Z",
+  "updated": "2026-11-08T21:04:23Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0897"
+    ]
+  },
+  "body": "User ruling, 2026-11-08: give each item its own unique id, not just a table row identifier. \"I think a 32bit unique identifier should be enough. In debug we can show it at the bottom of tooltips as \"UID: <Integer>\"\"\n\nToday: `item_provenance.item_uid` is the item's stable id and survives every move (bag, warehouse, ground, buyback, letter), but `player_items.guid` (bigint, PRI, auto_increment on DEV) doubles as both the row key and that id (`src/schema/models/player_model.cpp`, player_items and item_provenance). Every Schemata `integer` column is bigint; the wire and client carry a `std::uint64_t` guid.\n\nScope:\n- **Split the roles:** `player_items` keeps an auto-increment row id as its primary key (the standard in memory `tables-own-primary-key`), and the item's identity becomes a separate `item_uid` column with a UNIQUE index, never equal to the row id by design.\n- **32-bit UID:** the item uid is a 32-bit unsigned integer, minted by the world server only. The design must state what happens near exhaustion (4.29 billion).\n- **Ledger:** check every table that refers to the item id (ground_items, buyback_history, item_provenance, mail attachments, the stack ledger) and every server path that mints or moves items. The wire item reference changes from the row guid to the uid where the client names an item.\n- **Debug tooltip:** in Debug builds, item tooltips end with a line `UID: <integer>`. The label is a lang.json key, and the line is compiled out of Release.\n- **Migration:** a data migration backfills existing rows. It needs a DEV snapshot, a review (persistence, economy), and the self-tests.\n\nOrder: after HB-0897 lands. Server and sql agree the schema contract first; client and server agree the wire contract first.\n",
+  "comments": [
+    {
+      "author": "user",
+      "at": "2026-11-08T20:59:46Z",
+      "body": "Naming ruling (user, 2026-11-08), which sets this ticket's column names:\n- **guid**: a global unique identifier, the 128-bit GUID, which is usually not needed.\n- **uiid**: Unique Item Identifier. The item's own id, which travels with the entry regardless of table.\n- **id**: the row identifier, used as the primary key for row-to-row links between tables.\n\nSo `player_items.guid` becomes `id` (the auto-increment row key), and the item identity is a new `uiid` column (32-bit unsigned, UNIQUE). Tables that track the item by its identity (`item_provenance.item_uid`, ground_items, buyback_history, mail attachments) carry `uiid`. Code that names an item's identity uses `uiid`, not `guid`. The Debug tooltip line keeps the user's wording, \"UID: <integer>\"."
+    },
+    {
+      "author": "user",
+      "at": "2026-11-08T21:00:31Z",
+      "body": "Second ruling (user, 2026-11-08), which refines the first comment: \"for player items the column should be named \"item_province_id\" which links to the row entry for that items data\". Read as `item_provenance_id`.\n\nShape:\n- `player_items` does not carry a `uiid` column. It links through `item_provenance_id`, a foreign key to `item_provenance.id`, the row that holds the item's own data.\n- The item's identity, the uiid, lives in `item_provenance`. Every other holder (ground_items, buyback_history, mail) links to that row the same way.\n\nOpen point for the design: `item_provenance` today has a row only for whole items (max_stack 1, or affixed). A stack row would have a NULL `item_provenance_id` unless stacks also get a provenance row. The user decides."
+    },
+    {
+      "author": "user",
+      "at": "2026-11-08T21:03:13Z",
+      "body": "Third ruling (user, 2026-11-08): \"make sure we reference UIID where that value is referenced. But in debug builds we can show the items UIID at the bottom in gray\".\n\n- **Naming:** wherever the item's identity value is stored, sent or used (columns, wire fields, server and client variables, logs, ledger and flag records, GM command output), it is named `uiid`, never `guid` or `item_uid`. Row links stay `id` / `<table>_id`.\n- **Debug tooltip:** Debug builds end every item tooltip with the item's uiid on its own line at the bottom, in gray (a `ui_colors.h` gray, not a new literal). The label is a lang.json key, the line is compiled out of Release, and it sizes with the tooltip's UI scale like the rest of the tooltip."
+    },
+    {
+      "author": "user",
+      "at": "2026-11-08T21:04:23Z",
+      "body": "Fourth ruling (user, 2026-11-08), which settles the stack question: \"Leave it null but has to be strict. Item stack checks and verification that leaving it empty is strictly for stackable items\".\n\n**The rule.** `player_items.item_provenance_id` is NULL if and only if the row is a stack: the world item's `max_stack` is above 1 and the row has no affix. Every whole item has a provenance row, so its `item_provenance_id` is never NULL. A row that breaks this either way is a fault.\n\n**Enforced in layers.** MySQL cannot check it alone, because `max_stack` lives in `hb_world.items` and a CHECK cannot read another table.\n- **Database:** the CHECK that can be written goes in: `affix_id IS NULL OR item_provenance_id IS NOT NULL`, so an affixed row always links.\n- **Server write paths:** every insert or update of a `player_items` row asserts the rule against the item's `max_stack` before writing. A violation refuses the write and logs an ERROR; it never writes a fix-up.\n- **Boot verification:** on load, the world checks every row against the rule. A violating row is quarantined and logged, as the existing integrity checks do. Whether it blocks the boot is decided in the design.\n- **Self-tests:** cover a stack with NULL (accepted), a whole item with NULL (refused), a stack with a link (refused), an affixed stack (needs the link), and the boot check catching a planted violation.\n- **The item becomes stackable or whole later** (a content edit to `max_stack`): the design states what happens to existing rows. A migration fixes them, or boot verification reports them."
+    }
+  ]
+}

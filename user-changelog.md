@@ -7,6 +7,8 @@
 - Moving a stack asks how many; hold Shift to move the whole stack at once.
 - Buy more room from Howard in stages with Expand; the price shows on the button, and each new stage bursts open when you buy it.
 - The cells at the top show how much room you have, what you can still buy, and which stage is next.
-- Sort orders the list by type and name.
+- Sort orders the list by type and name; otherwise items are listed in the order you stored them.
+- If a tab ever holds more than its room, the newest items beyond it are mailed to you when you open the warehouse.
+- Your bag opens beside the warehouse, never on top of it.
 
 Summary: Howard now runs a warehouse with a tab for each character and one shared across your account, with more room bought in stages. (2026-11-08)

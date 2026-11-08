@@ -1,6 +1,7 @@
 #include "world_runtime.h"
 
 #include "persistence_character.h"
+#include "persistence_mail.h"
 #include "persistence_player.h"
 #include "persistence_provenance.h"
 
@@ -15,13 +16,16 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 // HB-0896: the warehouse Howard keeps - its open inside the NPC interaction, store, take and expand, the account's
-// storage load, and the undo of a refused unit. Members declared in world_runtime.h. Contracts:
+// storage load, the undo of a refused unit, and (HB-0897) a tab over capacity mailing its newest rows at an open.
+// Members declared in world_runtime.h. Contracts:
 // .claude/design/plans/warehouse_contracts.md.
 
 namespace hb::server
@@ -350,7 +354,22 @@ namespace hb::server
 		{
 			return; // not loaded, not asked, or its tab is still being read again
 		}
-		static_cast<void>(claim_shared_tab(held->second, session));
+		// HB-0897: a tab over its capacity sends its newest rows to the opener first, so the window shows what stays.
+		// The Shared tab only while the opener holds it.
+		std::size_t letters = mail_warehouse_overflow(session, held->second, hb::shared::net::warehouse_tab::character);
+		if (claim_shared_tab(held->second, session))
+		{
+			letters += mail_warehouse_overflow(session, held->second, hb::shared::net::warehouse_tab::shared);
+		}
+		if (letters > 0)
+		{
+			// one unread count (and inbox) for every letter of this open, never one a letter
+			send_mail_unread(session);
+			if (mailbox_in_reach(session))
+			{
+				send_mail_inbox(session);
+			}
+		}
 		hb::shared::net::warehouse_open open;
 		open.offering_id = session.warehouse_offering_id;
 		open.character = warehouse_tab_state_of(held->second, session, hb::shared::net::warehouse_tab::character);
@@ -503,7 +522,19 @@ namespace hb::server
 		row.item.color_id = static_cast<std::uint16_t>(stored.item.color_id);
 		row.affix = live_affix(stored.item.affix); // F.8: a deleted affix's copy is the base item
 		row.usage_count = static_cast<int>(stored.item.usage_count);
+		row.stored_at = stored.stored_at;
 		return row;
+	}
+
+	void world_runtime::place_in_stored_order(std::vector<warehouse_row>& rows, warehouse_row row)
+	{
+		// std::optional orders NULL first, as the load does
+		const auto after = std::ranges::find_if(rows, [&row](const warehouse_row& kept)
+		                                        {
+			                                        return std::tie(kept.stored_at, kept.item.guid) >
+			                                               std::tie(row.stored_at, row.item.guid);
+		                                        });
+		rows.insert(after, std::move(row));
 	}
 
 	void world_runtime::finish_warehouse_load(std::int64_t account_id, const stored_warehouse& loaded)
@@ -825,10 +856,17 @@ namespace hb::server
 		{
 			undo.merged_guid = target->item.guid;
 			undo.merged_units = static_cast<std::uint32_t>(merged);
+			undo.merged_stored_at = target->stored_at;
 			target->item.quantity += static_cast<std::uint32_t>(merged);
 			unit.ops.push_back(storage_row_update(target->item.guid, session.account_id,
 			                                      {{"quantity", static_cast<std::int64_t>(target->item.quantity)},
+			                                       {std::string(stored_at_column), now},
 			                                       {"last_updated", now}}));
+			// HB-0897: topped up is stored again: it moves to where the next load reads it
+			warehouse_row topped = std::move(*target);
+			topped.stored_at = now;
+			rows.erase(target);
+			place_in_stored_order(rows, std::move(topped));
 		}
 		if (merged == 0 && remainder == stack)
 		{
@@ -849,6 +887,7 @@ namespace hb::server
 			                                              {"pos_y", storage_position},
 			                                              {"pos_z", storage_position},
 			                                              {"current_durability", static_cast<std::int64_t>(found->current_durability)},
+			                                              {std::string(stored_at_column), now},
 			                                              {"last_updated", now}});
 			move.condition["character_id"] = session.character_id;
 			move.condition["location"] = static_cast<std::int64_t>(location_inventory);
@@ -866,7 +905,8 @@ namespace hb::server
 			session.worn_item_guids.erase(found->guid); // its wear is written absolutely above
 			session.durability_unsent.erase(found->guid);
 			erase_inventory_item(session, found->guid, item_departure::stored);
-			rows.push_back(std::move(moved));
+			moved.stored_at = now;
+			place_in_stored_order(rows, std::move(moved));
 		}
 		else
 		{
@@ -896,9 +936,11 @@ namespace hb::server
 					 {"is_soulbound", static_cast<std::int64_t>(found->is_soulbound)},
 					 {"color_id", static_cast<std::int64_t>(found->color_id)},
 					 {"obtained_when", now},
+					 {std::string(stored_at_column), now},
 					 {"last_updated", now}}));
 				undo.added_guid = split.item.guid;
-				rows.push_back(std::move(split));
+				split.stored_at = now;
+				place_in_stored_order(rows, std::move(split));
 			}
 			// the bag row keeps what was not stored, or goes
 			keep_or_remove_owned_stack(session, found, stack - quantity, stamp, unit, item_departure::stored);
@@ -945,8 +987,13 @@ namespace hb::server
 				                                         { return row.item.guid == undo.merged_guid; });
 				if (merged != rows.end())
 				{
-					// the top-up never landed: taken back as a delta (the row is held, so nothing else moved it)
-					merged->item.quantity -= std::min(merged->item.quantity, undo.merged_units);
+					// the top-up never landed: taken back as a delta (the row is held, so nothing else moved it), and
+					// back where its unchanged stored_at reads (HB-0897)
+					warehouse_row kept = std::move(*merged);
+					kept.item.quantity -= std::min(kept.item.quantity, undo.merged_units);
+					kept.stored_at = undo.merged_stored_at;
+					rows.erase(merged);
+					place_in_stored_order(rows, std::move(kept));
 				}
 			}
 			if (undo.added_guid != 0)
@@ -1011,6 +1058,7 @@ namespace hb::server
 			 {"is_soulbound", static_cast<std::int64_t>(overflow.item.is_soulbound)},
 			 {"color_id", static_cast<std::int64_t>(overflow.item.color_id)},
 			 {"obtained_when", now},
+			 {std::string(stored_at_column), now},
 			 {"last_updated", now}}));
 		// the refusal's undo gave the bag the units back in the ledger; these never reached it
 		ledger_move(fix, bag_of(undo.character_id), storage_of(undo.account_id), def.id, units, ledger_move_kind::store);
@@ -1020,7 +1068,8 @@ namespace hb::server
 			std::vector<warehouse_row>& rows = undo.tab == hb::shared::net::warehouse_tab::shared
 			                                       ? held->second.shared
 			                                       : held->second.characters[undo.character_id];
-			rows.push_back(std::move(overflow));
+			overflow.stored_at = now;
+			place_in_stored_order(rows, std::move(overflow));
 			client_session* session = find_session_by_character(undo.character_id);
 			if (session != nullptr && session->warehouse_offering_id != 0)
 			{
@@ -1139,6 +1188,7 @@ namespace hb::server
 			unit.ops.push_back(storage_row_update(arriving.item.guid, session.account_id,
 			                                      {{"character_id", session.character_id},
 			                                       {"location", static_cast<std::int64_t>(location_inventory)},
+			                                       {std::string(stored_at_column), nullptr}, // out of location 2
 			                                       {"worn_slot", std::int64_t{0}},
 			                                       {"pos_x", static_cast<std::int64_t>(slot.x)},
 			                                       {"pos_y", static_cast<std::int64_t>(slot.y)},
@@ -1218,7 +1268,9 @@ namespace hb::server
 				const std::int64_t left = std::max<std::int64_t>(0, static_cast<std::int64_t>(undo.row.item.quantity) - missing);
 				restored.item.quantity = static_cast<std::uint32_t>(left);
 				write_op shortened = left > 0 ? storage_row_update(undo.row.item.guid, undo.account_id,
-				                                                   {{"quantity", left}})
+				                                                   {{"quantity", left},
+				                                                    {"last_updated",
+				                                                     unix_time::to_db(unix_time::now_unix_seconds())}})
 				                              : storage_row_remove(undo.row.item.guid, undo.account_id);
 				shortened.must_match = false; // a correction never refuses itself
 				fix.ops.push_back(std::move(shortened));
@@ -1233,7 +1285,7 @@ namespace hb::server
 			std::vector<warehouse_row>& rows = undo.tab == hb::shared::net::warehouse_tab::shared
 			                                       ? held->second.shared
 			                                       : held->second.characters[undo.character_id];
-			// in its place when a remainder stayed, else last (the row is held, so nothing else changed it meanwhile)
+			// in its place when a remainder stayed, else back in stored order (the row is held, so nothing else changed it meanwhile)
 			const auto standing = std::ranges::find_if(rows, [&undo](const warehouse_row& row)
 			                                           { return row.item.guid == undo.row.item.guid; });
 			if (standing != rows.end() && restored.item.quantity > 0)
@@ -1246,7 +1298,7 @@ namespace hb::server
 			}
 			else if (restored.item.quantity > 0)
 			{
-				rows.push_back(std::move(restored));
+				place_in_stored_order(rows, std::move(restored)); // its stored_at never changed
 			}
 			client_session* session = find_session_by_character(undo.character_id);
 			if (session != nullptr && session->warehouse_offering_id != 0)
@@ -1455,6 +1507,221 @@ namespace hb::server
 				send_warehouse_tab(*session, held->second, undo.tab, 0);
 			}
 			send_inventory_snapshot(*session);
+		}
+	}
+
+	// --- over capacity (HB-0897) ---
+
+	std::size_t world_runtime::mail_warehouse_overflow(client_session& session, account_warehouse& held,
+	                                                   hb::shared::net::warehouse_tab tab)
+	{
+		if (m_shops.warehouse_stages_of(tab).empty())
+		{
+			return 0; // no stage table to measure against: nothing is over it
+		}
+		std::vector<warehouse_row>& rows = warehouse_rows_of(held, session, tab);
+		const std::int64_t capacity = warehouse_capacity(tab, warehouse_stage_of(held, session, tab));
+		const auto stored = static_cast<std::int64_t>(rows.size());
+		if (stored <= capacity)
+		{
+			return 0;
+		}
+		// The newest rows are the tail of the stored order (SQL load order, a new row last).
+		const ledger_account storage = storage_of(session.account_id);
+		std::map<int, std::int64_t> covered; // stack units already picked, by type: the ledger must hold them all
+		std::vector<warehouse_row> leaving;
+		std::set<std::uint64_t> leaving_guids;
+		for (auto row = rows.begin() + std::max<std::int64_t>(0, capacity); row != rows.end(); ++row)
+		{
+			const item_definition* def = m_items.definition_of(static_cast<int>(row->item.item_id));
+			const bool whole = def != nullptr && is_whole(*def, row->affix.has_value());
+			if (def == nullptr || warehouse_guid_in_flight(row->item.guid) ||
+			    (whole && item_frozen(static_cast<std::int64_t>(row->item.guid))))
+			{
+				continue; // moving, or held for a verdict: it stays for a later open
+			}
+			if (!whole && !row->affix.has_value())
+			{
+				// HB-0887: never posted short; a row the storage balance does not cover stays (the check corrects it)
+				const std::int64_t wanted = covered[def->id] + static_cast<std::int64_t>(row->item.quantity);
+				if (!ledger_covers(storage, def->id, wanted, cause_of(ledger_move_kind::mail_send)))
+				{
+					log::warning("warehouse: account {} row guid {} ({}x item {}) is past capacity but the storage "
+					             "ledger holds less - kept in the tab",
+					             session.account_id, row->item.guid, row->item.quantity, def->id);
+					continue;
+				}
+				covered[def->id] = wanted;
+			}
+			leaving.push_back(*row);
+			leaving_guids.insert(row->item.guid);
+		}
+		if (leaving.empty())
+		{
+			return 0;
+		}
+		std::erase_if(rows, [&leaving_guids](const warehouse_row& row) { return leaving_guids.contains(row.item.guid); });
+		log::warning("warehouse: '{}' (character {}) {} tab held {} row(s) of {} - the newest {} mailed back", session.name,
+		             session.character_id, tab_name(tab), stored, capacity, leaving.size());
+		// Letters as the system split fills them (HB-0893): a gold row is one of the attachments, one purse a letter.
+		const int gold_id = m_items.gold_item_id();
+		std::vector<warehouse_row> letter_rows;
+		bool letter_has_gold = false;
+		std::size_t letters = 0;
+		for (warehouse_row& row : leaving)
+		{
+			const bool gold = static_cast<int>(row.item.item_id) == gold_id && !row.affix.has_value();
+			if (letter_rows.size() >= hb::shared::net::max_mail_attachments || (gold && letter_has_gold))
+			{
+				mail_warehouse_letter(session, tab, std::move(letter_rows));
+				++letters;
+				letter_rows = {};
+				letter_has_gold = false;
+			}
+			letter_has_gold = letter_has_gold || gold;
+			letter_rows.push_back(std::move(row));
+		}
+		mail_warehouse_letter(session, tab, std::move(letter_rows));
+		return letters + 1;
+	}
+
+	void world_runtime::mail_warehouse_letter(client_session& session, hb::shared::net::warehouse_tab tab,
+	                                          std::vector<warehouse_row> rows)
+	{
+		namespace net = hb::shared::net;
+		const auto mail = static_cast<std::int64_t>(hb::shared::game::item_location::mail);
+		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds());
+		const int gold_id = m_items.gold_item_id();
+		const ledger_account storage = storage_of(session.account_id);
+		const auto is_gold = [gold_id](const warehouse_row& row)
+		{ return static_cast<int>(row.item.item_id) == gold_id && !row.affix.has_value(); };
+		mail_letter_record letter;
+		letter.id = m_mail_letter_ids.take();
+		letter.holder_character_id = session.character_id;
+		letter.sender_kind = net::mail_sender_kind::system;
+		letter.subject = std::string(items_returned_subject);
+		letter.body = std::string(warehouse_overflow_body);
+		letter.sent_at = now;
+		letter.pending = true;
+		fit_system_text(letter.subject, letter.body, session.character_id);
+		for (const warehouse_row& row : rows)
+		{
+			if (is_gold(row))
+			{
+				letter.gold += static_cast<std::int64_t>(row.item.quantity);
+			}
+		}
+		// ONE unit: the letter first (the rows' key names it), then each row moved, the ledger and the hand-offs.
+		write_unit unit = atomic_unit(unit_warehouse_overflow);
+		unit.ops.push_back(mail_letter_insert(letter));
+		const ledger_account to = letter_of(letter.id);
+		m_ledger.mark_loaded(to); // HB-0887: a new holder
+		std::vector<std::int64_t> watched_uids;
+		warehouse_flight flight{.character_id = session.character_id};
+		for (const warehouse_row& row : rows)
+		{
+			flight.guids.push_back(row.item.guid);
+			const int item_id = static_cast<int>(row.item.item_id);
+			const auto quantity = static_cast<std::int64_t>(row.item.quantity);
+			if (is_gold(row))
+			{
+				// the letter's purse holds it: the storage row goes
+				unit.ops.push_back(storage_row_remove(row.item.guid, session.account_id));
+				ledger_move(unit, storage, to, gold_id, quantity, ledger_move_kind::mail_send);
+				continue;
+			}
+			// The row itself travels: its guid, wear, dye, bind, affix and use count with it.
+			unit.ops.push_back(storage_row_update(row.item.guid, session.account_id,
+			                                      {{"character_id", session.character_id},
+			                                       {"location", mail},
+			                                       {std::string(stored_at_column), nullptr}, // out of location 2
+			                                       {std::string(mail_letter_id_column), letter.id},
+			                                       {"last_updated", now}}));
+			const item_definition* def = m_items.definition_of(item_id);
+			const bool whole = def != nullptr && is_whole(*def, row.affix.has_value());
+			if (whole)
+			{
+				// HB-0885: the same row, still held in player_items, last touched by the character it is mailed to
+				const auto uid = static_cast<std::int64_t>(row.item.guid);
+				unit.ops.push_back(provenance_handoff(uid, item_holder::player_items, item_holder::player_items,
+				                                      session.character_id, now));
+				watched_uids.push_back(uid);
+			}
+			else if (!row.affix.has_value())
+			{
+				ledger_move(unit, storage, to, item_id, quantity, ledger_move_kind::mail_send); // HB-0887
+			}
+			mail_attachment attached;
+			attached.item = row.item;
+			attached.item.location = static_cast<std::uint8_t>(mail);
+			attached.usage_count = row.usage_count;
+			attached.affix = row.affix;
+			if (def != nullptr && row.affix.has_value())
+			{
+				// HB-0840: the roll read against the current catalog, as a stored attachment is
+				const item_affix_copy copy = affix_copy_of(*def, *row.affix);
+				attached.item.affix = copy.block;
+				attached.item.unit_value = copy.block.affix_id != 0 ? copy.unit_value : 0;
+			}
+			letter.attachments.push_back(std::move(attached));
+		}
+		warehouse_overflow_undo undo;
+		undo.character_id = session.character_id;
+		undo.account_id = session.account_id;
+		undo.tab = tab;
+		undo.letter_id = letter.id;
+		undo.rows = std::move(rows);
+		world_runtime* const runtime = this;
+		unit.on_refused = [runtime, undo = std::move(undo)]() { runtime->revert_warehouse_overflow(undo); };
+		for (const std::int64_t uid : watched_uids)
+		{
+			watch_handoff(unit, uid); // after the undo: it runs first, then the verdict reads
+		}
+		const std::int64_t letter_id = letter.id;
+		static_cast<void>(enqueue_mail_unit(std::move(unit), {session.character_id}, {session.character_id}, letter_id));
+		hold_warehouse_unit(++m_warehouse_unit_ids, std::move(flight));
+		log::info("warehouse audit: '{}' (character {}) {} tab over capacity - letter {} MAILED {} gold, {} item row(s)",
+		          session.name, session.character_id, tab_name(tab), letter_id, letter.gold, letter.attachments.size());
+		place_arrived_letter(std::move(letter), false); // the open sends one unread count for all its letters
+	}
+
+	void world_runtime::revert_warehouse_overflow(const warehouse_overflow_undo& undo)
+	{
+		log::warning("warehouse: the database refused letter {} of character {}'s {} tab overflow - its {} row(s) stay "
+		             "stored",
+		             undo.letter_id, undo.character_id, tab_name(undo.tab), undo.rows.size());
+		client_session* session = find_session_by_character(undo.character_id);
+		if (session != nullptr && take_held_letter(*session, undo.letter_id).has_value())
+		{
+			send_mail_unread(*session);
+			if (mailbox_in_reach(*session))
+			{
+				send_mail_inbox(*session);
+			}
+		}
+		const auto held = m_warehouses.find(undo.account_id);
+		const bool shared = undo.tab == hb::shared::net::warehouse_tab::shared;
+		if (held == m_warehouses.end() || (!shared && held->second.unloaded_characters.contains(undo.character_id)))
+		{
+			return; // out of memory: the next load reads the rows where the table kept them
+		}
+		// Back where the load reads them (their stored_at never changed), rows stored meanwhile after them; the next
+		// open tries again.
+		std::vector<warehouse_row>& rows = shared ? held->second.shared : held->second.characters[undo.character_id];
+		for (const warehouse_row& row : undo.rows)
+		{
+			const bool standing = std::ranges::any_of(rows, [&row](const warehouse_row& kept)
+			                                          { return kept.item.guid == row.item.guid; });
+			if (!standing)
+			{
+				place_in_stored_order(rows, row);
+			}
+		}
+		// The window showing the tab now: the Shared tab's holder (maybe another character), the owner's own tab.
+		client_session* viewer = shared ? find_session_by_character(held->second.shared_holder) : session;
+		if (viewer != nullptr && viewer->warehouse_offering_id != 0)
+		{
+			send_warehouse_tab(*viewer, held->second, undo.tab, 0);
 		}
 	}
 

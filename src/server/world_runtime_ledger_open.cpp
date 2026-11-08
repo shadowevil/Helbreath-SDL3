@@ -29,8 +29,7 @@ namespace hb::server
 	namespace
 	{
 		// The letter a boot sends when a stack it splits has no room left where it was (HB-0892). Server-authored, as
-		// the level-gold letter's text is.
-		constexpr std::string_view split_overflow_subject = "Items returned";
+		// the level-gold letter's text is; its subject is world_runtime::items_returned_subject.
 		constexpr std::string_view split_overflow_body =
 			"These came from a stack that no longer stacks. Each is now an item of its own.";
 	} // namespace
@@ -213,6 +212,7 @@ namespace hb::server
 		namespace net = hb::shared::net;
 		const std::int64_t now = ledger_now_db();
 		const auto mail = static_cast<std::int64_t>(game::item_location::mail);
+		const auto storage = static_cast<std::int64_t>(game::item_location::storage);
 		const auto bag_bound = static_cast<std::int64_t>(net::max_inventory_items);
 		const auto letter_bound = static_cast<std::int64_t>(net::max_mail_attachments);
 		std::map<std::int64_t, std::int64_t> character_rows = read.character_rows;
@@ -228,7 +228,7 @@ namespace hb::server
 			unit.ops.push_back(provenance_row_insert(guid, row.item_id, {}, item_holder::player_items, now));
 			const auto cell = [](const std::optional<std::int64_t>& held)
 			{ return held.has_value() ? hb::shared::db::value{*held} : hb::shared::db::value{nullptr}; };
-			unit.ops.push_back(item_row_insert(guid, {{"account_id", row.account_id},
+			hb::shared::db::fields cells{{"account_id", row.account_id},
 			                                          {"character_id", cell(character)},
 			                                          {"item_id", row.item_id},
 			                                          {"quantity", std::int64_t{1}},
@@ -243,7 +243,12 @@ namespace hb::server
 			                                          {"is_soulbound", row.is_soulbound},
 			                                          {"color_id", row.color_id},
 			                                          {"obtained_when", row.obtained_when},
-			                                          {"last_updated", now}}));
+			                                          {"last_updated", now}};
+			if (location == storage)
+			{
+				cells[std::string(stored_at_column)] = now; // HB-0897: a warehouse row says when it was stored
+			}
+			unit.ops.push_back(item_row_insert(guid, std::move(cells)));
 		};
 		for (const turned_whole_row& row : read.rows)
 		{
@@ -300,7 +305,7 @@ namespace hb::server
 				letter.id = m_mail_letter_ids.take();
 				letter.holder_character_id = *recipient;
 				letter.sender_kind = net::mail_sender_kind::system;
-				letter.subject = std::string(split_overflow_subject);
+				letter.subject = std::string(items_returned_subject);
 				letter.body = std::string(split_overflow_body);
 				letter.sent_at = now;
 				unit.ops.push_back(mail_letter_insert(letter));

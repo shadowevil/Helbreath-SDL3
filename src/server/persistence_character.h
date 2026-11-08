@@ -35,7 +35,7 @@ namespace hb::server
 		// "no rows".
 		[[nodiscard]] virtual std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-			const hb::shared::db::where& condition) = 0;
+			const hb::shared::db::where& condition, const hb::shared::db::row_order& order = {}) = 0;
 		// The join's rows `condition` matches, read through `schema`'s view, columns named "<alias>.<column>" (HB-0635).
 		[[nodiscard]] virtual std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const hb::shared::db::join_spec& join,
@@ -43,7 +43,8 @@ namespace hb::server
 		// The rows `condition` AND `list` match: a whole list of keys in one statement (HB-0885's entry read).
 		[[nodiscard]] virtual std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) = 0;
+			const hb::shared::db::where& condition, const hb::shared::db::one_of& list,
+			const hb::shared::db::row_order& order = {}) = 0;
 		// HB-0889: grouped aggregates, one statement; cells are the group columns, then the aggregates, rows ordered by
 		// the group columns. nullopt when the read failed (an empty set is no rows).
 		[[nodiscard]] virtual std::optional<hb::shared::db::row_set> select_grouped(
@@ -75,13 +76,14 @@ namespace hb::server
 
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-			const hb::shared::db::where& condition) override;
+			const hb::shared::db::where& condition, const hb::shared::db::row_order& order = {}) override;
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const hb::shared::db::join_spec& join,
 			const hb::shared::db::where& condition) override;
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) override;
+			const hb::shared::db::where& condition, const hb::shared::db::one_of& list,
+			const hb::shared::db::row_order& order = {}) override;
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select_grouped(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& group_columns,
 			const std::vector<hb::shared::db::aggregate>& aggregates, const hb::shared::db::where& condition) override;
@@ -99,13 +101,14 @@ namespace hb::server
 
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-			const hb::shared::db::where& condition) override;
+			const hb::shared::db::where& condition, const hb::shared::db::row_order& order = {}) override;
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const hb::shared::db::join_spec& join,
 			const hb::shared::db::where& condition) override;
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) override;
+			const hb::shared::db::where& condition, const hb::shared::db::one_of& list,
+			const hb::shared::db::row_order& order = {}) override;
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select_grouped(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& group_columns,
 			const std::vector<hb::shared::db::aggregate>& aggregates, const hb::shared::db::where& condition) override;
@@ -300,6 +303,7 @@ namespace hb::server
 	{
 		stored_item item;
 		std::optional<std::int64_t> character_id;
+		std::optional<std::int64_t> stored_at; // HB-0897: the load's order; NULL on a row from before migration 0010
 	};
 
 	// HB-0896: what an account's first warehouse open reads, on the writer in queue order: every storage row of the
@@ -329,7 +333,7 @@ namespace hb::server
 		// A column the stored row lacks reads as NULL, so a NOT NULL reader of it throws as a missing column did.
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-			const hb::shared::db::where& condition) override;
+			const hb::shared::db::where& condition, const hb::shared::db::row_order& order = {}) override;
 		// Inner and left joins over the held rows, left rows in stored order; an empty column list is refused (no
 		// model here to resolve it).
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
@@ -338,7 +342,8 @@ namespace hb::server
 		// The plain read, held to the rows whose list column holds one of its values.
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) override;
+			const hb::shared::db::where& condition, const hb::shared::db::one_of& list,
+			const hb::shared::db::row_order& order = {}) override;
 		// Integer group columns and SUM, COUNT, COUNT(*) or MIN, as the scripted backend's stand-in for the database's
 		// own grouping (NULL skipped as SQL skips it); MAX or a non-integer cell is refused (nullopt).
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select_grouped(
@@ -368,14 +373,14 @@ namespace hb::server
 
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-			const hb::shared::db::where& condition) override
+			const hb::shared::db::where& condition, const hb::shared::db::row_order& order = {}) override
 		{
 			++m_reads;
 			if (table == m_failing_table)
 			{
 				return std::nullopt;
 			}
-			return m_inner.select(schema, table, columns, condition);
+			return m_inner.select(schema, table, columns, condition, order);
 		}
 
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
@@ -392,14 +397,15 @@ namespace hb::server
 
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) override
+			const hb::shared::db::where& condition, const hb::shared::db::one_of& list,
+			const hb::shared::db::row_order& order = {}) override
 		{
 			++m_reads;
 			if (table == m_failing_table)
 			{
 				return std::nullopt;
 			}
-			return m_inner.select(schema, table, columns, condition, list);
+			return m_inner.select(schema, table, columns, condition, list, order);
 		}
 
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select_grouped(
