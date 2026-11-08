@@ -1,7 +1,7 @@
 {
   "id": "HB-0897",
   "summary": "Warehouse: mail over-capacity rows on open; bag opens beside the warehouse",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -13,9 +13,11 @@
   ],
   "author": "user",
   "created": "2026-11-08T20:15:45Z",
-  "updated": "2026-11-08T20:15:45Z",
+  "updated": "2026-11-08T21:13:01Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "d6ea97b2"
+    ],
     "files": [],
     "tickets": [],
     "relates_to": [
