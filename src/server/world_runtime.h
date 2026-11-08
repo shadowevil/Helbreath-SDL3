@@ -539,6 +539,7 @@ namespace hb::server
 		static constexpr std::string_view job_ledger_audit_types = "ledger audit types"; // HB-0889
 		static constexpr std::string_view job_ledger_audit_type = "ledger audit type";   // HB-0889
 		static constexpr std::string_view job_ledger_orphans = "ledger orphan sweep";    // HB-0889
+		static constexpr std::string_view job_write_prune = "write serial prune";        // HB-0890
 		static constexpr std::string_view job_cache_recheck = "cache recheck";
 		static constexpr std::string_view job_preload = "preload read";
 		static constexpr std::string_view job_presence_barrier = "presence barrier";
@@ -2245,17 +2246,17 @@ namespace hb::server
 		// The live login link with this id, or nullptr once it closed.
 		[[nodiscard]] hb::shared::net::connection* find_peer(std::uint64_t link_id);
 		// Reads the whole character on the writer, in queue order, so a relog reads the rows its logout queued
-		// (the preload is its own barrier); the answer waits for that read.
-		void defer_preload(std::uint64_t link_id, const hb::shared::net::preload_request& request);
+		// (the preload is its own barrier); the answer waits for that read. `rereads` counts the reads before this one.
+		void defer_preload(std::uint64_t link_id, const hb::shared::net::preload_request& request, int rereads);
 		// The refusal a preload gets before anything is read: the world cannot save a new player right now.
 		[[nodiscard]] std::optional<hb::shared::net::preload_response> unsaveable_refusal(
 			const hb::shared::net::preload_request& request) const;
 		// Answers a presence query after a barrier, so the login server deletes nothing still in flight.
 		void defer_presence(std::uint64_t link_id, const hb::shared::net::character_presence_request& request);
-		// The barriers' completions, on the tick: reserve (unless cancelled, the link gone, or the character
-		// written behind the barrier) and answer; or settle the presence and answer.
+		// The barriers' completions, on the tick: reserve (unless cancelled or the link gone) and answer, reading again
+		// first when the character was written behind the barrier (up to preload_rereads_max); or settle the presence.
 		void answer_preload(std::uint64_t link_id, const hb::shared::net::preload_request& request,
-		                    std::uint64_t barrier_serial, stored_character loaded);
+		                    std::uint64_t barrier_serial, int rereads, stored_character loaded);
 		void answer_presence(std::uint64_t link_id, const hb::shared::net::character_presence_request& request,
 		                     std::uint64_t barrier_serial);
 		// Whether this character had a unit queued after the barrier numbered `barrier_serial`.
@@ -2857,7 +2858,7 @@ namespace hb::server
 		// A database-checked kind: the read's orphans and reused-id balances burned, skipping any holder loaded at the
 		// enqueue or now and, for a bag, any character with a preload reserved or a unit queued since the enqueue
 		// (`writes_at_enqueue`, m_write_serial then): its entry read the same rows and burns them itself. The burn counts
-		// as the character's write, so a preload queued before it is refused once (server_error, no login retry).
+		// as the write of each character it burns from, so a preload queued before it reads again (answer_preload).
 		void finish_ledger_orphan_sweep(std::uint64_t serial, ledger_holder kind,
 		                                const std::set<std::int64_t>& loaded_at_enqueue, std::uint64_t writes_at_enqueue,
 		                                const std::optional<ledger_orphan_read>& read);
@@ -2867,9 +2868,17 @@ namespace hb::server
 		// Every balance of one gone holder to sink 12, into `unit`.
 		void burn_orphan_holder(write_unit& unit, ledger_account account);
 		// A holder's balances (as the mirror now holds `balances`) written before it was created, to sink 12: a reused
-		// id's. Logged once per holder.
-		void burn_predating_balances(write_unit& unit, const std::vector<stored_balance>& balances, ledger_account holder,
+		// id's. Logged once per holder. Whether anything was burned.
+		bool burn_predating_balances(write_unit& unit, const std::vector<stored_balance>& balances, ledger_account holder,
 		                             std::int64_t created_at);
+		// HB-0890: after a unit enqueued with serial `serial`, a barrier behind it forgets each character's write entry
+		// still at that serial (forget_character_writes): every barrier queued before the unit has been answered by then.
+		void prune_character_writes(std::vector<std::int64_t> characters, std::uint64_t serial);
+		void forget_character_writes(const std::vector<std::int64_t>& characters, std::uint64_t serial);
+		// HB-0890: a refused entry opening marks the holder keys it posted to untrusted (m_ledger_untrusted).
+		void distrust_on_refusal(write_unit& unit);
+		// HB-0890: the account's entry-load generation (m_ledger_load_generations); 0 when none.
+		[[nodiscard]] std::uint64_t ledger_load_generation(ledger_account account) const;
 		// balance_predates_holder with the type's S6 opening.
 		[[nodiscard]] bool ledger_balance_predates(const stored_balance& balance, std::int64_t created_at) const;
 		// The first type opening (S6); the largest time when none is known.
@@ -7118,6 +7127,14 @@ namespace hb::server
 			bool armed = false;
 		};
 		std::unordered_map<std::int64_t, ledger_leaving> m_ledger_leaving;
+		// HB-0890: keys a refused entry opening put back (a burned reused-id balance among them): a correction on one
+		// adopts the stack and is never enforced, until a settle has checked it (re-marked if that settle is refused) or the
+		// holder is loaded again.
+		std::set<ledger_key> m_ledger_untrusted;
+		// HB-0890: each entry load of a bag and its pool rows takes the next generation; a leave drops the account's.
+		// A refused settle re-marks a key only while its holder's generation is the one it was settled under.
+		std::uint64_t m_ledger_load_serial = 0;
+		std::map<ledger_account, std::uint64_t> m_ledger_load_generations;
 		std::unordered_set<std::int64_t> m_ledger_letter_reads; // letters whose balance re-read is in flight
 		std::unordered_map<std::int64_t, std::int64_t> m_ledger_types;
 		std::int64_t m_ledger_boot_seconds = 0;
@@ -7201,6 +7218,9 @@ namespace hb::server
 		// Each player unit and barrier takes the next serial; a character's last one tells a barrier what queued after.
 		std::uint64_t m_write_serial = 0;
 		std::unordered_map<std::int64_t, std::uint64_t> m_character_last_write;
+		// HB-0890: a preload whose character was written behind its read is read again, at most this many times (a
+		// read and its queue wait measured ~30 ms p50, db_off_tick P4; the login server waits 5 s), then refused.
+		static constexpr int preload_rereads_max = 2;
 		// Preload tickets waiting on their barrier; a preload_cancel removes one so its completion reserves nothing.
 		std::unordered_set<std::string> m_deferred_preloads;
 		double m_last_durability_flush_seconds = 0.0; // monotonic time of the last dirty-durability flush

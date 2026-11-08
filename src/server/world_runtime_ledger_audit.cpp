@@ -344,7 +344,7 @@ namespace hb::server
 		return earliest;
 	}
 
-	void world_runtime::burn_predating_balances(write_unit& unit, const std::vector<stored_balance>& balances,
+	bool world_runtime::burn_predating_balances(write_unit& unit, const std::vector<stored_balance>& balances,
 	                                            ledger_account holder, std::int64_t created_at)
 	{
 		std::int64_t burned = 0;
@@ -366,6 +366,7 @@ namespace hb::server
 			             "reused id; burned to holder_gone", holder.kind == ledger_holder::bag ? "character" : "account",
 			             holder.id, created_at, burned, units, ledger_reused_id_margin_seconds);
 		}
+		return burned > 0;
 	}
 
 	void world_runtime::sweep_held_orphans()
@@ -471,17 +472,51 @@ namespace hb::server
 			{
 				m_ledger.set_balance(stored.key, stored.quantity);
 			}
-			burn_predating_balances(unit, balances, account, read->created_at.at(account.id));
+			const bool burned =
+				burn_predating_balances(unit, balances, account, read->created_at.at(account.id));
 			m_ledger.forget_holder(account); // its next load reads the table as the unit leaves it
-			if (account.kind == ledger_holder::bag)
+			if (burned && account.kind == ledger_holder::bag)
 			{
-				characters.push_back(account.id);
+				characters.push_back(account.id); // a suspect whose rows all prove its own is not written
 			}
 		}
-		// Counted as each character's write: a preload read queued before this burn has read the rows it removes, so
-		// its answer is refused as written since (answer_preload: server_error). The login server does not retry: that
-		// enter fails once and the player clicks again (once per suspect, or per cycle while this unit is refused).
+		// Counted as each burned character's write: a preload read queued before this burn has read the rows it
+		// removes, so answer_preload reads that character again behind it.
+		if (unit.ops.empty())
+		{
+			return;
+		}
 		enqueue_characters_unit(std::move(unit), characters);
+		if (!characters.empty())
+		{
+			prune_character_writes(std::move(characters), m_write_serial);
+		}
+	}
+
+	void world_runtime::prune_character_writes(std::vector<std::int64_t> characters, std::uint64_t serial)
+	{
+		// R10 (b): a swept character's entry would otherwise stay for the run. Completions apply in queue order, so by
+		// this one every barrier queued before `serial` has been answered; an entry still at `serial` then decides
+		// nothing a later barrier would not decide the same way without it.
+		m_persistence.enqueue(read_job{
+			std::string(job_write_prune),
+			[this, characters = std::move(characters), serial](hb::shared::db::connection&) -> persistence_completion
+			{
+				// `this` is only copied into the completion, which runs on the tick (R5).
+				return [this, characters, serial] { forget_character_writes(characters, serial); };
+			}});
+	}
+
+	void world_runtime::forget_character_writes(const std::vector<std::int64_t>& characters, std::uint64_t serial)
+	{
+		for (const std::int64_t character : characters)
+		{
+			const auto found = m_character_last_write.find(character);
+			if (found != m_character_last_write.end() && found->second == serial)
+			{
+				m_character_last_write.erase(found); // a later write keeps its entry
+			}
+		}
 	}
 
 	void world_runtime::end_ledger_audit_cycle()

@@ -330,10 +330,19 @@ counter's gone holder predates by far more.
 - No double burn with an entry: an entry burns the same rows from its own preload read, so the sweep leaves a bag alone
   whose character has a preload reserved (`m_pending.has_character`) or any unit queued since the sweep read was
   queued (`written_since`: it entered, or an id was reused and entered, inside the read window), as it leaves a loaded
-  holder. Its burn unit counts as each character's write (`enqueue_characters_unit`), so a preload read queued before
-  the burn, which read the rows it removes, is refused as written since (`answer_preload`: `server_error`). The
-  login server maps that straight to `enter_game_result::server_error` with no retry: that enter fails once and the
-  player clicks again. Bounded: once per suspect, or once per cycle while the burn unit keeps being refused.
+  holder. Its burn unit counts as the write of each character it actually burns from (`enqueue_characters_unit`; a
+  suspect whose rows all prove its own is not named), so a preload read queued before the burn, which read the rows it
+  removes, is read again behind it (HB-0890, `answer_preload`): a preload whose character was written behind its read
+  re-queues the read with a fresh barrier, at most `preload_rereads_max` (2) times, and answers from the last read; past
+  the cap, or when the world cannot save (`unsaveable_refusal`), it answers `server_error` as before. The ticket stays
+  in `m_deferred_preloads` across the re-read (a cancel still lands), a closed link drops it, and the ban check and the
+  reservation run in `handle_preload` on the read that answers. The same covers a character that played and left
+  behind the read. Fits the login server's `interserver_reply_window` (`interserver_request_timeout_seconds` = 5 s):
+  a read plus its queue wait measured ~30 ms p50 (db_off_tick P4), so three reads are ~0.1 s.
+- The burn's write entries are pruned (HB-0890): a `job_write_prune` barrier queued behind the burn unit forgets each
+  burned character's `m_character_last_write` entry still at the burn's serial. Completions apply in queue order, so by
+  then every barrier queued before the burn has been answered, and a later barrier decides the same with or without
+  the entry; a character written again since keeps its newer entry.
 - Letter and buy-back ids are the world's own: `m_mail_letter_ids` / `m_buyback_ids` seed at max(table MAX,
   `max_of(stack_balances, holder_id, {holder_kind})`) and `m_next_ground_item_id` starts past every kind 4 balance in
   the mirror, so a new letter, buy-back row or pile never takes an orphan's id. (`buyback_history.id` is AUTO_INCREMENT
@@ -357,7 +366,22 @@ issues. Each is one job on the worker, never on the tick; acceptable at a 15-min
 (`quantity` stays unindexed). Unmeasured: the distinct-holder read now also counts and takes the minimum of
 `updated_at`, which `PRIMARY` does not cover.
 
-**Self-tests (`world_runtime_self_test_ledger.cpp`, `self_test_ledger_audit`, cases 8-20).** The fold and the `finish_`
+**Refused entry opening (HB-0890, R10 c).** The entry's `ledger_open` unit carries an `on_refused`
+(`distrust_on_refusal`) that marks every holder key it posted to in `m_ledger_untrusted`. It runs after the ledger hook
+has put the balances back (`undo_ledger_postings`, which touches them) and before that pass's settle; `correct_ledger`
+never enforces an untrusted key, so in enforce mode the settle adopts the stack (the put-back reused-id balance goes
+to sink 15 with a `stack_corrections` row) instead of granting it. The first settle that checks a marked key (adopted
+or found equal) clears its mark, so later drift that session is enforced. If that settle is refused, its `on_refused`
+marks again only the keys it posted to (their undo put the balance back; an equal key had nothing put back), and only
+while the holder's entry-load generation (`m_ledger_load_generations`, set by each `check_entry_ledger`, dropped at
+the leave's forget) is the one it settled under: a relog in between keeps the fresh bag unmarked. While the settle
+backs off the keys stay marked. A reload
+(`check_entry_ledger`) or leaving the mirror also clears them. `distrust_on_refusal` chains any earlier `on_refused`.
+Left open: the re-write `undo_ledger_postings` queues
+stamps `updated_at` now, so if every settle of that bag is refused for the rest of the session, the next entry reads
+the row as the character's own; grace adopts it, enforce would set the stack to it.
+
+**Self-tests (`world_runtime_self_test_ledger.cpp`, `self_test_ledger_audit`, cases 8-23).** The fold and the `finish_`
 completions are driven with scripted values (as `finish_ledger_forget` is) and the outgoing units read.
 8. The fold: kind 7, 8 and 1-6 cells to minted, destroyed, held; a missing cell reads 0. The reads over the scripted
    store: the type list, one type's sums, a bag and a letter whose row is gone (and not a living bag), a reused id as
@@ -382,7 +406,16 @@ completions are driven with scripted values (as `finish_ledger_forget` is) and t
     a suspect's rows from before its creation are burned, the rest left in the table unloaded.
 19. Clock skew: a row a few seconds before its holder's creation is kept at entry and is no suspect in the sweep.
 20. No double burn: a bag whose character has a preload reserved, or was written since the read was queued, is left to
-    its entry; a burn marks the character written, so an earlier-queued preload is refused.
+    its entry; a burn marks the character written, so an earlier-queued preload reads again.
+21. (HB-0890) A suspect whose rows all prove its own is not marked written; a burned one is, one prune barrier is
+    queued, and the prune forgets the entry unless the character was written again since.
+22. (HB-0890) Enforce on: a refused entry opening puts the burned reused-id balance back and the settle adopts it away
+    (bag stack and balance stay the player's own) and clears the marks; refusing that settle re-marks the posted key
+    and not an equal one, and after a reload re-marks nothing; an injected drift after it is enforced; the
+    control, the same refusal unmarked, has the settle grant it. Self-test 21 runs the queued prune barrier's own
+    completion.
+23. (HB-0890) A preload written behind its read is read again and reserved from that read; at `preload_rereads_max` it
+    answers `server_error`; a cancel or a closed link while the re-read is queued reserves nothing and reads nothing.
 
 ## 5. Crash safety
 Every posting is in its move's unit; absolute overwrites replay the same values. The one window where the DB
@@ -412,11 +445,12 @@ D9 the login server never writes the ledger. D10 no GM bypass in enforce mode. O
 - R9 (review finding 4, left as is) A holder loaded and wholly forgotten between a sweep read's enqueue and its
   completion, and written in between, would have the rows as read burned, older than the table's. No flow reaches it
   (a gone holder cannot be loaded); were one to, the next audit reads the drift and adjusts it.
-- R10 Before enforce (4.10, not fixed now):
-  (a) a suspect whose rows all prove its own still moves its character's write serial (the burn unit names every
-  suspect, `world_runtime_ledger_audit.cpp` finish_ledger_orphan_sweep), so a preload queued before it is refused
-  for nothing;
-  (b) `m_character_last_write` gains one entry per swept deleted character, never pruned: bounded by deletions;
-  (c) a refused entry `ledger_open` unit puts the predating balances back into the loaded bag through
-  `undo_ledger_postings`, so in enforce mode the settle could trust them for that session. A self-test must drive
-  that refusal before enforce is turned on.
+- R10 Before enforce (4.10) - RESOLVED 2026-11-07 (HB-0890):
+  (a) a suspect whose rows all prove its own still moved its character's write serial. Resolved:
+  `burn_predating_balances` returns whether it burned, and `finish_ledger_orphan_sweep` names only those characters
+  (self-test 21); a preload behind any burn now reads again instead of failing (4.10, 23).
+  (b) `m_character_last_write` gained one entry per swept deleted character, never pruned. Resolved: the
+  `job_write_prune` barrier behind the burn forgets entries still at the burn's serial (4.10, self-test 21).
+  (c) a refused entry `ledger_open` unit put the predating balances back, and in enforce mode the settle DID trust
+  them (self-test 22's control grants them). Resolved: `distrust_on_refusal` marks the keys and `correct_ledger`
+  adopts instead of enforcing them (4.10 "Refused entry opening", self-test 22); one residual window is named there.

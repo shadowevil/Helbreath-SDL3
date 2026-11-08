@@ -274,10 +274,11 @@ namespace hb::server
 			peer.conn.queue_message(refusal->serialize());
 			return;
 		}
-		defer_preload(peer.link_id, *request);
+		defer_preload(peer.link_id, *request, 0);
 	}
 
-	void world_runtime::defer_preload(std::uint64_t link_id, const hb::shared::net::preload_request& request)
+	void world_runtime::defer_preload(std::uint64_t link_id, const hb::shared::net::preload_request& request,
+	                                  int rereads)
 	{
 		// The read IS the barrier (sect. 4.5, P4): on the writer, in queue order, it sees every unit queued
 		// before it - a relog's logout save included - and nothing queued after it.
@@ -288,7 +289,7 @@ namespace hb::server
 		const std::chrono::steady_clock::time_point queued_at = std::chrono::steady_clock::now();
 		m_persistence.enqueue(read_job{
 			std::string(job_preload),
-			[this, link_id, request, barrier_serial, character_id, account_id,
+			[this, link_id, request, barrier_serial, rereads, character_id, account_id,
 			 queued_at](hb::shared::db::connection& connection) -> persistence_completion
 			{
 				// R5: the read uses the writer's connection and copied ids; `this` is only copied into the
@@ -299,15 +300,15 @@ namespace hb::server
 				stored_character loaded = load_stored_character(source, character_id, account_id);
 				loaded.queued_milliseconds = milliseconds(began - queued_at).count();
 				loaded.read_milliseconds = milliseconds(std::chrono::steady_clock::now() - began).count();
-				return [this, link_id, request, barrier_serial, loaded = std::move(loaded)]() mutable
-				{ answer_preload(link_id, request, barrier_serial, std::move(loaded)); };
+				return [this, link_id, request, barrier_serial, rereads, loaded = std::move(loaded)]() mutable
+				{ answer_preload(link_id, request, barrier_serial, rereads, std::move(loaded)); };
 			}});
 	}
 
 	void world_runtime::answer_preload(std::uint64_t link_id, const hb::shared::net::preload_request& request,
-	                                   std::uint64_t barrier_serial, stored_character loaded)
+	                                   std::uint64_t barrier_serial, int rereads, stored_character loaded)
 	{
-		if (m_deferred_preloads.erase(request.ticket) == 0)
+		if (!m_deferred_preloads.contains(request.ticket))
 		{
 			log::info("preload [ticket {}] cancelled while its read was queued - nothing reserved", request.ticket);
 			return;
@@ -315,23 +316,40 @@ namespace hb::server
 		hb::shared::net::connection* peer = find_peer(link_id);
 		if (peer == nullptr)
 		{
+			m_deferred_preloads.erase(request.ticket);
 			log::warning("preload [ticket {}] dropped: its login link closed while the read was queued",
 			             request.ticket);
 			return;
 		}
 		hb::shared::net::preload_response response;
+		response.ticket = request.ticket;
 		if (written_since(static_cast<std::int64_t>(request.character_id), barrier_serial))
 		{
-			// It played and left again behind the read, so what was read is already stale.
-			log::warning("preload refused for character {}: written again while its read was queued",
-			             request.character_id);
-			response.ticket = request.ticket;
-			response.result = hb::shared::net::preload_result::server_error;
+			// Written behind the read (it played and left, or a sweep burned its rows): what was read is stale.
+			const std::optional<hb::shared::net::preload_response> refusal = unsaveable_refusal(request);
+			if (rereads < preload_rereads_max && !refusal.has_value())
+			{
+				log::info("preload [ticket {}]: character {} written again while its read was queued - read again",
+				          request.ticket, request.character_id);
+				defer_preload(link_id, request, rereads + 1); // the ticket stays deferred, so a cancel still lands
+				return;
+			}
+			if (refusal.has_value())
+			{
+				response = *refusal;
+			}
+			else
+			{
+				log::warning("preload refused for character {}: written again behind {} read(s)", request.character_id,
+				             rereads + 1);
+				response.result = hb::shared::net::preload_result::server_error;
+			}
 		}
 		else
 		{
 			response = handle_preload(request, monotonic_seconds(), std::move(loaded));
 		}
+		m_deferred_preloads.erase(request.ticket);
 		peer->queue_message(response.serialize());
 	}
 

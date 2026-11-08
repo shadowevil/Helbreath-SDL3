@@ -140,6 +140,20 @@ namespace hb::server
 			}
 			return units;
 		}
+		// HB-0890: the read jobs with this label enqueued and not yet handed to the worker, in queue order.
+		[[nodiscard]] std::vector<read_job> self_test_outgoing_reads(std::string_view label) const
+		{
+			std::vector<read_job> jobs;
+			for (const queued_item& item : m_outgoing)
+			{
+				const read_job* job = std::get_if<read_job>(&item.body);
+				if (job != nullptr && job->label == label)
+				{
+					jobs.push_back(*job);
+				}
+			}
+			return jobs;
+		}
 #endif
 
 	private:

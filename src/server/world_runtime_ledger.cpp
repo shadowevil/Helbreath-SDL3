@@ -242,6 +242,7 @@ namespace hb::server
 
 	void world_runtime::settle_ledger()
 	{
+		std::erase_if(m_ledger_untrusted, [this](const ledger_key& key) { return !m_ledger.is_loaded(key.account); });
 		if (m_now_seconds < m_ledger_settle_after)
 		{
 			return; // backing off after a refused settle or rewrite; what is touched waits
@@ -262,15 +263,12 @@ namespace hb::server
 			return;
 		}
 		write_unit unit = atomic_unit(unit_ledger_settle);
-		world_runtime* const owner = this;
-		unit.on_refused = [owner]()
-		{
-			++owner->m_ledger_refusals; // HB-0889: an audit read that overlapped it is read again
-			owner->m_ledger_settle_after = owner->m_now_seconds + ledger_refusal_backoff_seconds;
-		};
 		const std::map<ledger_key, std::int64_t> touched = std::move(m_ledger_touched);
 		m_ledger_touched.clear();
 		std::vector<std::int64_t> characters;
+		// HB-0890: an untrusted key is settled once (adopted or found equal), then trusted again. An adopted one is
+		// re-marked if this unit is refused, unless its holder was loaded again since (key -> load generation now).
+		std::map<ledger_key, std::uint64_t> adopted;
 		for (const auto& [key, cause] : touched)
 		{
 			if (!m_ledger.is_loaded(key.account))
@@ -278,16 +276,38 @@ namespace hb::server
 				continue;
 			}
 			const std::optional<std::int64_t> actual = ledger_actual(key.account, static_cast<int>(key.item_id));
-			if (!actual.has_value() || *actual == m_ledger.balance(key))
+			if (!actual.has_value())
 			{
 				continue;
 			}
-			correct_ledger(unit, key, *actual, ledger_check_point::stack_change, cause);
-			if (key.account.kind == ledger_holder::bag)
+			const bool posted = *actual != m_ledger.balance(key);
+			if (posted)
 			{
-				characters.push_back(key.account.id);
+				correct_ledger(unit, key, *actual, ledger_check_point::stack_change, cause);
+				if (key.account.kind == ledger_holder::bag)
+				{
+					characters.push_back(key.account.id);
+				}
+			}
+			if (m_ledger_untrusted.erase(key) > 0 && posted)
+			{
+				adopted[key] = ledger_load_generation(key.account);
 			}
 		}
+		world_runtime* const owner = this;
+		unit.on_refused = [owner, adopted]()
+		{
+			++owner->m_ledger_refusals; // HB-0889: an audit read that overlapped it is read again
+			owner->m_ledger_settle_after = owner->m_now_seconds + ledger_refusal_backoff_seconds;
+			// the adoption did not land: its undo put the balances back, so they stay untrusted
+			for (const auto& [key, generation] : adopted)
+			{
+				if (owner->m_ledger.is_loaded(key.account) && owner->ledger_load_generation(key.account) == generation)
+				{
+					owner->m_ledger_untrusted.insert(key);
+				}
+			}
+		};
 		enqueue_characters_unit(std::move(unit), characters);
 	}
 
@@ -310,6 +330,34 @@ namespace hb::server
 		// Enqueued now, beside the on_refused fix that runs next: a later unit may have written values that still
 		// counted the refused postings.
 		enqueue_ledger_rewrite(std::move(rewrite));
+	}
+
+	void world_runtime::distrust_on_refusal(write_unit& unit)
+	{
+		std::set<ledger_key> keys;
+		for (const ledger_delta& posting : unit.ledger)
+		{
+			const ledger_account account{.kind = static_cast<ledger_holder>(posting.holder_kind), .id = posting.holder_id};
+			if (!is_world_account(account))
+			{
+				keys.insert({.account = account, .item_id = posting.item_id});
+			}
+		}
+		if (keys.empty())
+		{
+			return;
+		}
+		// Runs after undo_ledger_postings has put the balances back and touched them, before this pass's settle.
+		world_runtime* const owner = this;
+		persistence_completion earlier = std::move(unit.on_refused);
+		unit.on_refused = [owner, keys, earlier]()
+		{
+			if (earlier)
+			{
+				earlier();
+			}
+			owner->m_ledger_untrusted.insert(keys.begin(), keys.end());
+		};
 	}
 
 	void world_runtime::enqueue_ledger_rewrite(std::set<ledger_key> keys)
@@ -518,7 +566,9 @@ namespace hb::server
 			row.cause = cause;
 		}
 		row.corrected_at = now;
-		row.is_enforced = m_ledger_enforce && enforce_stack(unit, key, ledger, entering);
+		// HB-0890: a balance a refused entry opening put back may be a reused id's; the stack is never set to it
+		row.is_enforced =
+			m_ledger_enforce && !m_ledger_untrusted.contains(key) && enforce_stack(unit, key, ledger, entering);
 		// Not enforced (grace, or the stack could not be set): the ledger adopts what the holder holds now, so the
 		// same key is not corrected again next pass.
 		std::int64_t held_now = actual;
@@ -734,10 +784,19 @@ namespace hb::server
 		// A forget still waiting from the last leave is cancelled: the balances below replace the bag's and the pool's,
 		// and its letters stay as the mirror kept them (check_letter_ledger skips a loaded letter).
 		m_ledger_leaving.erase(session.character_id);
+		// loaded again from the table below: a refusal of this entry's opening marks them afresh
+		std::set<ledger_account> reloaded{bag};
 		m_ledger.forget_holder(bag);
 		for (const buyback_pool_row& pooled : session.buyback_pool)
 		{
 			m_ledger.forget_holder(buyback_of(pooled.id));
+			reloaded.insert(buyback_of(pooled.id));
+		}
+		std::erase_if(m_ledger_untrusted, [&reloaded](const ledger_key& key) { return reloaded.contains(key.account); });
+		const std::uint64_t generation = ++m_ledger_load_serial;
+		for (const ledger_account account : reloaded)
+		{
+			m_ledger_load_generations[account] = generation;
 		}
 		for (const stored_balance& stored : balances)
 		{
@@ -870,8 +929,15 @@ namespace hb::server
 				continue; // returned to its sender, who is online and holds it now
 			}
 			m_ledger.forget_holder(account);
+			m_ledger_load_generations.erase(account);
 		}
 		m_ledger_leaving.erase(leaving);
+	}
+
+	std::uint64_t world_runtime::ledger_load_generation(ledger_account account) const
+	{
+		const auto found = m_ledger_load_generations.find(account);
+		return found != m_ledger_load_generations.end() ? found->second : 0;
 	}
 
 	void world_runtime::check_letter_ledger(client_session& session, const std::vector<stored_balance>& balances)

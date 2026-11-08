@@ -289,7 +289,7 @@ namespace hb::server
 		return check.ok();
 	}
 
-	// HB-0889: the audit and the orphan sweep (contract sect. 4.10), cases 8-20. The reads run over the scripted store;
+	// HB-0889: the audit and the orphan sweep (contract sect. 4.10), cases 8-23. The reads run over the scripted store;
 	// the completions are driven with the values a read would hand them, as finish_ledger_forget's are.
 	bool world_runtime::self_test_ledger_audit(hb::shared::db::database& world, map_service& maps)
 	{
@@ -823,7 +823,214 @@ namespace hb::server
 		          sim.written_since(raced_bag.id, before_burn) && sim.written_since(raced_gone.id, before_burn),
 		      "ledger sweep: a character with a preload reserved, or written since the read was queued (an id reused in "
 		      "the read window too), is left to its entry; a burn counts as the character's write, so a preload read "
-		      "queued before it is refused as written since");
+		      "queued before it reads again");
+
+		// --- 21. HB-0890 R10 (a, b): only a burned suspect is written; its entry is pruned behind the burn ---
+		const ledger_account burned_bag = bag_of(reused_character + 4);
+		const ledger_account rewritten_bag = bag_of(reused_character + 5);
+		const ledger_account own_bag = bag_of(reused_character + 6);
+		const std::uint64_t before_sweep = sim.m_write_serial;
+		const std::size_t prunes_before = rig.writer.self_test_outgoing_reads(job_write_prune).size();
+		sweep_read(ledger_holder::bag, {},
+		           ledger_orphan_read{.suspects = {orphan_row(burned_bag, gold_id, stale_gold, written_before),
+		                                           orphan_row(rewritten_bag, gold_id, stale_gold, written_before),
+		                                           orphan_row(own_bag, gold_id, stale_gold, written_since)},
+		                              .created_at = {{burned_bag.id, reused_created},
+		                                             {rewritten_bag.id, reused_created},
+		                                             {own_bag.id, reused_created}}});
+		const std::vector<read_job> prunes = rig.writer.self_test_outgoing_reads(job_write_prune);
+		const bool only_burned = sim.written_since(burned_bag.id, before_sweep) &&
+		                         sim.written_since(rewritten_bag.id, before_sweep) &&
+		                         !sim.m_character_last_write.contains(own_bag.id) && prunes.size() == prunes_before + 1;
+		sim.m_character_last_write[rewritten_bag.id] = ++sim.m_write_serial; // it entered and was written since
+		const std::uint64_t rewritten_serial = sim.m_write_serial;
+		// the queued prune barrier run as the worker runs a read, its completion applied as the tick applies it
+		scripted_persistence_backend prune_backend(std::vector<scripted_persistence_backend::scripted_failure>{});
+		if (!prunes.empty())
+		{
+			const persistence_completion pruned = prune_backend.run_read(prunes.back().work);
+			if (pruned)
+			{
+				pruned();
+			}
+		}
+		check(only_burned && !sim.m_character_last_write.contains(burned_bag.id) &&
+		          sim.m_character_last_write.at(rewritten_bag.id) == rewritten_serial,
+		      "ledger sweep: a suspect whose rows all prove its own is not written; a burned one is, and a barrier behind "
+		      "the burn forgets that entry unless the character was written again since");
+
+		// --- 22. HB-0890 R10 (c): a refused entry opening's put-back balances are never trusted by an enforcing settle ---
+		constexpr std::int64_t guid_floor = 98'900'000;
+		constexpr std::int64_t flag_floor = 8896;
+		check(sim.m_item_guids.seed(guid_floor) && sim.m_flag_event_ids.seed(flag_floor),
+		      "ledger refused opening: the item and flag id sequences seeded");
+		sim.m_ledger_enforce = true;
+		const std::int64_t own_gold = sim.ledger_bag_units(reused, static_cast<int>(gold_id));
+		const ledger_key reused_gold{.account = reused_bag, .item_id = gold_id};
+		const ledger_key reused_arrows{.account = reused_bag, .item_id = arrows_id}; // marked too, and found equal
+		const auto marked = [&sim](const ledger_key& key) { return sim.m_ledger_untrusted.contains(key); };
+		// the entry burns the reused id's balance, then the worker refuses the opening: hook, on_refused, this pass's settle
+		const auto refuse_opening = [&](bool distrusted)
+		{
+			write_unit opening = atomic_unit(unit_ledger_open);
+			sim.check_entry_ledger(reused, {}, {orphan_row(reused_bag, gold_id, stale_gold, written_before)}, opening,
+			                       reused_created);
+			sim.distrust_on_refusal(opening);
+			// burned, and what the bag holds opened or adopted
+			const bool burned_at_entry =
+				balance(reused_bag, gold_id) == sim.ledger_bag_units(reused, static_cast<int>(gold_id)) &&
+				static_cast<bool>(opening.on_refused);
+			sim.undo_ledger_postings(opening.ledger);
+			const bool put_back = balance(reused_bag, gold_id) == stale_gold;
+			if (distrusted)
+			{
+				opening.on_refused();
+				sim.m_ledger_untrusted.insert(reused_arrows);
+				sim.ledger_touch(reused_bag, arrows_id);
+			}
+			sim.m_ledger_settle_after = sim.m_now_seconds;
+			sim.settle_ledger();
+			return burned_at_entry && put_back;
+		};
+		const bool refused = refuse_opening(true);
+		const bool adopted = sim.ledger_bag_units(reused, static_cast<int>(gold_id)) == own_gold &&
+		                     balance(reused_bag, gold_id) == own_gold;
+		const bool mark_cleared = !marked(reused_gold) && !marked(reused_arrows);
+		// the worker refuses the newest settle unit: the ledger hook, then its on_refused
+		const auto refuse_last_settle = [&]()
+		{
+			std::vector<write_unit> settles = units_with(unit_ledger_settle);
+			if (settles.empty())
+			{
+				return;
+			}
+			sim.undo_ledger_postings(settles.back().ledger);
+			if (settles.back().on_refused)
+			{
+				settles.back().on_refused();
+			}
+		};
+		refuse_last_settle();
+		const bool remarked = marked(reused_gold) && !marked(reused_arrows);
+		// adopted again past the back-off; this time the bag reloads before that settle is refused
+		sim.m_ledger_settle_after = sim.m_now_seconds;
+		sim.settle_ledger();
+		const bool readopted = !marked(reused_gold) && balance(reused_bag, gold_id) == own_gold;
+		write_unit reload = atomic_unit(unit_ledger_open);
+		sim.check_entry_ledger(reused, {}, {}, reload, std::nullopt);
+		refuse_last_settle();
+		const bool reload_unmarked = !marked(reused_gold);
+		// a real drift later in the session is enforced again: the ledger says more than the bag shows
+		sim.m_ledger_settle_after = sim.m_now_seconds;
+		const std::int64_t held_before = sim.ledger_bag_units(reused, static_cast<int>(gold_id));
+		sim.m_ledger.set_balance(reused_gold, held_before + drift);
+		sim.ledger_touch(reused_bag, static_cast<int>(gold_id));
+		sim.settle_ledger();
+		const bool drift_enforced = sim.ledger_bag_units(reused, static_cast<int>(gold_id)) == held_before + drift;
+		// the control: the same refusal with nothing marked, which is how the settle read it before this fix
+		const bool control_refused = refuse_opening(false);
+		const bool control_trusted = sim.ledger_bag_units(reused, static_cast<int>(gold_id)) == stale_gold;
+		sim.m_ledger_enforce = false;
+		check(refused && adopted && mark_cleared && remarked && readopted && reload_unmarked && drift_enforced &&
+		          control_refused && control_trusted,
+		      "ledger refused opening: the burned reused-id balance it puts back is adopted away, never enforced into the "
+		      "bag (unmarked, an enforcing settle would have granted it); that settle clears the marks, and its refusal "
+		      "re-marks only the key it posted to, never after a reload; a later drift is enforced");
+
+		// --- 23. HB-0890: a preload written behind its read reads again, up to preload_rereads_max, then is refused ---
+		namespace net = hb::shared::net;
+		constexpr std::uint64_t test_link = 9890;
+		constexpr std::uint64_t closed_link = 9891;
+		constexpr std::int64_t reread_character = 98950;
+		constexpr std::int64_t reread_account = 98960;
+		constexpr std::size_t roomy_world = 16;
+		sim.m_max_players = roomy_world;
+		sim.m_peers.push_back(peer_session{net::connection(net::tcp_socket{})});
+		sim.m_peers.back().verified = true;
+		sim.m_peers.back().link_id = test_link;
+		const net::connection& link = sim.m_peers.back().conn;
+		const auto request_for = [](std::string ticket, std::int64_t offset)
+		{
+			net::preload_request request;
+			request.ticket = std::move(ticket);
+			request.account_id = static_cast<std::uint64_t>(reread_account + offset);
+			request.character_id = static_cast<std::uint64_t>(reread_character + offset);
+			request.character_name = "rereadhero";
+			return request;
+		};
+		const auto read_back = []()
+		{
+			stored_character read;
+			read.status = stored_character_status::loaded;
+			return read;
+		};
+		// the one preload_response queued on the link from byte `from` on
+		const auto answered = [&link](std::size_t from) -> std::optional<net::preload_response>
+		{
+			const std::vector<std::uint8_t>& bytes = link.queued_bytes();
+			if (bytes.size() <= from + net::frame_header_size)
+			{
+				return std::nullopt;
+			}
+			net::message one;
+			one.payload.assign(bytes.begin() + static_cast<std::ptrdiff_t>(from + net::frame_header_size), bytes.end());
+			return net::preload_response::deserialize(one);
+		};
+		const auto write_behind = [&sim](const net::preload_request& request)
+		{ sim.m_character_last_write[static_cast<std::int64_t>(request.character_id)] = ++sim.m_write_serial; };
+		const std::size_t reads_at_start = rig.writer.self_test_outgoing_reads(job_preload).size();
+
+		const net::preload_request once = request_for("reread-once", 0);
+		sim.defer_preload(test_link, once, 0);
+		const std::uint64_t first_barrier = sim.m_write_serial;
+		write_behind(once);
+		const std::size_t mark_once = link.queued_bytes().size();
+		sim.answer_preload(test_link, once, first_barrier, 0, read_back());
+		const bool read_again = rig.writer.self_test_outgoing_reads(job_preload).size() == reads_at_start + 2 &&
+		                        sim.m_deferred_preloads.contains(once.ticket) &&
+		                        !sim.m_pending.has_character(reread_character) && link.queued_bytes().size() == mark_once;
+		sim.answer_preload(test_link, once, sim.m_write_serial, 1, read_back());
+		const std::optional<net::preload_response> once_answer = answered(mark_once);
+		const bool reserved_after = once_answer.has_value() && once_answer->result == net::preload_result::ok &&
+		                            once_answer->ticket == once.ticket && sim.m_pending.has_character(reread_character) &&
+		                            !sim.m_deferred_preloads.contains(once.ticket);
+		sim.m_pending.cancel(once.ticket);
+
+		const net::preload_request capped = request_for("reread-capped", 1);
+		sim.defer_preload(test_link, capped, preload_rereads_max);
+		const std::uint64_t last_barrier = sim.m_write_serial;
+		write_behind(capped);
+		const std::size_t reads_capped = rig.writer.self_test_outgoing_reads(job_preload).size();
+		const std::size_t mark_capped = link.queued_bytes().size();
+		sim.answer_preload(test_link, capped, last_barrier, preload_rereads_max, read_back());
+		const std::optional<net::preload_response> capped_answer = answered(mark_capped);
+		const bool refused_at_cap = capped_answer.has_value() &&
+		                            capped_answer->result == net::preload_result::server_error &&
+		                            !sim.m_pending.has_character(reread_character + 1) &&
+		                            !sim.m_deferred_preloads.contains(capped.ticket) &&
+		                            rig.writer.self_test_outgoing_reads(job_preload).size() == reads_capped;
+
+		// a cancel or a closed link while the second read is queued: nothing reserved, nothing read again
+		const net::preload_request cancelled = request_for("reread-cancelled", 2);
+		const net::preload_request orphaned = request_for("reread-orphaned", 3);
+		sim.defer_preload(test_link, cancelled, 1);
+		sim.defer_preload(closed_link, orphaned, 1);
+		const std::uint64_t pair_barrier = sim.m_write_serial;
+		write_behind(cancelled);
+		write_behind(orphaned);
+		sim.m_deferred_preloads.erase(cancelled.ticket); // route_preload_cancel
+		const std::size_t reads_pair = rig.writer.self_test_outgoing_reads(job_preload).size();
+		const std::size_t mark_pair = link.queued_bytes().size();
+		sim.answer_preload(test_link, cancelled, pair_barrier, 1, read_back());
+		sim.answer_preload(closed_link, orphaned, pair_barrier, 1, read_back());
+		const bool dropped = rig.writer.self_test_outgoing_reads(job_preload).size() == reads_pair &&
+		                     link.queued_bytes().size() == mark_pair && !sim.m_deferred_preloads.contains(orphaned.ticket) &&
+		                     !sim.m_pending.has_character(reread_character + 2) &&
+		                     !sim.m_pending.has_character(reread_character + 3);
+		sim.m_peers.clear();
+		check(read_again && reserved_after && refused_at_cap && dropped,
+		      "preload: written behind its read, it is read again and answered from that read; past preload_rereads_max "
+		      "it is refused as server_error; a cancel or a closed link while queued reserves nothing");
 		return check.ok();
 	}
 
