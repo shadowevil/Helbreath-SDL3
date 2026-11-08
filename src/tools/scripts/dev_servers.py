@@ -1,6 +1,6 @@
 """dev_servers.py - keeps the login + world servers running for local play.
 
-    python src/tools/scripts/dev_servers.py [--configuration Debug|Release] [--no-deploy] [--allow-destructive-schema] [--reorder-columns]
+    python src/tools/scripts/dev_servers.py [--configuration Debug|Release] [--no-deploy] [--allow-destructive-schema] [--reorder-columns] [--accept-changed-migration ID ...]
 
 Runs both servers against the persistent bin/server config + databases (so accounts/characters
 survive restarts), monitors them, and auto-restarts the pair whenever either exits - so you never
@@ -33,6 +33,9 @@ build/bin holds another agent's unverified server build and the live pair must n
 columns (the DEV opt-in; the server keeps a __pd_ copy first). Restarts after that run without it.
 --reorder-columns likewise passes --reorder-columns to the FIRST start only, to move existing columns to the
 declared order (a new column placed mid-table).
+--accept-changed-migration ID (repeatable) passes each id to the FIRST world start only (DEV): that completed
+migration, whose file changed, has its new checksum recorded and is never re-run (HB-0879, Schemata SCH-0062). Every
+other changed migration is still refused. The login server never gets it.
 
 --server-dir / --bin-dir exist so the supervisor can be exercised against a scratch folder; leave them off.
 Windows only (tasklist / taskkill, kernel32).
@@ -85,6 +88,7 @@ class Supervisor:
 		self.pid_file = self.server_dir / "supervisor.pid"
 		self.allow_destructive_schema = args.allow_destructive_schema
 		self.reorder_columns = args.reorder_columns
+		self.accept_changed_migrations = list(args.accept_changed_migration or [])
 
 	def log(self, message: str) -> None:
 		line = f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {message}\r\n"
@@ -162,7 +166,13 @@ class Supervisor:
 			arguments.append("--reorder-columns")
 			self.log("this start reorders columns to the declared order (--reorder-columns)")
 			self.reorder_columns = False
-		processes = [subprocess.Popen([str(self.server_dir / f"{name}.exe"), *arguments], cwd=str(self.server_dir),
+		world_only = []
+		for migration_id in self.accept_changed_migrations:
+			world_only += ["--accept-changed-migration", migration_id]
+			self.log("this world start accepts the changed checksum of migration " + migration_id)
+		self.accept_changed_migrations = []
+		processes = [subprocess.Popen([str(self.server_dir / f"{name}.exe"), *arguments,
+			*(world_only if name == "worldserver" else [])], cwd=str(self.server_dir),
 			creationflags=CREATE_NO_WINDOW, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 			for name in SERVER_NAMES]
 		return processes[0], processes[1]
@@ -310,6 +320,8 @@ def main() -> int:
 	parser.add_argument("--no-deploy", action="store_true", help="restart the copies already in bin/server without copying the build over them")
 	parser.add_argument("--allow-destructive-schema", action="store_true", help="pass --allow-destructive-schema to the first start only")
 	parser.add_argument("--reorder-columns", action="store_true", help="pass --reorder-columns to the first start only")
+	parser.add_argument("--accept-changed-migration", action="append", metavar="ID",
+		help="accept this completed migration's changed checksum on the first world start only (DEV, HB-0879); repeatable")
 	parser.add_argument("--crash-loop-count", type=int, default=3)
 	parser.add_argument("--crash-loop-window-seconds", type=int, default=30)
 	parser.add_argument("--restart-backoff-seconds", type=int, default=2)

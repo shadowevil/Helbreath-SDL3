@@ -95,6 +95,11 @@ namespace hb::client::chat_history_file
 		return std::format("{:02}:{:02}", minute_of_day / minutes_per_hour, minute_of_day % minutes_per_hour);
 	}
 
+	std::string date_time_text(std::int64_t unix_seconds)
+	{
+		return std::format("{:%Y-%m-%d %H:%M}", std::chrono::floor<std::chrono::minutes>(local_time(unix_seconds)));
+	}
+
 	std::filesystem::path session_path(const std::filesystem::path& root, std::string_view character,
 	                                   std::int64_t session_start)
 	{

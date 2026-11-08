@@ -400,7 +400,7 @@ namespace hb::server
 			return notice_code::brew_beyond_skill; // names no recipe, known or not
 		}
 		const bool inputs_held = std::ranges::all_of(
-			recipe.inputs, [&session](const recipe_item& input) { return bag_units_of(session, input.item_id) >= input.qty; });
+			recipe.inputs, [this, &session](const recipe_item& input) { return usable_bag_units(session, input.item_id) >= input.qty; });
 		if (!inputs_held)
 		{
 			return notice_code::cook_missing_ingredients;
@@ -451,8 +451,8 @@ namespace hb::server
 			asked[slot.item_id] += slot.qty;
 			lines.push_back(recipe_item{.item_id = slot.item_id, .qty = slot.qty});
 		}
-		const bool slots_held = std::ranges::all_of(asked, [&session](const auto& line)
-		                                            { return bag_units_of(session, line.first) >= line.second; });
+		const bool slots_held = std::ranges::all_of(asked, [this, &session](const auto& line)
+		                                            { return usable_bag_units(session, line.first) >= line.second; });
 		if (!slots_held)
 		{
 			send_brew_notice(session, net::notice_code::cook_missing_ingredients);
@@ -561,7 +561,7 @@ namespace hb::server
 		take_recipe_inputs(session, recipe, stamp, unit);
 		if (succeeded)
 		{
-			grant_recipe_outputs(session, recipe, stamp, unit);
+			grant_recipe_outputs(session, recipe, stamp, unit, item_origin_kind::alchemy);
 		}
 		if (discovered)
 		{

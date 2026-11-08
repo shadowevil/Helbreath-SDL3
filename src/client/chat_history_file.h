@@ -44,6 +44,8 @@ namespace hb::client::chat_history_file
 
 	// "HH:MM" on the local clock (UTC when the machine has no time-zone database); a line caches it once
 	[[nodiscard]] std::string clock_text(std::int64_t unix_seconds);
+	// "YYYY-MM-DD HH:MM" on the same local clock (HB-0886: a ban's end)
+	[[nodiscard]] std::string date_time_text(std::int64_t unix_seconds);
 
 	// <root>/chat_history/character_<name>_<YYYYMMDD-HHMMSS>.jsonl, the stamp being the session start in UTC (no
 	// daylight-saving repeat); an existing file of that name gets a _2, _3 ... suffix so two sessions never share one.

@@ -57,6 +57,8 @@ namespace hb::client
 			std::size_t uploads = 0;  // chunks sent to the GPU this frame
 			double prepare_ms = 0.0;  // building the runs and presses, main thread
 			std::size_t pressing_tiles = 0; // map tiles pressing this frame (objects with a displace weight)
+			std::size_t press_pages = 0;    // HB-0884: press map pages in use (tiles something may press)
+			std::size_t press_jobs = 0;     // ... and those made again this frame
 		};
 #endif
 
@@ -87,6 +89,8 @@ namespace hb::client
 		void open_front_row(int tile_x, int tile_y);
 		void press_tile(int tile_x, int tile_y, double weight);
 		void press_at(const grass_bake::presser& entity);
+		// HB-0884: grass_presses::shapes_version, so the press map's shapes placed on the GPU are never taken for others
+		void set_press_shapes_version(std::uint64_t version) { m_press_shapes_version = version; }
 
 		// Uploads finished chunks, queues the bakes the view needs and builds this frame's runs. `origin` is where world
 		// (0,0) lands in the world layer. True when grass is under the view.
@@ -115,6 +119,13 @@ namespace hb::client
 		// HB-0818: the wind clock held at `seconds` (the bridge's light clock pin), with no new presses, so two
 		// captures match pixel for pixel; nullopt runs it again from there
 		void pin_clock(std::optional<double> seconds) { m_clock_pin = seconds; }
+		// HB-0884's press map overlay: the map tiles holding a page, each one's page, the map's width in tiles and
+		// where world (0, 0) draws this frame
+		[[nodiscard]] std::span<const std::size_t> paged_tiles() const { return m_paged_tiles; }
+		[[nodiscard]] std::uint32_t page_of(std::size_t tile) const { return m_tile_page[tile] - 1; }
+		[[nodiscard]] int map_width() const { return m_width; }
+		[[nodiscard]] int origin_x() const { return m_origin_x; }
+		[[nodiscard]] int origin_y() const { return m_origin_y; }
 #endif
 
 	private:
@@ -140,6 +151,15 @@ namespace hb::client
 		static constexpr int reach_down_px = grass_bake::reach_down_px;
 		// a root spills at most a tuft radius out of its tile, so the flags the GPU reads reach one tile past the runs
 		static constexpr int flag_margin_tiles = 1;
+		// HB-0884: the press map starts at 64 pages (1 MB on the GPU), doubling as a crowd needs; a body's anchor is a
+		// float on the GPU, so its tiles take a px of slack each side
+		static constexpr std::uint32_t initial_press_pages = 64;
+		static constexpr std::uint32_t press_page_growth = 2;
+		static constexpr int body_press_slack_px = 1;
+		// the placed shapes' cells kept at most (8 MB): past it they are placed again from this frame's bodies only
+		static constexpr std::size_t max_placed_shape_cells = std::size_t{1} << 20;
+		// scan_runs' "no chunk looked up yet": never a real key
+		static constexpr int no_chunk_key = -1;
 
 		// HB-0823: a slider dragging asks for a new look every frame; the bakes take one this often at most, so a running
 		// bake (about 70 ms in Debug) mostly finishes rather than being thrown away
@@ -228,8 +248,45 @@ namespace hb::client
 		// the drawn settings a frame's step closer to the chosen ones
 		void ease_options(double frame_seconds);
 		// this frame's runs, presses and flags over the view (target pixel p shows world pixel p - origin)
-		void build_runs(int width, int height);
-		void add_pressers();
+		void build_runs(renderer& target, int width, int height);
+		// HB-0884: the tiles of the run rect that grow blades in a baked chunk, in painter order; rebuilt only when the
+		// rect, the chunk set or the rect's root flags change
+		void scan_runs(int left, int right, int top, int bottom);
+		// HB-0884: this frame's pressers for the press jobs, their shapes' cells placed once and kept across frames
+		// (sent again only when a shape is added, or with `resend`)
+		void add_pressers(bool resend);
+
+		// HB-0884: a rect of map tiles, inclusive
+		struct tile_rect
+		{
+			int left = 0;
+			int top = 0;
+			int right = -1;
+			int bottom = -1;
+			[[nodiscard]] bool operator==(const tile_rect&) const = default;
+		};
+		// a presser as the press map's pages were made from it: what it was (its shape only compared, never read, since
+		// grass_presses may have let the shape go) and the tiles it could press
+		struct shown_presser
+		{
+			grass_bake::presser entity{};
+			tile_rect tiles{};
+		};
+		// HB-0884: the press map over the flag rect (`right`, `bottom` its far tiles): what changed since the pages were
+		// made, the pages placed for the tiles something may press, and this frame's jobs for the ones to make again
+		void update_press_map(renderer& target, int right, int bottom);
+		// the bodies and pressing tiles against those the pages were made from, marking the tiles a change touches;
+		// true when any changed
+		[[nodiscard]] bool note_press_changes();
+		// every tile something may press gets a page and the rest let theirs go; true when the capacity grew
+		[[nodiscard]] bool place_press_pages();
+		void queue_press_jobs(bool full);
+		// the tiles a presser's shape can reach (a px past it either side for its float anchor), unclipped
+		[[nodiscard]] static tile_rect body_tiles(const grass_bake::presser& entity);
+		// the tiles a pressing tile's press can reach
+		[[nodiscard]] tile_rect tiles_round(std::size_t at) const;
+		// `rect` inside this frame's flag rect, each tile's stamp set to m_press_mark (and listed in `fresh` if new)
+		void mark_tiles(const tile_rect& rect, std::vector<std::uint32_t>& stamps, std::vector<std::size_t>* fresh);
 
 		int m_width = 0; // tiles
 		int m_height = 0;
@@ -266,18 +323,64 @@ namespace hb::client
 
 		// this frame's pass: the runs in painter order and what they read (grass_gpu.h)
 		std::vector<grass_run> m_runs;
-		std::vector<std::uint32_t> m_press_list;
-		std::vector<grass_gpu_presser> m_gpu_pressers;
-		std::vector<grass_shape_cell> m_shape_cells;
+		std::vector<grass_gpu_presser> m_gpu_pressers; // each job's bodies, filled only on a frame with press jobs
+		std::vector<grass_gpu_presser> m_body_pressers; // the frame's bodies once each, in order (add_pressers)
 		std::vector<std::uint32_t> m_flag_rect;
-		// build_runs' scratch, reused so a frame allocates nothing: each shape's first cell, a tile row's bodies
+		// HB-0884: every shape placed so far this shapes version, its first cell in m_shape_cells; the GPU holds the
+		// same cells, sent only on a frame that changed them (m_send_shape_cells)
+		std::vector<grass_shape_cell> m_shape_cells;
 		std::unordered_map<const grass_bake::press_shape*, std::uint32_t> m_placed_shapes;
-		std::vector<std::uint32_t> m_row_entities;
-		int m_press_front_px = 0; // grass_pass::press_front_px, from add_pressers
+		std::uint64_t m_press_shapes_version = 0;  // set_press_shapes_version
+		std::uint64_t m_placed_shapes_version = 0; // the version m_placed_shapes was placed under
+		bool m_send_shape_cells = false;
+		int m_press_front_px = 0; // grass_pass::press_front_px, from note_press_changes
+		// an object's press reach past its footprint and its extra toward the viewer (grass_pass::object_*_px)
+		float m_object_reach_px = 0.0f;
+		float m_object_front_px = 0.0f;
+
+		// HB-0884: the press map. Its pages are placed per map tile and kept while something may press the tile; one is
+		// made again only when a presser or pressing tile that reaches it changes, or the GPU lost the map
+		std::vector<std::uint32_t> m_tile_page;       // per map tile: its page + 1, 0 = none
+		std::vector<std::size_t> m_paged_tiles;       // the tiles holding one
+		std::vector<std::uint32_t> m_free_pages;
+		std::uint32_t m_pages_used = 0;               // pages ever handed out this map (the high-water mark)
+		std::uint32_t m_page_capacity = 0;            // grass_pass::press_pages
+		std::vector<std::uint32_t> m_press_wanted;    // per map tile: m_press_mark while something may press it
+		std::vector<std::uint32_t> m_press_dirty;     // per map tile: m_press_mark when its page is made again
+		std::vector<std::size_t> m_wanted_tiles;      // this frame's, each once
+		std::uint32_t m_press_mark = 0;               // this frame's stamp in the two above
+		std::vector<std::uint8_t> m_press_weight_shown; // per map tile: the weight the pages were made with
+		std::vector<std::size_t> m_pressing_shown;      // the tiles with one
+		std::vector<shown_presser> m_pressers_shown;    // m_pressers as the pages were made from them
+		tile_rect m_press_rect{};                       // the flag rect the pages lie in
+		float m_press_reach_shown = -1.0f;              // the reach the pages were made with (none yet)
+		float m_press_front_shown = -1.0f;
+		std::vector<grass_press_job> m_press_jobs;      // this frame's
+		std::uint64_t m_press_stamp = 0;                // the last jobs' grass_pass::press_stamp, never reused
 		int m_flag_left = 0;
 		int m_flag_top = 0;
 		int m_flag_width = 0;
 		std::uint32_t m_run_blades = 0;
+		// HB-0884: scan_runs' result and what it was built from
+		struct scanned_tile
+		{
+			int tile_x = 0;
+			int tile_y = 0;
+			int gpu_key = 0;
+			std::uint32_t first = 0;
+			std::uint32_t count = 0;
+		};
+		std::vector<scanned_tile> m_scanned;
+		std::vector<std::uint8_t> m_scanned_roots; // the rect's root flags (tile_blocks_roots, tile_front_row) at the scan
+		std::vector<std::uint8_t> m_roots_now;     // this frame's, compared against m_scanned_roots
+		int m_scanned_left = 0;
+		int m_scanned_right = -1;
+		int m_scanned_top = 0;
+		int m_scanned_bottom = -1;
+		std::uint64_t m_scanned_chunk_set = 0;
+		bool m_scan_valid = false;
+		// bumped whenever m_chunks gains, replaces or loses a chunk (a new gpu_key or cell_start comes with it)
+		std::uint64_t m_chunk_set_version = 0;
 		int m_origin_x = 0;
 		int m_origin_y = 0;
 		double m_seconds = 0.0;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 
@@ -25,12 +26,12 @@ namespace hb::client
 	inline constexpr std::uint32_t grass_patch_shift = 8;
 	inline constexpr std::uint32_t grass_shade_shift = 16;
 	inline constexpr std::uint32_t grass_keep_shift = 16;
-	inline constexpr std::uint32_t grass_press_tiles_shift = 16;
-	// a pressing tile in grass_pass::press_list: x | y << 12 | its displace weight (0..255) << 24 (HB-0745)
-	inline constexpr std::uint32_t grass_press_tile_y_shift = 12;
-	inline constexpr std::uint32_t grass_press_tile_weight_shift = 24;
-	inline constexpr int grass_press_tile_coord_limit = 1 << grass_press_tile_y_shift; // tiles past it never press
+	// a pressing tile's displace weight, 1..255 steps of 0..1
 	inline constexpr double grass_press_weight_steps = 255.0;
+	// HB-0884: the press map's page for a tile, in grass_pass::tile_flags above the flag byte (page + 1; 0 = none)
+	inline constexpr std::uint32_t grass_press_page_shift = 8;
+	// a press job's tile: x | y << 16
+	inline constexpr std::uint32_t grass_press_tile_y_shift = 16;
 	// HB-0827: how far above a body's feet line grass in front of it may draw by default, world px (user, 2026-11-01:
 	// "start 6-8 px"); grass_tiles::feet_cover_default, here so grass_pass can default to it below grass_tiles
 	inline constexpr float grass_feet_cover_default_px = 7.0f;
@@ -49,16 +50,37 @@ namespace hb::client
 	};
 	static_assert(sizeof(grass_gpu_blade) == 32, "grass_compute.hlsl gpu_blade is 32 bytes");
 
-	// One map tile's blades in this frame's painter order, and what presses them.
+	// One map tile's blades in this frame's painter order.
 	struct grass_run
 	{
 		int chunk = 0;               // the field's chunk key (the renderer finds its blades on the GPU)
 		std::uint32_t first = 0;     // the tile's first blade inside its chunk
 		std::uint32_t count = 0;
-		std::uint32_t press_first = 0;   // its entries in grass_pass::press_list: entity indices, then pressing tiles
-		std::uint16_t press_entities = 0;
-		std::uint16_t press_tiles = 0;   // each packed as grass_press_tile_* says
 	};
+
+	// HB-0884: the press map holds, per world px of a pressed tile, what presses a blade rooted there: a page of
+	// tile px x tile px per tile, made again only when what presses it changes (grass_compute.hlsl `press`)
+	inline constexpr std::uint32_t grass_press_page_side_px = 32; // grass_bake::tile_px (checked in grass_field.cpp)
+	inline constexpr std::uint32_t grass_press_page_px = grass_press_page_side_px * grass_press_page_side_px;
+	inline constexpr std::uint32_t grass_press_px_bytes = 16; // strength, body strength, push, unused (floats)
+	// the 3x3 tiles round a page's tile, rows top to bottom, each left to right
+	inline constexpr std::size_t grass_press_neighbours = 9;
+	inline constexpr std::size_t grass_press_weights_per_word = 4;
+
+	// One page to make again this frame, 32 bytes: its tile and the displace weights round it (0 = not pressing).
+	struct grass_press_job
+	{
+		std::uint32_t page = 0;
+		std::uint32_t tile = 0; // x | y << grass_press_tile_y_shift
+		// the neighbours' weights in 0..255 steps, a byte each from the low end of each word
+		std::array<std::uint32_t, (grass_press_neighbours + grass_press_weights_per_word - 1) / grass_press_weights_per_word>
+			weights{};
+		// its bodies in grass_pass::pressers: those whose box reaches its tile, in the frame's order
+		std::uint32_t first_body = 0;
+		std::uint32_t bodies = 0;
+		std::uint32_t unused = 0;
+	};
+	static_assert(sizeof(grass_press_job) == 32, "grass_compute.hlsl press_job is 32 bytes");
 
 	// One body pressing the grass (grass_bake::presser with its shape placed in grass_pass::shape_cells), 32 bytes.
 	struct grass_gpu_presser
@@ -103,10 +125,15 @@ namespace hb::client
 	{
 		grass_quality quality = grass_quality::standard;
 		std::span<const grass_run> runs;
-		std::span<const std::uint32_t> press_list;
-		std::span<const grass_gpu_presser> pressers;
+		// HB-0884: the press map's pages made again this frame, and what they read (empty when none changed)
+		std::span<const grass_press_job> press_jobs;
+		std::span<const grass_gpu_presser> pressers; // each job's bodies, one list after another
 		std::span<const grass_shape_cell> shape_cells;
-		std::span<const std::uint32_t> tile_flags; // flag_width wide, from tile (flag_left, flag_top)
+		std::uint32_t press_pages = 0;  // the map's page capacity: a bigger one is made fresh, every page in the jobs
+		std::uint64_t press_stamp = 0;  // the jobs' stamp, handed back by renderer::grass_press_stamp once recorded
+		bool press_full = true;         // the jobs remake every page in use
+		// flag_width wide, from tile (flag_left, flag_top): grass_bake tile_* | press page << grass_press_page_shift
+		std::span<const std::uint32_t> tile_flags;
 		int flag_left = 0;
 		int flag_top = 0;
 		int flag_width = 0;

@@ -17,6 +17,9 @@ namespace hb::client
 		std::string account;
 		std::string password;
 		std::vector<hb::shared::net::character_summary> characters;
+		// HB-0886: this login's connection ledger row from the login reply, returned on enter_game_request; 0 once
+		// signed out
+		std::uint64_t ledger_id = 0;
 
 		// HB-0573 v2: server build window minus ours, learned from a clock_skew refusal; 0 until then. Every
 		// build token this session signs carries it.

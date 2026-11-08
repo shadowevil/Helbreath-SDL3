@@ -149,6 +149,12 @@ namespace hb::server
 		  m_npc_activation_radius_tiles(activation_radius_tiles(config.creatures.activation_view_percent))
 	{
 		m_statistics.set_sessions_kept(config.statistics.sessions_kept); // HB-0794: the boot value, not only a reload's
+		m_ledger_enforce = config.ledger_enforce; // HB-0887
+		m_ledger_audit_minutes = config.ledger_audit_minutes; // HB-0889
+		// HB-0887: a refused unit's postings leave the mirror; set before the first pump applies a completion
+		world_runtime* const ledger_owner = this;
+		m_persistence.set_ledger_refusal([ledger_owner](const std::vector<ledger_delta>& postings)
+		                                 { ledger_owner->undo_ledger_postings(postings); });
 		m_starting_map_id = m_maps.id_of(hb::shared::game::starting_map_name).value_or(no_map_id);
 		m_aresden_home_map_id = m_maps.id_of(aresden_home_map).value_or(no_map_id);
 		m_elvine_home_map_id = m_maps.id_of(elvine_home_map).value_or(no_map_id);
@@ -398,6 +404,8 @@ namespace hb::server
 		m_leveling = config.leveling;
 		m_shop_rates = config.shop;
 		m_buyback_pool_max = config.buyback_pool_max; // a lower cap trims at the next sale or shop open
+		m_ledger_enforce = config.ledger_enforce;     // HB-0887: the next mismatch follows the new mode
+		m_ledger_audit_minutes = config.ledger_audit_minutes; // HB-0889: from the next cycle
 		m_ground = config.ground;
 		if (bag_limit_lowered)
 		{
@@ -756,6 +764,10 @@ namespace hb::server
 		m_attack_roll.seed((attack_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
 		const std::uint64_t rock_high_word = entropy();
 		m_rock_roll.seed((rock_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
+		const std::uint64_t drop_high_word = entropy();
+		m_drop_roll.seed((drop_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
+		const std::uint64_t impact_high_word = entropy();
+		m_impact_roll.seed((impact_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
 		const std::uint64_t herb_high_word = entropy();
 		m_herb_roll.seed((herb_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
 
@@ -770,6 +782,14 @@ namespace hb::server
 		// resume persisted ground items; not regenerable from hb_world, so a wiped gamedata starts clean
 		load_ground_items(gamedata);
 		load_town_treasuries(gamedata);
+		// HB-0887: the ledger after every holder it opens (ground piles, treasuries)
+		if (!load_stack_ledger(player, gamedata))
+		{
+			m_game_listener.close();
+			m_interserver_listener.close();
+			return 1;
+		}
+		adopt_ground_items(); // HB-0885 / HB-0892: after the ledger, which names the types made whole at this boot
 		audit_placeable_items();
 		load_placed_objects(player); // HB-0660: the campfires placed before the restart that have not yet expired
 		null_dead_affix_ids(); // HB-0840 F.10: an affix deleted while the server was down leaves no id behind
@@ -817,6 +837,7 @@ namespace hb::server
 				                     : 0.0);
 				wake_boot_rounds(now); // HB-0647: the next boot round, when one is due
 				tick_npcs(now);
+				land_secondary_drops(now); // HB-0875: before the reaping, so a landed corpse goes this tick
 				reap_dead_creatures(now); // finished corpses, and summons whose conjured lifetime ran out
 				// Resurrection offers expire here (spells.md 4.50 item 8): 50 ms jitter on a 30 s window is invisible.
 				expire_resurrect_offers(now);
@@ -962,6 +983,8 @@ namespace hb::server
 			flush_combat_stats();     // HB-0770: one 0x023A per owner whose profile moved this pass
 			flush_statistics_pushes(now); // HB-0794: one 0x023C per open Statistics tab per push interval, if it moved
 			service_clients(now); // flush queued messages + read/dispatch incoming client packets, every iteration
+			settle_ledger(); // HB-0887: every stack touched this pass against its ledger balance
+			step_ledger_audit(); // HB-0889: the server-wide audit and orphan sweep, one read at a time
 			if (now - m_last_world_save_seconds >= world_save_interval_seconds)
 			{
 				save_world(save_trigger_periodic, false); // safety-net flush of every live player
@@ -1004,6 +1027,7 @@ namespace hb::server
 
 		log::info("world: shutting down ({} player(s), {} login link(s) open)", m_clients.size(),
 		          m_peers.size());
+		m_ledger_audit_closed = true; // HB-0889: no audit read is queued from here on
 		announce_shutdown();
 		// Every script's state, after world_before_shutdown's subscribers ran, landed before the process ends.
 		m_script_state.save_and_drain();

@@ -21,7 +21,7 @@ WHAT EACH STEP PROVES
      model - collation, stamp, the retired schema_migrations table absent, the data migrations derived from
      the files.
   4  an unchanged reboot is a no-op: no DDL (table CREATE_TIMEs), no history row, no fingerprint change.
-  5  the cross-schema keys: X1-X11 + X13-X26 in information_schema.REFERENTIAL_CONSTRAINTS with the agreed
+  5  the cross-schema keys: X1-X11 + X13-X33 in information_schema.REFERENTIAL_CONSTRAINTS with the agreed
      ON DELETE and nothing else crossing schemas; one refused orphan insert per schema pair; two cascades.
   6  a destructive model drift in player is refused BY NAME on an ordinary boot (schema untouched, no copy),
      and under the DEV opt-in (login --allow-destructive-schema) applied after a `__pd_` copy that keeps the
@@ -131,6 +131,13 @@ CROSS_SCHEMA_KEYS = [
 	("X24", "gamedata", "rock_respawns", "map_id", "world", "maps", "id", "CASCADE"),
 	("X25", "player", "character_jail", "map_id", "world", "maps", "id", "NO ACTION"),
 	("X26", "player", "character_recipes", "recipe_id", "world", "recipes", "id", "CASCADE"),
+	("X27", "gamedata", "ground_items", "item_uid", "player", "item_provenance", "item_uid", "NO ACTION"),
+	("X28", "gamedata", "buyback_history", "item_uid", "player", "item_provenance", "item_uid", "NO ACTION"),
+	("X29", "gamedata", "special_ability_timers", "character_id", "player", "characters", "id", "CASCADE"),
+	("X30", "player", "stack_balances", "item_id", "world", "items", "id", "CASCADE"),
+	("X31", "player", "stack_ledger_types", "item_id", "world", "items", "id", "CASCADE"),
+	("X32", "gamedata", "ground_items", "placed_by_character_id", "player", "characters", "id", "SET NULL"),
+	("X33", "player", "ledger_audits", "item_id", "world", "items", "id", "CASCADE"),
 ]
 
 RELEASE_HEADER = re.compile(r"^\s*--\s*release:\s*\S", re.MULTILINE)
@@ -464,6 +471,7 @@ def steps(args, state) -> int:
 		"port": LOGIN_PORT,
 		"max_connections": 10,
 		"password_pepper": "00112233445566778899aabbccddeeff",
+		"machine_salt": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
 		"assets_dir": str(TEST_DIR),
 		"world_address": "127.0.0.1",
 		"world_interserver_port": WORLD_INTERSERVER_PORT,
@@ -519,7 +527,7 @@ def steps(args, state) -> int:
 	say("      no DDL, no history row, no fingerprint change in any schema")
 
 	# -----------------------------------------------------------------------------------------------
-	say("[5/10] cross-schema keys: X1-X11, X13-X26, one refused orphan per schema pair, two cascades")
+	say("[5/10] cross-schema keys: X1-X11, X13-X33, one refused orphan per schema pair, two cascades")
 
 	kind_of = {names.world: "world", names.player: "player", names.gamedata: "gamedata", names.logistics: "logistics"}
 	found = {}
@@ -742,8 +750,9 @@ def steps(args, state) -> int:
 		if not vs.test_verify_schema_exists(live, connection):
 			fail(f"the live schema {live} does not exist - nothing to upgrade")
 		dump_file = TEST_DIR / f"upgrade_{kind}.sql"
+		# --hex-blob: BINARY columns (HB-0886 tokens and digests) dump as hex, so the dump stays valid UTF-8.
 		db.invoke_mysql_process("mysqldump.exe", ["--default-character-set=utf8mb4", "--single-transaction", "--set-gtid-purged=OFF",
-			f"--result-file={dump_file}", live], connection)
+			"--hex-blob", f"--result-file={dump_file}", live], connection)
 		# Cross-schema keys name their parent schema: point them at the copies, never at the live schemas.
 		text = dump_file.read_bytes().decode("utf-8")
 		for other in UPGRADE_ORDER:

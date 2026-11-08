@@ -68,6 +68,7 @@
 #include "water_tiles.h"     // which tiles show water, for it
 #include "grass_field.h"     // the grass blades (HB-0742)
 #include "grass_presses.h"   // what bends them, over time
+#include "grass_press_overlay.h" // HB-0884: the Debug press map overlay; gated internally
 #include "grass_tiles.h"     // which tiles grow grass, for them
 #include "item_hitmask.h"    // the ground icons' solid pixels, which press the grass
 #include "weather.h"
@@ -1767,7 +1768,7 @@ namespace hb::client
 		// so night cannot dim it; the core tier is the lightmap alone.
 		template <typename layer_player>
 		void draw_layer_lights(renderer& target, const layer_player& layer, effect_player::light_tier tier,
-		                       bool depth_lit_wanted, int depth_view_tile_y);
+		                       bool depth_lit_wanted, int depth_view_tile_y, bool pools);
 		// Every gathered body's static electricity, after the light layer, through the frame's depth compare.
 		void draw_status_statics(renderer& target, double extra_seconds, bool depth_lit_wanted,
 		                         int depth_view_tile_y);
@@ -2630,6 +2631,9 @@ namespace hb::client
 		// HB-0745: marks a ground item's icon into the depth stamp (grass_ground_item_mark)
 		void stamp_ground_item(renderer& target, const ground_item& item);
 		grass_presses m_grass_presses;
+#ifdef DEF_CLAUDE_TESTING
+		grass_press_overlay m_press_overlay; // HB-0884: Settings > Debug's press map overlay
+#endif
 		item_hitmask m_ground_item_masks; // the ground icons' solid pixels, read on the first frame that presses
 		// the ground icons as silhouettes for the depth stamp, read on the first frame that stamps one
 		shadow_caster m_ground_item_silhouettes{shadow_anchor::foot_center};
@@ -3896,6 +3900,11 @@ namespace hb::client
 		std::vector<std::unique_ptr<texture>>& m_beam_ladder;
 		// This frame's depth-sorted renderables, shared by the shadow and sprite passes; never read across frames.
 		std::vector<draw_item> m_draw_items;
+		// HB-0884: per light emitter, 1 = some caster's shadow is claimed by it this frame (has_shadow_casters)
+		std::vector<std::uint8_t> m_light_has_casters;
+		// HB-0884: the spell layers still waiting out their start_delay that cast a shadow; they claim a light but sort
+		// and draw nothing
+		std::vector<std::size_t> m_waiting_spell_casters;
 		// The frame's resolved worn lists (draw_item::worn_index), pooled to keep capacity across frames.
 		std::vector<std::vector<equipped_visual>> m_worn_pool;
 		// Illusion's stand-in bodies, one per disguised player this frame; unique_ptr since items hold raw pointers.

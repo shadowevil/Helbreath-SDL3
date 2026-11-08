@@ -15,8 +15,11 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <numeric>
+#include <utility>
 
 namespace hb::client
 {
@@ -86,6 +89,12 @@ namespace hb::client
 			}
 			return std::nullopt; // unknown -> fall back to the effect default
 		}
+
+		// The tiles around a beat's tile, as [dx, dy] whole-tile steps: where a `splash` lands.
+		constexpr std::size_t neighbour_tile_count = 8; // the ring of a 3x3 around its centre
+		constexpr std::array<std::pair<int, int>, neighbour_tile_count> neighbour_tile_steps{{
+			{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1},
+		}};
 
 	} // namespace
 
@@ -161,6 +170,7 @@ namespace hb::client
 		}
 		// the screen keeps its own copy: live instances point into it and order-mode layers advance it
 		m_defs = shared.defs;
+		m_splash_looks = shared.splash_looks;
 		m_list = shared.list;
 		return shared.usable;
 	}
@@ -649,6 +659,26 @@ namespace hb::client
 					}
 				}
 			}
+			// THE SPLASH: its own layers, kept as a small spell beside the def so spawn_shot can lay them
+			if (const auto sp = record.find("splash"); sp != record.end() && sp->is_object())
+			{
+				def.splash.enabled = sp->value("enabled", true);
+				def.splash.count = std::clamp(sp->value("count", 1), 1, max_splash_shards_per_tile);
+				def.splash.tiles = std::clamp(sp->value("tiles", splash_neighbour_tiles), 1, splash_neighbour_tiles);
+				def.splash.jitter = parse_jitter(*sp, "jitter_ms");
+				spell_def look;
+				look.id = def.id;
+				look.speed_tiles = std::max(min_speed_tiles, sp->value("speed_tiles", def.speed_tiles));
+				if (sp->contains("projectile"))
+				{
+					look.projectile = parse_group(sp->at("projectile"), true);
+				}
+				if (sp->contains("impact"))
+				{
+					look.impact = parse_group(sp->at("impact"), false);
+				}
+				out.splash_looks.emplace(def.id, std::move(look)); // first wins, as for defs below
+			}
 			if (record.contains("projectile"))
 			{
 				def.projectile = parse_group(record.at("projectile"), true);
@@ -676,10 +706,13 @@ namespace hb::client
 				}
 			}
 		};
-		for (const auto& [id, def] : m_defs)
+		for (const auto* defs : {&m_defs, &m_splash_looks})
 		{
-			preload_group(def.projectile);
-			preload_group(def.impact);
+			for (const auto& [id, def] : *defs)
+			{
+				preload_group(def.projectile);
+				preload_group(def.impact);
+			}
 		}
 	}
 
@@ -1096,6 +1129,22 @@ namespace hb::client
 		return false;
 	}
 
+	double spell_player::shot_flight_seconds(const spell_def& def, double distance)
+	{
+		return std::max(min_flight_seconds, distance / (def.speed_tiles * tile_pixels));
+	}
+
+	double spell_player::airborne_seconds(std::span<const effect_layer* const> flying, double shot_flight)
+	{
+		// NOTHING IN THE AIR, NOTHING TO WAIT FOR (spells.md 4.51); a falling shot arrives when it LANDS
+		double arrival = flying.empty() ? 0.0 : shot_flight;
+		for (const effect_layer* layer : flying)
+		{
+			arrival = std::max(arrival, layer->fall_seconds);
+		}
+		return arrival;
+	}
+
 	int spell_player::layer_instance_count(const effect_layer& layer, bool server_owns_footprint)
 	{
 		// one per anchor, or per TILE of a pattern, so a pattern covers itself without restating its length
@@ -1368,6 +1417,13 @@ namespace hb::client
 		const double band_far = std::max(path_length, band_near + band);
 		const double band_unit_x = path_length > 0.0 ? path_x / path_length : 0.0;
 		const double band_unit_y = path_length > 0.0 ? path_y / path_length : 0.0;
+		// A FALLING volley on an arrival is held back to one fall, so spawn_shot's clamp to "now" never
+		// flattens its jitter rhythm into one landing (the shots still land base + jitter).
+		const double arrival_floor =
+			delay_is_arrival && !travels_from_caster(def)
+				? airborne_seconds(all_layers(def.projectile), shot_flight_seconds(def, path_length))
+				: 0.0;
+		const double volley_arrival = std::max(base_delay, arrival_floor);
 		for (int i = 0; i < def.count; ++i)
 		{
 			// a spread volley aims each shot at its OWN ground point; a plain spell keeps the aim point
@@ -1439,7 +1495,7 @@ namespace hb::client
 #endif
 			// base_delay is 0 locally; on the wire it is the ARRIVAL and the jitter rides on top (spells.md 4.44)
 			spawn_shot(def, i, dir, from_x, from_y, shot_to_x, shot_to_y, spread.enabled,
-			           base_delay + def.jitter.delay_of(i, m_rng), launch_height, proj_pick, impact_pick,
+			           volley_arrival + def.jitter.delay_of(i, m_rng), launch_height, proj_pick, impact_pick,
 			           impact_sound, shot_launch_sound, cast_key, delay_is_arrival);
 		}
 	}
@@ -1467,7 +1523,7 @@ namespace hb::client
 		const auto [low, high] = std::minmax_element(offsets_ms.begin(), offsets_ms.end());
 		const double wire_span = (*high - *low) / units::milliseconds_per_second;
 		// NON-TRAVELLING ONLY: the storm takes the authored volley's span, not the wire's footprint-sized
-		// one. Compress only, scale only - never shift - so every relative spacing survives.
+		// one. Compress only, scale only - no shift but the fall floor below - so every spacing survives.
 		const double authored_span = def.jitter.span(def.count);
 		const double scale =
 			authored_span > 0.0 && wire_span > authored_span ? authored_span / wire_span : 1.0;
@@ -1480,6 +1536,17 @@ namespace hb::client
 		{
 			const double placed = offsets_ms[index] / units::milliseconds_per_second * scale;
 			delays[index] = std::max(0.0, placed + unit(m_rng) * dither);
+		}
+		// A FALLING storm lands each beat on its delay only from one fall out (spawn_shot); an earlier set is
+		// held back WHOLE by the shortfall, the one shift allowed, so its first beats do not land as one rank.
+		const double fall_floor = airborne_seconds(all_layers(def.projectile), shot_flight_seconds(def, 0.0));
+		const double earliest = *std::min_element(delays.begin(), delays.end());
+		if (earliest < fall_floor)
+		{
+			for (double& delay : delays)
+			{
+				delay += fall_floor - earliest;
+			}
 		}
 		return delays;
 	}
@@ -1532,6 +1599,64 @@ namespace hb::client
 				.add("arrival_ms", delay_seconds * units::milliseconds_per_second)
 				.add("variant", variant)
 				.add("instances", static_cast<int>(m_live.size() - live_before));
+		});
+#endif
+		// around the TILE the server named, not the in-tile scattered point the beat's shot took
+		if (def.splash.enabled)
+		{
+			cast_splash(def, dir, from_x, from_y, to_x, to_y, launch_height, std::max(0.0, delay_seconds));
+		}
+	}
+
+	void spell_player::cast_splash(const spell_def& def, hb::shared::game::direction dir, double from_x,
+	                               double from_y, double tile_x, double tile_y, double launch_height,
+	                               double beat_delay)
+	{
+		const auto look_it = m_splash_looks.find(def.id);
+		if (look_it == m_splash_looks.end())
+		{
+			return;
+		}
+		const spell_def& look = look_it->second;
+		// the beat's delay is its arrival; only a falling beat nearer than one fall lands later (spawn_shot)
+		const double beat_distance = std::hypot(tile_x - from_x, tile_y - from_y);
+		const double beat_lands =
+			travels_from_caster(def)
+				? beat_delay
+				: std::max(beat_delay,
+				           airborne_seconds(all_layers(def.projectile), shot_flight_seconds(def, beat_distance)));
+		std::uniform_real_distribution<double> centred(-0.5, 0.5);
+		const std::size_t first_splash_instance = m_live.size();
+		int shot = 0;
+		// `tiles` distinct neighbours, drawn afresh per beat
+		std::array<std::size_t, neighbour_tile_count> order{};
+		std::iota(order.begin(), order.end(), std::size_t{0});
+		std::shuffle(order.begin(), order.end(), m_rng);
+		for (int pick = 0; pick < def.splash.tiles; ++pick)
+		{
+			const std::pair<int, int>& step = neighbour_tile_steps[order[static_cast<std::size_t>(pick)]];
+			for (int copy = 0; copy < def.splash.count; ++copy, ++shot)
+			{
+				// anywhere inside the neighbour tile, as a spread beat scatters inside its own
+				const double to_x = tile_x + (step.first + centred(m_rng)) * tile_pixels;
+				const double to_y = tile_y + (step.second + centred(m_rng)) * tile_pixels;
+				// an ARRIVAL, so spawn_shot lands it then; no sound keys, and every instance is silenced below
+				spawn_shot(look, shot, dir, from_x, from_y, to_x, to_y, true,
+				           beat_lands + def.splash.jitter.delay_of(shot, m_rng), launch_height,
+				           volley_variant_compose, volley_variant_compose, {}, {}, 0, true, true);
+			}
+		}
+		for (std::size_t index = first_splash_instance; index < m_live.size(); ++index)
+		{
+			m_live[index].silent = true;
+		}
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::visual_effect, "cast_splash", [&](journal_fields& fields)
+		{
+			fields.add("id", def.id)
+				.add("shots", shot)
+				.add("beat_lands_ms", beat_lands * units::milliseconds_per_second)
+				.add("instances", static_cast<int>(m_live.size() - first_splash_instance));
 		});
 #endif
 	}
@@ -1913,30 +2038,35 @@ namespace hb::client
 	{
 		// the flight re-timed for this shot's own distance, so missile speed stays constant
 		const double shot_dist = std::hypot(shot_to_x - from_x, shot_to_y - from_y);
-		double shot_flight = std::max(min_flight_seconds, shot_dist / (def.speed_tiles * tile_pixels));
+		double shot_flight = shot_flight_seconds(def, shot_dist);
 		// AN ARRIVAL IS FILLED BY THE FLIGHT (spells.md 4.44): launch now and fly for exactly the offset, at
 		// the server's speed, not speed_tiles. Only a shot that crosses the ground can; others start on it.
 		const bool fit_flight_to_arrival = delay_is_arrival && travels_from_caster(def);
-		const double launch_delay = fit_flight_to_arrival ? 0.0 : delay;
 		if (fit_flight_to_arrival)
 		{
 			shot_flight = std::max(min_flight_seconds, delay);
 		}
-		// this shot's own launch, from the caster, as it leaves (spells.md 4.82)
-		emit_sound_after(launch_sound, launch_delay, from_x, from_y);
 		const hb::shared::game::direction shot_dir =
 			reaim ? hb::shared::game::direction_to(static_cast<int>(from_x), static_cast<int>(from_y),
 			                                       static_cast<int>(shot_to_x), static_cast<int>(shot_to_y))
 			      : dir;
 		// pointers INTO the group, so the pointer offset is the authored index the world pass orders by
 		const std::vector<const effect_layer*> flying = active_layers(def.projectile, proj_pick);
-		// NOTHING IN THE AIR, NOTHING TO WAIT FOR (spells.md 4.51) - the fix the 500 speed_tiles idiom used to
-		// dodge in data. A falling projectile arrives when it LANDS, so the wait is the longer of the two.
-		double arrival = flying.empty() ? 0.0 : shot_flight;
-		for (const effect_layer* layer : flying)
+		// the fix the 500 speed_tiles idiom used to dodge in data: the wait is the flight or the fall
+		const double arrival = airborne_seconds(flying, shot_flight);
+		// ...and a shot that FALLS onto an arrival drops one fall early so it lands on it, never before now
+		// (spells.md 4.44); a beat nearer than one fall lands one fall after the resolve
+		double launch_delay = delay;
+		if (fit_flight_to_arrival)
 		{
-			arrival = std::max(arrival, layer->fall_seconds);
+			launch_delay = 0.0;
 		}
+		else if (delay_is_arrival)
+		{
+			launch_delay = std::max(0.0, delay - arrival);
+		}
+		// this shot's own launch, from the caster, as it leaves (spells.md 4.82)
+		emit_sound_after(launch_sound, launch_delay, from_x, from_y);
 		// A BEAM (in the impact group - a bolt strikes, it does not fly) arrives at contact, the end of its
 		// leader (user: "the impact effect needs to happen during impact").
 		double contact_seconds = 0.0;
@@ -1959,6 +2089,10 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		// A SHOT'S WHOLE TIMING IN ONE ROW: on a wire beat impact_at_ms must equal deadline_ms.
 		// `deadline_ms`, not `arrival_ms`, which cast_beat already uses for the server's deadline.
+		// THE CHECK: a beat at least one flight or fall out (`reachable`) must land on it (`on_deadline`).
+		constexpr double timing_tolerance_seconds = 0.0005; // float rounding, not a miss
+		const bool reachable = delay_is_arrival && delay >= arrival;
+		const bool on_deadline = std::abs(launch_delay + arrival - delay) <= timing_tolerance_seconds;
 		journal_record(journal_channel::visual_effect, "shot_timing", [&](journal_fields& fields)
 		{
 			fields.add("id", def.id)
@@ -1967,7 +2101,9 @@ namespace hb::client
 				.add("beat", delay_is_arrival)
 				.add("deadline_ms", delay * units::milliseconds_per_second)
 				.add("airborne_ms", arrival * units::milliseconds_per_second)
-				.add("impact_at_ms", (launch_delay + impact_wait) * units::milliseconds_per_second);
+				.add("impact_at_ms", (launch_delay + impact_wait) * units::milliseconds_per_second)
+				.add("reachable", reachable)
+				.add("on_deadline", reachable && on_deadline);
 		});
 #endif
 		for (const effect_layer* layer : flying)

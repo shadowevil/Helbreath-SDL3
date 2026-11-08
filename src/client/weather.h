@@ -120,6 +120,8 @@ namespace hb::client
 		// --- rain ---
 		// Ground ripples + splash specks at TILE LEVEL, after the ground and before objects/entities.
 		void draw_ground_splashes(renderer& target);
+		// Whether draw_ground_splashes would draw anything (HB-0884: a caller skips its scope when not).
+		[[nodiscard]] bool has_ground_splashes() const { return !m_ripples.empty() || !m_specks.empty(); }
 		// The falling streaks, depth-sorted into the world pass by their impact tile (user spec): the caller
 		// queues one per streak keyed by falling_streak_impact, sorts, then calls draw_falling_streak.
 		[[nodiscard]] std::size_t falling_streak_count() const { return m_drops.size(); }

@@ -85,6 +85,11 @@ namespace hb::server
 		}
 		row.level = first_level;
 		row.starter_items_granted = true; // HB-0629: an existing character, so the entry grants no creation set
+		// HB-0892: every path records a whole row's provenance with it, so the scripted rows arrive recorded
+		for (const stored_item& item : items)
+		{
+			entry.character.presence.provenance[item.guid] = hb::shared::game::item_holder::player_items;
+		}
 		entry.character.items = std::move(items);
 		hb::shared::net::world_enter_request request;
 		request.character = entry.character_name;
@@ -281,6 +286,7 @@ namespace hb::server
 		from = notes.size();
 		sim.handle_shop_sell(player,
 		                     net::shop_sell_request{.npc_guid = keeper_guid, .guid = first_armor, .quantity = whole_stack});
+		sim.self_test_land_shop_sales(); // HB-0885: the sale landed, so its credit is spendable
 		check(recording.count(fire_point::item_departing, cause(item_departure::sold), from, first_armor) == 1 &&
 		          recording.count(fire_point::gold_gaining, cause(gold_source::sale), from) == 1 &&
 		          recording.count(fire_point::item_arrived, any, from) == 0,

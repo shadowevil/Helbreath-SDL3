@@ -31,7 +31,8 @@ namespace hb::server
 	enum class content_group : std::uint8_t
 	{
 		items,       // items, item_effects
-		creatures,   // creatures, creature_spawns, map_random_spawn_rules and _members (+ the map names they resolve)
+		creatures,   // creatures, creature_spawns, map_random_spawn_rules and _members (+ the map names they resolve),
+		             // drop_lists and drop_list_entries (+ items.value, their tie break; HB-0875)
 		spells,      // spells, outcomes, damage types, the status catalog
 		dialogue,    // npc offerings, greetings, talk nodes and choices
 		shops,       // shops, shop_items

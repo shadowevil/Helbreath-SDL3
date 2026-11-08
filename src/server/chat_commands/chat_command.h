@@ -1,5 +1,6 @@
 #pragma once
 
+#include "shared/game/account_bans.h"
 #include "shared/game/chat_command_parse.h"
 #include "shared/net/protocol.h"
 #include "shared/util/claude_testing.h"
@@ -45,6 +46,8 @@ namespace hb::server::chat_commands
 		std::uint16_t role_level = hb::shared::game::player_role_level;
 		std::string_view caller_name;
 		std::uint16_t request_id = 0; // the request's, for a command that answers later (HB-0477)
+		// HB-0885: the chat_command_log id this run's audit row takes; nullopt when none is written (a player's command)
+		std::optional<std::int64_t> log_id;
 #ifdef DEF_CLAUDE_TESTING
 		// HB-0732: a bot running a bot-granted command with no GM role - it may name only bots as its target
 		bool bot_grant = false;
@@ -79,6 +82,9 @@ namespace hb::server::chat_commands
 		std::vector<chat_command_created_item> created_items; // removed rows too, by their direction
 		// The command answers later itself, echoing context.request_id; nothing is sent at dispatch (HB-0477).
 		bool deferred = false;
+		// HB-0886: a ban command's database half. The dispatch runs it off the tick with the audit row in its own
+		// transaction (deferred), so nothing is audited at dispatch.
+		std::optional<hb::shared::game::ban_command> ban_job;
 	};
 
 	// HB-0478: one chat command. Its arguments arrive already validated against its hb_world rows by the shared

@@ -10,10 +10,13 @@
 #include "shared/util/unix_time.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -76,8 +79,10 @@ namespace hb::server::login
 	}
 
 	account_service::account_service(hb::shared::db::database& player_db, hb::shared::db::database& world_db,
-	                                 hb::shared::db::database& gamedata_db, std::string pepper)
-		: m_player_db(player_db), m_world_db(world_db), m_gamedata_db(gamedata_db), m_pepper(std::move(pepper))
+	                                 hb::shared::db::database& gamedata_db, std::string pepper,
+	                                 const machine_salt& salt)
+		: m_player_db(player_db), m_world_db(world_db), m_gamedata_db(gamedata_db), m_pepper(std::move(pepper)),
+		  m_access(player_db, salt)
 	{
 	}
 
@@ -295,9 +300,20 @@ namespace hb::server::login
 		m_rejected.push_back(rejected_proof{m_owner, work.account_id, work.proof});
 	}
 
-	void account_service::begin_request(std::uint64_t owner)
+	void account_service::begin_request(std::uint64_t owner, std::string peer_address)
 	{
 		m_owner = owner;
+		m_peer_address = std::move(peer_address);
+	}
+
+	account_service::ban_standing account_service::standing_of(std::int64_t account_id)
+	{
+		const account_ban_state ban = m_access.account_ban(account_id, now_seconds());
+		if (ban.read_failed)
+		{
+			return ban_standing::unknown;
+		}
+		return ban.refusal != access_refusal::none ? ban_standing::banned : ban_standing::clear;
 	}
 
 	void account_service::end_request()
@@ -537,10 +553,40 @@ namespace hb::server::login
 			response.result = hb::shared::net::login_result::bad_credentials;
 			return response;
 		}
+		// HB-0886: the bans, the fingerprint and the ledger row; a refused login with the right password is recorded
+		const std::optional<std::uint32_t> build_id =
+			request.build.has_value() ? std::optional<std::uint32_t>(request.build->build_id) : std::nullopt;
+		const login_admission admission = m_access.admit_login(account_id, request.profile, m_peer_address, build_id,
+		                                                      require_machine_profile, now_seconds());
+		switch (admission.refusal)
+		{
+		case access_refusal::none:
+			break;
+		case access_refusal::suspended:
+			log::info("login refused (suspended) for '{}'", request.name);
+			response.result = hb::shared::net::login_result::account_suspended;
+			response.suspended_until = admission.suspended_until;
+			return response;
+		case access_refusal::account_banned:
+		case access_refusal::machine_banned:
+			log::info("login refused (banned) for '{}'", request.name);
+			response.result = hb::shared::net::login_result::account_banned;
+			return response;
+		case access_refusal::profile_missing:
+			log::info("login refused (no machine profile) for '{}'", request.name);
+			response.result = hb::shared::net::login_result::machine_profile_missing;
+			return response;
+		}
+		if (admission.ledger_id < 0)
+		{
+			response.result = hb::shared::net::login_result::server_error; // logged by the guard
+			return response;
+		}
 		// last_login_at is NULL until this first succeeds (a created-but-never-used account says so)
 		static_cast<void>(m_player_db.update("accounts", {{"last_login_at", now_seconds()}},
 		                                     {{"id", account_id}}));
 		response.result = hb::shared::net::login_result::ok;
+		response.ledger_id = static_cast<std::uint64_t>(admission.ledger_id);
 		response.characters = characters_of(account_id);
 		log::info("login ok: '{}' ({} characters)", request.name, response.characters.size());
 		return response;
@@ -557,6 +603,18 @@ namespace hb::server::login
 		{
 			log::info("character create rejected (bad credentials) for account '{}'", request.account);
 			response.result = result::bad_credentials;
+			return response;
+		}
+		const ban_standing standing = standing_of(account_id);
+		if (standing == ban_standing::unknown)
+		{
+			response.result = result::server_error; // fail closed: the ban read failed (logged)
+			return response;
+		}
+		if (standing == ban_standing::banned)
+		{
+			log::info("character create rejected (banned) for account '{}'", request.account);
+			response.result = result::bad_credentials; // D5: a plain refusal
 			return response;
 		}
 
@@ -591,8 +649,41 @@ namespace hb::server::login
 			return prep;
 		}
 
+		const std::int64_t character_id = rows[0].int64(rows.column("id"));
+		// HB-0886: the bans again (one may have landed at char select) and the ledger row for the character
+		const std::optional<std::uint32_t> build_id =
+			request.build.has_value() ? std::optional<std::uint32_t>(request.build->build_id) : std::nullopt;
+		const entry_admission entry = m_access.admit_entry(account_id, character_id, request.ledger_id, m_peer_address,
+		                                                  build_id, require_machine_profile, now_seconds());
+		if (entry.ledger_refused)
+		{
+			prep.result = result::bad_credentials;
+			return prep;
+		}
+		switch (entry.refusal)
+		{
+		case access_refusal::none:
+			break;
+		case access_refusal::suspended:
+			log::info("enter-game refused (suspended) for account '{}'", request.account);
+			prep.result = result::account_suspended;
+			prep.suspended_until = entry.suspended_until;
+			return prep;
+		case access_refusal::account_banned:
+		case access_refusal::machine_banned:
+		case access_refusal::profile_missing:
+			log::info("enter-game refused (banned) for account '{}'", request.account);
+			prep.result = result::account_banned;
+			return prep;
+		}
+		if (entry.connection_id < 0)
+		{
+			prep.result = result::server_error; // logged by the guard
+			return prep;
+		}
 		prep.account_id = account_id;
-		prep.character_id = rows[0].int64(rows.column("id"));
+		prep.character_id = character_id;
+		prep.connection_id = entry.connection_id;
 		prep.result = result::ok;
 		log::info("enter-game authorized: '{}' (id {}) for account '{}'", request.character,
 		          prep.character_id, request.account);
@@ -610,6 +701,18 @@ namespace hb::server::login
 		{
 			log::info("password change rejected (bad credentials) for '{}'", request.account);
 			response.result = result::bad_credentials;
+			return response;
+		}
+		const ban_standing standing = standing_of(account_id);
+		if (standing == ban_standing::unknown)
+		{
+			response.result = result::server_error; // fail closed: the ban read failed (logged)
+			return response;
+		}
+		if (standing == ban_standing::banned)
+		{
+			log::info("password change rejected (banned) for '{}'", request.account);
+			response.result = result::bad_credentials; // D5: a plain refusal
 			return response;
 		}
 		if (!is_valid_password(request.new_password))
@@ -646,6 +749,18 @@ namespace hb::server::login
 			prep.result = result::bad_credentials;
 			return prep;
 		}
+		const ban_standing standing = standing_of(account_id);
+		if (standing == ban_standing::unknown)
+		{
+			prep.result = result::server_error; // fail closed: the ban read failed (logged)
+			return prep;
+		}
+		if (standing == ban_standing::banned)
+		{
+			log::info("character delete rejected (banned) for '{}'", request.account);
+			prep.result = result::bad_credentials; // D5: a plain refusal
+			return prep;
+		}
 		prep.account_id = account_id;
 
 		// scoped to the owning account so nobody deletes someone else's character
@@ -675,6 +790,143 @@ namespace hb::server::login
 		return response;
 	}
 
+#ifdef DEF_CLAUDE_TESTING
+	bool account_service::self_test_delete_character(const std::string& name)
+	{
+		const hb::shared::db::row_set rows = m_player_db.select_rows("characters", {"id", "account_id"}, {{"name", name}}, 1);
+		if (rows.empty())
+		{
+			log::error("self-test delete: no character named '{}'", name);
+			return false;
+		}
+		delete_character_prep prep;
+		prep.result = hb::shared::net::delete_character_result::ok;
+		prep.character_id = rows[0].int64(rows.column("id"));
+		prep.account_id = rows[0].int64(rows.column("account_id"));
+		return delete_character(prep, name).result == hb::shared::net::delete_character_result::ok;
+	}
+#endif
+
+	bool account_service::settle_deleted_items(std::int64_t character_id)
+	{
+		using hb::shared::db::value;
+		constexpr std::string_view uid_column = "item_uid";
+		constexpr std::string_view holder_column = "holder_kind";
+		const hb::shared::db::where by_character{{"character_id", character_id}};
+		const std::string uid_name(uid_column);
+
+		// Every id the character holds: its player_items guids, and the uids of its whole buy-back rows.
+		std::vector<value> uids;
+		const hb::shared::db::row_set bag = m_player_db.select_rows("player_items", {"guid"}, by_character);
+		if (m_player_db.last_failure().kind != hb::shared::db::failure_kind::none)
+		{
+			return false;
+		}
+		for (const hb::shared::db::row_set::row_view row : bag)
+		{
+			uids.emplace_back(row.int64(bag.column("guid")));
+		}
+		const hb::shared::db::row_set pooled =
+			m_gamedata_db.select_rows("buyback_history", {"id", uid_name}, by_character);
+		if (m_gamedata_db.last_failure().kind != hb::shared::db::failure_kind::none)
+		{
+			return false;
+		}
+		for (const hb::shared::db::row_set::row_view row : pooled)
+		{
+			if (row.is_null(pooled.column(uid_column)))
+			{
+				continue;
+			}
+			uids.emplace_back(row.int64(pooled.column(uid_column)));
+			// the row would cascade with the character, but its key to provenance refuses the removal below first
+			if (m_gamedata_db.remove("buyback_history", {{"id", row.int64(pooled.column("id"))}}) < 0)
+			{
+				return false;
+			}
+		}
+
+		// The provenance of those ids, and which of their item types is equipment.
+		const hb::shared::db::row_set provenance =
+			uids.empty() ? hb::shared::db::row_set{}
+			             : m_player_db.select_rows("item_provenance", {uid_name, "item_id"}, {},
+			                                       hb::shared::db::one_of{uid_name, uids});
+		if (m_player_db.last_failure().kind != hb::shared::db::failure_kind::none)
+		{
+			return false;
+		}
+		std::vector<value> item_ids;
+		for (const hb::shared::db::row_set::row_view row : provenance)
+		{
+			item_ids.emplace_back(row.int64(provenance.column("item_id")));
+		}
+		std::unordered_map<std::int64_t, bool> equipment;
+		if (!item_ids.empty())
+		{
+			const hb::shared::db::row_set defs =
+				m_world_db.select_rows("items", {"id", "equip_position"}, {}, hb::shared::db::one_of{"id", item_ids});
+			if (m_world_db.last_failure().kind != hb::shared::db::failure_kind::none)
+			{
+				return false;
+			}
+			for (const hb::shared::db::row_set::row_view row : defs)
+			{
+				equipment[row.int64(defs.column("id"))] =
+					row.int64(defs.column("equip_position")) != static_cast<std::int64_t>(hb::shared::game::equip_position::none);
+			}
+		}
+		// An id another row still names (a dupe on the ground, in another pool, or quarantined) keeps its provenance as
+		// it stands: their keys point at it, and the world's verdict settles that copy.
+		std::unordered_set<std::int64_t> still_named;
+		if (!uids.empty())
+		{
+			const std::array<std::pair<hb::shared::db::database*, std::string_view>, 3> referrers{
+				{{&m_gamedata_db, "ground_items"}, {&m_gamedata_db, "buyback_history"}, {&m_player_db, "item_quarantine"}}};
+			for (const auto& [db, table] : referrers)
+			{
+				const hb::shared::db::row_set named =
+					db->select_rows(std::string(table), {uid_name}, {}, hb::shared::db::one_of{uid_name, uids});
+				if (db->last_failure().kind != hb::shared::db::failure_kind::none)
+				{
+					return false;
+				}
+				for (const hb::shared::db::row_set::row_view row : named)
+				{
+					still_named.insert(row.int64(named.column(uid_column)));
+				}
+			}
+		}
+		for (const hb::shared::db::row_set::row_view row : provenance)
+		{
+			const std::int64_t uid = row.int64(provenance.column(uid_column));
+			if (still_named.contains(uid))
+			{
+				log::warning("character delete: item uid {} of character {} is still named by another row - its "
+				             "provenance is kept as it stands",
+				             uid, character_id);
+				continue;
+			}
+			const auto kind = equipment.find(row.int64(provenance.column("item_id")));
+			const bool keep = kind != equipment.end() && kind->second;
+			const std::int64_t written =
+				keep ? m_player_db.update("item_provenance",
+				                          {{std::string(holder_column),
+				                            static_cast<std::int64_t>(hb::shared::game::item_holder::destroyed)}},
+				                          {{uid_name, uid}})
+				     : m_player_db.remove("item_provenance", {{uid_name, uid}});
+			if (written < 0)
+			{
+				return false;
+			}
+		}
+
+		// The flags and the quarantined copies stay, naming no character (their key to it is NO ACTION).
+		// HB-0886: the ledger keeps its rows and their character_at; only the character goes
+		return m_player_db.update("flag_events", {{"character_id", nullptr}}, by_character) >= 0 &&
+		       m_player_db.update("connection_ledger", {{"character_id", nullptr}}, by_character) >= 0 &&
+		       m_player_db.update("item_quarantine", {{"character_id", nullptr}}, by_character) >= 0;
+	}
+
 	hb::shared::net::delete_character_response
 	account_service::delete_character(const delete_character_prep& prep, const std::string& name)
 	{
@@ -689,6 +941,10 @@ namespace hb::server::login
 			freed = m_gamedata_db.update("ground_items",
 			                             {{"owner_character_id", nullptr}, {"owner_protect_until", nullptr}},
 			                             {{"owner_character_id", prep.character_id}});
+			if (freed >= 0 && !settle_deleted_items(prep.character_id))
+			{
+				freed = hb::shared::db::database::failed_call;
+			}
 			const std::int64_t removed =
 				freed < 0 ? freed
 				          : m_player_db.remove("characters", {{"id", prep.character_id}, {"account_id", prep.account_id}});

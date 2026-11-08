@@ -243,6 +243,7 @@ namespace hb::server
 		}
 		write_unit unit = atomic_unit(unit_world_control_grant);
 		const std::int64_t granted = grant_gold(*session, amount, gold_source::granted, unit);
+		ledger_mint(unit, bag_of(character_id), m_items.gold_item_id(), granted, ledger_source::gm_command); // HB-0887
 		enqueue_player_unit(session->character_id, std::move(unit));
 		send_inventory_snapshot(*session);
 		return granted;
@@ -254,30 +255,29 @@ namespace hb::server
 		return give_item(character_id, item_id, quantity, false, rows);
 	}
 
+	std::unordered_map<std::uint64_t, std::int64_t> world_runtime::row_quantities(
+		const std::vector<hb::shared::net::inventory_item>& inventory, int item_id)
+	{
+		std::unordered_map<std::uint64_t, std::int64_t> quantities;
+		for (const hb::shared::net::inventory_item& owned : inventory)
+		{
+			if (static_cast<int>(owned.item_id) == item_id)
+			{
+				quantities[owned.guid] = owned.quantity;
+			}
+		}
+		return quantities;
+	}
+
 	namespace
 	{
-		// The quantity each owned row of `item_id` holds, by guid: the before half of a grant's or a removal's diff.
-		std::unordered_map<std::uint64_t, std::int64_t> row_quantities(
-			const std::vector<hb::shared::net::inventory_item>& inventory, int item_id)
-		{
-			std::unordered_map<std::uint64_t, std::int64_t> quantities;
-			for (const hb::shared::net::inventory_item& owned : inventory)
-			{
-				if (static_cast<int>(owned.item_id) == item_id)
-				{
-					quantities[owned.guid] = owned.quantity;
-				}
-			}
-			return quantities;
-		}
-
 		// Each row whose quantity moved between `before` and now, with the size of the move (a vanished row moved
 		// its whole quantity), lowest guid first.
 		void collect_row_changes(const std::unordered_map<std::uint64_t, std::int64_t>& before,
 		                         const std::vector<hb::shared::net::inventory_item>& inventory, int item_id,
 		                         std::vector<world_runtime::item_row_change>& rows)
 		{
-			const std::unordered_map<std::uint64_t, std::int64_t> after = row_quantities(inventory, item_id);
+			const std::unordered_map<std::uint64_t, std::int64_t> after = world_runtime::row_quantities(inventory, item_id);
 			for (const auto& [guid, quantity] : after)
 			{
 				const auto was = before.find(guid);
@@ -339,8 +339,10 @@ namespace hb::server
 	}
 
 	int world_runtime::give_item(std::int64_t character_id, int item_id, int quantity, bool overfill,
-	                             std::vector<item_row_change>& rows)
+	                             std::vector<item_row_change>& rows, const gm_issue& issuer)
 	{
+		item_identity identity; // HB-0885: made by a GM command, its audit row the origin
+		identity.creation = {.kind = item_origin_kind::gm_command, .ref = issuer.log_id, .maker = issuer.character_id};
 		client_session* session = find_session_by_character(character_id);
 		const item_definition* def = m_items.definition_of(item_id);
 		if (session == nullptr || def == nullptr || quantity <= 0)
@@ -365,11 +367,12 @@ namespace hb::server
 			if (intake.topped_up > 0)
 			{
 				granted = grant_item(*session, *def, intake.topped_up, def->max_durability, m_item_guids, now, unit,
-				                     item_origin::granted);
+				                     item_origin::granted, false, 0, std::nullopt, identity);
 			}
 			// minted directly, so a held (now full) stack never stops the new rows intake approved
 			granted += mint_item_rows(*session, *def, intake.minted, intake.new_rows, def->max_durability, m_item_guids,
-			                          now, unit, item_origin::granted, false);
+			                          now, unit, item_origin::granted, false, 0, std::nullopt, identity);
+			ledger_mint(unit, bag_of(character_id), item_id, granted, ledger_source::gm_command); // HB-0887
 			enqueue_player_unit(session->character_id, std::move(unit));
 			send_inventory_snapshot(*session);
 		}
@@ -378,8 +381,11 @@ namespace hb::server
 	}
 
 	int world_runtime::give_affixed_item(std::int64_t character_id, int item_id, int quantity, bool overfill,
-	                                     const affix_grant& grant, std::vector<item_row_change>& rows)
+	                                     const affix_grant& grant, std::vector<item_row_change>& rows,
+	                                     const gm_issue& issuer)
 	{
+		item_identity identity; // HB-0885: made by a GM command, its audit row the origin
+		identity.creation = {.kind = item_origin_kind::gm_command, .ref = issuer.log_id, .maker = issuer.character_id};
 		client_session* session = find_session_by_character(character_id);
 		const item_definition* def = m_items.definition_of(item_id);
 		if (session == nullptr || def == nullptr || quantity <= 0 || stack_cap(*def) > 1)
@@ -406,7 +412,7 @@ namespace hb::server
 			const std::optional<item_affix_copy> affix =
 				roll.has_value() ? std::optional<item_affix_copy>(affix_copy_of(*def, *roll)) : std::nullopt;
 			const int minted = mint_item_rows(*session, *def, one_copy, one_copy, fresh_durability(*def, roll), m_item_guids,
-			                                  now, unit, item_origin::granted, false, 0, affix);
+			                                  now, unit, item_origin::granted, false, 0, affix, identity);
 			if (minted <= 0)
 			{
 				break; // the snapshot's row bound
@@ -441,8 +447,8 @@ namespace hb::server
 		bool worn_left = false;
 		if (static_cast<item_type>(def->item_type) == item_type::currency)
 		{
-			removed = std::min<std::int64_t>(quantity, player_currency(*session, item_id));
-			if (removed > 0 && !spend_currency(*session, item_id, removed, unit))
+			removed = std::min<std::int64_t>(quantity, spendable_currency(*session, item_id)); // HB-0885: never the escrow
+			if (removed > 0 && !spend_currency(*session, item_id, removed, unit, ledger_sink::gm_command))
 			{
 				removed = 0;
 			}
@@ -452,8 +458,10 @@ namespace hb::server
 			std::vector<std::uint64_t> guids;
 			for (const hb::shared::net::inventory_item& owned : session->inventory)
 			{
+				// HB-0885: a whole copy the verdict holds is not taken; the verdict settles it
 				if (static_cast<int>(owned.item_id) == item_id &&
-				    (owned.location == location_inventory || owned.location == location_equipped))
+				    (owned.location == location_inventory || owned.location == location_equipped) &&
+				    !item_frozen(static_cast<std::int64_t>(owned.guid)))
 				{
 					guids.push_back(owned.guid);
 				}
@@ -470,8 +478,17 @@ namespace hb::server
 				const std::int64_t held = found->quantity;
 				const std::int64_t take = std::min<std::int64_t>(held, quantity - removed);
 				worn_left = worn_left || (take >= held && found->location == location_equipped);
+				const bool affixed = session->item_affixes.contains(guid);
 				keep_or_remove_owned_stack(*session, found, static_cast<int>(held - take), now, unit,
 				                           item_departure::removed);
+				if (!affixed)
+				{
+					ledger_burn(unit, bag_of(character_id), item_id, take, ledger_sink::gm_command); // HB-0887
+				}
+				if (take >= held)
+				{
+					queue_whole_item_destroyed(unit, static_cast<std::int64_t>(guid), *def, affixed, item_holder::player_items); // HB-0885
+				}
 				removed += take;
 			}
 		}

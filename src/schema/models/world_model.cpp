@@ -294,8 +294,22 @@ namespace hb::shared::schema::models
 				t.integer("defense").defaults("0").check("defense >= 0");
 				t.integer("experience_min").defaults("0");
 				t.integer("experience_max").defaults("0");
+				// Retired, unread since HB-0875 (gold_drop_min / max replace them). Kept because the append-only baselines
+				// 0110, 0120, 0162 and 0201 still write them on a fresh schema.
 				t.integer("gold_min").defaults("0");
 				t.integer("gold_max").defaults("0");
+				// HB-0875 drops. The two item lists a kill rolls (NULL = no roll), how many passes, the gold roll, and the
+				// opt-out.
+				t.integer("primary_drop_list_id").null();
+				t.integer("secondary_drop_list_id").null();
+				t.integer("drop_passes_min").defaults("1").check("drop_passes_min >= 1");
+				t.integer("drop_passes_max").defaults("1");
+				// Chance of a gold drop per pass, 0..1; the amount is gold_drop_min..max (0 = none).
+				t.decimal("gold_drop_chance", chance_precision, chance_scale).defaults("0").check("gold_drop_chance BETWEEN 0 AND 1");
+				t.integer("gold_drop_min").defaults("0").check("gold_drop_min >= 0");
+				t.integer("gold_drop_max").defaults("0");
+				// 1 = this creature never drops anything (dummies, guards, crops).
+				t.integer("drops_nothing").defaults("0").flag();
 				t.integer("sight_range").defaults("6");
 				t.integer("attack_range").defaults("1");
 				t.integer("chase_distance").defaults("12");
@@ -313,6 +327,38 @@ namespace hb::shared::schema::models
 				t.integer("regen_time").defaults("5000");
 				t.real("regen_percent").defaults("0.01");
 				t.integer("regen_tick").defaults("1000");
+				t.references("primary_drop_list_id", "drop_lists", "id", schemata::ReferentialAction::no_action);
+				t.references("secondary_drop_list_id", "drop_lists", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_creatures_primary_drop_list_id", {"primary_drop_list_id"});
+				t.index("idx_creatures_secondary_drop_list_id", {"secondary_drop_list_id"});
+				t.table_check("ck_creatures_drop_passes_range", "drop_passes_max >= drop_passes_min");
+				t.table_check("ck_creatures_gold_drop_range", "gold_drop_max >= gold_drop_min");
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0875: a named list of item candidates a creature rolls on a kill (creatures.primary_drop_list_id /
+				// secondary_drop_list_id). Distinct from drop_tables, which feed harvesting.
+				table_builder t("drop_lists");
+				t.integer("id").key().rowid();
+				t.text("name").unique().max_length(authored_name_max_length);
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0875: one candidate of a drop list, rolled on its own chance (rarest first); qty_min..qty_max when it hits.
+				table_builder t("drop_list_entries");
+				t.integer("id").key().rowid();
+				t.integer("drop_list_id");
+				t.integer("item_id");
+				t.decimal("chance", chance_precision, chance_scale).check("chance > 0 AND chance <= 1");
+				t.integer("qty_min").check("qty_min >= 1");
+				t.integer("qty_max");
+				t.references("drop_list_id", "drop_lists", "id", schemata::ReferentialAction::cascade);
+				t.references("item_id", "items", "id", schemata::ReferentialAction::no_action);
+				t.unique_index("UX_drop_list_entries_drop_list_id_item_id", {"drop_list_id", "item_id"});
+				t.index("idx_drop_list_entries_item_id", {"item_id"});
+				t.table_check("ck_drop_list_entries_qty_range", "qty_max >= qty_min");
 				model.add_table(t.take());
 			}
 
@@ -1529,6 +1575,7 @@ namespace hb::shared::schema::models
 					.defaults("0")
 					.check("max_hits_per_target_per_strike >= 0");
 				t.integer("beat_step_ms").defaults("40").check("beat_step_ms >= 0");
+				t.integer("impact_lead_ms").defaults("0").check("impact_lead_ms >= 0");
 				t.integer("retarget_each_tick").defaults("1").flag();
 				t.integer("can_target_self").defaults("0").flag();
 				t.integer("can_target_friendly").defaults("0").flag();

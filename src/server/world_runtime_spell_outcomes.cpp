@@ -104,9 +104,16 @@ namespace hb::server
 			{
 				// No owner, so no owner window: a conjured item is free for all, and its row belongs to nobody.
 				write_unit conjured = atomic_unit(unit_ground_conjure);
+				item_identity identity;
+				identity.creation = spell_item_creation(pending); // HB-0885
 				const std::uint32_t placed =
 					spawn_ground_item(pending.map_id, application.tile_x, application.tile_y, *def,
-					                  outcome.quantity, def->max_durability, std::nullopt, conjured);
+					                  outcome.quantity, def->max_durability, std::nullopt, conjured, 0, std::nullopt,
+					                  identity);
+				if (placed != 0)
+				{
+					ledger_mint(conjured, ground_of(placed), def->id, outcome.quantity, ledger_source::spell); // HB-0887
+				}
 				if (!conjured.ops.empty())
 				{
 					m_persistence.enqueue(std::move(conjured));
@@ -249,6 +256,15 @@ namespace hb::server
 				                        self_harm ? 1 : 0));
 				continue;
 			}
+			// HB-0883: an impact_line aimed past impact_caster_safe_aim_tiles never touches its caster, impact or splash.
+			const bool impact_line =
+				static_cast<game::outcome_target>(outcome.target) == game::outcome_target::impact_line;
+			if (victim_id == caster_id && impact_line && pending.impact_spares_caster)
+			{
+				note_victim(std::format("{} skip self (impact_line aimed past {} tiles)", label,
+				                        impact_caster_safe_aim_tiles));
+				continue;
+			}
 
 			// HB-0638: an invulnerable creature is no target for harm, whoever casts it and whatever the category.
 			if (self_harm && victim_npc != nullptr && refuses_harm(*victim_npc))
@@ -294,8 +310,10 @@ namespace hb::server
 
 			// Hit caps (user, 2026-09-07) count DAMAGE only, so they sit above the switch (a refusal must
 			// `continue`) and are gated on the kind. Heal/restore/create spend nothing; 0 means uncapped.
+			// An impact_line's splash is extra damage outside every cap (HB-0883): it never spends and is never refused.
 			const bool spends_hit_budget =
-				static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::damage;
+				static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::damage &&
+				!(impact_line && !application.direct);
 			if (spends_hit_budget)
 			{
 				// Counted on the pending cast (across every beat); a straddled target spends two partials (4.4b).
@@ -471,11 +489,9 @@ namespace hb::server
 		const double magic_scale = catalog_protection_scale(m_spells, victim_statuses, spell.aspects);
 		const bool immune = !resisted && magic_scale <= 0.0;
 		const int amount = protection_scaled_damage(grazed, magic_scale);
-		// Experience follows the payload, per application (0084): a splash that is not full payload hands a
-		// source with the id but no session, so aggro works and the kill pays nothing (1999).
+		// Experience follows the authored switch alone, splash included (HB-0881); field outcomes author it off.
 		const health_source source =
-			caster != nullptr && outcome.grants_experience &&
-					takes_full_payload(outcome.splash_damage_pct, application.direct)
+			caster != nullptr && outcome.grants_experience
 				? struck_by(*caster)
 				: health_source{nullptr, caster_id};
 		// The pool before the blow, so the record states the applied delta, not the roll.
@@ -1002,6 +1018,19 @@ namespace hb::server
 		return;
 	}
 
+	item_creation world_runtime::spell_item_creation(const pending_cast& pending)
+	{
+		item_creation creation{.kind = item_origin_kind::spell, .ref = static_cast<std::int64_t>(pending.spell.id)};
+		if (pending.kind == caster_kind::player)
+		{
+			if (const client_session* caster = find_session(pending.caster_id))
+			{
+				creation.maker = caster->character_id;
+			}
+		}
+		return creation;
+	}
+
 	void world_runtime::resolve_create_item_grant_outcome(pending_cast& pending,
 	                                                      const scheduled_application& application,
 	                                                      const spell_definition& spell,
@@ -1055,8 +1084,12 @@ namespace hb::server
 			return;
 		}
 		write_unit unit = atomic_unit(unit_item_grant);
+		item_identity identity;
+		identity.creation = spell_item_creation(pending); // HB-0885
 		const int granted = grant_item(*victim_player, *def, outcome.quantity, def->max_durability, m_item_guids,
-		                               unix_time::now_unix_seconds(), unit);
+		                               unix_time::now_unix_seconds(), unit, item_origin::granted, false, 0, std::nullopt,
+		                               identity);
+		ledger_mint(unit, bag_of(victim_player->character_id), def->id, granted, ledger_source::spell); // HB-0887
 		enqueue_player_unit(victim_player->character_id, std::move(unit));
 		if (granted > 0)
 		{

@@ -114,6 +114,12 @@ namespace hb::server
 		}
 		// MySQL answered the last attempt and the queue is under both soft limits (sect. 4.3, user Q3).
 		[[nodiscard]] bool admits_new_logins() const;
+		// HB-0887: what a refused unit's ledger postings are handed to on the tick, ahead of its on_refused. Set and
+		// read on the tick only (pump applies completions), so it is set before the first pump.
+		void set_ledger_refusal(ledger_refusal hook)
+		{
+			m_ledger_refusal = std::move(hook);
+		}
 		// Hands over what is left, lets the worker drain it under drain_bound, joins, and applies the last
 		// completions. What cannot land (MySQL unreachable) is logged and dropped. Idempotent.
 		void stop_and_drain();
@@ -133,6 +139,20 @@ namespace hb::server
 				}
 			}
 			return units;
+		}
+		// HB-0890: the read jobs with this label enqueued and not yet handed to the worker, in queue order.
+		[[nodiscard]] std::vector<read_job> self_test_outgoing_reads(std::string_view label) const
+		{
+			std::vector<read_job> jobs;
+			for (const queued_item& item : m_outgoing)
+			{
+				const read_job* job = std::get_if<read_job>(&item.body);
+				if (job != nullptr && job->label == label)
+				{
+					jobs.push_back(*job);
+				}
+			}
+			return jobs;
 		}
 #endif
 
@@ -218,6 +238,8 @@ namespace hb::server
 		std::unique_ptr<persistence_backend> m_backend;
 		persistence_settings m_settings;
 		std::thread m_thread;
+		// HB-0887: set once on the tick before the first unit; run on the tick for a refused unit's ledger postings.
+		ledger_refusal m_ledger_refusal;
 
 		// --- shared, under m_mutex (m_stopping is also read bare by the worker between batches) ---
 		std::mutex m_mutex;

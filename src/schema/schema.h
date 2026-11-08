@@ -88,6 +88,10 @@ namespace hb::shared::schema
 		destructive_policy policy = destructive_policy::refuse;
 		bool world_only = false; // world --self-test: ensure world, attach nothing else
 		bool reorder_columns = false; // --reorder-columns: rebuild tables to move live columns into model order (HB-0414)
+		// --accept-changed-migration <id> (repeatable): DEV only, one boot. A completed data migration named here whose file
+		// changed has its new checksum re-recorded and is NOT re-run (HB-0879 / SCH-0062); every other changed migration is
+		// still refused. Each id goes to the schema that holds it. Refused on a non-DEV build.
+		std::vector<std::string> accept_changed_migrations;
 	};
 
 	// World server: ensure world -> wait player (owner "the login server") -> ensure gamedata -> ensure logistics. Attaches the

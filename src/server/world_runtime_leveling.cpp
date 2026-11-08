@@ -131,6 +131,8 @@ namespace hb::server
 		if (!mail_instead)
 		{
 			const std::int64_t level_gold = grant_gold(session, amount, gold_source::granted, unit);
+			ledger_mint(unit, bag_of(session.character_id), m_items.gold_item_id(), level_gold,
+			            ledger_source::level_gold); // HB-0887
 			paid = level_gold > 0;
 			// HB-0794: level gold is earned by play, unlike a world control's grant of the same source.
 			m_statistics.add(session.character_id, statistic::gold_gained,

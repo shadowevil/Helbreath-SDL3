@@ -703,8 +703,7 @@ namespace hb::server
 		const health_source source =
 			victim_player != nullptr
 				? health_source{caster, field.caster_id}
-				: (outcome.grants_experience &&
-				   takes_full_payload(outcome.splash_damage_pct, direct) && caster != nullptr
+				: (outcome.grants_experience && caster != nullptr
 						? struck_by(*caster)
 						: health_source{nullptr, field.caster_id});
 		const int hp_before =

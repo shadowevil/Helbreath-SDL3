@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <Filter Include="helbreath\game\bans">
+      <UniqueIdentifier>{58066114-16e6-4ab6-9d51-9e6b111a6bc7}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\game\rich_text">
       <UniqueIdentifier>{7c2993df-f623-44e2-96c8-20f8738405db}</UniqueIdentifier>
     </Filter>
@@ -18,6 +21,9 @@
     </Filter>
     <Filter Include="engine\net\cache">
       <UniqueIdentifier>{68bb0cf4-d483-5a52-ad71-bb7a90b262fc}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\net\machine_profile">
+      <UniqueIdentifier>{aa99e3e1-8ad9-401f-b751-b0b5acf4fa47}</UniqueIdentifier>
     </Filter>
     <Filter Include="engine\util">
       <UniqueIdentifier>{70ff7e64-52f6-5d36-9f21-3d796e34bcd4}</UniqueIdentifier>
@@ -65,6 +71,9 @@
     </ClCompile>
     <ClCompile Include="game\chat_command_parse.cpp">
       <Filter>helbreath\game\chat_commands</Filter>
+    </ClCompile>
+    <ClCompile Include="game\account_bans.cpp">
+      <Filter>helbreath\game\bans</Filter>
     </ClCompile>
     <ClCompile Include="db\connection.cpp">
       <Filter>engine\db</Filter>
@@ -120,6 +129,9 @@
     <ClCompile Include="net\connection.cpp">
       <Filter>engine\net</Filter>
     </ClCompile>
+    <ClCompile Include="net\machine_profile.cpp">
+      <Filter>engine\net\machine_profile</Filter>
+    </ClCompile>
     <ClCompile Include="net\protocol.cpp">
       <Filter>engine\net</Filter>
     </ClCompile>
@@ -157,6 +169,9 @@
     </ClInclude>
     <ClInclude Include="game\chat_command_parse.h">
       <Filter>helbreath\game\chat_commands</Filter>
+    </ClInclude>
+    <ClInclude Include="game\account_bans.h">
+      <Filter>helbreath\game\bans</Filter>
     </ClInclude>
     <ClInclude Include="db\cell_readers.h">
       <Filter>engine\db</Filter>
@@ -310,6 +325,9 @@
     </ClInclude>
     <ClInclude Include="net\connection.h">
       <Filter>engine\net</Filter>
+    </ClInclude>
+    <ClInclude Include="net\machine_profile.h">
+      <Filter>engine\net\machine_profile</Filter>
     </ClInclude>
     <ClInclude Include="net\message.h">
       <Filter>engine\net</Filter>

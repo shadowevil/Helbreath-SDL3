@@ -14,6 +14,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -28,6 +29,8 @@ namespace hb::server
 		// hb_player chat_command_log.arguments is VARCHAR(255)
 		constexpr std::size_t audit_arguments_size = 255;
 		constexpr char audit_argument_separator = ' ';
+		// chat_command_log's result column (chat_command_audit_unit writes it as result_code too)
+		constexpr std::string_view audit_result_column = "result_code";
 	} // namespace
 
 	void world_runtime::load_chat_commands(hb::shared::db::database& world)
@@ -102,6 +105,10 @@ namespace hb::server
 		chat_commands::chat_command_result detail;
 		net::chat_command_result reply;
 		reply.command_id = request.command_id;
+		// The audit row's id, taken before the command runs so what it makes can name it (HB-0885 origin_ref)
+		const bool audited = role > hb::shared::game::player_role_level;
+		const std::optional<std::int64_t> log_id =
+			audited ? std::optional<std::int64_t>(m_command_log_ids.take()) : std::nullopt;
 		if (!take_chat_token(session, now))
 		{
 			reason = chat_command_reason::rate_limited;
@@ -115,7 +122,7 @@ namespace hb::server
 			if (reason == chat_command_reason::ok)
 			{
 				chat_commands::chat_command_context context{*this, session.character_id, session.account_id, role,
-				                                            session.name, request.request_id};
+				                                            session.name, request.request_id, log_id};
 #ifdef DEF_CLAUDE_TESTING
 				// a bot below the command's own role runs it by the grant alone (HB-0732)
 				context.bot_grant = role > effective_role(session);
@@ -149,10 +156,25 @@ namespace hb::server
 		{
 			session.conn.queue_message(reply.serialize()); // a deferred command answers itself later
 		}
-		if (role > hb::shared::game::player_role_level)
+		if (detail.ban_job.has_value())
 		{
-			enqueue_player_unit(session.character_id, chat_command_audit_unit(session, request, reason, detail,
-			                                                                  m_command_log_ids.take()));
+			// HB-0886: the ban and its audit row commit together on the writer (contract 7.2)
+			std::optional<hb::shared::game::ban_audit> audit;
+			if (audited)
+			{
+				write_unit unit = chat_command_audit_unit(session, request, reason, detail, *log_id);
+				audit = hb::shared::game::ban_audit{std::move(unit.ops[0].table), std::move(unit.ops[0].values),
+				                                    std::string(audit_result_column),
+				                                    static_cast<std::int64_t>(chat_command_reason::ok),
+				                                    static_cast<std::int64_t>(chat_command_reason::command_failed)};
+			}
+			request_ban_command(session.character_id, request.command_id, request.request_id,
+			                    std::move(*detail.ban_job), std::move(audit));
+			return;
+		}
+		if (audited)
+		{
+			enqueue_player_unit(session.character_id, chat_command_audit_unit(session, request, reason, detail, *log_id));
 		}
 	}
 
@@ -268,7 +290,7 @@ namespace hb::server
 		             {"role_level", static_cast<std::int64_t>(effective_role(session))},
 		             {"command_id", static_cast<std::int64_t>(request.command_id)},
 		             {"arguments", std::move(arguments)},
-		             {"result_code", static_cast<std::int64_t>(reason)}};
+		             {std::string(audit_result_column), static_cast<std::int64_t>(reason)}};
 		if (detail.target_character_id.has_value())
 		{
 			op.values["target_character_id"] = *detail.target_character_id;

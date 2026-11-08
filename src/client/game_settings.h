@@ -177,6 +177,8 @@ namespace hb::client
 		bool debug_grass_variation = true;
 		// the grass look menu's window is open (HB-0823): the row opens it, closing the window clears it
 		bool debug_grass_look = false;
+		// the press map tinted over the world (HB-0884)
+		bool debug_press_overlay = false;
 #endif
 	};
 

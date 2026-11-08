@@ -143,6 +143,10 @@ namespace hb::client
 		m_bodies.clear();
 		m_fading.clear();
 		m_pressers.clear();
+		if (!m_shapes.empty())
+		{
+			++m_shapes_version; // only when shapes go: a pinned capture clears every frame with none held
+		}
 		m_shapes.clear();
 	}
 

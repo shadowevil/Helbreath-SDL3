@@ -167,6 +167,8 @@ namespace hb::client
 		aspect_mode aspect = aspect_mode::letterbox;
 		shadow_mode shadow = shadow_mode::crisp; // object/entity shadow style (default = the authentic crisp look)
 		light_tone light_tone_choice = light_tone::warm; // the sun's colour set (client.json "light_tone")
+		// HB-0884: effects, spells and ability auras throw no light pool (nor its shadows); their own art still glows
+		bool no_effect_light_pools = false;
 		// anti-aliasing strength in percent (one of aa_strength_steps): the magnified world's seams, and the UI's
 		// enlarged art (xBR blended over the sharp resample) and magnified pixel-art seams
 		int world_antialiasing = aa_strength_off;

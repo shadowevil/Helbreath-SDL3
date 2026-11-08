@@ -147,6 +147,31 @@ namespace hb::client
 		return in_band >= 0 ? in_band : lowest_contact_row(sheet, frame, 0, frame.width);
 	}
 
+	int shadow_caster::standing_contact_top(const alpha_sheet& sheet, const hb::shared::sprite_sheet::sprite_frame& frame,
+	                                        int contact_row)
+	{
+		int left = frame.width;
+		int right = -1;
+		int top = contact_row;
+		for (int iy = 0; iy <= contact_row; ++iy)
+		{
+			for (int ix = 0; ix < frame.width; ++ix)
+			{
+				if (sheet.alpha[static_cast<std::size_t>(frame.y + iy) * sheet.width + frame.x + ix] >= contact_alpha_threshold)
+				{
+					left = std::min(left, ix);
+					right = std::max(right, ix);
+					top = std::min(top, iy);
+				}
+			}
+		}
+		const int width = std::max(right - left + 1, 1);
+		const int height = contact_row - top + 1;
+		const int divisor = height >= width ? tall_contact_divisor : wide_contact_divisor;
+		// rounded up, so even a one-row silhouette presses with its row
+		return contact_row - (height + divisor - 1) / divisor + 1;
+	}
+
 	const shadow_caster::contact_shape* shadow_caster::contact_shape_of(std::size_t sheet_index, std::size_t frame_index,
 	                                                                   contact_extent extent) const
 	{
@@ -166,17 +191,17 @@ namespace hb::client
 		const int contact_row = frame.width > 0 && frame.height > 0 ? detected_contact_row(sheet, frame) : -1;
 		if (contact_row >= 0)
 		{
-			// the feet: the solid pixels just above the ground line; a body lying down touches the ground everywhere
-			const int first_row = extent == contact_extent::feet ? std::max(contact_row - contact_band_rows + 1, 0) : 0;
+			const auto solid = [&](int ix, int iy)
+			{
+				return sheet.alpha[static_cast<std::size_t>(frame.y + iy) * sheet.width + frame.x + ix] >= contact_alpha_threshold;
+			};
+			// a body lying down touches the ground everywhere; standing, the bottom of its silhouette does (HB-0884)
+			const int first_row = extent == contact_extent::feet ? standing_contact_top(sheet, frame, contact_row) : 0;
 			const int last_row = extent == contact_extent::feet ? contact_row : frame.height - 1;
 			int left = frame.width;
 			int right = -1;
 			int top = frame.height;
 			int bottom = -1;
-			const auto solid = [&](int ix, int iy)
-			{
-				return sheet.alpha[static_cast<std::size_t>(frame.y + iy) * sheet.width + frame.x + ix] >= contact_alpha_threshold;
-			};
 			for (int iy = first_row; iy <= last_row; ++iy)
 			{
 				for (int ix = 0; ix < frame.width; ++ix)

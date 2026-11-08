@@ -27,6 +27,7 @@
 #include "scripts/script_text.h"
 
 #include "shared/db/database.h"
+#include "shared/game/account_bans.h"
 #include "shared/game/caster_gear.h"
 #include "shared/game/damage.h"
 #include "shared/game/direction.h"
@@ -60,6 +61,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -92,6 +94,14 @@ namespace hb::server
 	{
 		hb::shared::game::tile_coord tile;
 		int roll_index = 0; // 0-based, in roll order; NOT the index into the surviving list
+	};
+
+	// One rolled impact of an impact_line cast (HB-0883): the tile its shard lands on and when, in landing order.
+	struct impact_point
+	{
+		hb::shared::game::tile_coord tile;
+		int offset_ms = 0;    // from the resolve; the beat and every application of this impact share it
+		bool in_zone = false; // one of the 4 zone picks, not a corridor step (the record only)
 	};
 
 	// What a collected footprint tile carries besides its position, filled in lockstep with the tile list.
@@ -200,6 +210,16 @@ namespace hb::server
 		// /reload (HB-0477): the same, and the caller's chat_command_result is sent once that sweep applies, echoing
 		// request_id; a caller gone by then gets nothing.
 		void request_content_reload_for(std::int64_t character_id, std::uint16_t command_id, std::uint16_t request_id);
+		// HB-0886: /ban, /unban, /baninfo - the database half runs on the persistence writer (in queue order); the
+		// caller's chat_command_result follows, echoing request_id, and a ban closes the account's world sessions.
+		void request_ban_command(std::int64_t character_id, std::uint16_t command_id, std::uint16_t request_id,
+		                         hb::shared::game::ban_command command,
+		                         std::optional<hb::shared::game::ban_audit> audit);
+		// The completion's half on the tick: answers the caller (if still here) and applies the kick.
+		void finish_ban_command(std::uint64_t accept_sequence, std::uint16_t command_id, std::uint16_t request_id,
+		                        const hb::shared::game::ban_reply& reply);
+		// Whether a /ban of this run still holds the account (the preload and claim refusal).
+		[[nodiscard]] bool banned_this_run(std::int64_t account_id) const;
 
 		void set_content_fingerprints(const content_fingerprints& loaded_at)
 		{
@@ -333,15 +353,26 @@ namespace hb::server
 			std::int64_t quantity = 0;
 			std::uint16_t affix_id = 0; // HB-0840: the row's affix (give_affixed_item); 0 = none
 		};
+		// The quantity each owned row of `item_id` holds, by guid: the before half of a grant's or a removal's diff.
+		[[nodiscard]] static std::unordered_map<std::uint64_t, std::int64_t>
+		row_quantities(const std::vector<hb::shared::net::inventory_item>& inventory, int item_id);
 		// give_item reporting the rows it touched: each minted row, and a held stack topped up (its guid and the
 		// units it took). `overfill` lets new rows past the bag's slot limit up to its ceiling (slots_under_ceiling).
+		// HB-0885: who issued a GM grant - the GM's character (every whole row's maker) and the command's chat_command_log
+		// id (its origin_ref).
+		struct gm_issue
+		{
+			std::optional<std::int64_t> character_id;
+			std::optional<std::int64_t> log_id;
+		};
 		int give_item(std::int64_t character_id, int item_id, int quantity, bool overfill,
-		              std::vector<item_row_change>& rows);
+		              std::vector<item_row_change>& rows, const gm_issue& issuer = {});
 		// HB-0840 /createitem --store / --affix: `quantity` copies of a non-stacking item, one row each, each rolled or
 		// placed on its own as `grant` says; the bag limit and `overfill` as give_item. One atomic unit, then a
 		// snapshot. Returns the copies granted; each row reports its affix.
 		int give_affixed_item(std::int64_t character_id, int item_id, int quantity, bool overfill,
-		                      const affix_grant& grant, std::vector<item_row_change>& rows);
+		                      const affix_grant& grant, std::vector<item_row_change>& rows,
+		                      const gm_issue& issuer = {});
 		// Takes up to `quantity` of an item from the character: a currency through spend_currency, clamped to what is
 		// held; anything else from bag and worn rows, lowest guid first. One atomic unit, then a snapshot. Returns the
 		// count removed; `rows` gets each touched row and the units taken from it.
@@ -441,6 +472,7 @@ namespace hb::server
 		static constexpr std::string_view unit_creature_reap = "creature reap";
 		static constexpr std::string_view unit_ground_despawn = "ground item despawn";
 		static constexpr std::string_view unit_ground_conjure = "conjured ground item";
+		static constexpr std::string_view unit_creature_drop = "creature drop"; // HB-0875: one kill's drops
 		static constexpr std::string_view unit_player_save = "player save";
 		static constexpr std::string_view unit_player_stats = "stat allocation";
 		static constexpr std::string_view unit_citizenship = "citizenship";
@@ -494,6 +526,20 @@ namespace hb::server
 		static constexpr std::string_view unit_gm_spell_forget = "gm spell forget";
 		static constexpr std::string_view unit_mastery_set = "mastery set";
 		static constexpr std::string_view unit_enter_fixup = "world enter fix-up";
+		static constexpr std::string_view unit_item_quarantine = "item quarantine"; // HB-0885
+		static constexpr std::string_view unit_item_repair = "item repair";         // HB-0885
+		static constexpr std::string_view unit_ground_adoption = "ground item adoption"; // HB-0885
+		static constexpr std::string_view job_item_verdict = "item verdict";        // HB-0885
+		static constexpr std::string_view unit_ledger_settle = "ledger settle";     // HB-0887
+		static constexpr std::string_view unit_ledger_open = "ledger open";         // HB-0887
+		static constexpr std::string_view unit_ledger_types = "ledger types";       // HB-0887 (S6)
+		static constexpr std::string_view job_ledger_forget = "ledger forget barrier"; // HB-0887
+		static constexpr std::string_view job_ledger_letter_read = "ledger letter read"; // HB-0887
+		static constexpr std::string_view unit_ledger_audit = "ledger audit";            // HB-0889
+		static constexpr std::string_view job_ledger_audit_types = "ledger audit types"; // HB-0889
+		static constexpr std::string_view job_ledger_audit_type = "ledger audit type";   // HB-0889
+		static constexpr std::string_view job_ledger_orphans = "ledger orphan sweep";    // HB-0889
+		static constexpr std::string_view job_write_prune = "write serial prune";        // HB-0890
 		static constexpr std::string_view job_cache_recheck = "cache recheck";
 		static constexpr std::string_view job_preload = "preload read";
 		static constexpr std::string_view job_presence_barrier = "presence barrier";
@@ -616,6 +662,12 @@ namespace hb::server
 		static constexpr int outcome_chance_certain_pct = 100; // chance_pct rolls dice(1, 100); 100 always lands
 		static constexpr int spell_debug_max_victim_notes = 24;         // diagnostics only: resolution record cap
 		static constexpr std::size_t spell_debug_max_strike_notes = 12; // diagnostics only: strike-list cap
+		// diagnostics only: the impact-list cap, above a full Blizzard (12 corridor steps + 4 zone picks)
+		static constexpr std::size_t spell_debug_max_impact_notes = 24;
+		// HB-0883: an impact_line aimed further than this (Chebyshev) never touches its caster; within it, everything can
+		static constexpr int impact_caster_safe_aim_tiles = 3;
+		static constexpr int impact_zone_picks = 4;     // the zone takes exactly 4 impacts (user, 2026-11-05)
+		static constexpr int impact_zone_offset_max = 1; // the 2x2: each axis spans the aim and one neighbour
 		static constexpr std::size_t determinate_footprint_tiles = 1; // footprint size the exclusive-ward gate judges
 		// How far (Chebyshev tiles) a named target may have drifted and still pull the aim onto its new tile
 		// (spells.md 4.56) (see decisions/server-tuning.md).
@@ -696,6 +748,7 @@ namespace hb::server
 		[[nodiscard]] static std::string_view beat_mode_note(beat_draw_mode mode);
 		[[nodiscard]] static std::string strike_list_note(const std::vector<strike_point>& strikes,
 		                                                  int strike_step_ms);
+		[[nodiscard]] static std::string impact_list_note(const std::vector<impact_point>& impacts);
 		[[nodiscard]] static std::string_view attack_permission_name(hb::shared::game::attack_permission permission);
 
 		// --- hashable keys and the wall axis: constexpr, so defined here for every translation unit ---
@@ -933,6 +986,10 @@ namespace hb::server
 			std::string name;
 			hb::shared::game::player entity;
 			double last_move_seconds = 0.0;   // last accepted step (diagnostics, warp settle; NOT the speedhack test)
+			// HB-0886: this session's connection_ledger row, written on every flag (disputes); 0 = none
+			std::int64_t connection_id = 0;
+			// HB-0886: a ban took the account: the session closes at the next client pump
+			bool ban_kick = false;
 			int bow_shots_since_wear = 0;     // HB-0779: shots fired since the bow last wore (combat.durability.bow_shots_per_wear)
 			// HB-0782: set while the world enter loads the bag; the level gold owed by then is paid once it has.
 			bool defer_level_gold = false;
@@ -1421,6 +1478,15 @@ namespace hb::server
 			sale_proceeds, // the gold a sale paid, minted as a new stack
 			mailed,        // taken out of a letter (HB-0605), or put back after a refused send
 		};
+		// HB-0885: the id a whole item arriving in a bag or on the ground carries - its own, kept through a hand-off, or
+		// a fresh one minted with its origin. A stackable takes neither.
+		struct item_identity
+		{
+			std::optional<std::int64_t> uid;
+			item_creation creation;
+			// HB-0887: the character putting a ground pile down (ground_items.placed_by_character_id); nullopt = the game.
+			std::optional<std::int64_t> placed_by;
+		};
 		// How one left it.
 		enum class item_departure : std::uint8_t
 		{
@@ -1665,6 +1731,9 @@ namespace hb::server
 			std::uint16_t color_id = 0; // HB-0603: the dropped copy's dye (ground_items.color_id); 0 = the type's own
 			// HB-0840: the dropped copy's affix (ground_items.affix_id), restored on pickup; nullopt = none
 			std::optional<hb::shared::game::item_affix_roll> affix;
+			std::optional<std::int64_t> item_uid; // HB-0885: a whole copy's stable id; nullopt = a stackable
+			// HB-0887: who put it down (ground_items.placed_by_character_id); nullopt = the game, or a deleted character
+			std::optional<std::int64_t> placed_by_character_id;
 			hb::shared::util::unix_seconds dropped_at{};                       // floored
 			hb::shared::util::unix_seconds despawn_at{};                       // dropped + lifetime, ceiled
 			std::optional<hb::shared::util::unix_seconds> owner_protect_until; // dropped + owner window, ceiled;
@@ -1858,6 +1927,8 @@ namespace hb::server
 			bool force_held = false; // the release's Ctrl bit, snapshotted with it (HB-0427)
 			int aim_x = 0;
 			int aim_y = 0;
+			// HB-0883: aimed past impact_caster_safe_aim_tiles, so no impact_line row touches the caster this cast
+			bool impact_spares_caster = false;
 			double started_at = 0.0; // monotonic time of the resolve; every offset_ms is measured from it
 			std::vector<scheduled_application> applications; // sorted by offset_ms, STABLE so ties keep ordinal order
 			std::size_t next = 0;                            // how many have fired
@@ -2175,17 +2246,17 @@ namespace hb::server
 		// The live login link with this id, or nullptr once it closed.
 		[[nodiscard]] hb::shared::net::connection* find_peer(std::uint64_t link_id);
 		// Reads the whole character on the writer, in queue order, so a relog reads the rows its logout queued
-		// (the preload is its own barrier); the answer waits for that read.
-		void defer_preload(std::uint64_t link_id, const hb::shared::net::preload_request& request);
+		// (the preload is its own barrier); the answer waits for that read. `rereads` counts the reads before this one.
+		void defer_preload(std::uint64_t link_id, const hb::shared::net::preload_request& request, int rereads);
 		// The refusal a preload gets before anything is read: the world cannot save a new player right now.
 		[[nodiscard]] std::optional<hb::shared::net::preload_response> unsaveable_refusal(
 			const hb::shared::net::preload_request& request) const;
 		// Answers a presence query after a barrier, so the login server deletes nothing still in flight.
 		void defer_presence(std::uint64_t link_id, const hb::shared::net::character_presence_request& request);
-		// The barriers' completions, on the tick: reserve (unless cancelled, the link gone, or the character
-		// written behind the barrier) and answer; or settle the presence and answer.
+		// The barriers' completions, on the tick: reserve (unless cancelled or the link gone) and answer, reading again
+		// first when the character was written behind the barrier (up to preload_rereads_max); or settle the presence.
 		void answer_preload(std::uint64_t link_id, const hb::shared::net::preload_request& request,
-		                    std::uint64_t barrier_serial, stored_character loaded);
+		                    std::uint64_t barrier_serial, int rereads, stored_character loaded);
 		void answer_presence(std::uint64_t link_id, const hb::shared::net::character_presence_request& request,
 		                     std::uint64_t barrier_serial);
 		// Whether this character had a unit queued after the barrier numbered `barrier_serial`.
@@ -2559,9 +2630,293 @@ namespace hb::server
 		                                int quantity, std::optional<int> durability,
 		                                std::optional<std::int64_t> owner_character_id, write_unit& unit,
 		                                std::uint16_t color_id = 0,
-		                                const std::optional<hb::shared::game::item_affix_roll>& affix = std::nullopt);
+		                                const std::optional<hb::shared::game::item_affix_roll>& affix = std::nullopt,
+		                                const item_identity& identity = {});
 		// Tell every observer that already knows this item that it vanished, and forget it from their sets.
 		void broadcast_ground_item_vanished(std::uint32_t instance_id);
+		// Takes one ground item out of m_ground_items (and its id out of m_ground_item_uids); the row is the caller's.
+		void forget_ground_item(std::uint32_t instance_id);
+		// A ground copy's ground_items columns, item_uid aside (the caller adds it for a whole copy).
+		[[nodiscard]] static hb::shared::db::fields ground_row_fields(const ground_item& item);
+
+		// --- HB-0885 item provenance and dupe quarantine (world_runtime_provenance.cpp) ---
+
+		// A whole item: one unit per row (max_stack 1) or an affixed copy. Only whole items carry a stable id.
+		[[nodiscard]] static bool is_whole(const item_definition& def, bool affixed);
+		// The held row's definition and affix, asked the same way.
+		[[nodiscard]] bool is_whole_held(const client_session& session, const hb::shared::net::inventory_item& item) const;
+		// A whole item leaving play for good: equipment keeps its provenance as destroyed (5), anything else loses it.
+		// Appended after the row's own removal (a ground or buy-back row's key needs that order). Nothing for a stackable.
+		// Only while provenance still names `expected`, the holder the row was taken from (never a quarantine's 4).
+		void queue_whole_item_destroyed(write_unit& unit, std::int64_t uid, const item_definition& def, bool affixed,
+		                                item_holder expected);
+		// A uid the verdict holds: every hand-off, use and destruction of it is refused until the verdict lands.
+		[[nodiscard]] bool item_frozen(std::int64_t uid) const;
+		// The hand-off's refusal (its compare-and-swap or a key) sends `uid` to the verdict; an earlier on_refused runs
+		// first.
+		void watch_handoff(write_unit& unit, std::int64_t uid);
+		// Freezes `uid` and queues the verdict read behind every unit already queued. Once per uid at a time; a `reread`
+		// (after a refused quarantine) is bounded by item_verdict_rereads_max.
+		void begin_item_verdict(std::int64_t uid, std::string_view cause, bool reread = false);
+		// The read's answer on the tick: 2+ live copies are quarantined, 1 is repaired (HB-0892: 1 with no provenance is
+		// forged and quarantined), 0 is logged.
+		void apply_item_verdict(std::int64_t uid, const item_copies& found);
+		// Every copy into item_quarantine, every resolved holder flagged, provenance at 4: one atomic unit.
+		void quarantine_item_copies(std::int64_t uid, const item_copies& found);
+		// Takes every in-memory copy of `uid` out of play silently, except the one the database holds (`kept`).
+		void drop_item_from_memory(std::int64_t uid, const item_copy* kept);
+		// World entry: sends to the verdict every id the database or the ground holds more than once, and (HB-0892)
+		// every whole row with no provenance - a forged copy, unless a refused boot left its type unrecorded.
+		void check_entry_items(client_session& session, const item_presence& presence, write_unit& fixups);
+		// Boot, after the ledger: a whole ground row with no item_uid of a type made whole at this boot gets one (origin
+		// unknown, D5); any other is forged and quarantined (HB-0892).
+		void adopt_ground_items();
+		// A unit touching several characters' rows: each is "written since" a barrier queued before it.
+		void enqueue_characters_unit(write_unit unit, const std::vector<std::int64_t>& characters);
+		// The refused hand-off's undo: memory put back as the database still holds it, so no ghost and no lost copy
+		// waits for a relog. Each runs before the verdict the refusal starts.
+		struct bag_copy
+		{
+			hb::shared::net::inventory_item item;
+			std::optional<hb::shared::game::item_affix_roll> affix;
+			int usage_count = 0;
+		};
+		[[nodiscard]] bag_copy bag_copy_of(const client_session& session, const hb::shared::net::inventory_item& item) const;
+		// The bag row the unit took comes back (a worn one into the bag, its row told so in `fix`); offline, nothing.
+		void restore_bag_copy(std::int64_t character_id, const bag_copy& copy, write_unit& fix);
+		// The units a grant added to `item_id`'s rows since `before` leave memory again: a minted row goes, a topped-up
+		// stack is written back in `fix`.
+		void withdraw_granted_rows(std::int64_t character_id, int item_id,
+		                           const std::unordered_map<std::uint64_t, std::int64_t>& before, write_unit& fix);
+		// The ground copy as it stood (the same instance id and uid), streamed again.
+		void restore_ground_copy(const ground_item& original);
+		// A drop's on_refused: the placed ground copy goes, the bag row comes back (both drop paths share it).
+		[[nodiscard]] persistence_completion drop_undo(std::int64_t dropper, std::uint32_t placed, bag_copy kept);
+		// A pool row's buyback_history columns, item_uid aside (the caller adds it for a whole copy).
+		[[nodiscard]] static hb::shared::db::fields buyback_row_fields(const client_session& session,
+		                                                               const buyback_pool_row& row);
+		// A refused sale (world_runtime_shops.cpp): the row, the pool rows it evicted, the credit and the town's cut.
+		struct shop_sale_undo
+		{
+			std::int64_t character_id = 0;
+			std::int64_t account_id = 0;
+			bag_copy sold;
+			std::int64_t pool_row_id = 0; // 0 = not tracked
+			std::vector<buyback_pool_row> evicted;
+			std::int64_t credited = 0;
+			std::uint64_t unlanded_gold_guid = 0; // a gold stack the sale minted; 0 = topped up
+			std::uint64_t escrow_token = 0;       // the credit's escrow (m_shop_sales); 0 = no credit
+			std::optional<hb::shared::game::faction> town;
+			std::int64_t town_gold = 0;
+		};
+		void revert_shop_sale(const shop_sale_undo& undo);
+		// A refused buy-back: the pool row as it stood, the bag rows it gained, the charge (emptied stacks named).
+		struct shop_buyback_undo
+		{
+			std::int64_t character_id = 0;
+			std::int64_t account_id = 0;
+			int item_id = 0;
+			buyback_pool_row pooled;
+			std::int64_t price = 0;
+			std::unordered_map<std::uint64_t, std::int64_t> bag_before;
+			std::vector<std::uint64_t> spent_gold_guids;
+		};
+		void revert_shop_buyback(const shop_buyback_undo& undo);
+		// A whole row of more than one unit. HB-0892: no path writes one, so the row keeps one unit (and its id) and the
+		// extra units are forged copies, quarantined under one fresh id with the holder flagged. Split one row a unit
+		// (HB-0885) only for a type made whole at this boot (ground) or one a refused boot left unrecorded.
+		void split_whole_ground_rows();
+		void split_whole_bag_rows(client_session& session, write_unit& fixups);
+		// `adopted_now`: the legacy pool rows check_entry_items gave an id at this entry (they split as before).
+		void split_whole_pool_rows(client_session& session, write_unit& fixups, const std::set<std::int64_t>& adopted_now);
+		// A whole ground copy's item_quarantine columns, `quantity` units of it.
+		[[nodiscard]] static hb::shared::db::fields ground_quarantine_fields(const ground_item& item, int quantity);
+		// A whole ground row a boot may still split or give an id: a type made whole at this boot (or left unrecorded).
+		[[nodiscard]] bool ground_row_legacy(const ground_item& item) const;
+		// The extra units of one row into item_quarantine: `copy` is the source's columns (source kind and row, the
+		// item state, the extra quantity); the fresh id's provenance reads quarantined; an account holder is flagged.
+		void quarantine_extra_units(write_unit& unit, hb::shared::db::fields copy, std::int64_t item_id,
+		                            std::optional<std::int64_t> account_id, std::optional<std::int64_t> character_id);
+		// Boot: a whole ground row with no id, of a type that was whole before this boot: forged, quarantined whole.
+		void quarantine_unrecorded_ground_row(write_unit& unit, const ground_item& item);
+
+		// --- HB-0887 the stackable ledger (world_runtime_ledger.cpp; S6 in world_runtime_ledger_open.cpp) ---
+
+		// A type the ledger covers (S6: stackable at boot). An affixed copy is whole and never ledgered: callers ask.
+		[[nodiscard]] bool is_ledgered_type(int item_id) const;
+		[[nodiscard]] static ledger_account bag_of(std::int64_t character_id);
+		[[nodiscard]] static ledger_account letter_of(std::int64_t letter_id);
+		[[nodiscard]] static ledger_account ground_of(std::uint32_t instance_id);
+		[[nodiscard]] static ledger_account buyback_of(std::int64_t row_id);
+		[[nodiscard]] static ledger_account treasury_of(hb::shared::game::faction town);
+		// THE POSTINGS, called once the move has changed the stacks, into the move's own unit (made atomic): both sides'
+		// absolute balances, the deltas a refusal takes back, and both sides marked for the settle check. A side not
+		// loaded is logged and nothing is posted; 0 or a type the ledger does not cover posts nothing.
+		void ledger_mint(write_unit& unit, ledger_account to, int item_id, std::int64_t quantity, ledger_source reason);
+		void ledger_burn(write_unit& unit, ledger_account from, int item_id, std::int64_t quantity, ledger_sink reason);
+		void ledger_move(write_unit& unit, ledger_account from, ledger_account to, int item_id, std::int64_t quantity,
+		                 ledger_move_kind kind);
+		// THE OVERDRAFT REFUSAL, asked before a voluntary debit: false when the ledger holds less than `quantity` of
+		// `item_id` in `from`. Recorded (check point 4); grace adopts the stack so a retry works, enforce corrects it.
+		[[nodiscard]] bool ledger_covers(ledger_account from, int item_id, std::int64_t quantity, std::int64_t cause);
+		// The bag's units of `item_id` the ledger lets go: the smaller of the stack and its balance.
+		[[nodiscard]] std::int64_t ledger_spendable(const client_session& session, int item_id, std::int64_t held) const;
+		// A stack that changed outside a posting: the next settle checks it.
+		void ledger_touch(ledger_account account, int item_id, std::int64_t cause = 0);
+		// Every ledgered type the bag holds or the ledger says it holds: each inventory snapshot asks the settle.
+		void ledger_touch_bag(const client_session& session);
+		// The posting both forms share.
+		void ledger_post(write_unit& unit, ledger_account from, ledger_account to, int item_id, std::int64_t quantity,
+		                 std::int64_t cause);
+		// Once per loop pass: every touched account's stack against its balance, in one unit, and any re-write a
+		// refusal left waiting. A refused settle or re-write backs both off for ledger_refusal_backoff_seconds.
+		void settle_ledger();
+		// The worker's hook for a refused unit: its postings leave the mirror and those balances are re-written now.
+		void undo_ledger_postings(const std::vector<ledger_delta>& postings);
+		// The mirror's balances of `keys` written absolutely, in their own unit; a refusal keeps them for the settle.
+		void enqueue_ledger_rewrite(std::set<ledger_key> keys);
+		// What the holder holds of `item_id` in memory; nullopt when the holder is not here to count (offline, unknown).
+		[[nodiscard]] std::optional<std::int64_t> ledger_actual(ledger_account account, int item_id) const;
+		[[nodiscard]] std::optional<std::int64_t> ledger_bag_actual(std::int64_t character_id, int item_id) const;
+		// A bag's carried units of one type, affixed copies aside.
+		[[nodiscard]] static std::int64_t ledger_bag_units(const client_session& session, int item_id);
+		[[nodiscard]] std::optional<std::int64_t> ledger_letter_actual(std::int64_t letter_id, int item_id) const;
+		[[nodiscard]] std::int64_t ledger_ground_actual(std::uint32_t instance_id, int item_id) const;
+		[[nodiscard]] std::optional<std::int64_t> ledger_buyback_actual(std::int64_t row_id, int item_id) const;
+		[[nodiscard]] std::optional<std::int64_t> ledger_treasury_actual(std::int64_t faction, int item_id) const;
+		// The session holding an account, for a correction's who; nullptr for ground and treasury, or offline.
+		[[nodiscard]] const client_session* ledger_holder_session(ledger_account account) const;
+		// A mismatch: recorded and logged; grace (ledger.enforce off) adopts the stack, enforce sets the stack to the
+		// ledger and flags an account holder. Into `unit`. `entering` names a bag's session before it has entered.
+		void correct_ledger(write_unit& unit, const ledger_key& key, std::int64_t actual, ledger_check_point point,
+		                    std::int64_t cause, client_session* entering = nullptr);
+		// Enforce: the holder's stack set to `target`; false when this holder cannot be set (a letter), which adopts.
+		[[nodiscard]] bool enforce_stack(write_unit& unit, const ledger_key& key, std::int64_t target,
+		                                 client_session* entering);
+		[[nodiscard]] bool enforce_bag_stack(write_unit& unit, client_session* session, int item_id, std::int64_t target);
+		[[nodiscard]] bool enforce_ground_stack(write_unit& unit, std::uint32_t instance_id, std::int64_t target);
+		[[nodiscard]] bool enforce_buyback_stack(write_unit& unit, std::int64_t row_id, std::int64_t target);
+		[[nodiscard]] bool enforce_treasury_stack(write_unit& unit, std::int64_t faction, std::int64_t target);
+		// The posting itself, with no settle mark (a correction's own adjustment).
+		void ledger_apply(write_unit& unit, ledger_account from, ledger_account to, int item_id, std::int64_t quantity);
+		// An opening or a load: what the database held against what the holder holds, per type. A missing balance opens
+		// silently only where ledger_opens_silently says the world itself has not opened it (HB-0893); any other
+		// difference is a world-entry correction.
+		void open_ledger_holder(write_unit& unit, ledger_account account,
+		                        const std::map<std::int64_t, std::int64_t>& actual, client_session* entering = nullptr);
+		// World entry: the bag and the buy-back pool against their balances, into `fixups`.
+		// HB-0889: a bag balance written before `created_at` (the character's) is a reused id's, burned to sink 12.
+		void check_entry_ledger(client_session& session, const std::vector<stored_balance>& balances,
+		                        write_unit& fixups,
+		                        std::optional<std::int64_t> created_at = std::nullopt);
+		// A letter this run never held arrives (an expiry return read from the table): the mirror takes its rows as
+		// they stand, since nothing in memory could have moved them.
+		void ledger_adopt_letter(const mail_letter_record& letter);
+		// A character left: its bag, buy-back rows and letters leave the mirror once every unit queued for it before a
+		// barrier has landed or been refused (so a refusal still undoes them), and no re-write of theirs is waiting.
+		// A re-entry first cancels it: the entry reloads the bag and the pool from the table.
+		void ledger_forget_session(const client_session& session);
+		void arm_ledger_forget(std::int64_t character_id);
+		void finish_ledger_forget(std::int64_t character_id, std::uint64_t barrier_serial);
+		// One letter not already known this run against its balances, into `unit`.
+		void open_letter_ledger(write_unit& unit, client_session& session, const mail_letter_record& letter,
+		                        const std::vector<stored_balance>& balances);
+		// A take refused because the letter's balances were never read: read them again (one read per letter).
+		void reread_letter_ledger(std::int64_t character_id, std::int64_t letter_id);
+		void finish_letter_ledger_read(std::int64_t character_id, std::int64_t letter_id,
+		                               const std::optional<std::vector<stored_balance>>& balances);
+		// The inbox loaded: each letter not already known this run against its balances.
+		void check_letter_ledger(client_session& session, const std::vector<stored_balance>& balances);
+		// Boot: S6, then every ground pile, treasury, source and sink balance, every holder of a joining type opened and
+		// every row of a type made whole recorded, all in one unit with the S6 change.
+		[[nodiscard]] bool load_stack_ledger(hb::shared::db::database& player, hb::shared::db::database& gamedata);
+		// --- S6 (world_runtime_ledger_open.cpp): the only code that knows stack_ledger_types ---
+		// The boot itself over any row source (the self-test drives it over a memory_row_store).
+		[[nodiscard]] bool boot_stack_ledger(row_source& source);
+		// The catalog's stackable types against the table, into `boot`: new and unstamped types join
+		// (m_ledger_joined), types made whole leave (m_whole_since_boot; a type with no definition only leaves S6).
+		[[nodiscard]] bool sync_ledger_types(row_source& source, write_unit& boot);
+		// HB-0893: each database holder named set to what it holds (source 1 up, sink 13 down), into `unit`; `why` for
+		// the one warning line.
+		void open_joining_holders(write_unit& unit, const joining_holdings& holdings, std::string_view why);
+		// A holder opened by the world: `balance` brought to `held` from source 1, or down to sink 13.
+		void settle_opening(write_unit& unit, const ledger_key& key, std::int64_t balance, std::int64_t held);
+		// HB-0892: each row of a type made whole at this boot gets its provenance, and a stack of it one row a unit
+		// where it stands while there is room (a letter's attachments, the bag snapshot's bound), the rest in system
+		// letters of at most max_mail_attachments.
+		void record_turned_whole_rows(write_unit& unit, const turned_whole_read& read);
+		// The boot unit refused: this run opens the joining types and adopts the types made whole lazily (logged).
+		void arm_boot_fallback(write_unit& boot);
+		// A missing balance opens silently: a pile or treasury of a type joining at this boot, or any holder of a type
+		// whose boot opening was refused. Never from a row's own timestamp.
+		[[nodiscard]] bool ledger_opens_silently(ledger_account account, int item_id) const;
+		// HB-0892: a whole row with no provenance (or extra units) of this type is adopted, not quarantined: only a
+		// type made whole by a boot whose unit was refused.
+		[[nodiscard]] bool whole_adoptable(int item_id) const;
+		// --- HB-0889 the audit and the orphan sweep (world_runtime_ledger_audit.cpp; contract sect. 4.10) ---
+		// The audit's read in flight, if any.
+		enum class ledger_audit_job
+		{
+			none,
+			types,
+			type,
+			orphans,
+		};
+		// Once per loop pass: starts a cycle when it is due (the first pass after boot, then every ledger.audit_minutes)
+		// and queues its next read once the last one completed. Reads run on the worker; the tick only folds them.
+		void step_ledger_audit();
+		// The read now queued: its serial, which its completion must carry to count.
+		[[nodiscard]] std::uint64_t start_ledger_audit_job(ledger_audit_job job, std::int64_t item_id = 0);
+		// The completion of the read in flight; false for a stale one (given up on, or from another cycle).
+		[[nodiscard]] bool end_ledger_audit_job(std::uint64_t serial);
+		// A read in flight past ledger_audit_job_timeout_seconds: given up on, as a failed read.
+		void expire_ledger_audit_job();
+		void enqueue_ledger_audit_types();
+		void enqueue_ledger_audit_type(std::int64_t item_id);
+		void enqueue_ledger_orphan_sweep(ledger_holder kind);
+		void finish_ledger_audit_types(std::uint64_t serial, const std::optional<std::vector<std::int64_t>>& types);
+		// A read that overlapped a refused ledger write (the counter moved since `refusals_at_enqueue`) is read again.
+		void finish_ledger_audit_type(std::uint64_t serial, std::int64_t item_id, std::uint64_t refusals_at_enqueue,
+		                              const std::optional<ledger_audit_finding>& finding);
+		// A type read failed or was discarded: read again after the back-off, up to ledger_audit_type_tries_max a cycle.
+		void retry_ledger_audit_type(std::int64_t item_id);
+		// The type list failed: read again the same way; past the tries this cycle only sweeps.
+		void retry_ledger_audit_types();
+		// A drift's record and the world counter raised to close it (sink 15 above 0, source 17 below); ledger-only.
+		void post_ledger_drift(const ledger_audit_finding& finding);
+		// Ground piles and treasuries: a balance whose pile or treasury the world no longer has, burned on the tick.
+		void sweep_held_orphans();
+		// A database-checked kind: the read's orphans and reused-id balances burned, skipping any holder loaded at the
+		// enqueue or now and, for a bag, any character with a preload reserved or a unit queued since the enqueue
+		// (`writes_at_enqueue`, m_write_serial then): its entry read the same rows and burns them itself. The burn counts
+		// as the write of each character it burns from, so a preload queued before it reads again (answer_preload).
+		void finish_ledger_orphan_sweep(std::uint64_t serial, ledger_holder kind,
+		                                const std::set<std::int64_t>& loaded_at_enqueue, std::uint64_t writes_at_enqueue,
+		                                const std::optional<ledger_orphan_read>& read);
+		// Whether the sweep leaves a holder alone (see finish_ledger_orphan_sweep).
+		[[nodiscard]] bool ledger_sweep_skips(ledger_account account, const std::set<std::int64_t>& loaded_at_enqueue,
+		                                      std::uint64_t writes_at_enqueue) const;
+		// Every balance of one gone holder to sink 12, into `unit`.
+		void burn_orphan_holder(write_unit& unit, ledger_account account);
+		// A holder's balances (as the mirror now holds `balances`) written before it was created, to sink 12: a reused
+		// id's. Logged once per holder. Whether anything was burned.
+		bool burn_predating_balances(write_unit& unit, const std::vector<stored_balance>& balances, ledger_account holder,
+		                             std::int64_t created_at);
+		// HB-0890: after a unit enqueued with serial `serial`, a barrier behind it forgets each character's write entry
+		// still at that serial (forget_character_writes): every barrier queued before the unit has been answered by then.
+		void prune_character_writes(std::vector<std::int64_t> characters, std::uint64_t serial);
+		void forget_character_writes(const std::vector<std::int64_t>& characters, std::uint64_t serial);
+		// HB-0890: a refused entry opening marks the holder keys it posted to untrusted (m_ledger_untrusted).
+		void distrust_on_refusal(write_unit& unit);
+		// HB-0890: the account's entry-load generation (m_ledger_load_generations); 0 when none.
+		[[nodiscard]] std::uint64_t ledger_load_generation(ledger_account account) const;
+		// balance_predates_holder with the type's S6 opening.
+		[[nodiscard]] bool ledger_balance_predates(const stored_balance& balance, std::int64_t created_at) const;
+		// The first type opening (S6); the largest time when none is known.
+		[[nodiscard]] std::int64_t ledger_earliest_opening() const;
+		void end_ledger_audit_cycle();
+		// Boot: new ground ids start past every pile id a balance names, so a new pile never takes an orphan's id.
+		void raise_ground_ids_past_balances();
 
 		// --- persistent ground fields (.claude/design/plans/completed/ground_fields.md) ---
 
@@ -3498,6 +3853,60 @@ namespace hb::server
 		// A kill's credit (HB-0395): creature_on_death on the creature's table (the experience as it leaves it, 0
 		// grants nothing), then player_after_kill for the killer.
 		void credit_creature_kill(client_session& killer, const npc& victim, std::uint64_t award, double now);
+		// HB-0875: a kill's drops (plans/creature_drops.md 4). None for a drops_nothing template, a summon or a kill
+		// with no player killer. Each pass rolls the primary list, the secondary list and the gold, each success on the
+		// next free tile of one clockwise spiral round the corpse; open loot (no owner). Returns the drops placed.
+		// Plan 4.5a: each pass's primary and gold land at once; every pass's secondary is rolled at death and lands
+		// together after one delay in combat.drops.secondary_delay_*_ms, the corpse held until then. Returns the drops
+		// placed at death.
+		std::size_t roll_creature_drops(const npc& creature, const client_session* killer, double now);
+		// One kill's spiral walk, carried from the death to its secondary landing.
+		struct drop_walk
+		{
+			std::int64_t map_id = 0;
+			int corpse_x = 0;
+			int corpse_y = 0;
+			int cursor = 0;         // the next spiral index to try
+			std::size_t placed = 0; // this leg's drops placed and lost
+			std::size_t lost = 0;
+			std::int64_t creature_id = 0; // HB-0885: the dropper (hb_world creatures.id), each whole drop's provenance
+		};
+		// One rolled copy or stack, waiting to land; the item is re-resolved by id when it lands.
+		struct drop_copy
+		{
+			int item_id = 0;
+			int quantity = 1;
+			std::optional<hb::shared::game::item_affix_roll> affix;
+		};
+		// A kill's secondary rolls, landing at land_at (monotonic seconds). Not persisted: a shutdown loses them.
+		struct pending_secondary_drop
+		{
+			std::uint32_t corpse_id = 0; // held back from the reaping until this lands
+			double land_at = 0.0;
+			std::string creature_name;
+			drop_walk walk;
+			std::vector<drop_copy> copies;
+		};
+		// A copy onto the walk's next free spiral tile (blocked and full tiles passed over); false = lost.
+		bool place_creature_drop(drop_walk& walk, const drop_copy& copy, write_unit& unit);
+		// A list's one roll as the copies it lands: stacks of max_stack, or one unit each with its own affix roll.
+		[[nodiscard]] std::vector<drop_copy> roll_drop_list_copies(const drop_list* list, std::string_view creature_name);
+		// Lands every pending secondary whose delay has run out; the world tick calls it before the reaping.
+		void land_secondary_drops(double now);
+		// Whether a corpse still waits for its secondary landing (the reaping keeps it until then).
+		[[nodiscard]] bool corpse_awaits_drops(std::uint32_t corpse_id) const;
+		// The spiral's tile `index` as an offset from the corpse: 0 = the corpse, then ring 1 clockwise from east,
+		// ring r from (r, 1 - r) (1999 ITEMSPREAD_FIEXD_COORD, generalized past its 25 tiles).
+		[[nodiscard]] static hb::shared::game::tile_coord drop_spiral_offset(int index);
+		// How many tiles a spiral of `ring_limit` rings holds, the corpse's included.
+		[[nodiscard]] static int drop_spiral_tile_count(int ring_limit);
+		// The first spiral index at or past `cursor` whose tile `usable` accepts (an offset is passed); nullopt when
+		// none is left inside the ring limit.
+		[[nodiscard]] static std::optional<int> find_drop_tile(
+			int cursor, int ring_limit, const std::function<bool(hb::shared::game::tile_coord)>& usable);
+		// One pass's gold: the template's chance times `chance_multiplier`, then an amount uniform in its range; 0 = none.
+		[[nodiscard]] static int roll_gold_amount(const creature_template& tmpl, double chance_multiplier,
+		                                          const drop_draw& draw);
 		// The damage hooks inside the health funnel (HB-0395), after armour, before HP lands: the attacker's
 		// (player_on_attack or creature_on_attack) then the victim's on_hit. Returns the damage to land, never below 0.
 		[[nodiscard]] int scripted_damage(client_session& victim, const health_source& source, int damage,
@@ -4079,6 +4488,8 @@ namespace hb::server
 		void interrupt_station_use(client_session& session);
 		// Units of one item the bag holds (the bag only, not worn or stored).
 		[[nodiscard]] static int bag_units_of(const client_session& session, std::int64_t item_id);
+		// bag_units_of without a frozen whole copy (HB-0885): what a recipe may spend.
+		[[nodiscard]] int usable_bag_units(const client_session& session, std::int64_t item_id) const;
 		// Whether the bag takes a recipe's outputs now (each fits, and the new slots they need fit together).
 		[[nodiscard]] bool recipe_outputs_fit(const client_session& session, const recipe_definition& recipe) const;
 		// The first reason a craft of `recipe` cannot start or finish for this session, or nullopt.
@@ -4088,8 +4499,9 @@ namespace hb::server
 		void take_recipe_inputs(client_session& session, const recipe_definition& recipe,
 		                        hb::shared::util::unix_seconds stamp, write_unit& unit);
 		// One craft's outputs go into the bag (the caller checked the fit), appended to `unit`; counted as crafted.
+		// HB-0885: `kind` (cooking or alchemy) is the provenance of every whole output, the recipe its reference.
 		void grant_recipe_outputs(client_session& session, const recipe_definition& recipe,
-		                          hb::shared::util::unix_seconds stamp, write_unit& unit);
+		                          hb::shared::util::unix_seconds stamp, write_unit& unit, item_origin_kind kind);
 
 		// --- alchemy (HB-0834; world_runtime_alchemy.cpp; alchemy_contracts.md A, C) ---
 		// The boot cross-checks: a learn_recipe effect naming no private recipe refuses the boot (std::runtime_error);
@@ -4506,6 +4918,8 @@ namespace hb::server
 		                                       client_session* victim_player, std::uint32_t victim_id,
 		                                       std::uint32_t caster_id, const std::string& label, bool resisted,
 		                                       bool on_logical_tile);
+		// HB-0885: a spell-made item's provenance: the spell, and its caster when a player cast it.
+		[[nodiscard]] item_creation spell_item_creation(const pending_cast& pending);
 		void resolve_create_item_grant_outcome(pending_cast& pending, const scheduled_application& application,
 		                                       const spell_definition& spell, const spell_outcome_def& outcome,
 		                                       client_session* victim_player, std::uint32_t victim_id,
@@ -5058,6 +5472,12 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_mana_recovery(hb::shared::db::database& world, map_service& maps);
 		// HB-0873: weapon damage as 1999 dice (the shape, the bell-shaped roll) and the melee STR multiplier.
 		[[nodiscard]] static bool self_test_damage_dice();
+		// HB-0875: the drop spiral's shape, a blocked tile skipped, the gold range, no drops for drops_nothing / a
+		// summon / no player killer, the cursor advancing only on a drop, a full tile skipped and a seeded 9-pass layout.
+		[[nodiscard]] static bool self_test_creature_drops(hb::shared::db::database& world, map_service& maps);
+		// HB-0883: the impact_line roll's band (3 wide straight, 2 angled, diagonals included), the zone's 2x2 and its
+		// 4 picks with repeats, the beats, the hit cap with splash outside it, the caster's safe aim and m_roll untouched.
+		[[nodiscard]] static bool self_test_impact_line(hb::shared::db::database& world, map_service& maps);
 		// HB-0767: where a revive lands (Hall of Rebirth, enemy-city jail, traveler start map) and the 3-minute jail
 		// lock (pad and Recall refused, expiry, the release countdown and home-town warp, the off-map return check, and
 		// place_entry for a jail map with and without a live sentence). save_player's row is not covered.
@@ -5090,6 +5510,19 @@ namespace hb::server
 		// a refused send put back, open, take (gold and item, bag full), delete and its return, expiry and keep, GM and
 		// system mail, the 30 and the 100, the inbox load and its arrivals, and the buckets.
 		[[nodiscard]] static bool self_test_mail(hb::shared::db::database& world, map_service& maps);
+		// HB-0885: an id kept through drop / pickup and sale / buy-back, provenance on a mint, the hand-off's
+		// compare-and-swap, a dupe quarantined with both holders flagged, a one-copy refusal repaired, a deleted
+		// holder, equipment kept and the rest deleted on destruction, the entry check.
+		[[nodiscard]] static bool self_test_provenance(hb::shared::db::database& world, map_service& maps);
+		// HB-0887: drop and pickup postings, the settle in grace and enforce mode, the overdraft refusal, a refused
+		// unit's postings taken back, and the world-entry opening against S6.
+		[[nodiscard]] static bool self_test_ledger(hb::shared::db::database& world, map_service& maps);
+		// HB-0889: the audit's fold and reads, drift and its adjustment, a read overlapping a refusal, the orphan sweep,
+		// the id seeding and the cadence.
+		[[nodiscard]] static bool self_test_ledger_audit(hb::shared::db::database& world, map_service& maps);
+		// HB-0892 / HB-0893: two whole boots over a scripted store - a type joining (max_stack 1 -> 20) opens every
+		// offline holder, then turning whole again (20 -> 1) records and splits its rows within each holder's room.
+		[[nodiscard]] static bool self_test_ledger_boot(hb::shared::db::database& world, map_service& maps);
 		// HB-0603: a dyed copy keeps its colour through drop + pickup and sell + buy-back (self_test_dyes calls it).
 		[[nodiscard]] static bool self_test_dye_round_trips(world_runtime& sim, client_session& dyer,
 		                                                    hb::shared::db::database& world, std::uint64_t dyed_guid,
@@ -5567,6 +6000,23 @@ namespace hb::server
 		                               const spell_definition& spell, int splash_radius,
 		                               std::vector<hb::shared::game::tile_coord>& tiles,
 		                               std::vector<tile_source>& sources);
+		// The tile the 1999 corridor walk reaches at `step` (1-based) from `from` toward `to`; the one walk both
+		// collect_line_tiles and roll_impact_points take. A zero-length aim returns `from`.
+		[[nodiscard]] static hb::shared::game::tile_coord line_step_tile(int from_x, int from_y, int to_x, int to_y,
+		                                                                 int step);
+		// HB-0883: an impact_line cast's impacts, rolled ONCE at the resolve from `roll` (m_impact_roll in play): one
+		// per corridor step on the step tile or its minor-axis side toward the aim, then 4 picks in one of the four
+		// 2x2 squares holding the aim; each lands impact_lead_ms after its ramp. Off-map impacts are dropped and counted;
+		// a null map drops nothing. Appends.
+		static void roll_impact_points(hb::shared::game::tile_coord caster_tile, int aim_x, int aim_y,
+		                               const spell_definition& spell, const hb::shared::game::map_data* map,
+		                               hb::shared::util::rng& roll, std::vector<impact_point>& impacts,
+		                               int& dropped_off_map, bool& clamped);
+		// Each impact's tile (direct, strike_index = the impact's index) and its splash ring of `splash_radius`;
+		// repeats are kept, since every impact is its own hit. Appends.
+		static void collect_impact_footprint(const std::vector<impact_point>& impacts, int splash_radius,
+		                                     std::vector<hb::shared::game::tile_coord>& tiles,
+		                                     std::vector<tile_source>& sources);
 		// Rolls one outcome's payload: the flat range, then scaled_magnitude. Only the dice live here; the rest is
 		// shared with the client's tooltip, so the two cannot disagree (spells.md 4.74).
 		[[nodiscard]] int roll_outcome_magnitude(const spell_outcome_def& outcome, const stat_block& caster);
@@ -5861,9 +6311,11 @@ namespace hb::server
 		                                      std::vector<starter_item_plan>& plan) const;
 		// Applies a plan and every listed spell the character lacks (free, INT ignored: user 2026-10-18) to the
 		// session, appending the statements to `unit`. Equip refusals stay in the bag with a warning.
+		// HB-0885: `creation` is every whole item's provenance (the creation set, or the chosen path).
 		starter_grant_record apply_starter_grant(client_session& session,
 		                                        const hb::shared::net::archetype_cache_row& set,
-		                                        const std::vector<starter_item_plan>& plan, write_unit& unit);
+		                                        const std::vector<starter_item_plan>& plan, write_unit& unit,
+		                                        const item_creation& creation);
 		// Takes a refused grant back out of the session (the database holds none of it).
 		void revert_starter_grant(std::int64_t character_id, const starter_grant_record& record, bool was_path);
 		// At world entry, before the response: the granted_at_creation set(s), once, with the flag in the same unit.
@@ -5957,7 +6409,9 @@ namespace hb::server
 		// HB-0516: the town's share of a trade total, inside the trade's own unit. The treasury keeps the fraction
 		// a whole gold drops (hundredths) and adds it to the next trade; no town or no total does nothing.
 		// Server-side only: nothing here reaches a client.
-		void credit_city_tax(std::optional<hb::shared::game::faction> town, std::int64_t trade_total, write_unit& unit);
+		// Returns the whole gold deposited (HB-0887: the caller posts it from the payer's bag to the treasury).
+		std::int64_t credit_city_tax(std::optional<hb::shared::game::faction> town, std::int64_t trade_total,
+		                             write_unit& unit);
 		// Whole gold into a town treasury inside the trade's unit, the carry untouched (a sale's share, HB-0564).
 		void deposit_town_gold(std::optional<hb::shared::game::faction> town, std::int64_t gold, write_unit& unit);
 		// The stored treasury rows into memory (load_town_treasuries' half, shared with the reload self-test).
@@ -6008,13 +6462,30 @@ namespace hb::server
 		// --- gold + inventory mutation helpers (shared by the shop handlers) ---
 		// The gold the character carries: the gold item's bag stacks only (another currency is never gold, HB-0506).
 		[[nodiscard]] std::int64_t player_gold(const client_session& session) const;
-		// The summed bag quantity of one currency item (gold or a token).
+		// player_gold less a sale's credit still in escrow (HB-0885): what every "can it pay" check asks.
+		[[nodiscard]] std::int64_t spendable_gold(const client_session& session) const;
+		// The summed bag quantity of one currency item (gold or a token), escrow included.
 		[[nodiscard]] std::int64_t player_currency(const client_session& session, int currency_item_id) const;
+		// player_currency less the escrow when it is gold: what any charge, drop or removal may take.
+		[[nodiscard]] std::int64_t spendable_currency(const client_session& session, int currency_item_id) const;
+		// HB-0885: a sale's credit is held in escrow until its unit lands (settle_shop_sale) or is refused
+		// (revert_shop_sale): it shows in the bag but is never spent, dropped or mailed, so a refusal always finds it.
+		[[nodiscard]] std::int64_t escrowed_gold(std::int64_t character_id) const;
+		// Ends one sale's escrow; false when it already ended. Shared by the settle and the refusal.
+		bool release_sale_credit(std::uint64_t token);
+		void settle_shop_sale(std::uint64_t token);
+#ifdef DEF_CLAUDE_TESTING
+		// The self-test rig runs no worker: every sale in flight is settled as its landed unit would settle it.
+		void self_test_land_shop_sales();
+#endif
 		// Remove `amount` gold from the character's bag stacks, in bag order, its statements appended to `unit`
 		// (the caller's atomic unit). False (and untouched) when the character cannot cover it.
-		bool spend_gold(client_session& session, std::int64_t amount, write_unit& unit);
+		// HB-0887: refused when the ledger holds less; posted to the sink under `reason`.
+		bool spend_gold(client_session& session, std::int64_t amount, write_unit& unit,
+		                ledger_sink reason = ledger_sink::shop_charge);
 		// The same for any currency item, across all its bag stacks.
-		bool spend_currency(client_session& session, int currency_item_id, std::int64_t amount, write_unit& unit);
+		bool spend_currency(client_session& session, int currency_item_id, std::int64_t amount, write_unit& unit,
+		                    ledger_sink reason = ledger_sink::shop_charge);
 		// A whole charge: the total owed per currency item id, gold included (HB-0531). Rows of one currency sum.
 		using currency_charge = std::map<int, std::int64_t>;
 		// What `quantity` units of a listing cost: its gold price and every other cost row, summed per currency.
@@ -6055,16 +6526,19 @@ namespace hb::server
 		// minted row arrives bound, a topped-up stack becomes bound; a bind is never cleared here. `color_id` (HB-0603)
 		// dyes each minted row (a returning dyed copy); a top-up keeps the held stack's colour.
 		// HB-0840: `affix` mints an affixed copy (one row, never stacking); affix_copy_of builds it.
+		// HB-0885: `identity` names a whole row's id (a hand-off) or its origin (a mint writes its provenance row).
 		static int grant_item(client_session& session, const item_definition& def, int quantity, int durability,
 		                      row_id_sequence& guids, hb::shared::util::unix_seconds now, write_unit& unit,
 		                      item_origin origin = item_origin::granted, bool soulbound = false,
-		                      std::uint16_t color_id = 0, const std::optional<item_affix_copy>& affix = std::nullopt);
+		                      std::uint16_t color_id = 0, const std::optional<item_affix_copy>& affix = std::nullopt,
+		                      const item_identity& identity = {});
 		// Mints up to `rows` new rows of `quantity` units (each at most the stack cap), never joining a held stack and
 		// never past the snapshot's row bound. Returns the units minted. grant_item's mint, and a multi-stack grant's.
 		static int mint_item_rows(client_session& session, const item_definition& def, int quantity, int rows,
 		                          int durability, row_id_sequence& guids, hb::shared::util::unix_seconds now,
 		                          write_unit& unit, item_origin origin, bool soulbound, std::uint16_t color_id = 0,
-		                          const std::optional<item_affix_copy>& affix = std::nullopt);
+		                          const std::optional<item_affix_copy>& affix = std::nullopt,
+		                          const item_identity& identity = {});
 
 		// --- durability (.claude/design/plans/completed/shop-dialog.md, phase 2a) ---
 		// Wears one point off the equipped weapon after a landed hit; at 0 it auto-unequips.
@@ -6357,7 +6831,9 @@ namespace hb::server
 		void reload_mail_after_refusal(std::int64_t character_id, std::string_view what);
 		// At world enter: the inbox read off the tick; the completion fills the session and sends the unread count.
 		void begin_mail_load(client_session& session);
-		void finish_mail_load(std::int64_t character_id, const stored_mail_inbox& loaded);
+		// HB-0887: `letter_balances` are the letters' ledger balances; nullopt when their read failed (left unchecked).
+		void finish_mail_load(std::int64_t character_id, const stored_mail_inbox& loaded,
+		                      const std::optional<std::vector<stored_balance>>& letter_balances = std::nullopt);
 		// Stored rows into letters, each attachment resolved against the item catalog (an unknown item is kept, logged).
 		[[nodiscard]] std::vector<mail_letter_record> attach_stored_mail(
 			std::vector<mail_letter_record> letters, const std::vector<stored_mail_attachment>& attachments) const;
@@ -6386,6 +6862,7 @@ namespace hb::server
 		static constexpr std::string_view job_mail_lookup = "mail lookup";
 		static constexpr std::string_view job_mail_load = "mail load";
 		static constexpr std::string_view job_mail_settle = "mail settle";
+		static constexpr std::string_view job_shop_sale_settle = "shop sale settle"; // HB-0885
 		static constexpr std::string_view job_mail_expiry = "mail expiry";
 		static constexpr std::string_view job_mail_account = "mail account";
 		static constexpr std::string_view unit_mail_send = "mail send";
@@ -6643,6 +7120,10 @@ namespace hb::server
 
 		// --- construction parameters kept for reference, and the preload -> enter-game handoff ---
 		pending_entries m_pending;
+		// HB-0886: accounts a /ban took this run, until an /unban frees them: a preload or a claim for one is refused
+		// (the login server refuses their next request from the database)
+		// account id -> the ban's end in Unix seconds (0 = none)
+		std::unordered_map<std::int64_t, std::int64_t> m_banned_accounts;
 		std::atomic<bool> m_stop_requested = false; // request_stop(), read by run()'s loop
 		std::string m_bind_address; // the interface both listeners bind (json bind_address)
 		std::uint16_t m_interserver_port = 0;
@@ -6662,6 +7143,94 @@ namespace hb::server
 		row_id_sequence m_item_guids;     // player_items.guid, MAX + 1 at boot (db_off_tick P3, user Q5)
 		row_id_sequence m_buyback_ids;    // buyback_history.id, the same way
 		row_id_sequence m_mail_letter_ids; // mail_letters.id, the same way (HB-0605)
+		row_id_sequence m_quarantine_ids;  // HB-0885: item_quarantine.id, the same way
+		row_id_sequence m_flag_event_ids;  // HB-0885: flag_events.id, the same way
+		row_id_sequence m_stack_correction_ids; // HB-0887: stack_corrections.id, the same way
+		// HB-0887: the ledger's mirror, the accounts touched since the last settle (-> the cause in flight, 0 = none),
+		// the re-writes a refused re-write left waiting, the settle's back-off end (m_now_seconds), the S6 types (item
+		// id -> opened_at), the boot's stamp, the mode. The back-off keeps a refusing database from a write every pass.
+		static constexpr double ledger_refusal_backoff_seconds = 30.0;
+		stack_ledger m_ledger;
+		std::map<ledger_key, std::int64_t> m_ledger_touched;
+		std::set<ledger_key> m_ledger_rewrite;
+		double m_ledger_settle_after = 0.0;
+		// A left character's accounts waiting for their forget barrier; `armed` while one is queued.
+		struct ledger_leaving
+		{
+			std::vector<ledger_account> accounts;
+			bool armed = false;
+		};
+		std::unordered_map<std::int64_t, ledger_leaving> m_ledger_leaving;
+		// HB-0890: keys a refused entry opening put back (a burned reused-id balance among them): a correction on one
+		// adopts the stack and is never enforced, until a settle has checked it (re-marked if that settle is refused) or the
+		// holder is loaded again.
+		std::set<ledger_key> m_ledger_untrusted;
+		// HB-0890: each entry load of a bag and its pool rows takes the next generation; a leave drops the account's.
+		// A refused settle re-marks a key only while its holder's generation is the one it was settled under.
+		std::uint64_t m_ledger_load_serial = 0;
+		std::map<ledger_account, std::uint64_t> m_ledger_load_generations;
+		std::unordered_set<std::int64_t> m_ledger_letter_reads; // letters whose balance re-read is in flight
+		std::unordered_map<std::int64_t, std::int64_t> m_ledger_types;
+		std::int64_t m_ledger_boot_seconds = 0;
+		// HB-0892 / HB-0893: the types that joined the ledger and that left it (whole now) at this boot, and those whose
+		// boot unit was refused (opened or adopted lazily for the run).
+		std::set<std::int64_t> m_ledger_joined;
+		std::set<std::int64_t> m_whole_since_boot;
+		std::set<std::int64_t> m_ledger_open_fallback;
+		std::set<std::int64_t> m_whole_adopt_fallback;
+		bool m_ledger_enforce = false;
+		// HB-0889: the audit. Refused ledger writes seen on the tick (a read that overlapped one is read again), the
+		// ledger_audits ids, the cadence (ledger.audit_minutes), and the cycle: what is left to read, the read in
+		// flight, when the next read or cycle may start (m_now_seconds), and the sweep's totals for its one log line.
+		std::uint64_t m_ledger_refusals = 0;
+		row_id_sequence m_ledger_audit_ids;
+		int m_ledger_audit_minutes = world_config::default_ledger_audit_minutes;
+		// A cycle always finishes, so the sweep always runs: a type read that fails or overlaps a refusal is tried this
+		// many times, a waiting re-write holds the reads this long, and a read with no completion is given up this late
+		// (its late completion, if any, is ignored by serial).
+		static constexpr int ledger_audit_type_tries_max = 3;
+		// a re-write gets as many back-offs as a read gets tries
+		static constexpr double ledger_audit_rewrite_wait_max_seconds =
+			static_cast<double>(ledger_audit_type_tries_max) * ledger_refusal_backoff_seconds;
+		static constexpr double ledger_audit_job_timeout_seconds = 600.0;
+		struct ledger_audit_cycle
+		{
+			bool running = false;
+			bool listed = false;
+			bool swept_held = false;
+			double resume_at = 0.0; // 0: the first pass after boot
+			std::deque<std::int64_t> types;
+			std::map<std::int64_t, int> tries; // item id -> reads given up on this cycle
+			int list_tries = 0;                // the type list's, the same way
+			std::optional<double> rewrite_wait_since;
+			std::deque<ledger_holder> orphan_kinds;
+			// the read in flight: what it is, its serial, when it was queued
+			ledger_audit_job job = ledger_audit_job::none;
+			std::int64_t job_type = 0;
+			std::uint64_t job_serial = 0;
+			double job_since = 0.0;
+			std::int64_t orphan_holders = 0;
+			std::int64_t orphan_balances = 0;
+			std::int64_t orphan_units = 0;
+		};
+		ledger_audit_cycle m_ledger_audit;
+		bool m_ledger_audit_closed = false; // the loop ended: nothing more is queued
+		// HB-0885: the uids the verdict holds (refused everywhere until it lands), each uid's re-reads after a refused
+		// quarantine (cleared by a repair or an empty verdict), and every whole ground item's uid -> its instance id.
+		// The re-reads one uid may cost before it waits for a restart.
+		static constexpr int item_verdict_rereads_max = 1;
+		std::unordered_set<std::int64_t> m_frozen_item_uids;
+		std::unordered_map<std::int64_t, int> m_item_verdict_rereads;
+		std::unordered_map<std::int64_t, std::uint32_t> m_ground_item_uids;
+		// HB-0885: each sale in flight (token -> its seller and credit) and each character's gold held in escrow.
+		struct shop_sale_escrow
+		{
+			std::int64_t character_id = 0;
+			std::int64_t gold = 0;
+		};
+		std::unordered_map<std::uint64_t, shop_sale_escrow> m_shop_sales;
+		std::unordered_map<std::int64_t, std::int64_t> m_sale_escrow;
+		std::uint64_t m_shop_sale_serial = 0;
 		// HB-0605: the expiry sweep's clock, whether its read is in flight, and whether the last batch was full.
 		double m_last_mail_expiry_seconds = 0.0;
 		bool m_mail_expiry_in_flight = false;
@@ -6689,6 +7258,9 @@ namespace hb::server
 		// Each player unit and barrier takes the next serial; a character's last one tells a barrier what queued after.
 		std::uint64_t m_write_serial = 0;
 		std::unordered_map<std::int64_t, std::uint64_t> m_character_last_write;
+		// HB-0890: a preload whose character was written behind its read is read again, at most this many times (a
+		// read and its queue wait measured ~30 ms p50, db_off_tick P4; the login server waits 5 s), then refused.
+		static constexpr int preload_rereads_max = 2;
 		// Preload tickets waiting on their barrier; a preload_cancel removes one so its completion reserves nothing.
 		std::unordered_set<std::string> m_deferred_preloads;
 		double m_last_durability_flush_seconds = 0.0; // monotonic time of the last dirty-durability flush
@@ -6834,6 +7406,8 @@ namespace hb::server
 		// Per-spawn respawn countdown: spawn_id -> earliest time its next instance may roll (absent = at limit).
 		std::unordered_map<int, double> m_spawn_respawn_time;
 		hb::shared::util::rng m_roll; // the one creature rng: stat rolls, spawn tiles, wander goals + stays
+		bool m_drop_gold_missing_logged = false; // HB-0875: a missing gold item is logged once, not per kill
+		std::vector<pending_secondary_drop> m_pending_secondary_drops; // HB-0875 4.5a: kills awaiting their secondary
 		// Creature mana regen's own rolls (HB-0395), apart so they never move the sequence m_roll's seeds replay.
 		hb::shared::util::rng m_mana_roll;
 		// The attack pick's own rolls (HB-0413: the cast roll, the swing pick, a random aim), apart so they never move
@@ -6841,6 +7415,10 @@ namespace hb::server
 		hb::shared::util::rng m_attack_roll;
 		// The rock spawner's own rolls (HB-0676), apart so they never move the sequence m_roll's seeds replay.
 		hb::shared::util::rng m_rock_roll;
+		// The creature drops' own rolls (HB-0875), apart so they never move the sequence m_roll's seeds replay.
+		hb::shared::util::rng m_drop_roll;
+		// The impact_line impact lists' own rolls (HB-0883), apart so they never move the sequence m_roll's seeds replay.
+		hb::shared::util::rng m_impact_roll;
 #ifdef DEF_CLAUDE_TESTING
 		std::optional<int> m_forced_attack_roll; // the self-tests' cast roll (0..99) in place of m_attack_roll's
 		std::optional<bool> m_forced_herb_success; // HB-0815: the self-tests' gather outcome in place of the roll

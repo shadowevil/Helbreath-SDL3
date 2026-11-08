@@ -333,7 +333,12 @@ float4 main(pixel_input input) : SV_Target0
 	const float2 target = (at + 0.5) * float2(layer.x, place.z) + layer.yz;
 	const int3 texel = int3(at, 0);
 	const float4 front = layer_blade(front_texture.Load(texel), target);
-	const float4 back = layer_blade(back_texture.Load(texel), target);
+	// HB-0884: a whole front blade leaves the back none of the px (times exactly 0), so it is not worked out
+	float4 back = float4(0.0, 0.0, 0.0, 0.0);
+	if (front.a < 1.0)
+	{
+		back = layer_blade(back_texture.Load(texel), target);
+	}
 	const float alpha = front.a + back.a * (1.0 - front.a);
 	if (alpha <= 0.0)
 	{

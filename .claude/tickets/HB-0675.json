@@ -1,7 +1,7 @@
 {
   "id": "HB-0675",
   "summary": "Farm dungeon entrance disabled on Elvine Farm (stairs lead nowhere)",
-  "status": "user_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "sql",
   "target_patch": "next",
@@ -13,7 +13,7 @@
   ],
   "author": "user",
   "created": "2026-10-20T02:04:26Z",
-  "updated": "2026-11-03T06:17:31Z",
+  "updated": "2026-11-05T05:53:00Z",
   "links": {
     "commits": [
       "b6191d81"
@@ -27,6 +27,11 @@
       "author": "pm",
       "at": "2026-11-03T06:17:31Z",
       "body": "Ticket audit 2026-11-03: probably fixed by b6191d81 (the Middleland Dungeon now joins the two farms). Moved to user_review: check in game that the stairs on both farms lead somewhere."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-05T05:53:00Z",
+      "body": "Closed on the user's confirmation in chat, 2026-11-05: done."
     }
   ]
 }

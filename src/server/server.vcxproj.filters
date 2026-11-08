@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <Filter Include="helbreath\bans">
+      <UniqueIdentifier>{127ae5f3-805f-4501-b930-b22deaa8357d}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\chat\commands\cmd">
       <UniqueIdentifier>{ef9957ef-df5e-4d5e-ac5a-7ed1781dc40c}</UniqueIdentifier>
     </Filter>
@@ -301,6 +304,33 @@
     <ClCompile Include="persistence_mail.cpp">
       <Filter>engine\persistence</Filter>
     </ClCompile>
+    <ClCompile Include="persistence_provenance.cpp">
+      <Filter>engine\persistence</Filter>
+    </ClCompile>
+    <ClCompile Include="persistence_ledger.cpp">
+      <Filter>engine\persistence</Filter>
+    </ClCompile>
+    <ClCompile Include="stack_ledger.cpp">
+      <Filter>helbreath\items</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_ledger.cpp">
+      <Filter>helbreath\items</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_ledger_open.cpp">
+      <Filter>helbreath\items</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_ledger_audit.cpp">
+      <Filter>helbreath\items</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_ledger.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_provenance.cpp">
+      <Filter>helbreath\items</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_provenance.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_chat_commands.cpp">
       <Filter>helbreath\chat</Filter>
     </ClCompile>
@@ -330,6 +360,12 @@
     </ClCompile>
     <ClCompile Include="chat_commands\cmd_reset.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_commands\cmd_ban.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_bans.cpp">
+      <Filter>helbreath\bans</Filter>
     </ClCompile>
     <ClCompile Include="chat_commands\cmd_set_level.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
@@ -401,6 +437,18 @@
     <ClCompile Include="main.cpp" />
     <ClCompile Include="drop_tables.cpp">
       <Filter>helbreath\content\drops</Filter>
+    </ClCompile>
+    <ClCompile Include="drop_lists.cpp">
+      <Filter>helbreath\content\drops</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_drops.cpp">
+      <Filter>helbreath\content\drops</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_drops.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_impacts.cpp">
+      <Filter>helbreath\self_test</Filter>
     </ClCompile>
     <ClCompile Include="gameobject_catalog.cpp">
       <Filter>helbreath\content</Filter>
@@ -731,6 +779,9 @@
     <ClInclude Include="chat_commands\cmd_reset.h">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
+    <ClInclude Include="chat_commands\cmd_ban.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
     <ClInclude Include="chat_commands\cmd_set_level.h">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
@@ -801,6 +852,9 @@
     <ClInclude Include="drop_tables.h">
       <Filter>helbreath\content\drops</Filter>
     </ClInclude>
+    <ClInclude Include="drop_lists.h">
+      <Filter>helbreath\content\drops</Filter>
+    </ClInclude>
     <ClInclude Include="fishing_rules.h">
       <Filter>helbreath\professions\fishing</Filter>
     </ClInclude>
@@ -836,6 +890,15 @@
     </ClInclude>
     <ClInclude Include="persistence_mail.h">
       <Filter>engine\persistence</Filter>
+    </ClInclude>
+    <ClInclude Include="persistence_provenance.h">
+      <Filter>engine\persistence</Filter>
+    </ClInclude>
+    <ClInclude Include="persistence_ledger.h">
+      <Filter>engine\persistence</Filter>
+    </ClInclude>
+    <ClInclude Include="stack_ledger.h">
+      <Filter>helbreath\items</Filter>
     </ClInclude>
     <ClInclude Include="persistence_player.h">
       <Filter>engine\persistence</Filter>

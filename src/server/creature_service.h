@@ -1,5 +1,6 @@
 #pragma once
 
+#include "drop_lists.h"
 #include "service_util.h"
 
 #include "shared/db/database.h"
@@ -49,8 +50,16 @@ namespace hb::server
 		int flat_defense = 0; // HB-0770: creatures.defense, the flat cut of every blow it takes
 		int experience_min = 0;
 		int experience_max = 0;
-		int gold_min = 0;
-		int gold_max = 0;
+		// HB-0875 drops: the lists a kill rolls (0 = NULL, none), passes uniform in drop_passes_min..max, and per
+		// pass a gold roll at gold_drop_chance (ten-thousandths) for gold_drop_min..max. drops_nothing = never drops.
+		std::int64_t primary_drop_list_id = 0;
+		std::int64_t secondary_drop_list_id = 0;
+		int drop_passes_min = 1;
+		int drop_passes_max = 1;
+		int gold_drop_chance = 0;
+		int gold_drop_min = 0;
+		int gold_drop_max = 0;
+		bool drops_nothing = false;
 		int sight_range = 6;
 		int attack_range = 1; // tiles within which it can hit a target (1 = melee/adjacent, more = reach/ranged)
 		// chase_distance is the leash in tiles: how far it follows from the point of contact, the tile it stood on
@@ -162,6 +171,14 @@ namespace hb::server
 		void self_test_define_category_member(int category_id, int creature_id);
 #endif
 
+		// HB-0875: the drop lists the templates name (hb_world drop_lists), reloaded with the creatures group.
+		[[nodiscard]] const drop_list_catalog& drop_lists() const { return m_drop_lists; }
+#ifdef DEF_CLAUDE_TESTING
+		// Test seams: puts a template, or a drop list, in place of the catalog's own, or adds it.
+		void self_test_define_template(creature_template tmpl);
+		void self_test_define_drop_list(std::int64_t drop_list_id, std::vector<drop_list_entry> entries);
+#endif
+
 		[[nodiscard]] std::size_t template_count() const { return m_templates.size(); }
 		// Every template by id, in no order: the script filter steps walk it (HB-0395).
 		[[nodiscard]] const std::unordered_map<int, creature_template>& templates() const { return m_templates; }
@@ -190,6 +207,7 @@ namespace hb::server
 		std::unordered_map<std::int64_t, int> m_map_limits; // maps.id -> creature_limit; absent = the default
 		std::unordered_set<int> m_category_ids;             // creature_categories.id (HB-0862)
 		std::unordered_set<std::uint64_t> m_category_members; // category_member_key(category, creature)
+		drop_list_catalog m_drop_lists;                       // HB-0875
 		load_report m_report;
 	};
 

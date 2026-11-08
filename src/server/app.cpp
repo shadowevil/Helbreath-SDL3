@@ -261,6 +261,8 @@ namespace hb::server
 			      "object footprints: apply, overlap, removal, the cache blob and the boot refusal");
 			check(drop_table_catalog::self_test_roll(),
 			      "drop tables: always-only, weighted-only, mixed, rolls > 1, qty bounds, unknown id and NULL");
+			check(drop_list_catalog::self_test_roll(),
+			      "drop lists: rarest-first order, value tie break, first success stops, all-fail empty, the 1.0 pool");
 			check(map_service::self_test_catalog_reload(),
 			      "catalog reload: re-applied footprints, re-resolved art, and the placement refusals");
 			check(map_service::self_test_shared_layouts(),
@@ -562,6 +564,10 @@ namespace hb::server
 			      "mana recovery: profile sums, the converting funnel and its live cap, recovery percent per pool");
 			check(world_runtime::self_test_damage_dice(),
 			      "damage dice: hammer 3d7, giant sword 2d11+3, demon slayer 4d7+2, bell-shaped rolls, STR 72 x1.144");
+			check(world_runtime::self_test_creature_drops(world, maps),
+			      "creature drops: the 1999 spiral, blocked and full tiles skipped, gold range, no-drop cases, 9-pass layout");
+			check(world_runtime::self_test_impact_line(world, maps),
+			      "impact line: band width and sides, the 2x2 zone, beats, the hit cap with free splash, the caster's safe aim");
 			check(world_runtime::self_test_revive_jail(world, maps),
 			      "revive: citizens to the Hall of Rebirth, enemy-city death to the jail, traveler to the start; jail lock");
 			check(world_runtime::self_test_debug_teleport_table(world, maps),
@@ -593,6 +599,18 @@ namespace hb::server
 			check(world_runtime::self_test_mail(world, maps),
 			      "mail: wire, gate, send refusals, atomic send and its revert, open, take, delete-return, expiry, GM and "
 			      "system mail, the 30 and the 100, load and arrivals, buckets");
+			check(world_runtime::self_test_provenance(world, maps),
+			      "item provenance: id kept through drop/pickup and sale/buy-back, mint provenance, the hand-off "
+			      "compare-and-swap, dupe quarantine and flags, one-copy repair, deleted holder, destruction, entry check");
+			check(world_runtime::self_test_ledger(world, maps),
+			      "stack ledger: drop and pickup postings, grace and enforce corrections, the overdraft refusal, a refused "
+			      "unit taken back, the world-entry opening");
+			check(world_runtime::self_test_ledger_audit(world, maps),
+			      "stack ledger audit: the fold and reads, drift and its adjustment, a read overlapping a refusal, the "
+			      "orphan sweep, the id seeding, the cadence");
+			check(world_runtime::self_test_ledger_boot(world, maps),
+			      "stack ledger boot: a type joining opens every offline holder, a type made whole records and splits its "
+			      "rows within each holder's room, overflow goes to system letters");
 			check(world_runtime::self_test_citizenship(world, maps),
 			      "citizenship: traveler cap banking, hall town, a notice per refusal, the grant");
 			check(world_runtime::self_test_recall_scroll(world, maps),
@@ -746,6 +764,24 @@ namespace hb::server
 			}
 		}
 
+		// An OPERATOR flag, every build: re-record the checksum of an already-run migration whose file changed (it
+		// never re-runs). Repeatable "--accept-changed-migration <id>", one per migration; hb_schema enforces DEV only
+		// (policy_admitted) and logs the warning; one boot, then off.
+		std::vector<std::string> accept_changed_migrations;
+		for (std::size_t i = 1; i < arguments.size(); ++i)
+		{
+			if (arguments[i] != "--accept-changed-migration")
+			{
+				continue;
+			}
+			if (i + 1 >= arguments.size() || arguments[i + 1].starts_with("--"))
+			{
+				log::error("--accept-changed-migration needs a migration id after it");
+				return 1;
+			}
+			accept_changed_migrations.emplace_back(arguments[++i]);
+		}
+
 		// An OPERATOR flag, every build: put columns in declared order for this boot's ensure_schema only. Never persisted.
 		const bool reorder_columns =
 			std::find(arguments.begin(), arguments.end(), "--reorder-columns") != arguments.end();
@@ -838,6 +874,7 @@ namespace hb::server
 		                                                 : hb::shared::schema::destructive_policy::refuse;
 		schema_options.world_only = self_test || list_script_targets;
 		schema_options.reorder_columns = reorder_columns;
+		schema_options.accept_changed_migrations = accept_changed_migrations;
 		if (reorder_columns)
 		{
 			log::info("--reorder-columns: this boot reorders columns of hb_world and hb_gamedata to the declared order");

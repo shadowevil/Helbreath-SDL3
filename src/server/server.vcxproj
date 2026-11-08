@@ -76,6 +76,15 @@
     <ClCompile Include="world_runtime_self_test_mail.cpp" />
     <ClCompile Include="world_runtime_mail.cpp" />
     <ClCompile Include="persistence_mail.cpp" />
+    <ClCompile Include="persistence_provenance.cpp" />
+    <ClCompile Include="persistence_ledger.cpp" />
+    <ClCompile Include="stack_ledger.cpp" />
+    <ClCompile Include="world_runtime_provenance.cpp" />
+    <ClCompile Include="world_runtime_self_test_provenance.cpp" />
+    <ClCompile Include="world_runtime_ledger.cpp" />
+    <ClCompile Include="world_runtime_ledger_open.cpp" />
+    <ClCompile Include="world_runtime_ledger_audit.cpp" />
+    <ClCompile Include="world_runtime_self_test_ledger.cpp" />
     <ClCompile Include="world_runtime_chat_commands.cpp" />
     <ClCompile Include="chat_commands\chat_command_manager.cpp" />
     <ClCompile Include="chat_commands\cmd_gm.cpp" />
@@ -86,6 +95,8 @@
     <ClCompile Include="chat_commands\cmd_god.cpp" />
     <ClCompile Include="chat_commands\cmd_ability_ready.cpp" />
     <ClCompile Include="chat_commands\cmd_reset.cpp" />
+    <ClCompile Include="chat_commands\cmd_ban.cpp" />
+    <ClCompile Include="world_runtime_bans.cpp" />
     <ClCompile Include="chat_commands\cmd_set_level.cpp" />
     <ClCompile Include="chat_commands\cmd_set_stats.cpp" />
     <ClCompile Include="chat_commands\cmd_learn_spell.cpp" />
@@ -107,6 +118,10 @@
     <ClCompile Include="tile_index.cpp" />
     <ClCompile Include="dialogue_service.cpp" />
     <ClCompile Include="drop_tables.cpp" />
+    <ClCompile Include="drop_lists.cpp" />
+    <ClCompile Include="world_runtime_drops.cpp" />
+    <ClCompile Include="world_runtime_self_test_drops.cpp" />
+    <ClCompile Include="world_runtime_self_test_impacts.cpp" />
     <ClCompile Include="gameobject_catalog.cpp" />
     <ClCompile Include="item_service.cpp" />
     <ClCompile Include="item_affix.cpp" />
@@ -227,6 +242,7 @@
     <ClInclude Include="chat_commands\cmd_god.h" />
     <ClInclude Include="chat_commands\cmd_ability_ready.h" />
     <ClInclude Include="chat_commands\cmd_reset.h" />
+    <ClInclude Include="chat_commands\cmd_ban.h" />
     <ClInclude Include="chat_commands\cmd_set_level.h" />
     <ClInclude Include="chat_commands\cmd_set_stats.h" />
     <ClInclude Include="chat_commands\cmd_learn_spell.h" />
@@ -247,6 +263,7 @@
     <ClInclude Include="tile_index.h" />
     <ClInclude Include="dialogue_service.h" />
     <ClInclude Include="drop_tables.h" />
+    <ClInclude Include="drop_lists.h" />
     <ClInclude Include="fishing_rules.h" />
     <ClInclude Include="gameobject_catalog.h" />
     <ClInclude Include="recipe_catalog.h" />
@@ -265,6 +282,9 @@
     <ClInclude Include="persistence_player.h" />
     <ClInclude Include="persistence_social.h" />
     <ClInclude Include="persistence_mail.h" />
+    <ClInclude Include="persistence_provenance.h" />
+    <ClInclude Include="persistence_ledger.h" />
+    <ClInclude Include="stack_ledger.h" />
     <ClInclude Include="persistence_unit.h" />
     <ClInclude Include="persistence_worker.h" />
     <ClInclude Include="atomic_file_writer.h" />

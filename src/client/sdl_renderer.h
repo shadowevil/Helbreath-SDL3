@@ -121,8 +121,11 @@ namespace hb::client
 		void release_grass() override;
 		void release_grass_late_layer() override;
 		bool draw_grass(const grass_pass& pass) override;
+		[[nodiscard]] std::uint64_t grass_press_stamp() const override;
 #ifdef DEF_CLAUDE_TESTING
 		[[nodiscard]] grass_gpu_stats last_grass_gpu_stats() const override { return m_grass_stats; }
+		void want_grass_press_map() override;
+		[[nodiscard]] std::span<const float> grass_press_map(std::uint64_t& serial) override;
 #endif
 		void begin_draw_bounds() override;
 		[[nodiscard]] bool end_draw_bounds(rect& bounds) override;
@@ -285,6 +288,7 @@ namespace hb::client
 		static constexpr std::size_t water_uniform_floats = 20;
 		static constexpr std::uint8_t water_dry_level = 0; // the mask's clear: no water, 16 px or more up the bank
 		static constexpr std::uint8_t water_fish_clear_level = 0; // the fish layer's clear: black, adds no light
+		static constexpr int water_box_margin_px = 1; // the pass box's outward rounding past the chunks' edges (HB-0884)
 		static constexpr float water_unused_uniform = 0.0f;       // the fish line's spare lane
 		// the grass blades (HB-0742, HB-0745, grass_blades.hlsl): the ground copy at t0, then the stamp and the blades
 		// (Standard), or the stamp, the light layer and the two blade layers (High); area, depth, layer, place, edge, body
@@ -415,6 +419,8 @@ namespace hb::client
 
 		// Grows the open draw-bounds capture by one destination rect; a no-op when none is open.
 		void note_draw_bounds(float x, float y, float width, float height);
+		// HB-0884: every draw reports here, so the late and over-expose layers know whether anything landed in them
+		void note_layer_draw();
 
 		// The cold half of begin_depth_lit: builds `depth_state` (and the shader and sampler it needs) when null;
 		// false, latching m_depth_shader_failed, when this backend cannot.
@@ -577,6 +583,14 @@ namespace hb::client
 		int m_water_h = 0;
 		bool m_water_mask_active = false; // begin_water_mask redirected drawing; end_water owes the restore
 		bool m_water_fish_active = false; // begin_water_fish redirected drawing; end_water_fish owes the restore
+		// HB-0884: the box round this frame's chunks in target px; outside it the pass returns the ground unchanged, so
+		// the copy and the pass cover only the box
+		int m_water_box_left = 0;
+		int m_water_box_top = 0;
+		int m_water_box_right = 0;
+		int m_water_box_bottom = 0;
+		bool m_water_box_any = false;
+		bool m_water_world_unscaled = true; // the world target drew at scale 1 (begin_water_mask read it)
 		SDL_GPUShader* m_water_shader = nullptr;
 		SDL_GPURenderState* m_water_state = nullptr;
 		SDL_GPUSampler* m_linear_sampler = nullptr;
@@ -607,6 +621,7 @@ namespace hb::client
 		int m_late_w = 0;
 		int m_late_h = 0;
 		bool m_late_active = false;     // world draws go to m_late_target until end_world_layer
+		bool m_late_dirty = false;      // HB-0884: something drew into the late layer since its clear
 		bool m_light_layer_drawn = false; // end_light_layer multiplied the light into the world this frame
 		SDL_GPUShader* m_aa_premultiplied_shader = nullptr;
 		SDL_GPURenderState* m_late_aa_state = nullptr;
@@ -680,6 +695,7 @@ namespace hb::client
 		int m_overexpose_w = 0;
 		int m_overexpose_h = 0;
 		bool m_overexpose_active = false;
+		bool m_overexpose_dirty = false; // HB-0884: something drew into it since its clear; a clean one adds nothing
 		SDL_Texture* m_overexpose_return = nullptr;
 
 		// the depth stamp: every sprite's sort row, sampled by the light compare

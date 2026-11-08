@@ -1,7 +1,7 @@
 {
   "id": "HB-0864",
   "summary": "Drop sources for the 18 special items (1999 tables where known)",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "backlog",
@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-11-04T08:32:23Z",
-  "updated": "2026-11-04T08:32:23Z",
+  "updated": "2026-11-05T06:05:43Z",
   "links": {
     "commits": [],
     "files": [],

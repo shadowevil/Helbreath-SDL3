@@ -415,6 +415,373 @@ namespace hb::shared::schema::models
 				model.add_table(t.take());
 			}
 
+			{
+				// HB-0885: one row per whole item (max_stack 1, or affixed): where it came from, where its ONE live copy is, and who
+				// last handed it off. The world server is its only writer, in the same atomic unit as each move.
+				table_builder t("item_provenance");
+				// Identity. The item's stable id, server-minted with player_items.guid and equal to it while in a bag; no key out,
+				// so ground_items and buyback_history point in here.
+				t.integer("item_uid").key();
+				// What. world items.id with no key: the record outlives a retired item.
+				t.integer("item_id");
+				// Origin. NULL kind = unknown (backfill, adoption), and then every origin column is NULL. origin_ref is the id the
+				// kind names (creature, shop, recipe, gameobject, spell, chat_command_log, archetype, letter); maker and map have
+				// no key. A NULL maker with a kind = made by the game.
+				t.integer("origin_kind").null().check("origin_kind BETWEEN 1 AND 12");
+				t.integer("origin_ref").null();
+				t.integer("created_by_character_id").null();
+				t.integer("created_map_id").null();
+				// Unix seconds; NULL = unknown.
+				t.integer("created_at").null();
+				// Standing. 1 player_items, 2 ground_items, 3 buyback_history, 4 quarantined, 5 destroyed (kept equipment): the
+				// hand-off's compare-and-swap.
+				t.integer("holder_kind").check("holder_kind BETWEEN 1 AND 5");
+				// The last character to hand it off (no key), and when (Unix seconds); both NULL = never handed off.
+				t.integer("last_touched_by_character_id").null();
+				t.integer("last_touched_at").null();
+				t.table_check("ck_item_provenance_unknown_origin_is_blank",
+				              "origin_kind IS NOT NULL OR (origin_ref IS NULL AND created_by_character_id IS NULL AND "
+				              "created_map_id IS NULL)");
+				t.table_check("ck_item_provenance_touch_pair",
+				              "(last_touched_by_character_id IS NULL) = (last_touched_at IS NULL)");
+				// GM look-ups: what a character made, what it last handled.
+				t.index("idx_item_provenance_created_by", {"created_by_character_id"});
+				t.index("idx_item_provenance_last_touched_by", {"last_touched_by_character_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0885: one row per copy pulled out of play when two live copies shared an item_uid, held until a GM reviews it
+				// (the review tool is a TODO design and adds its own columns). Each row is the copy's columns as it stood.
+				table_builder t("item_quarantine");
+				// Identity. Server-minted (no AUTO_INCREMENT), like chat_command_log, so flag_events can name it in the same unit.
+				t.integer("id").key();
+				// The contested id; its provenance (holder_kind 4) stays while a copy is held.
+				t.integer("item_uid");
+				// Where the copy was: 1 player_items, 2 ground_items, 3 buyback_history, and that row's key (guid,
+				// ground_instance_id or buyback id).
+				t.integer("source_kind").check("source_kind BETWEEN 1 AND 3");
+				t.integer("source_row_id");
+				// Who held it; both NULL when no holder resolves (a ground copy never handed off, or a deleted holder). The login
+				// server nulls character_id when it deletes the character.
+				t.integer("account_id").null();
+				t.integer("character_id").null();
+				// What: the copy, as player_items states it. world items.id with no key.
+				t.integer("item_id");
+				t.integer("color_id").defaults("0").check("color_id >= 0");
+				affix_copy_columns(t, "item_quarantine");
+				t.integer("quantity").defaults("1").check("quantity > 0");
+				// NULL = full.
+				t.integer("current_durability").null();
+				t.integer("usage_count").defaults("0");
+				t.integer("is_soulbound").defaults("0").flag();
+				// A player_items copy only: its location, slot and letter (no key; the letter may go).
+				t.integer("location").null().check("location BETWEEN 0 AND 3");
+				t.integer("worn_slot").null().check("worn_slot BETWEEN 0 AND 15");
+				t.integer("mail_letter_id").null();
+				// A ground copy only: world maps.id (no key) and its tile.
+				t.integer("map_id").null();
+				t.integer("x").null();
+				t.integer("y").null();
+				// A buy-back copy only: world shops.id (no key) and what the shop paid.
+				t.integer("shop_id").null();
+				t.integer("sale_value").null();
+				// Unix seconds: when the copy was obtained (player_items copy only), and when it was pulled.
+				t.integer("obtained_when").null();
+				t.integer("quarantined_at");
+				// Each source fills its own group and no other.
+				t.table_check("ck_item_quarantine_bag_copy", "(source_kind = 1) = (location IS NOT NULL)");
+				t.table_check("ck_item_quarantine_bag_slot", "(location IS NULL) = (worn_slot IS NULL)");
+				t.table_check("ck_item_quarantine_bag_obtained", "(location IS NULL) = (obtained_when IS NULL)");
+				t.table_check("ck_item_quarantine_mail_letter_on_mail",
+				              "(mail_letter_id IS NOT NULL) = (location IS NOT NULL AND location = 3)");
+				t.table_check("ck_item_quarantine_ground_copy", "(source_kind = 2) = (map_id IS NOT NULL)");
+				t.table_check("ck_item_quarantine_ground_x", "(map_id IS NULL) = (x IS NULL)");
+				t.table_check("ck_item_quarantine_ground_y", "(map_id IS NULL) = (y IS NULL)");
+				t.table_check("ck_item_quarantine_buyback_copy", "(source_kind = 3) = (shop_id IS NOT NULL)");
+				t.table_check("ck_item_quarantine_buyback_value", "(shop_id IS NULL) = (sale_value IS NULL)");
+				t.references("item_uid", "item_provenance", "item_uid", schemata::ReferentialAction::no_action);
+				// The redundant account_id is tied to the character's; a NULL character switches the key off (MATCH SIMPLE).
+				t.references_composite({"character_id", "account_id"}, "characters", {"id", "account_id"},
+				                       schemata::ReferentialAction::no_action);
+				t.references("account_id", "accounts", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_item_quarantine_item_uid", {"item_uid"});
+				t.index("idx_item_quarantine_character", {"character_id", "account_id"});
+				t.index("idx_item_quarantine_account_id", {"account_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0887: the stackable ledger - one balance per holder per stackable type (no affix, max_stack <> 1), plus the
+				// world's cumulative source and sink per reason. Absence is 0: a side that reaches 0 has its row removed. The
+				// world server is its only writer, in the same atomic unit as each move, always as absolute values.
+				table_builder t("stack_balances");
+				// Identity. holder_kind: 1 bag (characters.id), 2 storage (accounts.id), 3 letter (mail_letters.id), 4 ground
+				// pile (ground_items.ground_instance_id), 5 buy-back (buyback_history.id), 6 treasury (faction), 7 world
+				// source and 8 world sink (holder_id = the reason). The holder spans schemas and kinds, so it has no key.
+				t.integer("holder_kind").key().check("holder_kind BETWEEN 1 AND 8");
+				t.integer("holder_id").key().check("holder_id >= 1");
+				// world items.id: a type's whole ledger goes with it; held units already block the delete (player_items).
+				t.integer("item_id").key();
+				// Balance (kinds 1-6) or cumulative total (7, 8). Never indexed: every posting rewrites it.
+				t.integer("quantity").check("quantity > 0");
+				// Unix seconds of the last posting; NULL = an opening balance, never posted since.
+				t.integer("updated_at").null();
+				// Reason domains: source 1-17, sink 1-15. A new reason widens these with retire_check.
+				t.table_check("ck_stack_balances_source", "holder_kind <> 7 OR holder_id BETWEEN 1 AND 17");
+				t.table_check("ck_stack_balances_sink", "holder_kind <> 8 OR holder_id BETWEEN 1 AND 15");
+				t.references_in("item_id", "world", "items", "id", schemata::ReferentialAction::cascade);
+				// Backs the key; a per-type GM look-up.
+				t.index("idx_stack_balances_item", {"item_id", "holder_kind"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0887: one row per type the ledger covers, so a max_stack change is seen across a restart. A holder's units
+				// with no balance open silently only when they predate opened_at; anything newer is a mismatch.
+				table_builder t("stack_ledger_types");
+				// Identity. world items.id: gone with its type.
+				t.integer("item_id").key();
+				// Unix seconds the type joined the ledger; NULL = opened by player data migration 0009, stamped by the world's
+				// first ledger boot.
+				t.integer("opened_at").null();
+				t.references_in("item_id", "world", "items", "id", schemata::ReferentialAction::cascade);
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0887: one row per ledger mismatch found, in grace and enforce mode alike. Never deleted.
+				table_builder t("stack_corrections");
+				// Identity. Server-minted (no AUTO_INCREMENT), so flag_events can name it in the same unit.
+				t.integer("id").key();
+				// Who: NULL for a holder with no player (ground pile, treasury). The login server nulls character_id when it
+				// deletes the character. The session (connection_ledger row), NULL when none holds the stack.
+				t.integer("account_id").null();
+				t.integer("character_id").null();
+				t.integer("connection_id").null();
+				// What: the ledger account checked (stack_balances kinds 1-6; source and sink are never checked) and world
+				// items.id, no key: the record outlives the type.
+				t.integer("holder_kind").check("holder_kind BETWEEN 1 AND 6");
+				t.integer("holder_id");
+				t.integer("item_id");
+				// The finding. check_point: 1 stack change, 2 world entry, 3 audit (reserved), 4 overdraft. cause: the posting
+				// reason in flight (a source or sink reason), NULL = none. is_enforced: 1 the stack was set to the ledger, 0
+				// grace (the ledger adopted the stack).
+				t.integer("actual_quantity").check("actual_quantity >= 0");
+				t.integer("ledger_quantity").check("ledger_quantity >= 0");
+				t.integer("check_point").check("check_point BETWEEN 1 AND 4");
+				t.integer("cause").null().check("cause >= 1");
+				t.integer("is_enforced").flag();
+				// Unix seconds.
+				t.integer("corrected_at");
+				// A character always comes with its account, or the composite key would switch off (MATCH SIMPLE).
+				t.table_check("ck_stack_corrections_character_has_account", "character_id IS NULL OR account_id IS NOT NULL");
+				t.table_check("ck_stack_corrections_mismatch", "check_point = 4 OR actual_quantity <> ledger_quantity");
+				t.references("account_id", "accounts", "id", schemata::ReferentialAction::no_action);
+				t.references_composite({"character_id", "account_id"}, "characters", {"id", "account_id"},
+				                       schemata::ReferentialAction::no_action);
+				// Ledger rows are never deleted.
+				t.references("connection_id", "connection_ledger", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_stack_corrections_character", {"character_id", "account_id"});
+				t.index("idx_stack_corrections_account_corrected_at", {"account_id", "corrected_at"});
+				t.index("idx_stack_corrections_connection_id", {"connection_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0889: one row per type the stack audit found out of balance; a clean audit writes nothing. Never deleted.
+				table_builder t("ledger_audits");
+				// Identity. Server-minted (no AUTO_INCREMENT).
+				t.integer("id").key();
+				// What: world items.id, gone with its type.
+				t.integer("item_id");
+				// The finding: units minted into the world, destroyed, and held across every holder; drift is the gap.
+				t.integer("minted").check("minted >= 0");
+				t.integer("destroyed").check("destroyed >= 0");
+				t.integer("held").check("held >= 0");
+				t.integer("drift");
+				// Unix seconds.
+				t.integer("audited_at");
+				t.table_check("ck_ledger_audits_drift", "drift = minted - destroyed - held AND drift <> 0");
+				t.references_in("item_id", "world", "items", "id", schemata::ReferentialAction::cascade);
+				t.index("idx_ledger_audits_item_id", {"item_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0885: one row per flag on one holder (GM view only, never a ban). A holder's count and last event are read
+				// from here, never stored apart.
+				table_builder t("flag_events");
+				// Identity. Server-minted (no AUTO_INCREMENT), so the flag lands in the quarantine's unit.
+				t.integer("id").key();
+				// Who. The login server nulls character_id when it deletes the character; the event stays.
+				t.integer("account_id");
+				t.integer("character_id").null();
+				// HB-0886: the holder's session (connection_ledger row), for "I didn't do this" disputes; NULL when no
+				// session holds the item.
+				t.integer("connection_id").null();
+				// What: 1 = whole-item dupe quarantine, 2 = stack correction (HB-0887; 1 alone until then). The item (no key),
+				// the quarantined copy if any, and the stack correction (kind 2 only).
+				t.integer("flag_kind").check("flag_kind BETWEEN 1 AND 2");
+				t.retire_check("flag_kind = 1");
+				t.integer("item_uid").null();
+				t.integer("quarantine_id").null();
+				t.integer("stack_correction_id").null();
+				// Unix seconds.
+				t.integer("flagged_at");
+				t.references("account_id", "accounts", "id", schemata::ReferentialAction::cascade);
+				t.references_composite({"character_id", "account_id"}, "characters", {"id", "account_id"},
+				                       schemata::ReferentialAction::no_action);
+				// A GM resolve may delete the copy row; the flag keeps its record.
+				t.references("quarantine_id", "item_quarantine", "id", schemata::ReferentialAction::set_null);
+				// Corrections are never deleted, so the subject check below always holds.
+				t.references("stack_correction_id", "stack_corrections", "id", schemata::ReferentialAction::no_action);
+				t.table_check("ck_flag_events_subject", "(flag_kind = 2) = (stack_correction_id IS NOT NULL)");
+				// Ledger rows are never deleted.
+				t.references("connection_id", "connection_ledger", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_flag_events_account_flagged_at", {"account_id", "flagged_at"});
+				t.index("idx_flag_events_character", {"character_id", "account_id"});
+				t.index("idx_flag_events_connection_id", {"connection_id"});
+				t.index("idx_flag_events_quarantine_id", {"quarantine_id"});
+				t.index("idx_flag_events_stack_correction_id", {"stack_correction_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0886: one secret per account, minted by the login server at its first successful login and kept for good.
+				// It keys the account-machine id and never leaves the server.
+				table_builder t("account_tokens");
+				// Identity.
+				t.integer("account_id").key();
+				// 16 random bytes; unique, so a collision is refused and the mint retries.
+				t.blob("token").max_length(account_token_bytes).fixed_length().unique();
+				// Unix seconds.
+				t.integer("minted_at");
+				// Accounts are never deleted.
+				t.references("account_id", "accounts", "id", schemata::ReferentialAction::no_action);
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0886: one row per login with a correct password (admitted or refused), and one per character entry from
+				// another address; kept for good. Disputes and machine bans read it. Digests are HMAC-SHA256 with the login
+				// server's machine salt; no raw hardware value is stored.
+				table_builder t("connection_ledger");
+				// Identity. The login server inserts; the world copies the id onto the session.
+				t.integer("id").key().rowid();
+				// Who. The login server nulls character_id when it deletes the character; the row stays.
+				t.integer("account_id");
+				t.integer("character_id").null();
+				// When, Unix seconds: the login, and the character entry (NULL until one; kept if the character goes).
+				t.integer("connected_at");
+				t.integer("character_at").null();
+				// Where from: the peer address and the client's build id (NULL when it sent none).
+				t.text("ip_address").max_length(ip_address_max_length);
+				t.integer("client_build_id").null();
+				// Machine, strong parts (kinds 1-5); NULL = absent or a placeholder.
+				t.blob("part_system_uuid").null().max_length(machine_digest_bytes).fixed_length();
+				t.blob("part_boot_disk_serial").null().max_length(machine_digest_bytes).fixed_length();
+				t.blob("part_nic_mac").null().max_length(machine_digest_bytes).fixed_length();
+				t.blob("part_os_install_id").null().max_length(machine_digest_bytes).fixed_length();
+				t.blob("part_monitor_serial").null().max_length(machine_digest_bytes).fixed_length();
+				// Machine, generic parts (kinds 6-8), and generic_set over all three (NULL unless all three are present).
+				t.blob("part_cpu_model").null().max_length(machine_digest_bytes).fixed_length();
+				t.blob("part_gpu_model").null().max_length(machine_digest_bytes).fixed_length();
+				t.blob("part_ram_total").null().max_length(machine_digest_bytes).fixed_length();
+				t.blob("generic_set").null().max_length(machine_digest_bytes).fixed_length();
+				// Keyed by the account token: lists and bans this account's own machines.
+				t.blob("account_machine_id").null().max_length(machine_digest_bytes).fixed_length();
+				// The profile block as received: its version and masks (bit kind-1); NULL with no block.
+				t.integer("profile_version").null();
+				t.integer("present_mask").null();
+				t.integer("placeholder_mask").null();
+				// Verdict. outcome: 0 admitted, 1 suspended, 2 account banned, 3 machine banned, 4 profile missing.
+				t.integer("outcome").check("outcome BETWEEN 0 AND 4");
+				// machine_flag: 0 none, 1 generic-only match, 2 one strong part matched; > 0 shows to a GM.
+				t.integer("machine_flag").defaults("0").check("machine_flag BETWEEN 0 AND 2");
+				// The ban that refused or flagged it.
+				t.integer("matched_ban_id").null();
+				// A character implies its entry time; the time stays when the character is deleted.
+				t.table_check("ck_connection_ledger_character_at", "character_id IS NULL OR character_at IS NOT NULL");
+				t.references("account_id", "accounts", "id", schemata::ReferentialAction::no_action);
+				t.references_composite({"character_id", "account_id"}, "characters", {"id", "account_id"},
+				                       schemata::ReferentialAction::no_action);
+				// Bans are never deleted.
+				t.references("matched_ban_id", "account_bans", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_connection_ledger_account_connected_at", {"account_id", "connected_at"});
+				// The enter-game check "is this the account's newest admitted login": InnoDB appends id, so MAX(id) or
+				// id > n is one dive.
+				t.index("idx_connection_ledger_account_outcome", {"account_id", "outcome"});
+				t.index("idx_connection_ledger_character", {"character_id", "account_id"});
+				t.index("idx_connection_ledger_ip_address", {"ip_address"});
+				// GM reverse look-ups: who else used this machine. None on the generic parts: too unselective.
+				t.index("idx_connection_ledger_part_system_uuid", {"part_system_uuid"});
+				t.index("idx_connection_ledger_part_boot_disk_serial", {"part_boot_disk_serial"});
+				t.index("idx_connection_ledger_part_nic_mac", {"part_nic_mac"});
+				t.index("idx_connection_ledger_part_os_install_id", {"part_os_install_id"});
+				t.index("idx_connection_ledger_part_monitor_serial", {"part_monitor_serial"});
+				t.index("idx_connection_ledger_account_machine_id", {"account_machine_id"});
+				t.index("idx_connection_ledger_matched_ban_id", {"matched_ban_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0886: every ban, written by the world's /ban; a lift is recorded on the row, which is never deleted.
+				table_builder t("account_bans");
+				// Identity.
+				t.integer("id").key().rowid();
+				// Who.
+				t.integer("account_id");
+				// Level and window: 1 temporary, 2 permanent, 3 account + machine. Only a temporary ban ends (machine bans
+				// are permanent). Unix seconds.
+				t.integer("ban_level").check("ban_level BETWEEN 1 AND 3");
+				t.integer("starts_at");
+				t.integer("ends_at").null();
+				// GM text, never shown to the player. note NULL = none given.
+				t.text("reason").max_length(ban_reason_max_length);
+				t.text("note").null().max_length(ban_note_max_length);
+				// Issuer: the GM's account, and character while it exists.
+				t.integer("issued_by_account_id");
+				t.integer("issued_by_character_id").null();
+				// Lift: Unix seconds and the lifting GM's account (both NULL while active), its character while it exists,
+				// and an optional note.
+				t.integer("lifted_at").null();
+				t.integer("lifted_by_account_id").null();
+				t.integer("lifted_by_character_id").null();
+				t.text("lift_note").null().max_length(ban_note_max_length);
+				t.table_check("ck_account_bans_ends_at", "(ban_level = 1) = (ends_at IS NOT NULL)");
+				t.table_check("ck_account_bans_lift_pair", "(lifted_at IS NULL) = (lifted_by_account_id IS NULL)");
+				// Accounts are never deleted; a deleted GM character leaves the ban in place.
+				t.references("account_id", "accounts", "id", schemata::ReferentialAction::no_action);
+				t.references("issued_by_account_id", "accounts", "id", schemata::ReferentialAction::no_action);
+				t.references("issued_by_character_id", "characters", "id", schemata::ReferentialAction::set_null);
+				t.references("lifted_by_account_id", "accounts", "id", schemata::ReferentialAction::no_action);
+				t.references("lifted_by_character_id", "characters", "id", schemata::ReferentialAction::set_null);
+				t.index("idx_account_bans_account_id", {"account_id"});
+				t.index("idx_account_bans_issued_by_account_id", {"issued_by_account_id"});
+				t.index("idx_account_bans_issued_by_character_id", {"issued_by_character_id"});
+				t.index("idx_account_bans_lifted_by_account_id", {"lifted_by_account_id"});
+				t.index("idx_account_bans_lifted_by_character_id", {"lifted_by_character_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0886: the machines an ACTIVE level-3 ban holds: one machine per distinct account-machine id in the
+				// account's ledger, a row per present strong part plus its generic set. /unban deletes them, so every row is
+				// an active ban and the login match reads this table alone.
+				table_builder t("banned_machine_parts");
+				// Identity. part_kind: 1-5 the strong parts, 9 the generic set.
+				t.integer("ban_id").key();
+				t.integer("machine_index").key().check("machine_index >= 0");
+				t.integer("part_kind").key().check("part_kind BETWEEN 1 AND 5 OR part_kind = 9");
+				// The ledger's stored digest.
+				t.blob("part_digest").max_length(machine_digest_bytes).fixed_length();
+				t.references("ban_id", "account_bans", "id", schemata::ReferentialAction::cascade);
+				// The login match: covering, InnoDB appends the key.
+				t.index("idx_banned_machine_parts_part_digest", {"part_digest", "part_kind"});
+				model.add_table(t.take());
+			}
+
 			model.retire_table(retired_history_table);
 			model.add_table(database_environment_table());
 

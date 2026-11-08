@@ -237,8 +237,9 @@ namespace hb::server
 		{
 			return 0;
 		}
-		// The caller asked the purse for `amount`; a raise past what it holds is refused, the asked amount stands.
-		if (gained > amount && !gold_fits(session, gained))
+		// The caller asked the purse for `amount`; a raise past what it holds is refused, the asked amount stands. A
+		// pickup moves the pile's own units and never makes more (HB-0887 F1): its raise is refused the same way.
+		if (gained > amount && (source == gold_source::pickup || !gold_fits(session, gained)))
 		{
 			m_scripts.count_refused_answer(scripts::hook_id::player_on_gain_gold);
 			return amount;

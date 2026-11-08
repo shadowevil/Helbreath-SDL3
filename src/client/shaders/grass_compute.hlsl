@@ -1,5 +1,6 @@
 // GRASS BLADES ON THE GPU (HB-0745): this frame's blades from the baked roots (grass_gpu.h, keep in step), in four
-// steps. prepare: once per blade, its wind, press and LOD cull (sim.js windAt and press_at, grass_bake.cpp). claim: every
+// steps. press (HB-0884, only on a change): the press map's changed pages, per world px what presses a root there.
+// prepare: once per blade, its wind, its press read off the map and LOD cull (sim.js windAt, grass_bake.cpp). claim: every
 // pixel a blade covers keeps the last blade in painter order (tile rows top to bottom, tiles left to right, each
 // tile's blades back to front), by an atomic max of its draw key; High also keeps the one under it (each exchange's
 // loser goes to the back owner, so the back holds the second-front blade). write: per layer pixel, each owner's blade
@@ -27,11 +28,22 @@ struct gpu_run
 	uint first;       // the tile's first blade in the pool
 	uint count;
 	uint key_base;    // the draw key of its first blade
-	uint press_first; // its pressers then its pressing tiles in press_list
-	uint press_counts; // entities | tiles << 16
 	uint unused_a;
 	uint unused_b;
 	uint unused_c;
+	uint unused_d;
+	uint unused_e;
+};
+
+// HB-0884: one press map page to make again (grass_gpu.h grass_press_job)
+struct press_job
+{
+	uint page;
+	uint tile;       // x | y << 16
+	uint weights[3]; // the 3x3 tiles round it, rows top to bottom, a byte each from the low end (0 = not pressing)
+	uint first_body; // its own list in pressers: the bodies whose box reaches its tile, in the frame's order
+	uint bodies;
+	uint unused;
 };
 
 struct gpu_presser
@@ -56,16 +68,20 @@ struct prepared_blade
 
 StructuredBuffer<gpu_blade> blades : register(t0, space0);
 StructuredBuffer<gpu_run> runs : register(t1, space0);
-StructuredBuffer<uint> press_list : register(t2, space0);
+StructuredBuffer<press_job> press_jobs : register(t2, space0);
 StructuredBuffer<gpu_presser> pressers : register(t3, space0);
 StructuredBuffer<float2> shape_cells : register(t4, space0); // strength, push px
-StructuredBuffer<uint> tile_flags : register(t5, space0);    // per tile of the flag rect (grass_bake tile_*)
+// per tile of the flag rect: grass_bake tile_* | its press map page + 1 << press_page_shift (0 = unpressed)
+StructuredBuffer<uint> tile_flags : register(t5, space0);
 
 [[vk::image_format("r32ui")]] RWTexture2D<uint> owner_front : register(u0, space1);
 [[vk::image_format("r32ui")]] RWTexture2D<uint> owner_back : register(u1, space1);
 [[vk::image_format("rgba8")]] RWTexture2D<unorm float4> out_front : register(u2, space1);
 [[vk::image_format("rgba8")]] RWTexture2D<unorm float4> out_back : register(u3, space1);
 RWStructuredBuffer<uint4> prepared : register(u4, space1);
+// HB-0884: per px of each page, the strength (the press's whole), the body strength alone, the push px; kept across
+// frames, a page rewritten only by `press`
+RWStructuredBuffer<float4> press_map : register(u5, space1);
 
 cbuffer grass_frame : register(b0, space2)
 {
@@ -78,9 +94,13 @@ cbuffer grass_frame : register(b0, space2)
 	// High: base width (world px), taper power, midrib lift (grass_tiles.json look.high); both: the front-row band (px)
 	float4 shape;
 	float4 look;   // the Density share, the height scale, an object's press reach and its toward-viewer extra (px)
+	// the flag rect's height in tiles, the press jobs this frame, 1 when every page in use holds its press (0: a map made
+	// fresh this frame without every page's job, read as unpressed until the next frame remakes them all), unused
+	float4 rect;
 };
 
 static const uint threads = 64;
+static const uint max_groups = 65535u; // sdl_grass.h max_groups: one dispatch dimension
 static const int tile_px = 32;
 static const uint flag_blocks_roots = 1u;
 static const uint flag_front_row = 4u; // grass_bake tile_front_row
@@ -93,7 +113,13 @@ static const uint patch_shift = 8u;
 static const uint position_shift = 16u;
 static const uint shade_shift = 16u;       // grass_gpu.h grass_shade_shift
 static const uint keep_shift = 16u;        // grass_gpu.h grass_keep_shift
-static const uint press_tiles_shift = 16u; // grass_gpu.h grass_press_tiles_shift
+static const uint press_page_shift = 8u;   // grass_gpu.h grass_press_page_shift
+static const uint page_px = 1024u;         // grass_gpu.h grass_press_page_px: tile_px x tile_px
+static const int press_tile_reach = 1;     // grass_bake.h press_tile_reach: the tiles a page reads round its own
+static const uint press_neighbours = 9u;   // grass_gpu.h grass_press_neighbours
+static const uint neighbours_across = 3u;  // 2 x press_tile_reach + 1
+static const uint weights_per_word = 4u;
+static const uint weight_bits = 8u;
 // sim.js windAt (grass_bake.h, keep in step)
 static const float wave_x = 0.045;
 static const float wave_y = 0.02;
@@ -138,10 +164,6 @@ static const uint rise_high_shift = 4u;
 static const float patch_scale = 16.0;
 static const float tone_steps = 127.0;
 static const float rise_high_flag = 128.0;
-// a pressing tile in press_list: x | y << 12 | weight (0..255) << 24 (grass_gpu.h grass_press_tile_*)
-static const uint press_tile_y_shift = 12u;
-static const uint press_tile_weight_shift = 24u;
-static const uint press_tile_coord_mask = 0xfffu;
 static const float press_weight_steps = 255.0;
 
 float unit_of(uint packed)
@@ -183,16 +205,22 @@ float wind_at(gpu_blade s, float gust_share)
 	return s.sway * (wave_share * wave + gust + flutter) + flick;
 }
 
-bool root_blocked(int x, int y)
+// the flag rect's entry for the tile under world px (x, y); 0 off it (the buffer past its rows may hold an older rect)
+uint flags_at(int x, int y)
 {
 	const int tx = x / tile_px - int(misc.y);
 	const int ty = y / tile_px - int(misc.z);
 	const int wide = int(misc.w);
-	if (tx < 0 || ty < 0 || tx >= wide)
+	if (tx < 0 || ty < 0 || tx >= wide || ty >= int(rect.x))
 	{
-		return false;
+		return 0u;
 	}
-	const uint flags = tile_flags[ty * wide + tx];
+	return tile_flags[ty * wide + tx];
+}
+
+// `flags` is flags_at the root, `y` its row
+bool root_blocked(uint flags, int y)
+{
 	if ((flags & flag_blocks_roots) == 0u)
 	{
 		return false;
@@ -202,11 +230,12 @@ bool root_blocked(int x, int y)
 }
 
 // one object tile's press on a root (dx, dy) px outside its footprint (0, 0 inside), scaled by the object's weight:
-// full inside, fading to nothing look.z px past it (look.w further toward the viewer); the push keeps the band's size
-void add_press(float dx, float dy, float weight, float centre_side, float own_side, inout float strength, inout float push)
+// full inside, fading to nothing look.z px past it (look.w further toward the viewer); the push keeps the band's size.
+// `centre_side` is never 0: a root sits on a px centre and a tile's centre on a px corner
+void add_press(float dx, float dy, float weight, float centre_side, inout float strength, inout float push)
 {
 	float share = 0.0;
-	float side = centre_side == 0.0 ? own_side : centre_side;
+	float side = centre_side;
 	if (dx != 0.0 || dy != 0.0)
 	{
 		if (look.z <= 0.0)
@@ -228,44 +257,46 @@ void add_press(float dx, float dy, float weight, float centre_side, float own_si
 	push += weight * side * object_press_band_px * (1.0 - share);
 }
 
+// HB-0884: one changed page of the press map, per world px of its tile: the pressing tiles round it in map order (rows
+// top to bottom, each left to right; a tile out of reach adds nothing), then its bodies in the frame's order, so
+// each px sums its push in the order the blades' own press lists once did, and a root reads it whole
 [numthreads(threads, 1, 1)]
-void prepare(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID)
+void press(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID)
 {
-	const gpu_run run = runs[group.x];
-	const uint entities = run.press_counts & low_16;
-	const uint pressing_tiles = run.press_counts >> press_tiles_shift;
-	for (uint i = thread.x; i < run.count; i += threads)
+	// in rows of max_groups groups past one dimension's reach
+	const uint index = group.y * max_groups + group.x;
+	if (index >= uint(rect.y))
 	{
-		const gpu_blade s = blades[run.first + i];
-		const int x = int(s.position & low_16);
-		const int y = int(s.position >> position_shift);
-		const float thin = float(s.thin_keep & low_16) / unit_steps;
-		const float keep = float(s.thin_keep >> keep_shift) / unit_steps;
-		if (thin >= misc.x || keep >= look.x || root_blocked(x, y))
-		{
-			prepared[run.key_base + i] = uint4(0u, 0u, 0u, 0u);
-			continue;
-		}
+		return;
+	}
+	const press_job job = press_jobs[index];
+	const int tile_x = int(job.tile & low_16);
+	const int tile_y = int(job.tile >> position_shift);
+	for (uint i = thread.x; i < page_px; i += threads)
+	{
+		const float root_x = float(tile_x * tile_px + int(i % uint(tile_px))) + half_px;
+		const float root_y = float(tile_y * tile_px + int(i / uint(tile_px))) + half_px;
 		float strength = 0.0;
 		// the presser list's press alone, not an object tile's: bodies, their trails and fading presses, dropped items
 		float body_strength = 0.0;
 		float push = 0.0;
-		const float root_x = float(x) + half_px;
-		const float root_y = float(y) + half_px;
-		const float own_side = s.lean < 0.0 ? -1.0 : 1.0;
-		for (uint p = 0; p < pressing_tiles; ++p)
+		for (uint k = 0; k < press_neighbours; ++k)
 		{
-			const uint packed = press_list[run.press_first + entities + p];
-			const float left = float(int(packed & press_tile_coord_mask) * tile_px);
-			const float top = float(int((packed >> press_tile_y_shift) & press_tile_coord_mask) * tile_px);
-			const float weight = float(packed >> press_tile_weight_shift) / press_weight_steps;
+			const uint steps = (job.weights[k / weights_per_word] >> ((k % weights_per_word) * weight_bits)) & low_8;
+			if (steps == 0u)
+			{
+				continue;
+			}
+			const float left = float((tile_x + int(k % neighbours_across) - press_tile_reach) * tile_px);
+			const float top = float((tile_y + int(k / neighbours_across) - press_tile_reach) * tile_px);
+			const float weight = float(steps) / press_weight_steps;
 			const float from_centre = root_x - (left + float(tile_px) * half_px);
 			add_press(root_x - clamp(root_x, left, left + float(tile_px)), root_y - clamp(root_y, top, top + float(tile_px)),
-			          weight, sign(from_centre), own_side, strength, push);
+			          weight, sign(from_centre), strength, push);
 		}
-		for (uint e = 0; e < entities; ++e)
+		for (uint e = 0; e < job.bodies; ++e)
 		{
-			const gpu_presser body = pressers[press_list[run.press_first + e]];
+			const gpu_presser body = pressers[job.first_body + e];
 			const int at_x = int(floor(root_x - body.x)) - body.left;
 			const int at_y = int(floor(root_y - body.y)) - body.top;
 			if (at_x < 0 || at_y < 0 || at_x >= body.width || at_y >= body.height)
@@ -278,6 +309,39 @@ void prepare(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID)
 		}
 		strength = max(strength, body_strength);
 		push = clamp(push, -max_press_px, max_press_px);
+		press_map[job.page * page_px + i] = float4(strength, body_strength, push, 0.0);
+	}
+}
+
+[numthreads(threads, 1, 1)]
+void prepare(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID)
+{
+	const gpu_run run = runs[group.x];
+	for (uint i = thread.x; i < run.count; i += threads)
+	{
+		const gpu_blade s = blades[run.first + i];
+		const int x = int(s.position & low_16);
+		const int y = int(s.position >> position_shift);
+		const float thin = float(s.thin_keep & low_16) / unit_steps;
+		const float keep = float(s.thin_keep >> keep_shift) / unit_steps;
+		const uint flags = flags_at(x, y);
+		if (thin >= misc.x || keep >= look.x || root_blocked(flags, y))
+		{
+			prepared[run.key_base + i] = uint4(0u, 0u, 0u, 0u);
+			continue;
+		}
+		// the press map's px under the root (`press`): its tile has no page when nothing presses it
+		float strength = 0.0;
+		float body_strength = 0.0;
+		float push = 0.0;
+		const uint page = flags >> press_page_shift;
+		if (page != 0u && rect.z != 0.0)
+		{
+			const float4 pressed_by = press_map[(page - 1u) * page_px + uint(y % tile_px) * uint(tile_px) + uint(x % tile_px)];
+			strength = pressed_by.x;
+			body_strength = pressed_by.y;
+			push = pressed_by.z;
+		}
 		float sway = wind_at(s, unit_of(s.gain_shade));
 		float lean = s.lean;
 		// baked at the full height: the Average height setting scales it here, so a change never rebakes
@@ -455,7 +519,6 @@ void high_rows(high_blade h, out int first, out int last)
 // HB-0818: claim_lanes threads share a blade, each taking every claim_lanes-th row, so a wave walks a few blades in
 // step rather than 64 of differing heights; past one dimension's max_groups the dispatch goes two-dimensional
 static const uint claim_lanes = 8u;    // sdl_grass.h high_claim_lanes
-static const uint max_groups = 65535u; // sdl_grass.h max_groups
 
 // the target row layer row `row` reads its root against (its px centre)
 float high_target_row(int row)

@@ -139,13 +139,6 @@ namespace hb::server
 		return static_cast<int>(std::max<std::int64_t>(scaled, splash_damage_floor));
 	}
 
-	// Did this application take the whole payload? Follows the payload, not the geometry, so an area-only
-	// outcome still grants experience on every tile (migration 0084; sql agent, 2026-09-07).
-	[[nodiscard]] inline constexpr bool takes_full_payload(int splash_damage_pct, bool direct)
-	{
-		return direct || splash_damage_pct >= splash_damage_pct_full;
-	}
-
 	// One entry of a spell's outcome set (hb_world spell_outcomes): what actually happens, to whom, for how
 	// much. Named, typed fields rather than value1..valueN, unlike the 1999 file's overloaded m_sValue4.
 	struct spell_outcome_def
@@ -247,6 +240,9 @@ namespace hb::server
 		// Beat ramp: ms of schedule per tile from the caster (legacy world 0066; spells.md 4.45); the damage deadline
 		// comes from it. 0 = no ramp, the pre-beat instant resolution. Every loaded spell reads its own column (HB-0314).
 		int beat_step_ms = 0;
+		// HB-0883: ms every impact_line impact (and its damage) lands after the ramp would place it, so the client's
+		// falling shard has time to fall (0212). 0 = no lead; no other target reads it.
+		int impact_lead_ms = 0;
 
 		int cast_range_tiles = 0;
 		int area_x_tiles = 0;       // the CLIENT's ground-preview half-extents. NEVER read to resolve.

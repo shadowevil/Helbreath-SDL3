@@ -4,7 +4,9 @@
 // that writes it, and the worker thread that orders and commits it. Consumers include this one header.
 #include "persistence_backend.h"
 #include "persistence_character.h"
+#include "persistence_ledger.h"
 #include "persistence_mail.h"
 #include "persistence_player.h"
+#include "persistence_provenance.h"
 #include "persistence_unit.h"
 #include "persistence_worker.h"

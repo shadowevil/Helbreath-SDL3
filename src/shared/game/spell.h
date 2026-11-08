@@ -148,7 +148,17 @@ namespace hb::shared::game
 		area_around_target = 3,
 		area_around_caster = 4,
 		line_caster_to_target = 5,
+		// HB-0883 (Blizzard): one rolled list of impact tiles per cast - a corridor band, then 4 picks in a 2x2 around
+		// the aim - read by every row of the set with this target; radius is each impact's splash ring
+		impact_line = 6,
 	};
+
+	// Does this integer name an outcome_target? Ask it BEFORE casting a column value.
+	[[nodiscard]] inline constexpr bool is_known_outcome_target(std::int64_t code)
+	{
+		return code >= static_cast<std::int64_t>(outcome_target::caster) &&
+		       code <= static_cast<std::int64_t>(outcome_target::impact_line);
+	}
 
 	// What happens when a status is re-applied (per status). The set is closed and contiguous; test the INTEGER with
 	// is_known_reapply_policy before casting, since a u8 cast wraps.

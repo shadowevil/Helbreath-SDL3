@@ -1,0 +1,41 @@
+{
+  "id": "HB-0879",
+  "summary": "DEV refuses to boot: 0202 changed after it ran (applied draft differs from committed file)",
+  "status": "done",
+  "severity": "high",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    2,
+    14
+  ],
+  "author": "pm",
+  "created": "2026-11-05T06:43:42Z",
+  "updated": "2026-11-05T15:22:29Z",
+  "links": {
+    "commits": [
+      "cb364d24",
+      "2091a9ef"
+    ],
+    "files": [
+      "stage/server/db/world/data/0202_battlemage_and_support_presets.sql"
+    ],
+    "tickets": [],
+    "blocks": [
+      "HB-0875"
+    ]
+  },
+  "body": "DEV boot refused on 2026-11-05 (first boot since the dev-55 merge): `hb_world: data migration 0202_battlemage_and_support_presets refused - changed after it ran`, recorded checksum 003ca435566f5cc7, file now 23bb63f49d9479b3 (`bin/server/worldserver.log`).\n\nThe file matches git (single commit cb364d24, on dev) and the deployed copy byte for byte, so DEV applied an earlier, uncommitted draft of 0202 and the committed file is different. It blocks every DEV boot, on every branch cut from dev.\n\nBeing diagnosed under HB-0875 (sql). Pre-boot snapshot: set 20261105-004256-hb0875-before-drops-boot.\n\n**Done when:** DEV boots with 0202 accepted by the documented route, and the live rows match the committed file.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-05T12:22:37Z",
+      "body": "Diagnosis (sql, read-only, 2026-11-05): live `archetype_presets` already equal what the committed 0202 writes (support 0/2/0/2/2/4/0, battlemage 2/2/0/3/3/0/0); `__schemata_migrations` shows 0202 applied 07:32 UTC, 16 minutes before commit cb364d24, so the draft differed only in bytes that change nothing (inferred: the draft is not stored).\n\nNo documented way to accept a new checksum: our `migrate_options()` (src/schema/ensure.cpp:181) never sets Schemata's `allow_changed`, and its behaviour on a completed migration is undocumented. User ruling 2026-11-05: wait for Schemata (no rebuild). Gap report sent to the Schemata session; then a reviewed DEV-only single-boot pass-through, then one boot."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-05T12:32:24Z",
+      "body": "Boot 2 (2026-11-05 06:31, `--allow-changed-migrations --reorder-columns`): the schema step refused before data migrations: Schemata counts `add CHECK (gold_drop_chance BETWEEN 0 AND 1)` on a column added in the same run as destructive, because it \"cannot be asked about beforehand\" for the 106 existing rows.\n\n**Shortcoming (noted per the user, 2026-11-05):** a false positive. The new column has a constant DEFAULT (0) that satisfies the CHECK, and MySQL itself validates existing rows when the constraint is added, so nothing can be lost. The Schemata docs do not cover \"add CHECK\" in the destructive rules. Reported to the Schemata session as a gap report (evaluate a CHECK on new defaulted columns against the defaults; document the rule).\n\nUntil then: any new column with a CHECK needs the DEV `--allow-destructive-schema` opt-in on its first boot (a `__pd_` copy is taken first). This boot uses it."
+    }
+  ]
+}

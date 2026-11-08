@@ -891,6 +891,8 @@ namespace hb::client
 			                  {"uploads", grass.uploads},
 			                  {"prepare_ms", grass.prepare_ms},
 			                  {"pressing_tiles", grass.pressing_tiles},
+			                  {"press_pages", grass.press_pages},
+			                  {"press_jobs", grass.press_jobs},
 			                  {"record_ms", gpu.record_ms},
 			                  {"upload_bytes", gpu.upload_bytes},
 			                  {"resident_chunks", gpu.resident_chunks},

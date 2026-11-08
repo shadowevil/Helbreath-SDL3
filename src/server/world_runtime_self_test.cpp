@@ -652,14 +652,6 @@ namespace hb::server
 		// turn a splash into a harder hit than the impact it splashed from, which would invert the rule.
 		check(splash_scaled_magnitude(10, 150) == 10, "splash: a percentage above 100 cannot exceed the roll");
 
-		// What pays experience (grants_experience; sql agent, 2026-09-07): the payload gates it, not the geometry.
-		check(takes_full_payload(50, true), "payload: an impact tile always took the full payload");
-		check(!takes_full_payload(50, false), "payload: a splashed tile of a reduced outcome did not");
-		check(takes_full_payload(splash_damage_pct_full, false),
-		      "payload: with no falloff authored, every tile took the full payload");
-		check(!takes_full_payload(splash_damage_pct_none, false),
-		      "payload: a 0% splash tile took nothing and is paid for nothing");
-
 		return check.ok();
 	}
 
@@ -3636,6 +3628,72 @@ namespace hb::server
 		check(player.current_hp < caster_hp && open_record.find(skip_self_note) == std::string::npos,
 		      std::format("attack modes: with safe mode off the caster's own Blizzard strikes them (HP {} of {})",
 		                  player.current_hp, caster_hp));
+
+		// 5. EVERY HIT PAYS (HB-0881, user 2026-11-05): with the seeded Blizzard's rows authored to pay, each damage
+		// outcome - an impact and its 50% ring (HB-0883) - kills its own frail
+		// victim and raises a sub-cap caster's experience, direct or splashed alike. A field tick reads the same
+		// switch, authored off for field spells.
+		constexpr int frail_hp = 1;
+		constexpr std::uint32_t frail_guid_base = target_guid + 100;
+		constexpr std::uint32_t paying_cast_id = 9380;
+		spell_definition paying = *blizzard;
+		for (spell_outcome_def& outcome : paying.outcomes)
+		{
+			outcome.grants_experience = true;
+		}
+		int hits_paid = 0;
+		int hits_tried = 0;
+		int next_victim = 0;
+		std::string unpaid;
+		for (std::size_t index = 0; index < paying.outcomes.size(); ++index)
+		{
+			if (static_cast<game::outcome_kind>(paying.outcomes[index].kind) != game::outcome_kind::damage)
+			{
+				continue;
+			}
+			for (const bool direct : {true, false})
+			{
+				// each victim on its own tile along the row, past the target
+				const int victim_x = centre.x + hand_melee_reach_tiles + ++next_victim;
+				npc frail = self_test_creature(frail_guid_base + static_cast<std::uint32_t>(next_victim),
+				                               found_field->identity.id, victim_x, centre.y);
+				frail.entity.set_faction(game::faction::enemy);
+				frail.max_hp = frail_hp;
+				frail.current_hp = frail_hp;
+				const std::uint32_t victim_id = sim.add_npc(std::move(frail), at).entity.id();
+				pending_cast cast;
+				cast.cast_id = paying_cast_id + static_cast<std::uint32_t>(next_victim);
+				cast.caster_id = player.entity.id();
+				cast.map_id = found_field->identity.id;
+				cast.caster_identity = game::identity_of_player(player.entity);
+				cast.safe_attack = false;
+				cast.spell = paying;
+				scheduled_application application;
+				application.outcome_index = index;
+				application.tile_x = victim_x;
+				application.tile_y = centre.y;
+				application.direct = direct;
+				const std::uint64_t before = player.experience;
+				const int level_before = player.stats.level;
+				at += between_swings;
+				sim.apply_spell_beat(cast, application, &player, at);
+				const npc* struck = sim.find_npc(victim_id);
+				++hits_tried;
+				if (struck != nullptr && struck->dead &&
+				    (player.experience > before || player.stats.level > level_before)) // a level-up resets the bar
+				{
+					++hits_paid;
+				}
+				else
+				{
+					unpaid += std::format(" [o{} direct={} dead={} {}]", index, direct, struck != nullptr && struck->dead,
+					                      cast.victim_notes);
+				}
+			}
+		}
+		check(hits_tried > 0 && hits_paid == hits_tried,
+		      std::format("spell experience: every Blizzard damage outcome pays, direct or splashed ({} of {} hits){}",
+		                  hits_paid, hits_tried, unpaid));
 		return check.ok();
 	}
 
@@ -7471,7 +7529,7 @@ namespace hb::server
 		walk(2, 1);
 		check(tiles.size() == steps_walked * square_1_with_outer_arms,
 		      "corridor: a width beyond the splash keeps the arms the square does not cover");
-		// A splash at or above the width subsumes the plus (Blizzard's case once seeded).
+		// A splash at or above the width subsumes the plus.
 		walk(1, 2);
 		constexpr int square_2_tiles = 25;
 		check(tiles.size() == steps_walked * square_2_tiles,
@@ -7495,7 +7553,7 @@ namespace hb::server
 		check(direct_count() == steps_walked &&
 		          static_cast<std::size_t>(direct_count()) * plus_tiles == tiles.size(),
 		      "corridor: splash 0 marks the step tile direct and the 1999 plus's four arms splash");
-		// Blizzard's shape: nine tiles per step, one direct.
+		// A splash-1 corridor: nine tiles per step, one direct.
 		walk(1, 1);
 		check(direct_count() == steps_walked,
 		      "corridor: splash 1 marks one impact per step and the square's other eight tiles splash");
@@ -7520,10 +7578,10 @@ namespace hb::server
 			return drawn;
 		};
 
-		// Blizzard's and Earth Shock Wave's shared geometry, read both ways.
+		// Earth Shock Wave's corridor geometry, read both ways.
 		walk(1, 1);
 		check(beats_drawn(beat_draw_mode::per_tile) == tiles.size(),
-		      "beat mode: `per_tile` still draws every tile of the corridor - Blizzard's storm is unchanged");
+		      "beat mode: `per_tile` still draws every tile of the corridor - a per-tile corridor is unchanged");
 		check(beats_drawn(beat_draw_mode::direct_only) == static_cast<std::size_t>(steps_walked),
 		      "beat mode: `direct_only` draws ONE beat per walked step - one line, not the three-wide band");
 		// No splash tile drawn, asserted per tile.
@@ -7997,8 +8055,10 @@ namespace hb::server
 		queue_gold_debit(debit, stamp, buy);
 		apply_gold_debit(buyer, debit);
 		const int granted = grant_item(buyer, sword, swords_bought, sword_durability, guids, stamp, buy);
-		check(buy.atomic && granted == swords_bought && buy.ops.size() == 1 + swords_bought,
-		      "player writes: a shop buy is ONE atomic unit - the gold statement and one insert per sword");
+		// Each whole sword also takes its item_provenance row (HB-0885) in the same unit.
+		constexpr int ops_per_whole_sword = 2;
+		check(buy.atomic && granted == swords_bought && buy.ops.size() == 1 + ops_per_whole_sword * swords_bought,
+		      "player writes: a shop buy is ONE atomic unit - the gold statement, one insert per sword and its provenance");
 
 		// Idempotent by construction (R4): the debit writes what is LEFT, and every insert is keyed by its own guid.
 		const write_op& charge = buy.ops.front();
@@ -8009,7 +8069,7 @@ namespace hb::server
 		std::vector<std::int64_t> minted;
 		for (const write_op& op : buy.ops)
 		{
-			if (op.kind != write_kind::insert)
+			if (op.kind != write_kind::insert || op.table != player_items_table)
 			{
 				continue;
 			}
@@ -8054,7 +8114,9 @@ namespace hb::server
 			worker.pump();
 			worker.stop_and_drain();
 			const std::vector<std::string> once{std::format("player_items:{}", gold_guid),
+			                                    std::format("item_provenance:{}", guid_table_max + 1),
 			                                    std::format("player_items:{}", guid_table_max + 1),
+			                                    std::format("item_provenance:{}", guid_table_max + 2),
 			                                    std::format("player_items:{}", guid_table_max + 2)};
 			check(fake.landed() == once && fake.replayed_executes() == buy.ops.size() && fake.commits() == 1,
 			      "player writes: a replayed purchase lands each statement exactly once");

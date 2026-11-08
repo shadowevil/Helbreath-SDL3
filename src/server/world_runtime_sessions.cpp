@@ -82,7 +82,9 @@ namespace hb::server
 		}
 
 		auto claimed = m_pending.claim(request.ticket);
-		if (!claimed.has_value() || claimed->character_name != request.character)
+		// HB-0886: a ban drops the account's reservations; the check here also covers one made since
+		if (!claimed.has_value() || claimed->character_name != request.character ||
+		    banned_this_run(claimed->account_id))
 		{
 			log::warning("world enter rejected: bad/expired ticket or name mismatch [ticket {}]",
 			             request.ticket);
@@ -181,6 +183,7 @@ namespace hb::server
 		session.entered = true;
 		session.character_id = claimed->character_id;
 		session.account_id = claimed->account_id;
+		session.connection_id = claimed->connection_id;
 		session.name = name;
 		session.map_id = claimed->map_id;
 		session.entity.set_id(object_id);
@@ -406,6 +409,14 @@ namespace hb::server
 		{
 			pooled.affix = live_affix(pooled.affix); // F.8: a deleted affix's copy is the base item
 		}
+		// HB-0885: every whole id the bag and the pool hold, against what else the database holds of it
+		check_entry_items(session, preloaded.presence, fixups);
+		// HB-0887: the bag and the pool against their ledger balances, before any grant below posts to them. Their own
+		// unit, enqueued first: a ledger refusal never drops the fixups, and a later posting's absolute values land last.
+		write_unit ledger_open = atomic_unit(unit_ledger_open);
+		check_entry_ledger(session, preloaded.ledger, ledger_open, preloaded.row.created_at);
+		distrust_on_refusal(ledger_open); // HB-0890: R10 (c)
+		enqueue_player_unit(session.character_id, std::move(ledger_open));
 		session.defer_level_gold = false;
 		if (session.level_gold_owed > 0)
 		{
@@ -610,7 +621,11 @@ namespace hb::server
 		{
 			received.clear();
 			const bool alive = client->conn.pump_receive(received);
-			bool drop = false;
+			bool drop = client->ban_kick; // HB-0886: a ban took the account
+			if (drop)
+			{
+				received.clear();
+			}
 			if (!client->entered && !client->enter_request_received)
 			{
 				// Peek before the deadline check, so a request arriving on the tick the deadline trips still counts.
@@ -687,6 +702,7 @@ namespace hb::server
 						despawn_pet(*client); // the pet logs out with its owner
 					}
 					unload_inventory(*client); // after the save, which reads the bag
+					ledger_forget_session(*client); // HB-0887: dropped once its queued writes have landed
 				}
 				const bool was_entered = client->entered;
 				client->entered = false; // gone: off the tile it held

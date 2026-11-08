@@ -290,11 +290,13 @@ namespace hb::server
 		      "dyes: a plain use_item_request on a dye is ignored and spends nothing");
 
 		// a bag item: coloured, persisted with the spent dye in one unit, no broadcast
+		// the colour, the spent dye's row, and (HB-0885) the whole dye's provenance going with it
+		constexpr std::size_t bag_dye_ops = 3;
 		const call_result bag = use_on(dye_a, bag_cape);
 		check(only_notice(bag.dyer, net::notice_code::item_dyed) && bag.dyer.inventory_sent &&
 		          colour_of(bag_cape) == dye_colour && !held(dye_a) && bag.units.size() == 1 &&
 		          bag.units.front().atomic && colour_written(bag.units, bag_cape) == dye_colour &&
-		          bag.units.front().ops.size() == 2 && !bag.watcher.equipment.has_value(),
+		          bag.units.front().ops.size() == bag_dye_ops && !bag.watcher.equipment.has_value(),
 		      "dyes: a bag item takes the colour, the dye is spent, both in one atomic unit, no broadcast");
 
 		// a worn item: the owner's snapshot and the observers' equipment both carry the dye over the type's colour
@@ -436,10 +438,12 @@ namespace hb::server
 		before = sim.m_persistence.self_test_outgoing_units().size();
 		sim.handle_pickup(dyer, net::pickup_request{});
 		const std::vector<write_unit> picked = units_since(before);
-		const net::inventory_item* picked_copy = bag_copy_of(dyed_item_id, dyed_guid);
-		check(picked_copy != nullptr && picked_copy->color_id == dye_colour &&
+		// HB-0885: a whole item comes back under the guid it was dropped with.
+		const auto picked_copy = sim.find_inventory_item(dyer, dyed_guid);
+		check(picked_copy != dyer.inventory.end() && picked_copy->color_id == dye_colour &&
 		          written_on(picked, player_items_table) == dye_colour,
-		      "dyes: picking the dyed item up mints a row with its colour, in the bag and in player_items");
+		      "dyes: picking the dyed item up mints a row with its colour under its own guid, in the bag and in "
+		      "player_items");
 
 		// sell + buy-back, at a shop that buys and sells
 		const shop_definition* shop = nullptr;

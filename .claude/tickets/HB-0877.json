@@ -1,0 +1,23 @@
+{
+  "id": "HB-0877",
+  "summary": "Item Forge lookups lag the item effect kinds (25 drift warnings at start)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    2,
+    16
+  ],
+  "author": "pm",
+  "created": "2026-11-05T05:59:07Z",
+  "updated": "2026-11-05T05:59:07Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/item_editor/local_forge.py"
+    ],
+    "tickets": []
+  },
+  "body": "Measured 2026-11-05 at Forge start (`local_forge.py --forge all`): 25 lookup-drift warnings.\n\n- `item_forge ENUMS.effect.kind` is missing the `item_effect` codes from 27 (`weapon_damage_bonus`) upward through the special-item and affix kinds (39 `damage_bonus_by_day` and later), so those effects cannot be picked or shown by name in the Forge.\n- `proc_chance` is in `item_effects` but not in `effect_named_values`.\n- `creature_category_id` (added by 0203, HB-0856) is missing from the Forge's `normalizeEffect` cleanup list and from `forge_drift.NAMED_EFFECT_COLUMNS`.\n\nNot checked: whether any saved Forge draft already lost one of these values.\n\n**Done when:** a Forge start prints no lookup-drift warning.\n"
+}

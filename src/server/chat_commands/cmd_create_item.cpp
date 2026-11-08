@@ -120,11 +120,13 @@ namespace hb::server::chat_commands
 		int granted = 0;
 		if (affixing)
 		{
-			granted = context.world.give_affixed_item(target, def->id, static_cast<int>(amount), force, plan, rows);
+			granted = context.world.give_affixed_item(target, def->id, static_cast<int>(amount), force, plan, rows,
+			                                          {context.character_id, context.log_id});
 		}
 		else
 		{
-			granted = context.world.give_item(target, def->id, static_cast<int>(amount), force, rows);
+			granted = context.world.give_item(target, def->id, static_cast<int>(amount), force, rows,
+			                                  {context.character_id, context.log_id});
 		}
 		int affixed = 0;
 		std::uint16_t last_affix_id = 0;

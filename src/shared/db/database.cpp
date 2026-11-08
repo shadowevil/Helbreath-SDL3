@@ -495,6 +495,17 @@ namespace hb::shared::db
 		});
 	}
 
+	std::int64_t database::update(const std::string& table, const fields& values, const where& condition,
+	                              const is_null& unset)
+	{
+		return attempt("update", table, true, failed_call, [&](schemata::driver::Connection& live)
+		{
+			return schemata::update_rows(live, m_model, table, column_values(values),
+			                             matching(condition) && schemata::where::is_null(unset.column),
+			                             aimed_at<schemata::TableTarget>(schema_name()));
+		});
+	}
+
 	std::int64_t database::remove(const std::string& table, const where& condition)
 	{
 		return attempt("delete from", table, true, failed_call, [&](schemata::driver::Connection& live)
@@ -719,6 +730,52 @@ namespace hb::shared::db
 		});
 	}
 
+	row_set database::select_grouped(const std::string& table, const std::vector<std::string>& group_columns,
+	                                 const std::vector<aggregate>& aggregates, const where& condition)
+	{
+		return attempt("grouped read of", table, false, row_set{}, [&](schemata::driver::Connection& live)
+		{
+			std::vector<schemata::RowAggregate> computed;
+			computed.reserve(aggregates.size());
+			for (const aggregate& wanted : aggregates)
+			{
+				switch (wanted.kind)
+				{
+				case aggregate_kind::sum:
+					computed.push_back(schemata::RowAggregate::sum(wanted.column));
+					break;
+				case aggregate_kind::count:
+					computed.push_back(schemata::RowAggregate::count(wanted.column));
+					break;
+				case aggregate_kind::count_all:
+					computed.push_back(schemata::RowAggregate::count_all());
+					break;
+				case aggregate_kind::minimum:
+					computed.push_back(schemata::RowAggregate::minimum(wanted.column));
+					break;
+				case aggregate_kind::maximum:
+					computed.push_back(schemata::RowAggregate::maximum(wanted.column));
+					break;
+				}
+			}
+			schemata::RowSet read_back = schemata::aggregate_rows(live, m_model, table, group_columns, computed,
+			                                                      matching(condition),
+			                                                      aimed_at<schemata::TableTarget>(schema_name()));
+			row_set results(std::move(read_back.columns));
+			for (std::vector<schemata::Value>& cells : read_back.rows)
+			{
+				std::vector<value> row;
+				row.reserve(cells.size());
+				for (const schemata::Value& cell : cells)
+				{
+					row.push_back(to_facade_value(cell));
+				}
+				results.append(std::move(row));
+			}
+			return results;
+		});
+	}
+
 	std::int64_t database::count(const std::string& table, const where& condition)
 	{
 		return attempt("count of", table, false, failed_call, [&](schemata::driver::Connection& live)
@@ -728,13 +785,28 @@ namespace hb::shared::db
 		});
 	}
 
+	std::int64_t database::count(const std::string& table, const where& condition, const greater_than& range)
+	{
+		return attempt("count of", table, false, failed_call, [&](schemata::driver::Connection& live)
+		{
+			return schemata::count_rows(live, m_model, table,
+			                            matching(condition) && schemata::where::gt(range.column, range.bound),
+			                            aimed_at<schemata::TableTarget>(schema_name()));
+		});
+	}
+
 	std::int64_t database::max_of(const std::string& table, const std::string& column)
+	{
+		return max_of(table, column, where{});
+	}
+
+	std::int64_t database::max_of(const std::string& table, const std::string& column, const where& condition)
 	{
 		const std::string subject = std::format("{}.{}", table, column);
 		return attempt("max of", subject, false, failed_call, [&](schemata::driver::Connection& live)
 		{
-			const value largest = to_facade_value(
-				schemata::max_of(live, m_model, table, column, {}, aimed_at<schemata::TableTarget>(schema_name())));
+			const value largest = to_facade_value(schemata::max_of(live, m_model, table, column, matching(condition),
+			                                                       aimed_at<schemata::TableTarget>(schema_name())));
 			// MAX over no row is NULL: nothing is numbered yet.
 			constexpr std::int64_t nothing_numbered = 0;
 			if (std::holds_alternative<std::nullptr_t>(largest))

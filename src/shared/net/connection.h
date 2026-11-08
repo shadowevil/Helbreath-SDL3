@@ -95,6 +95,12 @@ namespace hb::shared::net
 			return m_socket.is_open() && !m_socket.is_connecting();
 		}
 
+		// HB-0886: the remote address of an accepted connection (tcp_socket::peer_address); empty otherwise.
+		[[nodiscard]] const std::string& peer_address() const
+		{
+			return m_socket.peer_address();
+		}
+
 		// Why the background connect failed (tcp_socket::connect_failure); empty when it has not.
 		[[nodiscard]] const std::string& connect_failure() const
 		{

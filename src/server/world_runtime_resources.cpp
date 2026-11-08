@@ -543,12 +543,16 @@ namespace hb::server
 				             gameobject_id);
 				continue;
 			}
+			item_identity identity; // HB-0885: gathered by this character from this object
+			identity.creation = {.kind = item_origin_kind::resource_gather, .ref = gameobject_id,
+			                     .maker = session.character_id};
 			const std::uint32_t placed =
 				spawn_ground_item(session.map_id, session.entity.tile_x(), session.entity.tile_y(), *def, drop.qty,
-				                  def->max_durability, session.character_id, unit);
+				                  def->max_durability, session.character_id, unit, 0, std::nullopt, identity);
 			rolled += placed != 0 ? " (placed)" : " (NOT placed: tile full)";
 			if (placed != 0)
 			{
+				ledger_mint(unit, ground_of(placed), def->id, drop.qty, ledger_source::resource_gather); // HB-0887
 				// HB-0794: mined or chopped, as it lands at the gatherer's feet (a lost one gathered nothing).
 				m_statistics.add(session.character_id, statistic_table::gathered, drop.item_id,
 				             static_cast<std::uint64_t>(std::max(0, drop.qty)));

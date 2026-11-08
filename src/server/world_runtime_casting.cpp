@@ -253,7 +253,8 @@ namespace hb::server
 		// The debit and the book row are one atomic unit (magic-shop.md sect. 8; db_off_tick 3d): they land
 		// together or not at all, and the session changes now since nothing waits on MySQL.
 		const std::optional<std::vector<gold_debit_step>> debit = plan_currency_debit(session, m_items.gold_item_id(), gold_cost);
-		if (!debit.has_value())
+		if (!debit.has_value() ||
+		    !ledger_covers(bag_of(session.character_id), m_items.gold_item_id(), gold_cost, cause_of(ledger_sink::spell_learn)))
 		{
 			log::warning("spells: character {} cannot cover {} gold for '{}' - not granted", session.character_id,
 			             gold_cost, spell.spell_name);
@@ -261,6 +262,7 @@ namespace hb::server
 		}
 		write_unit unit = atomic_unit(unit_spell_learn);
 		queue_gold_debit(*debit, unix_time::now_unix_seconds(), unit);
+		ledger_burn(unit, bag_of(session.character_id), m_items.gold_item_id(), gold_cost, ledger_sink::spell_learn); // HB-0887
 		unit.ops.push_back(spell_row_insert(session.account_id, session.character_id, spell.id));
 		enqueue_player_unit(session.character_id, std::move(unit));
 		apply_gold_debit(session, *debit);
@@ -520,6 +522,8 @@ namespace hb::server
 			return "area_around_caster";
 		case hb::shared::game::outcome_target::line_caster_to_target:
 			return "line_caster_to_target";
+		case hb::shared::game::outcome_target::impact_line:
+			return "impact_line";
 		}
 		return "unknown";
 	}
@@ -560,6 +564,25 @@ namespace hb::server
 			            ? std::format("({},{})@{}ms", strike.tile.x, strike.tile.y,
 			                          strike.roll_index * strike_step_ms)
 			            : std::format("({},{})", strike.tile.x, strike.tile.y);
+			++printed;
+		}
+		return note.empty() ? std::string("none") : note;
+	}
+
+	// An impact_line cast's rolled impacts for the resolution record (HB-0883), in landing order; Z marks the zone.
+	[[nodiscard]] std::string world_runtime::impact_list_note(const std::vector<impact_point>& impacts)
+	{
+		std::string note;
+		std::size_t printed = 0;
+		for (const impact_point& impact : impacts)
+		{
+			if (printed >= spell_debug_max_impact_notes)
+			{
+				note += std::format("(+{} more)", impacts.size() - printed);
+				break;
+			}
+			note += std::format("({},{}){}@{}ms", impact.tile.x, impact.tile.y, impact.in_zone ? "Z" : "",
+			                    impact.offset_ms);
 			++printed;
 		}
 		return note.empty() ? std::string("none") : note;

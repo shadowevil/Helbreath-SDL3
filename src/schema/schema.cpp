@@ -123,8 +123,22 @@ namespace hb::shared::schema
 
 		// Step 0 of every ensure (C2 sect. 1.3): the opt-in exists for a developer's own schemas, and a TEST
 		// or PROD build carrying it is a mistake to stop, before a single statement.
-		bool policy_admitted(destructive_policy policy)
+		bool policy_admitted(destructive_policy policy, const std::vector<std::string>& accept_changed_migrations)
 		{
+			if (!accept_changed_migrations.empty() && hb::shared::channel() != hb::shared::build_channel::dev)
+			{
+				log::error("database: --accept-changed-migration is a DEV-only opt-in and this is a {} build - refused",
+				           hb::shared::channel_name());
+				return false;
+			}
+			if (!accept_changed_migrations.empty())
+			{
+				// MigrateResult carries no list of the re-recorded ids; ensure_owned logs each id it hands to a schema.
+				log::warning("database: this boot accepts the changed checksum of {} named completed migration(s) and "
+				             "re-records them without re-running (--accept-changed-migration, HB-0879); use it for one "
+				             "boot only",
+				             accept_changed_migrations.size());
+			}
 			if (policy == destructive_policy::allow_dev_only && hb::shared::channel() != hb::shared::build_channel::dev)
 			{
 				log::error("database: destructive schema changes are a DEV-only opt-in and this is a {} build - "
@@ -152,11 +166,12 @@ namespace hb::shared::schema
 
 	bool ensure_world_side(hb::shared::db::connection& shared, const side_options& options)
 	{
-		if (!connection_ready(shared) || !policy_admitted(options.policy))
+		if (!connection_ready(shared) || !policy_admitted(options.policy, options.accept_changed_migrations))
 		{
 			return false;
 		}
-		if (!ensure_owned(shared, schema_kind::world, options.assets_dir, options.policy, options.reorder_columns))
+		if (!ensure_owned(shared, schema_kind::world, options.assets_dir, options.policy, options.reorder_columns,
+		                  options.accept_changed_migrations))
 		{
 			return false;
 		}
@@ -165,18 +180,21 @@ namespace hb::shared::schema
 			return true;
 		}
 		return wait_for(shared, schema_kind::player, options.assets_dir, login_server_owner) &&
-		       ensure_owned(shared, schema_kind::gamedata, options.assets_dir, options.policy, options.reorder_columns) &&
-		       ensure_owned(shared, schema_kind::logistics, options.assets_dir, options.policy, options.reorder_columns);
+		       ensure_owned(shared, schema_kind::gamedata, options.assets_dir, options.policy, options.reorder_columns,
+		                    options.accept_changed_migrations) &&
+		       ensure_owned(shared, schema_kind::logistics, options.assets_dir, options.policy, options.reorder_columns,
+		                    options.accept_changed_migrations);
 	}
 
 	bool ensure_login_side(hb::shared::db::connection& shared, const side_options& options)
 	{
-		if (!connection_ready(shared) || !policy_admitted(options.policy))
+		if (!connection_ready(shared) || !policy_admitted(options.policy, options.accept_changed_migrations))
 		{
 			return false;
 		}
 		return wait_for(shared, schema_kind::world, options.assets_dir, world_server_owner) &&
-		       ensure_owned(shared, schema_kind::player, options.assets_dir, options.policy, options.reorder_columns) &&
+		       ensure_owned(shared, schema_kind::player, options.assets_dir, options.policy, options.reorder_columns,
+		                    options.accept_changed_migrations) &&
 		       wait_for(shared, schema_kind::gamedata, options.assets_dir, world_server_owner) &&
 		       wait_for(shared, schema_kind::logistics, options.assets_dir, world_server_owner);
 	}

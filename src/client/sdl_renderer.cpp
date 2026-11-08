@@ -618,6 +618,7 @@ namespace hb::client
 		SDL_SetRenderDrawColor(m_renderer, fill.r, fill.g, fill.b, fill.a);
 		const SDL_FRect dest{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)};
 		COUNT_FILL();
+		note_layer_draw();
 		SDL_RenderFillRect(m_renderer, &dest);
 		leave_output_space();
 	}
@@ -830,6 +831,7 @@ namespace hb::client
 	void sdl_renderer::clear(const color& clear_color)
 	{
 		SDL_SetRenderDrawColor(m_renderer, clear_color.r, clear_color.g, clear_color.b, clear_color.a);
+		note_layer_draw();
 		SDL_RenderClear(m_renderer);
 	}
 
@@ -934,6 +936,7 @@ namespace hb::client
 		const bool shaded = m_world_aa_shaded && !m_custom_state_bound && m_world_aa_state != nullptr &&
 		                    SDL_SetGPURenderState(m_renderer, m_world_aa_state);
 		COUNT_DRAW(m_world_target); // counted on the world side: the composite is the world pass's last draw
+		note_layer_draw();
 		SDL_RenderTexture(m_renderer, m_world_target, &shown, &dest);
 		if (shaded)
 		{
@@ -948,7 +951,11 @@ namespace hb::client
 			{
 				draw_grass_high(world_rect, offset_x, offset_y);
 			}
-			composite_late_layer(shown, dest);
+			// HB-0884: a late layer nothing drew into is transparent, and its premultiplied composite changes nothing
+			if (m_late_dirty)
+			{
+				composite_late_layer(shown, dest);
+			}
 		}
 		m_grass_high_pending = false;
 		SDL_FlushRenderer(m_renderer);
@@ -1020,6 +1027,7 @@ namespace hb::client
 		SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_ADD);
 		SDL_SetRenderDrawColor(m_renderer, fill.r, fill.g, fill.b, light_layer_opaque);
 		COUNT_FILL();
+		note_layer_draw();
 		SDL_RenderFillRect(m_renderer, nullptr);
 		// a light scope hands back NONE
 		SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_NONE);
@@ -1041,6 +1049,7 @@ namespace hb::client
 		}
 		SDL_SetTextureBlendMode(m_light_target, SDL_BLENDMODE_MUL);
 		COUNT_DRAW(m_light_target);
+		note_layer_draw();
 		SDL_RenderTexture(m_renderer, m_light_target, nullptr, nullptr);
 		m_light_layer_drawn = true;
 		// HB-0745: what the late layer holds so far was drawn before the light, so it is lit too (premultiplied colour
@@ -1053,8 +1062,13 @@ namespace hb::client
 				m_late_active = false;
 				return;
 			}
-			COUNT_DRAW(m_light_target);
-			SDL_RenderTexture(m_renderer, m_light_target, nullptr, nullptr);
+			// HB-0884: an untouched late layer is transparent black, which the multiply leaves as it is
+			if (m_late_dirty)
+			{
+				COUNT_DRAW(m_light_target);
+				note_layer_draw();
+				SDL_RenderTexture(m_renderer, m_light_target, nullptr, nullptr);
+			}
 		}
 	}
 
@@ -1110,6 +1124,7 @@ namespace hb::client
 		                       light_layer_dark_level, light_layer_opaque);
 		SDL_RenderClear(m_renderer);
 		m_overexpose_active = true;
+		m_overexpose_dirty = false;
 	}
 
 	void sdl_renderer::end_overexpose_layer()
@@ -1128,8 +1143,14 @@ namespace hb::client
 			log::warning("restore target after over-expose layer failed: {}", SDL_GetError());
 			return;
 		}
+		// HB-0884: a layer nothing drew into is still its black clear, which ADDs exactly nothing
+		if (!m_overexpose_dirty)
+		{
+			return;
+		}
 		SDL_SetTextureBlendMode(m_overexpose_target, SDL_BLENDMODE_ADD);
 		COUNT_DRAW(m_overexpose_target);
+		note_layer_draw();
 		SDL_RenderTexture(m_renderer, m_overexpose_target, nullptr, nullptr);
 	}
 
@@ -1680,6 +1701,7 @@ namespace hb::client
 		SDL_SetTextureColorMod(m_white_texel, fill.r, fill.g, fill.b);
 		SDL_SetTextureAlphaMod(m_white_texel, fill.a);
 		COUNT_DRAW(m_white_texel);
+		note_layer_draw();
 		return SDL_RenderTexture(m_renderer, m_white_texel, nullptr, &dest);
 	}
 
@@ -2053,11 +2075,18 @@ namespace hb::client
 		{
 			return false;
 		}
+		// the world target's own draw scale (each target keeps its own): a scaled world (the debug overview) takes the
+		// whole-target pass, since the chunk box is in target pixels
+		float world_scale_x = 1.0f;
+		float world_scale_y = 1.0f;
+		SDL_GetRenderScale(m_renderer, &world_scale_x, &world_scale_y);
 		if (!ensure_water_targets() || !SDL_SetRenderTarget(m_renderer, m_water_mask))
 		{
 			return false;
 		}
 		m_water_mask_active = true;
+		m_water_box_any = false;
+		m_water_world_unscaled = world_scale_x == 1.0f && world_scale_y == 1.0f;
 		// dry land everywhere the caller draws no chunk: no water, the distance at its far bank end. The draw colour
 		// is handed back as found, so no later draw inherits the clear's.
 		std::uint8_t held_r = 0;
@@ -2091,7 +2120,18 @@ namespace hb::client
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_NONE);
 		SDL_FRect dest_rect{static_cast<float>(dest_x), static_cast<float>(dest_y), width, height};
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
+		// the pass box grows by the chunk, rounded outward a pixel past any partial edge
+		const int left = static_cast<int>(std::floor(dest_rect.x)) - water_box_margin_px;
+		const int top = static_cast<int>(std::floor(dest_rect.y)) - water_box_margin_px;
+		const int right = static_cast<int>(std::ceil(dest_rect.x + dest_rect.w)) + water_box_margin_px;
+		const int bottom = static_cast<int>(std::ceil(dest_rect.y + dest_rect.h)) + water_box_margin_px;
+		m_water_box_left = m_water_box_any ? std::min(m_water_box_left, left) : left;
+		m_water_box_top = m_water_box_any ? std::min(m_water_box_top, top) : top;
+		m_water_box_right = m_water_box_any ? std::max(m_water_box_right, right) : right;
+		m_water_box_bottom = m_water_box_any ? std::max(m_water_box_bottom, bottom) : bottom;
+		m_water_box_any = true;
 		COUNT_DRAW(native);
+		note_layer_draw();
 		SDL_RenderTexture(m_renderer, native, nullptr, &dest_rect);
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND);
 	}
@@ -2103,6 +2143,20 @@ namespace hb::client
 			return;
 		}
 		m_water_mask_active = false;
+		// HB-0884: copy and pass cover the chunks' box only. The mask is dry outside it, where the pass hands back the
+		// ground unchanged, and the world layer's alpha is already opaque there.
+		const bool boxed = m_water_box_any && m_water_world_unscaled;
+		SDL_FRect box{};
+		if (boxed)
+		{
+			const int left = std::max(m_water_box_left, 0);
+			const int top = std::max(m_water_box_top, 0);
+			const int right = std::min(m_water_box_right, m_water_w);
+			const int bottom = std::min(m_water_box_bottom, m_water_h);
+			box = SDL_FRect{static_cast<float>(left), static_cast<float>(top), static_cast<float>(std::max(right - left, 0)),
+			                static_cast<float>(std::max(bottom - top, 0))};
+		}
+		const SDL_FRect* const covered = boxed ? &box : nullptr;
 		// the pass reads the ground through a copy: a draw cannot sample the target it writes
 		if (!SDL_SetRenderTarget(m_renderer, m_water_scene))
 		{
@@ -2111,7 +2165,8 @@ namespace hb::client
 			return;
 		}
 		COUNT_DRAW(m_world_target);
-		SDL_RenderTexture(m_renderer, m_world_target, nullptr, nullptr);
+		note_layer_draw();
+		SDL_RenderTexture(m_renderer, m_world_target, covered, covered);
 		if (!SDL_SetRenderTarget(m_renderer, m_world_target))
 		{
 			log::warning("water surface: world target restore failed: {}", SDL_GetError());
@@ -2154,7 +2209,8 @@ namespace hb::client
 			return;
 		}
 		COUNT_DRAW(m_water_scene);
-		SDL_RenderTexture(m_renderer, m_water_scene, nullptr, nullptr);
+		note_layer_draw();
+		SDL_RenderTexture(m_renderer, m_water_scene, covered, covered); // the shader works from SV_Position
 		SDL_SetGPURenderState(m_renderer, nullptr);
 		m_custom_state_bound = false;
 	}
@@ -2232,6 +2288,27 @@ namespace hb::client
 			compute->upload(chunk, blades);
 		}
 	}
+
+	std::uint64_t sdl_renderer::grass_press_stamp() const
+	{
+		return m_grass_gpu != nullptr ? m_grass_gpu->press_stamp() : 0;
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void sdl_renderer::want_grass_press_map()
+	{
+		if (m_grass_gpu != nullptr)
+		{
+			m_grass_gpu->want_press_readback();
+		}
+	}
+
+	std::span<const float> sdl_renderer::grass_press_map(std::uint64_t& serial)
+	{
+		serial = 0;
+		return m_grass_gpu != nullptr ? m_grass_gpu->press_readback(serial) : std::span<const float>{};
+	}
+#endif
 
 	void sdl_renderer::forget_grass_chunks()
 	{
@@ -2337,6 +2414,7 @@ namespace hb::client
 			return false;
 		}
 		COUNT_DRAW(m_world_target);
+		note_layer_draw();
 		SDL_RenderTexture(m_renderer, m_world_target, nullptr, nullptr);
 		if (!SDL_SetRenderTarget(m_renderer, m_world_target))
 		{
@@ -2429,6 +2507,7 @@ namespace hb::client
 		}
 		// the ground copy is the draw's own texture (t0); the shader reads it per texel and drops what it does not draw
 		COUNT_DRAW(m_grass_ground);
+		note_layer_draw();
 		SDL_RenderTexture(m_renderer, m_grass_ground, nullptr, nullptr);
 		SDL_SetGPURenderState(m_renderer, nullptr);
 		m_custom_state_bound = false;
@@ -2481,6 +2560,7 @@ namespace hb::client
 		SDL_SetRenderDrawColor(m_renderer, transparent_level, transparent_level, transparent_level, transparent_level);
 		SDL_RenderClear(m_renderer);
 		m_late_active = true;
+		m_late_dirty = false;
 		return true;
 	}
 
@@ -2542,6 +2622,7 @@ namespace hb::client
 			const SDL_FRect layer{left, top, static_cast<float>(where.width), static_cast<float>(where.height)};
 			SDL_SetTextureBlendMode(m_grass_ground, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
 			COUNT_DRAW(m_grass_ground);
+			note_layer_draw();
 			SDL_RenderTexture(m_renderer, m_grass_ground, nullptr, &layer);
 			SDL_SetGPURenderState(m_renderer, nullptr);
 			m_custom_state_bound = false;
@@ -2565,6 +2646,7 @@ namespace hb::client
 		const bool shaded = m_world_aa_shaded && m_late_aa_state != nullptr && !m_custom_state_bound
 		                    && SDL_SetGPURenderState(m_renderer, m_late_aa_state);
 		COUNT_DRAW(m_late_target);
+		note_layer_draw();
 		SDL_RenderTexture(m_renderer, m_late_target, &shown, &dest);
 		if (shaded)
 		{
@@ -2745,10 +2827,12 @@ namespace hb::client
 		if (!SDL_SetGPURenderState(m_renderer, m_circle_aa_state))
 		{
 			COUNT_DRAW(m_circle_compose);
+			note_layer_draw();
 			SDL_RenderTexture(m_renderer, m_circle_compose, &source, &dest); // square, but nothing lost
 			return;
 		}
 		COUNT_DRAW(m_circle_compose);
+		note_layer_draw();
 		SDL_RenderGeometry(m_renderer, m_circle_compose, corners.data(), static_cast<int>(corners.size()),
 		                   quad_indices.data(), quad_index_count);
 		SDL_SetGPURenderState(m_renderer, nullptr);
@@ -2773,6 +2857,27 @@ namespace hb::client
 		bounds = rect{left, top, static_cast<int>(std::ceil(m_bounds_right)) - left,
 		              static_cast<int>(std::ceil(m_bounds_bottom)) - top};
 		return true;
+	}
+
+	void sdl_renderer::note_layer_draw()
+	{
+		if (!m_late_active && !m_overexpose_active)
+		{
+			return;
+		}
+		SDL_Texture* const drawn_on = SDL_GetRenderTarget(m_renderer);
+		if (drawn_on == nullptr)
+		{
+			return;
+		}
+		if (drawn_on == m_late_target)
+		{
+			m_late_dirty = true;
+		}
+		else if (drawn_on == m_overexpose_target)
+		{
+			m_overexpose_dirty = true;
+		}
 	}
 
 	void sdl_renderer::note_draw_bounds(float x, float y, float width, float height)
@@ -2806,6 +2911,7 @@ namespace hb::client
 		// alpha-blended, so the unstamped ground stays visible under the footprints
 		SDL_SetTextureBlendMode(m_depth.texture, SDL_BLENDMODE_BLEND);
 		COUNT_DRAW(m_depth.texture);
+		note_layer_draw();
 		SDL_RenderTexture(m_renderer, m_depth.texture, nullptr, nullptr);
 	}
 
@@ -2897,6 +3003,7 @@ namespace hb::client
 		}
 		SDL_SetTextureBlendMode(m_shadow_mask_target, SDL_BLENDMODE_MUL);
 		COUNT_DRAW(m_shadow_mask_target);
+		note_layer_draw();
 		SDL_RenderTexture(m_renderer, m_shadow_mask_target, nullptr, nullptr);
 	}
 
@@ -2960,6 +3067,7 @@ namespace hb::client
 		// one additive blit of the masked pool onto the light layer
 		SDL_SetTextureBlendMode(m_light_merge_target, SDL_BLENDMODE_ADD);
 		COUNT_DRAW(m_light_merge_target);
+		note_layer_draw();
 		SDL_RenderTexture(m_renderer, m_light_merge_target, nullptr, nullptr);
 	}
 
@@ -3005,6 +3113,7 @@ namespace hb::client
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		const bool smoothed = begin_ui_aa(to_sdl(source_texture));
 		COUNT_DRAW(native);
+		note_layer_draw();
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 		end_ui_aa(smoothed);
 	}
@@ -3023,6 +3132,7 @@ namespace hb::client
 		// center = nullptr rotates about the destination's center
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		COUNT_DRAW(native);
+		note_layer_draw();
 		SDL_RenderTextureRotated(m_renderer, native, &source_rect, &dest_rect, angle_degrees, nullptr,
 		                         SDL_FLIP_NONE);
 	}
@@ -3041,6 +3151,7 @@ namespace hb::client
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		const bool smoothed = begin_ui_aa(to_sdl(source_texture));
 		COUNT_DRAW(native);
+		note_layer_draw();
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 		end_ui_aa(smoothed);
 	}
@@ -3105,6 +3216,7 @@ namespace hb::client
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		const bool smoothed = begin_ui_aa(to_sdl(source_texture));
 		COUNT_DRAW(native);
+		note_layer_draw();
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 		end_ui_aa(smoothed);
 	}
@@ -3171,6 +3283,7 @@ namespace hb::client
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		const bool smoothed = begin_ui_aa(to_sdl(source_texture));
 		COUNT_DRAW(native);
+		note_layer_draw();
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 		end_ui_aa(smoothed);
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
@@ -3338,6 +3451,7 @@ namespace hb::client
 		if (angle_degrees != 0.0)
 		{
 			COUNT_DRAW(native);
+			note_layer_draw();
 			SDL_RenderTextureRotated(m_renderer, native, &source_rect, &dest_rect, angle_degrees, nullptr,
 			                         SDL_FLIP_NONE);
 		}
@@ -3345,6 +3459,7 @@ namespace hb::client
 		{
 			const bool smoothed = begin_ui_aa(to_sdl(source_texture));
 			COUNT_DRAW(native);
+			note_layer_draw();
 			SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 			end_ui_aa(smoothed);
 		}
@@ -3386,6 +3501,7 @@ namespace hb::client
 		std::array<SDL_Vertex, quad_corner_count> vertices{};
 		quad_vertices(corner_xs, corner_ys, tint, corner_us, corner_vs, vertices.data());
 		COUNT_DRAW(native);
+		note_layer_draw();
 		SDL_RenderGeometry(m_renderer, native, vertices.data(), static_cast<int>(vertices.size()), quad_indices.data(),
 		                   quad_index_count);
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
@@ -3459,6 +3575,7 @@ namespace hb::client
 		const bool smoothed = style.ui_aa && begin_ui_aa(source);
 		COUNT_DRAW(native);
 		COUNT_QUAD_BATCH();
+		note_layer_draw();
 		SDL_RenderGeometry(m_renderer, native, m_quad_batch_vertices.data(),
 		                   static_cast<int>(m_quad_batch_vertices.size()), m_quad_batch_indices.data(),
 		                   static_cast<int>(m_quad_batch_indices.size()));
@@ -3590,6 +3707,7 @@ namespace hb::client
 			return;
 		}
 		COUNT_FILL();
+		note_layer_draw();
 		SDL_RenderFillRect(m_renderer, &dest);
 	}
 
@@ -3727,6 +3845,7 @@ namespace hb::client
 		                        static_cast<float>(m_circle_region.width) + margin * 2.0f,
 		                        static_cast<float>(m_circle_region.height) + margin * 2.0f};
 		COUNT_FILL();
+		note_layer_draw();
 		SDL_RenderFillRect(m_renderer, &cleared);
 		SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_BLEND); // restore for the draws that follow
 		m_circle_active = true;
@@ -3811,12 +3930,14 @@ namespace hb::client
 		{
 			SDL_SetTextureBlendMode(m_circle_mask, static_cast<SDL_BlendMode>(m_alpha_mult_blend));
 			COUNT_DRAW(m_circle_mask);
+			note_layer_draw();
 			SDL_RenderTexture(m_renderer, m_circle_mask, nullptr, &region);
 		}
 		// composite the disc back to the same logical rect; the presentation scales it to the output
 		SDL_SetRenderTarget(m_renderer, m_circle_saved_target);
 		m_circle_saved_target = nullptr;
 		COUNT_DRAW(m_circle_compose);
+		note_layer_draw();
 		SDL_RenderTexture(m_renderer, m_circle_compose, &region, &region);
 	}
 

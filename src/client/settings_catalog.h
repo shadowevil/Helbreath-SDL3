@@ -58,6 +58,7 @@ namespace hb::client::settings_catalog
 		world_antialiasing,
 		shadows,
 		light_tone,
+		no_effect_light_pools,
 		tree_sway,
 		invisibility_ripple,
 		animated_water,
@@ -130,6 +131,7 @@ namespace hb::client::settings_catalog
 		debug_clouds,
 		debug_grass_variation,
 		debug_grass_look,
+		debug_press_overlay,
 
 		count,
 	};

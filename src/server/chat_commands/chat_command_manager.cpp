@@ -50,7 +50,7 @@ namespace hb::server::chat_commands
 			return row.text(column);
 		}
 
-		// Parameters must sit at positions 0..n-1 with known kinds, required before optional, a text_rest only
+		// Parameters must sit at positions 0..n-1 with known kinds, required plain words before optional ones, a text_rest only
 		// last, and no more than a request carries; anything else could not be typed, so the command is dropped.
 		[[nodiscard]] bool parameters_well_formed(const chat_command_def& command)
 		{
@@ -71,12 +71,15 @@ namespace hb::server::chat_commands
 				const bool flag_misused =
 					((parameter.flag_only || parameter.value_optional) && parameter.value_kind == chat_value_kind::text_rest) ||
 					(parameter.value_optional && parameter.value_kind == chat_value_kind::boolean);
+				// HB-0886: the order rule binds only the words a player types plainly; a boolean or flag_only
+				// parameter is set by name, so it may sit anywhere (/ban's flags before its required reason)
+				const bool plain = parameter.value_kind != chat_value_kind::boolean && !parameter.flag_only;
 				if (parameter.position != at || !known_kind || rest_misplaced || flag_misused ||
-				    (seen_optional && !parameter.is_optional))
+				    (plain && seen_optional && !parameter.is_optional))
 				{
 					return false;
 				}
-				seen_optional = seen_optional || parameter.is_optional;
+				seen_optional = seen_optional || (plain && parameter.is_optional);
 			}
 			return true;
 		}

@@ -53,9 +53,9 @@
       <AdditionalIncludeDirectories>$(SolutionDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <!-- shared/net uses winsock, shared/util/precise_sleep winmm; link deps are declared here, never via
+      <!-- shared/net uses winsock, shared/util/precise_sleep winmm, machine_identity iphlpapi + setupapi + dxgi; link deps are declared here, never via
            #pragma comment. -->
-      <AdditionalDependencies>ws2_32.lib;winmm.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>ws2_32.lib;winmm.lib;iphlpapi.lib;setupapi.lib;dxgi.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -220,6 +220,9 @@
     <ClCompile Include="loading_screen.cpp" />
     <ClCompile Include="login_screen.cpp" />
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="machine_identity.cpp" />
+    <ClCompile Include="machine_identity_linux.cpp" />
+    <ClCompile Include="machine_identity_windows.cpp" />
     <ClCompile Include="main_menu_screen.cpp" />
     <ClCompile Include="minimap.cpp" />
     <ClCompile Include="minimap_cache.cpp" />
@@ -311,6 +314,7 @@
     <ClCompile Include="grass_field.cpp" />
     <ClCompile Include="sdl_grass.cpp" />
     <ClCompile Include="grass_presses.cpp" />
+    <ClCompile Include="grass_press_overlay.cpp" />
     <ClCompile Include="grass_tiles.cpp" />
     <ClCompile Include="water_bake.cpp" />
     <ClCompile Include="water_tiles.cpp" />
@@ -512,12 +516,15 @@
     <ClInclude Include="grass_bake.h" />
     <ClInclude Include="grass_field.h" />
     <ClInclude Include="grass_presses.h" />
+    <ClInclude Include="grass_press_overlay.h" />
     <ClInclude Include="grass_tiles.h" />
     <ClInclude Include="aa_shaders.h" />
     <ClInclude Include="light_source.h" />
     <ClInclude Include="light_tone.h" />
     <ClInclude Include="loading_screen.h" />
     <ClInclude Include="login_screen.h" />
+    <ClInclude Include="machine_identity.h" />
+    <ClInclude Include="machine_identity_os.h" />
     <ClInclude Include="main_menu_screen.h" />
     <ClInclude Include="minimap.h" />
     <ClInclude Include="minimap_cache.h" />

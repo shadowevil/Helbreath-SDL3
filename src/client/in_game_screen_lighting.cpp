@@ -813,14 +813,9 @@ namespace hb::client
 	// Whether any caster on screen is claimed by this light; a lamp with nobody under it needs no mask.
 	bool in_game_screen::has_shadow_casters(int source) const
 	{
-		for (const draw_item& item : m_draw_items)
-		{
-			if (item.shadow_source == source && item.shadow_cast.strength > 0.0f)
-			{
-				return true;
-			}
-		}
-		return false;
+		// HB-0884: build_draw_items flags each light a caster claims, the waiting spell layers included
+		return source >= 0 && static_cast<std::size_t>(source) < m_light_has_casters.size()
+		       && m_light_has_casters[static_cast<std::size_t>(source)] != 0;
 	}
 
 	// One caster's band into the shadow mask.

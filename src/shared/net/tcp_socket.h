@@ -131,6 +131,12 @@ namespace hb::shared::net
 			return m_handle != invalid_socket_handle;
 		}
 
+		// HB-0886: the remote address of an accepted socket as text ("203.0.113.7"); empty on a connecting socket.
+		[[nodiscard]] const std::string& peer_address() const
+		{
+			return m_peer_address;
+		}
+
 		io_result send_bytes(std::span<const std::uint8_t> data);
 		io_result receive_bytes(std::span<std::uint8_t> out_buffer);
 
@@ -157,6 +163,7 @@ namespace hb::shared::net
 		bool m_connecting = false;
 		connect_failure_report m_failure_report = connect_failure_report::log_error;
 		std::string m_connect_failure;
+		std::string m_peer_address;
 	};
 
 	// Non-blocking accept socket for the server side.

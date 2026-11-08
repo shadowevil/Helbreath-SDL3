@@ -1,11 +1,13 @@
 #pragma once
 
+#include "access_guard.h"
 #include "password_worker.h"
 
 #include "shared/db/database.h"
 #include "shared/game/affix.h"
 #include "shared/game/affix_catalog.h"
 #include "shared/net/protocol.h"
+#include "shared/util/claude_testing.h"
 #include "shared/util/password.h" // sha256_digest - the session-proof cache below stores one per account
 
 #include <array>
@@ -25,6 +27,9 @@ namespace hb::server::login
 		hb::shared::net::enter_game_result result = hb::shared::net::enter_game_result::server_error;
 		std::int64_t account_id = -1;
 		std::int64_t character_id = -1;
+		// HB-0886: the session's connection_ledger row (valid with ok), and a suspension's end (with account_suspended)
+		std::int64_t connection_id = -1;
+		std::int64_t suspended_until = 0;
 	};
 
 	// Result of authorizing a character delete: the verdict plus the resolved ids the caller needs to ask the
@@ -53,7 +58,7 @@ namespace hb::server::login
 		// world_db (read-only) resolves the doll's display ids, map names and the starting map; gamedata_db is written
 		// only by a character delete (its ground items). All three views share one attached connection.
 		account_service(hb::shared::db::database& player_db, hb::shared::db::database& world_db,
-		                hb::shared::db::database& gamedata_db, std::string pepper);
+		                hb::shared::db::database& gamedata_db, std::string pepper, const machine_salt& salt);
 
 		// Re-authenticates and confirms account ownership of the named character; does NOT touch the world
 		// server (the caller owns the handoff).
@@ -83,6 +88,10 @@ namespace hb::server::login
 		// the account was authenticated (a bad_credentials refusal carries no list, as it always has).
 		[[nodiscard]] hb::shared::net::delete_character_response
 		answer_delete(const delete_character_prep& prep, hb::shared::net::delete_character_result result);
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0885 verification: step 2 for the named character, its credentials skipped; true when it was deleted.
+		[[nodiscard]] bool self_test_delete_character(const std::string& name);
+#endif
 
 		// --- off-tick password work ---
 		// The next slow hash `request` still needs before its handler can run without hashing, or nullopt when it needs
@@ -98,8 +107,16 @@ namespace hb::server::login
 		// kept for the handler to store.
 		void apply_slow_result(const slow_work& work, const password_outcome& outcome);
 		// Names the session whose request is being handled: the answers above are kept per owner, so one session can
-		// never read another's. Call before next_slow_work, apply_slow_result and the handler.
-		void begin_request(std::uint64_t owner);
+		// never read another's. Call before next_slow_work, apply_slow_result and the handler. `peer_address` is the
+		// session's remote address (HB-0886: the connection ledger records it).
+		void begin_request(std::uint64_t owner, std::string peer_address);
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0886: the bans, the ledger and the match on a verify copy (access_guard::self_test_database).
+		[[nodiscard]] bool self_test_access(const std::string& account, const std::string& other_account)
+		{
+			return m_access.self_test_database(account, other_account);
+		}
+#endif
 		// Forgets the current owner's answers; called once its handler has run, or the request is refused or dropped.
 		void end_request();
 
@@ -156,11 +173,24 @@ namespace hb::server::login
 		// The stored salt and hash for a new password: the worker's if one was applied, else computed inline.
 		[[nodiscard]] hashed_password hash_new_password(const std::string& password);
 
+		// HB-0886 D5 (a banned account's requests answer bad credentials): whether the account may change its characters or password; unknown when the ban read failed
+		enum class ban_standing : std::uint8_t
+		{
+			clear = 0,
+			banned = 1,
+			unknown = 2,
+		};
+		[[nodiscard]] ban_standing standing_of(std::int64_t account_id);
+
 		// -1 when the name/password pair does not match a stored account
 		[[nodiscard]] std::int64_t verify_credentials(const std::string& name,
 		                                              const std::string& password);
 		[[nodiscard]] std::vector<hb::shared::net::character_summary>
 		characters_of(std::int64_t account_id);
+		// HB-0885 (D9), inside delete_character's transaction: the character's whole items leave with it - equipment
+		// keeps its provenance as destroyed, the rest loses it (its buy-back rows go first, their key points there) -
+		// and its flags and quarantined copies keep their rows with the character unnamed. False on a failed call.
+		[[nodiscard]] bool settle_deleted_items(std::int64_t character_id);
 
 		// Input validation - stateless, so private static rather than instance methods.
 		[[nodiscard]] static bool is_valid_password(const std::string& password);
@@ -182,6 +212,8 @@ namespace hb::server::login
 		hb::shared::db::database& m_world_db; // read-only: doll gear, map id <-> name, the starting map's id
 		hb::shared::db::database& m_gamedata_db; // written only by delete_character (ground-item owners)
 		std::string m_pepper;
+		access_guard m_access; // HB-0886: bans, the ledger, the machine match
+		std::string m_peer_address; // the request's session, as begin_request named it
 
 		// Caches one cheap salted hash per account so a successful slow verify need not repeat; dropped on
 		// password change so a stale proof cannot outlive the credentials it proved.

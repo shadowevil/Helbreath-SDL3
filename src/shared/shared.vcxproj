@@ -40,6 +40,7 @@
   <ItemGroup>
     <ClCompile Include="game\character_creation.cpp" />
     <ClCompile Include="game\chat_command_parse.cpp" />
+    <ClCompile Include="game\account_bans.cpp" />
     <ClCompile Include="game\affix_catalog.cpp" />
     <ClCompile Include="game\rich_text_parse.cpp" />
     <ClCompile Include="db\connection.cpp">
@@ -68,6 +69,7 @@
     </ClCompile>
     <ClCompile Include="net\cache_service.cpp" />
     <ClCompile Include="net\connection.cpp" />
+    <ClCompile Include="net\machine_profile.cpp" />
     <ClCompile Include="net\protocol.cpp" />
     <ClCompile Include="net\tcp_socket.cpp" />
     <ClCompile Include="util\config.cpp" />
@@ -93,6 +95,7 @@
     <ClInclude Include="game\character_creation.h" />
     <ClInclude Include="game\chat_command_id.h" />
     <ClInclude Include="game\chat_command_parse.h" />
+    <ClInclude Include="game\account_bans.h" />
     <ClInclude Include="game\rich_text_parse.h" />
     <ClInclude Include="db\cell_readers.h" />
     <ClInclude Include="db\connection.h" />
@@ -144,6 +147,7 @@
     <ClInclude Include="net\cache_service.h" />
     <ClInclude Include="net\cache_catalog_columns.h" />
     <ClInclude Include="net\connection.h" />
+    <ClInclude Include="net\machine_profile.h" />
     <ClInclude Include="net\message.h" />
     <ClInclude Include="net\ports.h" />
     <ClInclude Include="net\protocol.h" />

@@ -1,0 +1,36 @@
+{
+  "id": "HB-0881",
+  "summary": "Spell damage pays experience, splash included; world/field spells pay none",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13,
+    14
+  ],
+  "author": "pm",
+  "created": "2026-11-05T13:07:22Z",
+  "updated": "2026-11-05T14:33:52Z",
+  "links": {
+    "commits": [
+      "dc5a4240"
+    ],
+    "files": [
+      "src/server/world_runtime_spell_outcomes.cpp:474"
+    ],
+    "tickets": [],
+    "relates_to": [
+      "HB-0880"
+    ]
+  },
+  "body": "User ruling 2026-11-05: spell damage pays experience - \"it should definitely count for exp gain - except for world spells such as poison cloud, cloud kill, fire pillar, fire field. Spells such as that. The rest should count.\"\n\nToday (measured): experience follows the payload per application (migration 0084, `world_runtime_spell_outcomes.cpp:474-480`): only a direct or full-payload application whose outcome has `grants_experience = 1` passes the caster's session. Blizzard (spell 7) has four damage outcomes, three with `grants_experience = 0` and one 50% splash with 1, so most of its damage pays nothing.\n\nNew rule:\n- Every damage application of a non-field spell pays experience to its caster, splash included (the full-payload gate goes).\n- World / field spells (those that leave a ground field: poison cloud, cloud kill, fire pillar, fire field, ...) pay none, neither their cast hit nor their field ticks.\n- `spell_outcomes.grants_experience` stays the authored switch; data sets it per the rule.\n\n**Done when:** a Blizzard splash kill by a sub-cap player pays experience; a poison cloud / fire field kill pays none; the spell spec and the 0084 decision note say so; self-tests cover both.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-05T14:33:52Z",
+      "body": "Committed in dc5a4240 and verified in game on DEV, 2026-11-05.\n\n- Self-tests: the world self-test passes on fresh schemas, covering the statistical drop rates, the delay, the corpse hold, kill counting and spell experience.\n- Bot retest:\n  - **Drops:** primary drops and gold land at death. The late secondary drops landed 1.2-2.0 s after the kill, and the corpse stayed until they did. This was measured with the item chance raised x25 for the test, then reverted.\n  - **Kill statistics:** splash and Blizzard kills counted, 13 of 13.\n  - **Experience:** Blizzard splash kills by a level-125 character paid experience (+32, +31).\n- The user confirmed in game that Blizzard kills count, and earlier that the scorpion drop rates look right."
+    }
+  ]
+}

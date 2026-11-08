@@ -1,0 +1,49 @@
+{
+  "id": "HB-0889",
+  "summary": "Stack ledger server-wide audit and orphan sweep (waits for Schemata R52)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13,
+    14
+  ],
+  "author": "pm",
+  "created": "2026-11-07T08:34:32Z",
+  "updated": "2026-11-07T16:17:14Z",
+  "links": {
+    "commits": [
+      "c84d456f"
+    ],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0887"
+    ]
+  },
+  "body": "The HB-0887 stack ledger's server-wide audit: at boot and every 15 minutes, compare per item type minted (source, kind 7) - destroyed (sink, kind 8) - held (kinds 1-6), write ledger_audits (shape in stack_ledger_schema_review.md C9), the drift adjustment, and the orphan sweep (sink 12 holder_gone: balances of deleted characters, letters and accounts).\n\nBlocked on Schemata R52 (runtime aggregates, SUM/GROUP BY for add_table models): .claude/design/plans/completed/mysql_transition/schemata_requirements.md, report schemata_reports/2026-11-07-runtime-aggregates.md. Per the no-workarounds rule, no C++ summing loop.\n\nSpec: .claude/design/plans/stack_ledger_contract.md sect. 3 (\"Waits for R5\").\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-07T14:02:27Z",
+      "body": "R52 forwarded to Schemata 2026-11-07; tracked there as SCH-0065 (in_progress, target v0.1.0-rc.28). Unblock when rc.28 with aggregate_rows is vendored."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-07T14:36:22Z",
+      "body": "SCH-0065 reviewed and on Schemata main as a100c73 (not released). API: aggregate_rows(conn, model, table, group_columns, aggregates, filter, target) in query/rows.h, RowAggregate::sum/count/count_all/minimum/maximum; integer SUM -> int64; rows ordered by group columns. Waits for an rc.28 cut and vendoring."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-07T15:09:43Z",
+      "body": "Schemata v0.1.0-rc.28 tagged (2eea23ee, peel verified). User approved vendoring + building the audit 2026-11-07. Wave 1: sql vendors rc.28, adds the facade select_grouped and ledger_audits; server drafts the audit contract. Wave 2: server implements."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-07T16:17:14Z",
+      "body": "Done on c84d456f. Evidence: Debug build clean; world self-test PASS (self_test_ledger_audit cases 8-20); db_migrate_verify PASS (32 cross-schema keys, X33 new); three Opus reviews, the third PASS (findings 1-3 of round two fixed, round-three nits recorded as 4.10 risk R10 \"before enforce\"). DEV boot 10:14 (snapshot 20261107-101415-hb0889-before-boot): 162 types, 30 balances resumed, grace, no ERROR; ledger_audits 0 rows and no adjustment or holder_gone postings, so the books balance. The first cycle running was not separately logged (a clean audit writes nothing). Not live-tested with clients."
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "id": "HB-0884",
+  "summary": "Frame-time gains: lighting, spell casting, grass blades, animated water",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4
+  ],
+  "author": "user",
+  "created": "2026-11-06T04:37:46Z",
+  "updated": "2026-11-06T21:33:11Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0883"
+    ]
+  },
+  "body": "User report (2026-11-05, local, no RDP): Release idles ~500 fps, Debug ~120 fps. A Blizzard cast drops Release to ~400 fps and Debug to ~100 fps.\n\nUser ask: \"we need to look for big performance gains in the lighting, casting, grass blades, animated water etc...\" A Fable agent investigates and measures; findings get a thorough review; an Opus agent applies the approved ones.\n\nPrior measurement (HB-0883, Debug, pinned, uncapped): a Blizzard cast adds ~+3.2 ms/frame, about half in the light pass (~98 lights), ~30% draw-list build/sort over all live instances (350, including not-yet-started ones), ~15% sprite draws; splash shots are 80% of instances. First cast of a session spikes 20-85 ms creating 121 textures (4.2 MB).\nMeasured by the user in windowed mode at 1920x1080.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-06T06:06:25Z",
+      "body": "Wave 1 landed (commit follows this comment in git log). Five pixel-identical items: water box, waiting spell layers skipped, late/over-expose composite skip, grass scan cache + one lookup per span, effect_player non-allocating lookup. Proof: frozen-frame old/new A/B, 0 px in Elvine noon/night, water noon/night, a Blizzard frame. Opus code review passed.\n\nMeasured Debug (pinned, 1920x1080): Elvine night 6.11 -> 5.88 ms, water 3.40 -> 3.25, Blizzard peak 5.35 -> 5.09. Release (instrumented, cross-session vs the Fable baseline): idle p50 flat; Release in town is GPU-bound, so CPU wins do not show there. Unverified: a same-session Release A/B.\n\nItem 6 \"No effect light pools\" setting (default off): Debug -20%, Release -14% at a night Blizzard; kept per the user's 10% bar.\n\nStill open (reviewed, not built): light-draw geometry batching behind a pixel diff; first-use pre-bake (spell book 8.3 ms, silhouettes ~1 ms); critical strike static re-measure with timers out; map-object caches (deferred until measured). HUD AA batching rejected."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-06T15:43:47Z",
+      "body": "Grass wave (116eb648): applied A1 back-layer skip under a fully covering front blade, A3 one-pass layer clears, A5b ground cut only when splashes or tap rings draw. Rejected: lazy late layer (target/viewport restore risk), per-blade root hoist (unordered read of the depth stamp across command buffers), object flag cache (stale-flag risk for little CPU). Open grass 0 px against the old build at noon and at night; whole-frame 0 unverified because weather could not be frozen. Same-session timing: Release p50 1.93 -> 1.79 ms, Debug 5.72 -> 5.51 ms, within the spread and CPU-bound, so the GPU saving is unverified. Review PASS WITH NOTES (Sonnet). Open: the owner-key resolve rewrite (faster + higher quality, needs user approval with a before/after) and GPU timers in the frame-time report."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-06T21:33:11Z",
+      "body": "Queued after the press map lands (user, 2026-11-06): grass press area rework, a deliberate look change, before/after for user approval first.\n- Press area by the sprite's silhouette box ratio, \"whichever is bigger wins\": height >= width presses with the bottom half of the silhouette; width > height (slimes, crawlers) with the bottom third. Lying bodies (corpses) keep the whole body.\n- Reach: full on those pixels, smooth falloff to nothing at 6 px, the same on every side. Replaces press_reach_scale (1.5x half width) and the 12 px toward-viewer press_front_px for bodies.\n- Before/after: player, slime, corpse in grass."
+    }
+  ]
+}

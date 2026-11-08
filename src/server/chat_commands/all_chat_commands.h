@@ -2,6 +2,7 @@
 
 #include "server/chat_commands/chat_command_manager.h"
 #include "server/chat_commands/cmd_ability_ready.h"
+#include "server/chat_commands/cmd_ban.h"
 #include "server/chat_commands/cmd_create_item.h"
 #include "server/chat_commands/cmd_forget_spell.h"
 #include "server/chat_commands/cmd_gm.h"
@@ -44,6 +45,9 @@ namespace hb::server::chat_commands
 		manager.add<cmd_holiday>(chat_command_id::holiday);
 		manager.add<cmd_ability_ready>(chat_command_id::ability_ready);
 		manager.add<cmd_reset>(chat_command_id::reset);
+		manager.add<cmd_ban>(chat_command_id::ban);
+		manager.add<cmd_unban>(chat_command_id::unban);
+		manager.add<cmd_ban_info>(chat_command_id::ban_info);
 	}
 
 } // namespace hb::server::chat_commands

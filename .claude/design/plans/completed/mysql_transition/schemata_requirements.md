@@ -531,3 +531,15 @@ Acceptance: such a column, on a table with rows, renamed with its CHECK, UNIQUE 
 run proposes nothing.
 Our side meanwhile: the user decides between waiting, a drop-and-add under the DEV destructive opt-in (`affixes` is
 empty on DEV), or keeping the old name (report, options A-D).
+
+## Added 2026-11-07, from HB-0887 (stack ledger)
+
+**R52 - runtime aggregates (SUM / COUNT / MIN / MAX with GROUP BY) for `add_table` models (low). Not filed; the user
+forwards it.**
+
+Report: `schemata_reports/2026-11-07-runtime-aggregates.md`. Our usage: runtime `add_table` models, qualified tables,
+the runtime row API (`select_rows` / `for_each_row` / `count_rows` / `max_of`), vendored rc.27. That API has no sum and
+no grouping; the typed `Query` has both but only over entity member pointers. Raw MySQL, 200,000 rows: grouped SUM
+~225-800 ms (plan-dependent) vs read-all ~258 ms. Ask: `aggregate_rows(...)` returning a `RowSet`, integer SUM as int64,
+the typed API's ONLY_FULL_GROUP_BY refusal. Our side meanwhile: the HB-0887 server-wide audit waits; the per-move
+ledger ships without it.

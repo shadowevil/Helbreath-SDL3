@@ -1,0 +1,38 @@
+{
+  "id": "HB-0892",
+  "summary": "Item copied by a new row in bag/storage/letters is adopted as origin unknown, not flagged",
+  "status": "done",
+  "severity": "high",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    2,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-11-08T03:07:59Z",
+  "updated": "2026-11-08T06:45:40Z",
+  "links": {
+    "commits": [
+      "894029e9"
+    ],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0885"
+    ]
+  },
+  "body": "Found by the dupe simulation 2026-11-07 (code read, not yet run live). A whole item copied inside player_items (bag, storage, letters) gets a new guid, which IS its item_uid. On entry `check_entry_items` (`src/server/world_runtime_provenance.cpp:286-291`) finds no provenance row, adopts it as origin unknown, logs a warning and flags nothing: the copy is kept. The same-uid check only fires for ground and buy-back copies. Planned test 6 confirms it live.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-08T05:26:58Z",
+      "body": "Confirmed live 2026-11-07 23:20 (dupe sim test 6a, grace mode): dagger row 6001914 copied to a new guid 6900001 with no provenance row; entry logged `[WARN] item provenance: character 32 item guid 6900001 had none - adopted, origin unknown`, wrote an all-NULL-origin provenance row, no quarantine, no flag; bag showed two Daggers. Once adopted the forgery is indistinguishable from backfilled (0008) legacy items. Path: `check_entry_items`, world_runtime_provenance.cpp ~286-291 (`provenance == presence.provenance.end()` branch). User 2026-11-07: \"fix HB-0892 and HB-0893\"."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-08T06:45:40Z",
+      "body": "Done on 894029e9 (HB-0892 + HB-0893 together). Three Opus review rounds (final PASS). Debug build clean; world self-test 4108/4108; world_boot_verify PASS; DEV boot 00:42 clean (0 ERROR, 162 types, grace). Live re-run 2026-11-08 00:44 (Pool02, grace): a copied dagger with no provenance was quarantined + flagged kind 1, original kept, one Dagger in game; a dagger row raised to 4 kept 1, quarantined 3, flagged; a backdated potion stack recorded a stack_corrections row instead of the old silent opening; a control entry with no forgery wrote nothing. DEV restored from snapshot 20261108-004233-hb0892-before-boot afterwards. Not exercised on real data: a type joining or leaving ledger coverage at boot (self-test only). Left open: HB-0894."
+    }
+  ]
+}

@@ -536,6 +536,9 @@ namespace hb::client
 		// layer now; High draws over the composited world at end_world_layer, so every world draw from here on goes to
 		// a late layer composited over the blades (lit by the light layer as the world is). False = nothing drawn.
 		virtual bool draw_grass(const grass_pass& pass) = 0;
+		// HB-0884: the grass_pass::press_stamp of the last pass whose press jobs ran over an intact press map; 0 when
+		// none has, or the map was lost since. Any other stamp than the one sent means every page must be made again.
+		[[nodiscard]] virtual std::uint64_t grass_press_stamp() const = 0;
 #ifdef DEF_CLAUDE_TESTING
 		// What the GPU side of the last draw_grass did, for the bridge's frame read-out.
 		struct grass_gpu_stats
@@ -549,6 +552,10 @@ namespace hb::client
 			int layer_height = 0;
 		};
 		[[nodiscard]] virtual grass_gpu_stats last_grass_gpu_stats() const = 0;
+		// HB-0884's press map overlay: ask the next draw_grass to copy the map back, and the newest copy that has arrived
+		// (`serial` changes with each): page after page of grass_press_page_px float4s (strength, body strength, push)
+		virtual void want_grass_press_map() = 0;
+		[[nodiscard]] virtual std::span<const float> grass_press_map(std::uint64_t& serial) = 0;
 #endif
 
 		// Collects the union of every textured draw's destination rect (draw space) until the end; false when

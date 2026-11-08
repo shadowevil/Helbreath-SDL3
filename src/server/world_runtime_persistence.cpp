@@ -212,13 +212,36 @@ namespace hb::server
 	bool world_runtime::seed_row_id_sequences(hb::shared::db::database& player, hb::shared::db::database& gamedata)
 	{
 		// MAX + 1, read once before the world serves; the world is the one writer of both tables (user Q5).
+		// HB-0885: an item id is never issued twice while provenance or quarantine remembers it (a sold or dropped
+		// top id is gone from player_items, and ground / buy-back ids are a subset of provenance).
+		const std::int64_t bag_max = player.max_of(std::string(player_items_table), std::string(player_items_key));
+		const std::int64_t provenance_max =
+			player.max_of(std::string(item_provenance_table), std::string(item_uid_column));
+		const std::int64_t quarantine_uid_max =
+			player.max_of(std::string(item_quarantine_table), std::string(item_uid_column));
+		const bool item_maxima_read = bag_max >= 0 && provenance_max >= 0 && quarantine_uid_max >= 0;
 		const std::int64_t item_max =
-			player.max_of(std::string(player_items_table), std::string(player_items_key));
+			item_maxima_read ? std::max({bag_max, provenance_max, quarantine_uid_max}) : hb::shared::db::database::failed_call;
+		if (!m_quarantine_ids.seed(player.max_of(std::string(item_quarantine_table), std::string(item_quarantine_key))) ||
+		    !m_flag_event_ids.seed(player.max_of(std::string(flag_events_table), std::string(flag_events_key))) ||
+		    !m_stack_correction_ids.seed(
+				player.max_of(std::string(stack_corrections_table), std::string(stack_corrections_key))) || // HB-0887
+		    !m_ledger_audit_ids.seed(player.max_of(std::string(ledger_audits_table), std::string(ledger_audits_key)))) // HB-0889
+		{
+			log::error("world: could not read the highest item_quarantine / flag_events / stack_corrections / ledger_audits "
+			           "id - the world will not serve");
+			return false;
+		}
+		// HB-0889: letters and buy-back rows are numbered past every id a ledger balance names too, so a new holder never
+		// takes the id of one whose row is gone (its balances wait for the orphan sweep).
 		const std::int64_t buyback_max =
-			gamedata.max_of(std::string(buyback_history_table), std::string(buyback_history_key));
+			ledger_seed_floor(gamedata.max_of(std::string(buyback_history_table), std::string(buyback_history_key)),
+			                  highest_balance_holder(player, ledger_holder::buyback));
 		const std::int64_t command_log_max =
 			player.max_of(std::string(chat_command_log_table), std::string(chat_command_log_key));
-		const std::int64_t mail_max = player.max_of(std::string(mail_letters_table), std::string(mail_letters_key));
+		const std::int64_t mail_max =
+			ledger_seed_floor(player.max_of(std::string(mail_letters_table), std::string(mail_letters_key)),
+			                  highest_balance_holder(player, ledger_holder::letter));
 		if (!m_mail_letter_ids.seed(mail_max))
 		{
 			log::error("world: could not read the highest mail_letters id - the world will not serve");

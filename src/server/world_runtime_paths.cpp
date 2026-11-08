@@ -144,8 +144,10 @@ namespace hb::server
 
 	world_runtime::starter_grant_record world_runtime::apply_starter_grant(
 		client_session& session, const hb::shared::net::archetype_cache_row& set, const std::vector<starter_item_plan>& plan,
-		write_unit& unit)
+		write_unit& unit, const item_creation& creation)
 	{
+		item_identity identity;
+		identity.creation = creation;
 		namespace game = hb::shared::game;
 		starter_grant_record record;
 		const hb::shared::util::unix_seconds now = hb::shared::util::now_unix_seconds();
@@ -156,6 +158,9 @@ namespace hb::server
 		{
 			seen.insert(owned.guid);
 		}
+		// HB-0887: the creation set and a chosen path mint under their own reasons
+		const ledger_source reason =
+			creation.kind == item_origin_kind::path_grant ? ledger_source::path_grant : ledger_source::creation_set;
 		for (const starter_item_plan& item : plan)
 		{
 			if (item.topped_up > 0)
@@ -165,16 +170,19 @@ namespace hb::server
 				const hb::shared::net::inventory_item* held = bag_stack_of(session, item.def->id);
 				const auto held_guid = held != nullptr ? static_cast<std::int64_t>(held->guid) : std::int64_t{0};
 				const int added = grant_item(session, *item.def, item.topped_up, item.def->max_durability, m_item_guids, now,
-				                             unit, item_origin::granted);
+				                             unit, item_origin::granted, false, 0, std::nullopt, identity);
 				if (held != nullptr && added > 0)
 				{
 					record.topped_up.push_back({held_guid, added});
 				}
+				ledger_mint(unit, bag_of(session.character_id), item.def->id, added, reason);
 			}
 			if (item.minted > 0)
 			{
-				static_cast<void>(mint_item_rows(session, *item.def, item.minted, item.new_rows, item.def->max_durability,
-				                                 m_item_guids, now, unit, item_origin::granted, false));
+				const int minted = mint_item_rows(session, *item.def, item.minted, item.new_rows, item.def->max_durability,
+				                                  m_item_guids, now, unit, item_origin::granted, false, 0, std::nullopt,
+				                                  identity);
+				ledger_mint(unit, bag_of(session.character_id), item.def->id, minted, reason);
 			}
 			bool worn = false;
 			for (hb::shared::net::inventory_item& owned : session.inventory)
@@ -330,7 +338,8 @@ namespace hb::server
 		write_op flag = character_row_update(session.character_id, {{"starter_items_granted", std::int64_t{1}}});
 		flag.must_match = true;
 		unit.ops.push_back(std::move(flag));
-		const starter_grant_record record = apply_starter_grant(session, set, plan, unit);
+		const starter_grant_record record =
+			apply_starter_grant(session, set, plan, unit, {.kind = item_origin_kind::creation_set});
 		session.starter_items_granted = true;
 		world_runtime* runtime = this;
 		const std::int64_t character_id = session.character_id;
@@ -400,7 +409,8 @@ namespace hb::server
 		write_op choice = character_row_update(session.character_id, {{"archetype_id", static_cast<std::int64_t>(chosen->id)}});
 		choice.must_match = true;
 		unit.ops.push_back(std::move(choice));
-		const starter_grant_record record = apply_starter_grant(session, *chosen, plan, unit);
+		const starter_grant_record record = apply_starter_grant(
+			session, *chosen, plan, unit, {.kind = item_origin_kind::path_grant, .ref = static_cast<std::int64_t>(chosen->id)});
 		world_runtime* runtime = this;
 		const std::int64_t character_id = session.character_id;
 		unit.on_refused = [runtime, character_id, record]() { runtime->revert_starter_grant(character_id, record, true); };

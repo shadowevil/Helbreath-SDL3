@@ -631,6 +631,19 @@ namespace hb::server
 		           hb::shared::db::failure_kind_name(failure.kind), failure.native_code, failure.message, statements);
 		m_dropped_ops += unit.ops.size();
 		std::vector<persistence_completion> completions;
+		if (!unit.ledger.empty())
+		{
+			// HB-0887: the mirror forgets the postings first, so the undo below sees the balances the database holds.
+			// The hook is read on the tick that applies this, never on the worker thread.
+			completions.push_back(
+				[this, postings = std::move(unit.ledger)]()
+				{
+					if (m_ledger_refusal)
+					{
+						m_ledger_refusal(postings);
+					}
+				});
+		}
 		if (unit.on_refused)
 		{
 			completions.push_back(std::move(unit.on_refused));

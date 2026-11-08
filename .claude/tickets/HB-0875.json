@@ -1,0 +1,59 @@
+{
+  "id": "HB-0875",
+  "summary": "Creature drops: drop lists, gold, multi-pass spiral placement",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13,
+    14
+  ],
+  "author": "pm",
+  "created": "2026-11-05T05:49:32Z",
+  "updated": "2026-11-05T14:33:51Z",
+  "links": {
+    "commits": [
+      "dc5a4240"
+    ],
+    "files": [
+      ".claude/design/plans/creature_drops.md"
+    ],
+    "tickets": [],
+    "relates_to": [
+      "HB-0864"
+    ],
+    "blocked_by": [
+      "HB-0879"
+    ]
+  },
+  "body": "Creatures drop items, affixed items and gold, per `.claude/design/plans/creature_drops.md` (all rulings settled 2026-11-04).\n\n- Shared drop lists (`drop_lists`, `drop_list_entries`), creature columns for primary / secondary list, pass range, gold chance and range, `drops_nothing`.\n- `world_runtime::roll_creature_drops`: rarest-first item roll (price tie-break), affix roll via `roll_affix_from`, gold per pass, clockwise-spiral placement advancing only on a drop, open loot.\n- Gold amounts generated from threat (slime 1-4) by `gen_creature_tier_migration.py`; first lists by tier, tiered lists carry the HB-0864 special items.\n\n**Done when:** a slime drops 1-4 gold, a /spawn abaddon spreads 12-20 passes over the spiral with no stacking on the primary tile, a dummy drops nothing, and the server self-tests pass.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-05T05:54:51Z",
+      "body": "Wave 1 progress, 2026-11-05.\n\n- Schema (sql): `drop_lists`, `drop_list_entries` and the creature drop columns; migration `0207_creature_drop_flags.sql` sets `drops_nothing` on 7, 8, 49, 56, 57, 58, 101, 102, 103 (dummies, crops, guards, and the city-hall knights per the user's ruling) and `gold_drop_chance = 0.21` on the rest. It drops `gold_min` / `gold_max`, so the first DEV boot needs `--allow-destructive-schema`.\n- Gold curve (user: Abaddon \"~400-1600\"): `gold = slime 1-4 x (threat / slime threat) ^ 0.8974`. Samples: orc 2-8, zombie 4-15, troll 12-49, liche 38-151, demon 54-214, hellclaw 90-359, wyvern 192-769, abaddon 400-1600. Generated as `0208_creature_gold_drops.sql` by `gen_creature_tier_migration.py --gold-out`.\n- Server drop system: in progress (Opus)."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-05T06:00:17Z",
+      "body": "Test requirement (user, 2026-11-05: \"Make sure we do thorough drop testing - if possible a headless simulation using the real client\").\n\nPlan for the test wave, after review + build + deploy:\n- Server: the drop self-tests plus a seeded statistical run (observed rate per entry vs its effective chance, many kills per list).\n- Real client over the agent bridge, headless if the bridge supports it (check `agent_bridge_playbook.md`), pool bots as GM: mass /spawn + kill per tier, then read ground items from the journal / entity list and tally drops per creature against the effective chances; slime gold 1-4; abaddon multi-pass spiral (no stacking on the primary tile, index advances only on a drop); dummies, guards, crops and the knights drop nothing; open loot (a second bot can pick up at once); per-tile max respected.\n- Report counts, expected vs observed, and screenshots of the abaddon and wyvern spreads."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-05T06:05:42Z",
+      "body": "Drop lists written (sql, 2026-11-05): `0209_creature_drop_lists.sql`, 38 lists, 297 entries, 53 creatures pointed at them. Dry-run on a stand-in `hb_verify_*` schema: every item exists, chances 0.0001-0.15, no drops_nothing creature has a list.\n\n- Per-pass yields: ordinary tiers ~0.11 (1999 ~11.9% item rate), hellclaw 0.32, tigerworm 0.28, wyverns 0.29 (5-15 passes), abaddon 0.37 (12-20 passes). Super-rares 0.0001-0.001.\n- All 18 special items now have a source (closes the ask of HB-0864 once this lands). From 1999 beyond the plan's list: Blood also on fire_wyvern and abaddon, Excaliber also on gargoyle. No 1999 source: storm_bringer, dark_executor, lighting_blade -> abaddon_rare; kloness_blade, kloness_esterk -> liche_rare.\n- **For the user to confirm:** the agent also added 12 `<creature>_drops` lists holding the 1999 creature parts (items 223-260, HB-0831) at their 1999 rates, which had no drop source. Delete those lists if unwanted.\n- Not yet verified against the real model-built schema (needs the 0207 boot)."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-05T13:07:45Z",
+      "body": "User hand test, 2026-11-05: \"I did test drop rates of scorpions - it looks good.\" (193 scorpion kills by character 41 in the world log; drops and gold landed per kill, e.g. goldx6, goldx7 within scorpion's 3-12.)"
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-05T14:33:51Z",
+      "body": "Committed in dc5a4240 and verified in game on DEV, 2026-11-05.\n\n- Self-tests: the world self-test passes on fresh schemas, covering the statistical drop rates, the delay, the corpse hold, kill counting and spell experience.\n- Bot retest:\n  - **Drops:** primary drops and gold land at death. The late secondary drops landed 1.2-2.0 s after the kill, and the corpse stayed until they did. This was measured with the item chance raised x25 for the test, then reverted.\n  - **Kill statistics:** splash and Blizzard kills counted, 13 of 13.\n  - **Experience:** Blizzard splash kills by a level-125 character paid experience (+32, +31).\n- The user confirmed in game that Blizzard kills count, and earlier that the scorpion drop rates look right."
+    }
+  ]
+}

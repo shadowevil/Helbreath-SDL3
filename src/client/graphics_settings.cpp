@@ -89,6 +89,7 @@ namespace hb::client
 				light_tone_names,
 				graphics.value("light_tone", client_config::name_of(light_tone_names, settings.light_tone_choice)),
 				settings.light_tone_choice, "light_tone");
+			settings.no_effect_light_pools = graphics.value("no_effect_light_pools", settings.no_effect_light_pools);
 			// the retired "damage_numbers_decorative" / "damage_numbers_sprite_font" keys are ignored and
 			// dropped on the next save: combat text has one face per tier now (plans/completed/font_overhaul.md)
 			// the retired bool "antialiasing" key migrates on load (true -> full world anti-aliasing, false -> none)
@@ -150,6 +151,7 @@ namespace hb::client
 		graphics["aspect_mode"] = client_config::name_of(aspect_names, settings.aspect);
 		graphics["shadow_mode"] = client_config::name_of(shadow_names, settings.shadow);
 		graphics["light_tone"] = client_config::name_of(light_tone_names, settings.light_tone_choice);
+		graphics["no_effect_light_pools"] = settings.no_effect_light_pools;
 		graphics["world_antialiasing"] = settings.world_antialiasing;
 		graphics["ui_antialiasing"] = settings.ui_antialiasing;
 		graphics["tree_sway"] = settings.tree_sway;

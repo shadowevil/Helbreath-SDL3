@@ -39,6 +39,16 @@ namespace hb::server
 	// Boot validator for one outcome row; see spell_service.h for why it is public static.
 	std::string_view spell_service::outcome_fault(const spell_outcome_def& outcome)
 	{
+		// HB-0883: a target no resolver knows would collect no tiles and silently do nothing.
+		if (!game::is_known_outcome_target(outcome.target))
+		{
+			return "an unknown target - no footprint resolver knows it";
+		}
+		// The impact list is the volley; a second scatter on top has no anchor and no beat schedule.
+		if (outcome.target == static_cast<int>(game::outcome_target::impact_line) && is_multi_strike(outcome))
+		{
+			return "multi-strike on an impact_line target - the rolled impact list is already the volley";
+		}
 		switch (static_cast<game::outcome_kind>(outcome.kind))
 		{
 		case game::outcome_kind::none:
@@ -511,13 +521,15 @@ namespace hb::server
 			}
 			// A corridor pays (2r+1)^2 tiles at every step and the
 			// schema bounds only radius >= 0, so the radius is clamped.
-			if (outcome.target == static_cast<int>(game::outcome_target::line_caster_to_target))
+			// An impact_line pays its ring at every impact, so the same bound holds (HB-0883).
+			if (outcome.target == static_cast<int>(game::outcome_target::line_caster_to_target) ||
+			    outcome.target == static_cast<int>(game::outcome_target::impact_line))
 			{
 				const int authored_line_splash = outcome.radius;
 				outcome.radius = std::clamp(authored_line_splash, line_splash_none, max_line_splash_radius);
 				if (authored_line_splash != outcome.radius)
 				{
-					m_report.fault("spells: outcome {} authors radius {} on a line_caster_to_target - clamped "
+					m_report.fault("spells: outcome {} authors radius {} on a corridor target - clamped "
 					             "to {}. A corridor pays a splash square at every step, so one square larger "
 					             "than the whole beat schedule is a footprint no cast could draw "
 					             "(.claude/design/plans/partial/spells.md 4.50)",
@@ -704,6 +716,16 @@ namespace hb::server
 				             "wire as spell_beat.offset_ms, a u16, so a step outside 0..{} cannot describe even "
 				             "a one-tile schedule (.claude/design/plans/partial/spells.md 4.45)",
 				             spell.spell_name, spell.id, authored_beat_step_ms, spell.beat_step_ms,
+				             max_beat_offset_ms);
+			}
+			// The impact lead (0212; HB-0883), clamped to the same ceiling; the resolver clamps the sum too.
+			const int authored_impact_lead_ms = static_cast<int>(spell_columns.integer(record, "impact_lead_ms"));
+			spell.impact_lead_ms = std::clamp(authored_impact_lead_ms, 0, max_beat_offset_ms);
+			if (authored_impact_lead_ms != spell.impact_lead_ms)
+			{
+				m_report.fault("spells: '{}' (id {}) authors impact_lead_ms {} - clamped to {}. The lead rides the "
+				             "wire inside spell_beat.offset_ms, a u16, so it cannot leave 0..{}",
+				             spell.spell_name, spell.id, authored_impact_lead_ms, spell.impact_lead_ms,
 				             max_beat_offset_ms);
 			}
 			// Every cast reaches the one shared attack circle (HB-0415); the column is not read.
@@ -1149,6 +1171,26 @@ namespace hb::server
 		check(!sound(damage), "validator: a damage outcome with no magnitude is dropped");
 		damage.magnitude_max = 10;
 		check(sound(damage), "validator: a damage outcome with a magnitude is accepted");
+
+		// HB-0883: the target gates, on an otherwise sound damage row.
+		constexpr int target_below_known = -1;
+		constexpr int multi_strike_count = 3;
+		spell_outcome_def aimed = damage;
+		aimed.target = static_cast<int>(game::outcome_target::impact_line);
+		check(sound(aimed), "validator: a single-strike impact_line damage row is accepted");
+		aimed.target = static_cast<int>(game::outcome_target::impact_line) + 1;
+		check(!sound(aimed), "validator: a target above impact_line is unknown and dropped");
+		aimed.target = target_below_known;
+		check(!sound(aimed), "validator: a negative target is unknown and dropped");
+		aimed.target = static_cast<int>(game::outcome_target::impact_line);
+		aimed.strike_count = multi_strike_count;
+		check(!sound(aimed), "validator: multi-strike (strike_count) on an impact_line row is dropped");
+		aimed.strike_count = strike_count_single;
+		constexpr int scatter_one_tile = 1;
+		aimed.scatter_radius = scatter_one_tile;
+		check(!sound(aimed), "validator: multi-strike (scatter_radius) on an impact_line row is dropped");
+		aimed.target = static_cast<int>(game::outcome_target::area_around_target);
+		check(sound(aimed), "validator: the same scatter on an area row is still accepted");
 
 		spell_outcome_def status;
 		status.kind = static_cast<int>(game::outcome_kind::apply_status);

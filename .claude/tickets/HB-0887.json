@@ -1,0 +1,39 @@
+{
+  "id": "HB-0887",
+  "summary": "Stackable item ledger: balance check, silent correction, flag and log",
+  "status": "done",
+  "severity": "high",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13
+  ],
+  "author": "user",
+  "created": "2026-11-07T00:43:00Z",
+  "updated": "2026-11-07T08:34:25Z",
+  "links": {
+    "commits": [
+      "e71c76f5"
+    ],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0885",
+      "HB-0886"
+    ]
+  },
+  "body": "## Goal (user, 2026-11-06)\nSplit out of HB-0885. Stackable items (gold, arrows, potions) are not worth a review: \"if we can build something to detect and set the amount that it should be upon stack increase or decrease that should be the best way\", with \"Obvious flagging and logging\".\n\n## Design (agreed in chat)\n- Ledger: one balance row per account (bag, storage, ground pile, letter) per stackable type, plus world source and world sink. Every gain, spend and move is a transaction updating both sides in the same atomic unit as the move.\n- On every stack increase or decrease, the actual amount is checked against the ledger balance; a mismatch is silently set to the ledger amount. No quarantine or review.\n- Each correction is logged server side (character, type, actual, ledger, where) and flags the account, the character and the session's connection ledger row (HB-0886), using HB-0885's flag tables.\n- Server-wide check: source - sink = the sum of all balances, on a periodic audit.\n- The gold drop / re-pickup statistics gap (world_runtime_ground_items.cpp:555) is fixed with the ground row's last toucher.\n\n## Order\nAfter HB-0885 (non-stackable fingerprints) and HB-0886 (connection ledger), per the user.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-07T07:09:43Z",
+      "body": "Server draft contract: .claude/scratch/server/hb0887/contract.md (43 stack paths across 20 files). PM defaults while the user sleeps (2026-11-07), changeable in the morning:\n- GRACE MODE first: `ledger.enforce = false`. A mismatch adopts the actual amount and logs a stack_corrections row, no flag, no change to the player's stack. Enforce (silent set to the ledger amount + flag_kind 2) only after a soak with no unexplained grace rows, on the user's say-so. The overdraft refusal is on in both modes.\n- Checks on every stack change (in memory), at world entry, and an audit at boot and every 15 min that records drift and never edits a player's stack.\n- Holder kinds 1 bag, 2 storage (reserved), 3 letter, 4 ground pile, 5 buy-back row, 6 treasury, 7 world source (by reason), 8 world sink (by reason).\n- No per-posting journal; no batching of arrow / potion use in phase 1 (measure first).\n- Statistics gap fixed via ground_items.placed_by_character_id.\n- No GM bypass.\nFinding F1 (existing, low): a script raising a gold pickup makes take_top_ground_item create gold from nothing (left goes negative, pile removed). Fixed in this ticket."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-07T08:34:18Z",
+      "body": "Done on e71c76f5 (grace mode). Evidence:\n- Contract: server draft -> SQL review (AGREE WITH CHANGES, C1-C11, R5/R7/R8) -> final (.claude/design/plans/stack_ledger_contract.md). Stackable = affix_id IS NULL AND max_stack <> 1 (162 types, gold included).\n- Opus review FAIL (free repair after refusal, ledger self-minting, endless enforce, hook race, lost rewrites, mail take after failed read) -> fixed -> PASS for grace -> new defect A (logout forgets in-flight balances) + B fixed -> PASS, no open defects.\n- Debug build clean. world_self_test_verify PASS (stack ledger cases included). db_migrate_verify PASS (X30-X32 added; step 10 now dumps with --hex-blob).\n- DEV boot 2026-11-07 02:22: hb_player tables created, 0009 applied, ground_items.placed_by_character_id added; ledger 162 types covered, 28 balances resumed, grace mode; no ERROR. Snapshot 20261107-022142-hb0887-before-boot.\nNot done here: the server-wide audit, its drift adjustment and the orphan sweep wait for Schemata R52 (runtime aggregates) - follow-up ticket. Enforce mode stays off until the user turns it on; the contract notes the re-login-during-backoff residual to close first. Not live-tested with clients overnight."
+    }
+  ]
+}

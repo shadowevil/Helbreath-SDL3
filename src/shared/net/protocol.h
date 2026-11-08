@@ -6,6 +6,7 @@
 #include "shared/game/object_footprint.h"
 #include "shared/game/spell_magnitude.h"
 #include "shared/game/statistics.h"
+#include "shared/net/machine_profile.h"
 #include "shared/net/message.h"
 #include "shared/util/claude_testing.h" // DEF_CLAUDE_TESTING: the debug_status_request harness
 
@@ -674,7 +675,10 @@ namespace hb::shared::net
 
 		std::string name;     // <= account_name_size
 		std::string password; // <= account_password_size
-		std::optional<client_build_token> build; // HB-0573: appended last
+		std::optional<client_build_token> build; // HB-0573
+		// HB-0886: the machine fingerprint block (machine_profile.h), after the build token and only with one. A
+		// short, unknown-version or malformed block reads as absent; the rest of the request still reads.
+		std::optional<machine_profile> profile;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<login_request> deserialize(const message& received);
@@ -687,8 +691,13 @@ namespace hb::shared::net
 		server_error = 2,
 		build_mismatch = 3, // HB-0573
 		clock_skew = 4, // HB-0573 v2: the token's window is too far from ours; the reply carries ours
+		account_suspended = 5, // HB-0886: a temporary ban; the reply carries its end
+		account_banned = 6,    // HB-0886: a permanent or machine ban (they read alike)
+		machine_profile_missing = 7, // HB-0886: no readable fingerprint, or too few strong parts (Release)
 	};
 
+	// The trailing field after the character list is chosen BY RESULT (HB-0886): clock_skew -> u32 server_window,
+	// ok -> u64 ledger_id, account_suspended -> i64 suspended_until, anything else -> nothing.
 	struct login_response
 	{
 		static constexpr message_id id = message_id::login_response;
@@ -696,6 +705,10 @@ namespace hb::shared::net
 		login_result result = login_result::server_error;
 		// HB-0573 v2: our clock window, on the wire (trailing) only with clock_skew; 0 otherwise
 		std::uint32_t server_window = 0;
+		// HB-0886: this login's connection ledger row, only with ok; the client returns it on enter_game_request
+		std::uint64_t ledger_id = 0;
+		// HB-0886: the temporary ban's end, Unix seconds UTC, only with account_suspended
+		std::int64_t suspended_until = 0;
 		std::vector<character_summary> characters; // <= character_slot_count
 
 		[[nodiscard]] message serialize() const;
@@ -838,7 +851,9 @@ namespace hb::shared::net
 		std::string account;   // <= account_name_size (re-authenticated)
 		std::string password;  // <= account_password_size
 		std::string character; // <= character_name_size (must be owned by the account)
-		std::optional<client_build_token> build; // HB-0573: appended last
+		std::optional<client_build_token> build; // HB-0573
+		// HB-0886: the ledger_id the login reply carried, after the build token and only with one
+		std::optional<std::uint64_t> ledger_id;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<enter_game_request> deserialize(const message& received);
@@ -856,10 +871,13 @@ namespace hb::shared::net
 		server_error = 7,
 		build_mismatch = 8, // HB-0573
 		clock_skew = 9, // HB-0573 v2: the token's window is too far from ours; the reply carries ours
+		account_suspended = 10, // HB-0886: a temporary ban; the reply carries its end
+		account_banned = 11,    // HB-0886: a permanent or machine ban (they read alike)
 	};
 
 	// On ok the client leaves the login server and presents ticket at world_host:world_port; on failure the
-	// host/port/ticket fields are unused.
+	// host/port/ticket fields are unused. The trailing field is chosen BY RESULT (HB-0886): clock_skew -> u32
+	// server_window, account_suspended -> i64 suspended_until, anything else -> nothing.
 	struct enter_game_response
 	{
 		static constexpr message_id id = message_id::enter_game_response;
@@ -867,6 +885,8 @@ namespace hb::shared::net
 		enter_game_result result = enter_game_result::server_error;
 		// HB-0573 v2: our clock window, on the wire (trailing) only with clock_skew; 0 otherwise
 		std::uint32_t server_window = 0;
+		// HB-0886: the temporary ban's end, Unix seconds UTC, only with account_suspended
+		std::int64_t suspended_until = 0;
 		std::string world_host; // <= host_name_size
 		std::uint16_t world_port = 0;
 		std::string ticket;     // ticket_hex_size
@@ -5274,6 +5294,8 @@ namespace hb::shared::net
 		std::uint64_t account_id = 0;
 		std::uint64_t character_id = 0;
 		std::string character_name;    // <= character_name_size
+		// HB-0886: the session's connection_ledger row; required (both servers ship in one server_release)
+		std::uint64_t connection_id = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<preload_request> deserialize(const message& received);

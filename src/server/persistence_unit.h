@@ -88,6 +88,15 @@ namespace hb::server
 	// values only.
 	using persistence_completion = std::function<void()>;
 
+	// HB-0887: one stack_balances change a unit carries, so a refusal can take it back out of the tick's mirror.
+	struct ledger_delta
+	{
+		std::int64_t holder_kind = 0;
+		std::int64_t holder_id = 0;
+		std::int64_t item_id = 0;
+		std::int64_t delta = 0;
+	};
+
 	// One or more statements the tick enqueues together. An ATOMIC unit lands whole in one transaction or not
 	// at all; any other unit may be split across transactions at a statement boundary.
 	struct write_unit
@@ -100,7 +109,12 @@ namespace hb::server
 		// Applied on the tick when the database REFUSED this atomic unit and it was dropped whole (HB-0259), so
 		// its owner can stop counting it as written. Never for a retried failure or a shutdown drop.
 		persistence_completion on_refused;
+		// HB-0887: the ledger postings in `ops`; on a refusal the worker's ledger hook reverts them before on_refused.
+		std::vector<ledger_delta> ledger;
 	};
+
+	// HB-0887: the tick's handler for a refused unit's ledger postings.
+	using ledger_refusal = std::function<void(const std::vector<ledger_delta>&)>;
 
 	// A read run on the worker's connection, in queue order (so it sees every write enqueued before it). It
 	// captures values only, never tick state, and returns what the tick applies - or an empty function.

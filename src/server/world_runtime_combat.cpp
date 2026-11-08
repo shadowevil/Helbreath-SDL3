@@ -840,6 +840,12 @@ namespace hb::server
 	{
 		namespace game = hb::shared::game;
 
+		// A corpse takes nothing: it never drops or counts a second time.
+		if (victim.dead)
+		{
+			return health_outcome{};
+		}
+
 		bool harmful = delta < 0;
 		const bool attacked = harmful;
 		const bool restorative = delta > 0;
@@ -970,18 +976,30 @@ namespace hb::server
 
 		if (killed)
 		{
-			if (source.player != nullptr)
+			// The player who made the kill, whether or not the blow pays experience (1999: the attacker is a player):
+			// a status tick, a part-payload splash or a field names them by id only.
+			const client_session* killer = source.player != nullptr ? source.player : find_session(source.id);
+			const creature_template* tmpl = m_creatures.template_of(victim.creature_id);
+			if (killer != nullptr && tmpl != nullptr && !victim.is_summon())
 			{
-				// Experience only for now (authored gold drops are not granted yet).
-				const creature_template* tmpl = m_creatures.template_of(victim.creature_id);
-				if (tmpl != nullptr)
-				{
-					// A summon pays no experience to anyone (HB-0431, user); its death hooks still fire.
-					const std::uint64_t award = victim.is_summon() ? 0 : creature_experience_award(victim, *tmpl);
-					credit_creature_kill(*source.player, victim, award, now);
-				}
+				// HB-0794 / HB-0880: every kill a player makes counts for them, once, experience or not; a summon never.
+				m_statistics.add(killer->character_id, statistic::creature_kills);
+				m_statistics.add(killer->character_id, statistic_table::kills_by_creature, victim.creature_id);
 			}
+			if (source.player != nullptr && tmpl != nullptr)
+			{
+				// A summon pays no experience to anyone (HB-0431, user); its death hooks still fire.
+				const std::uint64_t award = victim.is_summon() ? 0 : creature_experience_award(victim, *tmpl);
+				credit_creature_kill(*source.player, victim, award, now);
+			}
+			// The hooks can grow m_npcs, so the corpse is looked up again by id (HB-0875).
+			const std::uint32_t corpse_id = victim.entity.id();
 			kill_creature(victim, now, source.id);
+			// The loot lands round the corpse as it falls; no player killer drops nothing.
+			if (const npc* corpse = find_npc(corpse_id); corpse != nullptr)
+			{
+				static_cast<void>(roll_creature_drops(*corpse, killer, now));
+			}
 		}
 		return outcome;
 	}
@@ -1317,6 +1335,11 @@ namespace hb::server
 		const bool critical_shot = bow != nullptr && attack_type == attack_type_critical;
 		hb::shared::net::inventory_item* ammo =
 			bow != nullptr && !critical_shot ? find_ammo_stack(session, bow->ammo_sub_type) : nullptr;
+		if (ammo != nullptr && !session.item_affixes.contains(ammo->guid) &&
+		    !ledger_covers(bag_of(session.character_id), static_cast<int>(ammo->item_id), 1, cause_of(ledger_sink::ammo)))
+		{
+			ammo = nullptr; // HB-0887: an arrow the ledger does not hold is not shot
+		}
 		if (bow != nullptr && !critical_shot && ammo == nullptr)
 		{
 			log::debug("shot: player {} has no ammunition of sub-type {} for target {}", session.entity.id(),
@@ -2411,6 +2434,10 @@ namespace hb::server
 		const std::uint64_t guid = stack.guid; // copied first: the erase below invalidates `stack`
 		const std::int64_t stamped = unix_time::to_db(unix_time::now_unix_seconds());
 		write_unit unit = atomic_unit(unit_ammo_spent);
+		if (!session.item_affixes.contains(guid))
+		{
+			ledger_burn(unit, bag_of(session.character_id), static_cast<int>(stack.item_id), 1, ledger_sink::ammo); // HB-0887
+		}
 		if (stack.quantity > 1)
 		{
 			stack.quantity = static_cast<std::uint32_t>(stack.quantity - 1);
@@ -2600,9 +2627,7 @@ namespace hb::server
 	                                         double now)
 	{
 		const std::uint32_t killer_id = killer.entity.id();
-		// HB-0794: the kill counts for the one player credited with it, as the experience does.
-		m_statistics.add(killer.character_id, statistic::creature_kills);
-		m_statistics.add(killer.character_id, statistic_table::kills_by_creature, victim.creature_id);
+		// the kill statistics are counted by the damage funnel's kill block for every player kill (HB-0880)
 		std::uint64_t experience = award;
 		static_cast<void>(fire_hook<scripts::hook_creature_on_death>(
 			victim, now,

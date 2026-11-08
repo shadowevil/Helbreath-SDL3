@@ -115,6 +115,20 @@ namespace hb::server
 		[[nodiscard]] bool operator==(const ranged_config&) const = default;
 	};
 
+	// HB-0875 creature drops (worldserver.json combat.drops): global dials over the per-creature authored chances.
+	struct drop_config
+	{
+		double gold_chance_multiplier = 1.0; // scales every creature's gold_drop_chance (1.0 = as authored)
+		double item_chance_multiplier = 1.0; // scales every drop list entry's chance; a testing dial
+		int spiral_ring_limit = 4;           // rings of the clockwise drop spiral round the corpse (4 = 81 tiles)
+		// plan 4.5a: a kill's secondary drops land together after one delay drawn in this range (ms); a max below
+		// the min reads as the min
+		int secondary_delay_min_ms = 1000;
+		int secondary_delay_max_ms = 2000;
+
+		[[nodiscard]] bool operator==(const drop_config&) const = default;
+	};
+
 	// HB-0770: the physical blow rules (worldserver.json combat.hit / .location / .absorb / .block / .critical;
 	// combat_stats_contract.md sect. 2.2). Defaults are the 1999 numbers unless the contract says otherwise.
 	struct physical_rules
@@ -195,6 +209,7 @@ namespace hb::server
 		criminal_config criminal;        // the criminal brand: mutual-combat window, per-kill increment, death decay
 		spell_tuning spells;             // spell-outcome dials the catalog has no column for
 		ranged_config ranged;            // a bow shot's reach and falloff
+		drop_config drops;               // HB-0875: what a creature kill drops
 
 		double corpse_linger_seconds = 1.5; // seconds a slain creature's body stays before the server retires it
 		// Tiles: the least aggro radius an aggressive creature gets, whatever sight_range its template authors

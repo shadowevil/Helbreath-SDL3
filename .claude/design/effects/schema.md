@@ -62,7 +62,18 @@ Spell level:
   disk, a `width` x `height` rectangle, or `path_width` along the caster-to-target line.
 - `end_burst` - a cluster fired once at the aim tile when the cast finishes, parsed as a small spell
   of its own: `count`, `jitter_ms` and a `spread`. `path_width` inside it is rejected with a warning,
-  because a burst is a cluster at a point and has no path to lie along.
+  because a burst is a cluster at a point and has no path to lie along. No shipped spell authors one
+  since HB-0883 (2026-11-05); the code stays.
+- `splash` (HB-0883, 2026-11-05) - per SERVER BEAT, `count` (1-8) shots on each of `tiles` (1-8, default 8:
+  distinct neighbours of the beat's tile, re-picked at random per beat) of the 8 tiles around the
+  beat's tile, each at a random point inside that tile, landing `jitter_ms` after the beat's own shot lands
+  (both jitter forms; item k = neighbour * count + shot, so prefer `{min,max}`). Its own `projectile` and
+  `impact` groups (same forms as the spell's; optional `speed_tiles`, default the spell's), stored beside the
+  spell def. Silent. Only `cast_beat` fires it; a local cast and a one-beat resolve do not. A look: no
+  footprint, and the server's splash damage names no tile. Only Blizzard authors one.
+- **A falling shot on a server beat lands ON the beat** (HB-0883): it launches at max(0, beat - fall), so a
+  beat closer than one fall lands one fall after the resolve. Blizzard's server lead (`spells.impact_lead_ms`
+  280) keeps every beat at least one fall out.
 
 **`count` and the `spread` FOOTPRINT are local-only on a server-driven cast** (measured 2026-09-06,
 `spell_player.cpp`). There are two entry points and they do not agree:

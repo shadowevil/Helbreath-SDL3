@@ -426,10 +426,62 @@ namespace hb::server
 			const int creature_type = dummy.creature_id;
 			static_cast<void>(
 				sim.apply_health_delta(dummy, -blow, struck_by(player), nullptr, now, damage_delivery::melee));
-			sim.credit_creature_kill(player, dummy, 0, now);
+
+			// HB-0880: two kills of the same type, each counted once - a melee kill that pays experience, and a spell
+			// outcome that grants none (Blizzard's shape: the funnel names the caster by id only).
+			constexpr std::uint32_t melee_victim_guid = dummy_guid + 1;
+			constexpr std::uint32_t spell_victim_guid = dummy_guid + 2;
+			constexpr int spell_victim_dx = 2;
+			constexpr double settle_seconds = 5.0;
+			constexpr int last_hp = 1; // any landed missile kills it
+			const auto add_frail = [&](std::uint32_t guid, int x, int y, int hp) -> npc&
+			{
+				npc frail = self_test_creature(guid, field->identity.id, x, y);
+				frail.entity.set_faction(game::faction::enemy);
+				frail.max_hp = hp;
+				frail.current_hp = hp;
+				return sim.add_npc(std::move(frail), now);
+			};
+			npc& melee_victim = add_frail(melee_victim_guid, centre.x - 1, centre.y, blow);
+			const health_outcome melee_kill = sim.apply_health_delta(melee_victim, -blow, struck_by(player), nullptr,
+			                                                         now, damage_delivery::melee);
+			const spell_definition* missile = rig.spells.definition_of_name("magic_missile");
+			bool spell_killed = false;
+			bool spell_paid_nothing = false;
+			if (missile != nullptr)
+			{
+				spell_definition no_experience = *missile;
+				for (spell_outcome_def& outcome : no_experience.outcomes)
+				{
+					outcome.grants_experience = false;
+				}
+				static_cast<void>(add_frail(spell_victim_guid, centre.x + spell_victim_dx, centre.y, last_hp));
+				const std::uint64_t experience_before = player.experience;
+				sim.schedule_spell_cast(sim.player_cast_caster(player, false, true, false), &player, no_experience,
+				                        centre.x + spell_victim_dx, centre.y, sim.m_next_cast_id++, std::string_view(),
+				                        now);
+				sim.advance_pending_casts(now + settle_seconds);
+				const npc* struck = sim.find_npc(spell_victim_guid);
+				spell_killed = struck != nullptr && struck->dead;
+				spell_paid_nothing = player.experience == experience_before;
+			}
+			check(melee_kill.killed && missile != nullptr && spell_killed && spell_paid_nothing,
+			      "player statistics: a melee kill and a no-experience spell kill both land (the spell pays nothing)");
+			// A summon's kill counts for nobody: the totals below stay at the two kills above.
+			npc summoned = self_test_creature(dummy_guid + 3, field->identity.id, centre.x - 2, centre.y);
+			summoned.entity.set_faction(game::faction::enemy);
+			summoned.max_hp = last_hp;
+			summoned.current_hp = last_hp;
+			summoned.summoner_character_id = character_id;
+			npc& summon_victim = sim.add_npc(std::move(summoned), now);
+			const health_outcome summon_kill = sim.apply_health_delta(summon_victim, -last_hp, struck_by(player),
+			                                                          nullptr, now, damage_delivery::melee);
+			check(summon_kill.killed, "player statistics: a summoned creature dies to the blow (it counts as no kill)");
 			sim.handle_use_item(player, net::use_item_request{.guid = potion_guid}, now);
 			const int hp = player.current_hp;
-			static_cast<void>(sim.apply_health_delta(player, -(hp + blow), struck_by(dummy), nullptr, now,
+			// looked up again: the adds above may have moved the roster
+			const npc& killer_dummy = *sim.find_npc(dummy_guid);
+			static_cast<void>(sim.apply_health_delta(player, -(hp + blow), struck_by(killer_dummy), nullptr, now,
 			                                         damage_delivery::other));
 
 			// The session block after a flush, as the writer folded the taps into it.
@@ -441,10 +493,12 @@ namespace hb::server
 			const statistics_totals& session = has_session ? flushed->session->counters : empty;
 			const std::uint32_t type_key = static_cast<std::uint32_t>(creature_type);
 			const std::uint32_t potion_key = static_cast<std::uint32_t>(potion_id);
-			const std::uint64_t dealt = static_cast<std::uint64_t>(blow);
-			check(has_session && session.stat(statistic::creature_kills) == 1 &&
-			          session.row(statistic_table::kills_by_creature, type_key) == 1,
-			      "player statistics: the credited kill counts once, in the total and by creature");
+			constexpr std::uint64_t player_kills = 2; // the melee kill and the spell kill
+			constexpr int dealing_blows = 2; // the dummy's and the melee kill's; a no-experience spell names no session
+			const std::uint64_t dealt = static_cast<std::uint64_t>(blow * dealing_blows + last_hp); // + the summon's 1 hp
+			check(has_session && session.stat(statistic::creature_kills) == player_kills &&
+			          session.row(statistic_table::kills_by_creature, type_key) == player_kills,
+			      "player statistics: every player kill counts once, experience or not, in the total and by creature (HB-0880)");
 			check(session.stat(statistic::damage_dealt_creatures) == dealt &&
 			          session.row(statistic_table::damage_to_creature, type_key) == dealt,
 			      "player statistics: the HP a blow took off a creature counts, in the total and by creature");
@@ -461,8 +515,8 @@ namespace hb::server
 			const std::optional<statistics_document> file = read_statistics(sim.m_statistics.file_of(character_id));
 			check(!sim.m_statistics.is_live(character_id) && file.has_value() && !file->session.has_value() &&
 			          file->recent_sessions.size() == 1 &&
-			          file->recent_sessions.front().counters.stat(statistic::creature_kills) == 1 &&
-			          file->lifetime.stat(statistic::creature_kills) == 1 &&
+			          file->recent_sessions.front().counters.stat(statistic::creature_kills) == player_kills &&
+			          file->lifetime.stat(statistic::creature_kills) == player_kills &&
 			          file->lifetime.row(statistic_table::item_uses, potion_key) == 1 &&
 			          file->lifetime.stat(statistic::deaths_by_creature) == 1 &&
 			          file->lifetime.stat(statistic::sessions) == 1,

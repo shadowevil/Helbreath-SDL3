@@ -195,7 +195,7 @@ namespace hb::client::settings_catalog
 
 		// --- the table: label, control, hint, section AND binding on one row, so a mismatch shows ---------
 
-		constexpr std::array<entry, 17> graphics_entries{{
+		constexpr std::array<entry, 18> graphics_entries{{
 			{setting_id::resolution, kind::dropdown, "settings.row_resolution", "settings.hint_resolution",
 			 section_display,
 			 [](const settings_bundle& values) {
@@ -298,6 +298,13 @@ namespace hb::client::settings_catalog
 				                                         ? light_tone::neutral
 				                                         : light_tone::warm;
 			 },
+			 live_graphics},
+
+			// read live by the light pass (HB-0884): ticked, effects and spells throw no light pool, their art still glows
+			{setting_id::no_effect_light_pools, kind::toggle, "settings.row_no_effect_light_pools",
+			 "settings.hint_no_effect_light_pools", section_quality,
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.no_effect_light_pools); },
+			 [](settings_bundle& values, setting_value chosen) { values.graphics.no_effect_light_pools = chosen.as_bool(); },
 			 live_graphics},
 
 			// read live by the world draw; the re-apply here is what persists it
@@ -682,6 +689,12 @@ namespace hb::client::settings_catalog
 			{setting_id::debug_grass_look, kind::toggle, "settings.row_debug_grass_look", "settings.hint_debug_grass_look",
 			 {}, [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_grass_look); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_grass_look = chosen.as_bool(); },
+			 session_only},
+			// HB-0884: the press map tinted over the world, read back from the GPU while ticked
+			{setting_id::debug_press_overlay, kind::toggle, "settings.row_debug_press_overlay",
+			 "settings.hint_debug_press_overlay", {},
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_press_overlay); },
+			 [](settings_bundle& values, setting_value chosen) { values.game.debug_press_overlay = chosen.as_bool(); },
 			 session_only},
 		});
 #endif

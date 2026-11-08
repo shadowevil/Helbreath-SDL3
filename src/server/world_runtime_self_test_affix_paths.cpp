@@ -384,7 +384,8 @@ namespace hb::server
 		sell.guid = picked_row->guid;
 		sell.quantity = 1;
 		sim.handle_shop_sell(player, sell);
-		const bool sold = !held_roll().has_value() && !player.buyback_pool.empty() &&
+		sim.self_test_land_shop_sales(); // HB-0885: the sale landed, so its credit is spendable
+		const bool sold =!held_roll().has_value() && !player.buyback_pool.empty() &&
 		                  player.buyback_pool.back().affix == minted;
 		net::shop_buyback_request back;
 		back.npc_guid = keeper_guid;

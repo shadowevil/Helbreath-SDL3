@@ -53,6 +53,31 @@ namespace hb::shared::db
 		std::int64_t bound = 0;
 	};
 
+	// One integer column strictly above a bound, AND-combined with a count's where: greater_than{"id", 41} (HB-0886). A
+	// NULL cell never matches. Bound into the statement, so an index whose columns end on it serves it.
+	struct greater_than
+	{
+		std::string column;
+		std::int64_t bound = 0;
+	};
+
+	// What select_grouped computes over a column (HB-0889). count_all is COUNT(*) and names no column.
+	enum class aggregate_kind : std::uint8_t
+	{
+		sum,
+		count,
+		count_all,
+		minimum,
+		maximum,
+	};
+
+	// One aggregate of select_grouped: aggregate{aggregate_kind::sum, "quantity"}; column is empty for count_all.
+	struct aggregate
+	{
+		aggregate_kind kind = aggregate_kind::count_all;
+		std::string column;
+	};
+
 	// One column matching any of a list, AND-combined with a read's where: one_of{"id", {7, 9, 12}} - a whole list of
 	// keys resolved in one statement (HB-0624). An empty list matches no row; a NULL in it matches nothing.
 	struct one_of
@@ -68,6 +93,13 @@ namespace hb::shared::db
 	{
 		std::string column;
 		std::vector<value> values;
+	};
+
+	// One column that must be NULL, AND-combined with a write's where: is_null{"character_id"} (HB-0886). The equality
+	// where cannot say it (`= NULL` matches no row).
+	struct is_null
+	{
+		std::string column;
 	};
 
 	// A bounded delete's batch (R47): at most `limit` rows (0 is refused), taken in `order` ascending, first column
@@ -448,6 +480,10 @@ namespace hb::shared::db
 		std::int64_t update(const std::string& table, const fields& values, const where& condition,
 		                    const not_one_of& excluded);
 
+		// The same update, held to the rows whose `unset.column` IS NULL: a compare-and-swap that claims a row once (HB-0886:
+		// a ledger row takes its character; 0 = already taken).
+		std::int64_t update(const std::string& table, const fields& values, const where& condition, const is_null& unset);
+
 		// Rows deleted, or -1 on failure.
 		std::int64_t remove(const std::string& table, const where& condition);
 
@@ -505,11 +541,21 @@ namespace hb::shared::db
 		// the model on a side in this view's schema, otherwise by Schemata. Empty on none or on failure (logged).
 		[[nodiscard]] row_set select_rows(const join_spec& join, const where& condition, int limit = 0);
 
+		// Grouped aggregates over the rows `condition` matches, one statement (HB-0889). Cells are the group columns, then
+		// the aggregates, in the order given; an integer SUM is int64; rows come ordered by the group columns. Columns are
+		// named as Schemata names them ("SUM(quantity)", "COUNT(*)"). Empty on none or on failure (logged).
+		[[nodiscard]] row_set select_grouped(const std::string& table, const std::vector<std::string>& group_columns,
+		                                     const std::vector<aggregate>& aggregates, const where& condition);
+
 		[[nodiscard]] std::int64_t count(const std::string& table, const where& condition);
+		// The rows `condition` AND `range.column > range.bound` matches, one statement; -1 on failure.
+		[[nodiscard]] std::int64_t count(const std::string& table, const where& condition, const greater_than& range);
 
 		// SELECT MAX over an integer column, for a server numbering new rows from MAX + 1 at boot (db_off_tick C6, Q5): 0
 		// when the table is empty (keys start at 1), -1 on failure.
 		[[nodiscard]] std::int64_t max_of(const std::string& table, const std::string& column);
+		// The same over the rows `condition` matches (HB-0886: an account's newest admitted login): 0 when none match.
+		[[nodiscard]] std::int64_t max_of(const std::string& table, const std::string& column, const where& condition);
 
 		// The data migrations this schema records as completely applied, as their ids (e.g. "0004_seed_world_content"),
 		// in id order: what a caller gates on. Empty when the history cannot be read (logged).

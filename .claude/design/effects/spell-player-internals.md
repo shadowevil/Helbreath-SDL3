@@ -350,7 +350,7 @@ briefly duplicated the 8.0 by hand, `max_layer_light_gain`, is gone), so the two
   emitter under the shot lays a tile pattern of its own).
 - **Two silent branches are silent on purpose.** An EMPTY display id is not a fault (`world.db` seeds
   `display_id ''` deliberately for statuses and spells whose cast has no art - see H16), and a resolved
-  spell with no `end_burst` is the common correct state (only blizzard carries one), so warning there would
+  spell with no `end_burst` is the common correct state (no spell carries one since HB-0883), so warning there would
   bury the fault the unknown-id branch exists to report.
 
 ## 12f. Sound plumbing

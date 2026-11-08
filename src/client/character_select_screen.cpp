@@ -431,17 +431,10 @@ namespace hb::client
 			m_overlay.show_message(lang::get("charselect.title"), lang::get("charselect.no_character"));
 			return;
 		}
-		hb::shared::net::enter_game_request request;
-		request.account = m_context.session.account;
-		request.password = m_context.session.password;
-		request.character = characters[static_cast<std::size_t>(m_selected_slot)].name;
-		m_pending = pending_request::enter_game;
-		const auto sign = [request](std::int32_t window_offset) mutable
-		{
-			request.build = hb::shared::net::make_build_token(hb::shared::net::enter_game_request::id, window_offset);
-			return request.serialize();
-		};
-		if (!m_request.begin_signed(sign, m_context.session))
+		// HB-0886: a fresh login first (same credentials, cached profile) mints the ledger row the entry spends
+		m_pending = pending_request::entry_login;
+		if (!m_request.begin_signed(login_screen::login_builder(m_context.session.account, m_context.session.password),
+		                            m_context.session))
 		{
 			finish_request("account.error_connect", false);
 			return;
@@ -459,6 +452,55 @@ namespace hb::client
 		}
 	}
 
+	bool character_select_screen::on_entry_login_response(const hb::shared::net::message& incoming)
+	{
+		const auto response = hb::shared::net::login_response::deserialize(incoming);
+		if (!response.has_value())
+		{
+			return false;
+		}
+		if (response->result == hb::shared::net::login_result::clock_skew && resend_after_skew(response->server_window))
+		{
+			return true; // resent once with the server's window
+		}
+		m_request.finish();
+		if (response->result != hb::shared::net::login_result::ok)
+		{
+			m_pending = pending_request::none;
+			m_overlay.show_message(lang::get("entergame.title"), login_screen::refusal_text(*response));
+			return true;
+		}
+		m_context.session.ledger_id = response->ledger_id;
+		send_entry_request(); // the busy overlay stays up: one more round trip
+		return true;
+	}
+
+	void character_select_screen::send_entry_request()
+	{
+		const auto& characters = m_context.session.characters;
+		if (static_cast<std::size_t>(m_selected_slot) >= characters.size())
+		{
+			m_pending = pending_request::none;
+			m_overlay.show_message(lang::get("charselect.title"), lang::get("charselect.no_character"));
+			return;
+		}
+		hb::shared::net::enter_game_request request;
+		request.account = m_context.session.account;
+		request.password = m_context.session.password;
+		request.character = characters[static_cast<std::size_t>(m_selected_slot)].name;
+		request.ledger_id = m_context.session.ledger_id; // HB-0886: the row the fresh login just minted
+		m_pending = pending_request::enter_game;
+		const auto sign = [request](std::int32_t window_offset) mutable
+		{
+			request.build = hb::shared::net::make_build_token(hb::shared::net::enter_game_request::id, window_offset);
+			return request.serialize();
+		};
+		if (!m_request.begin_signed(sign, m_context.session))
+		{
+			finish_request("account.error_connect", false);
+		}
+	}
+
 	std::string_view character_select_screen::pending_title_id() const
 	{
 		switch (m_pending)
@@ -467,6 +509,7 @@ namespace hb::client
 			return "charselect.delete_title";
 		case pending_request::change_password:
 			return "charselect.password_title";
+		case pending_request::entry_login:
 		case pending_request::enter_game:
 			return "entergame.title";
 		case pending_request::none:
@@ -517,6 +560,9 @@ namespace hb::client
 				break;
 			case pending_request::change_password:
 				answered = on_password_response(incoming);
+				break;
+			case pending_request::entry_login:
+				answered = on_entry_login_response(incoming);
 				break;
 			case pending_request::enter_game:
 				answered = on_enter_game_response(incoming);
@@ -643,6 +689,12 @@ namespace hb::client
 			                                             response->ticket, character);
 			return true;
 		}
+		if (response->result == hb::shared::net::enter_game_result::account_suspended)
+		{
+			m_request.finish();
+			m_overlay.show_message(lang::get(pending_title_id()), login_screen::suspended_text(response->suspended_until));
+			return true;
+		}
 		finish_request(enter_game_failure_id(response->result), false);
 		return true;
 	}
@@ -653,7 +705,9 @@ namespace hb::client
 		switch (result)
 		{
 		case enter_result::bad_credentials:
-			return "login.failed_credentials";
+			// HB-0886: the entry login accepted these credentials one round trip ago, so this refusal means a
+			// newer login of the account replaced the ledger row (the server sends bad_credentials for that)
+			return "entergame.failed_signed_in_elsewhere";
 		case enter_result::not_owner:
 			return "entergame.failed_not_owner";
 		case enter_result::position_invalid:
@@ -667,6 +721,8 @@ namespace hb::client
 			return "login.error_build_mismatch";
 		case enter_result::world_unavailable:
 			return "entergame.failed_unavailable";
+		case enter_result::account_banned:
+			return "login.error_banned";
 		case enter_result::ok:
 		case enter_result::server_error:
 		default:
