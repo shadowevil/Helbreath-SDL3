@@ -1,0 +1,24 @@
+{
+  "id": "HB-0891",
+  "summary": "Ledger: refused entry opening plus all-refused settles leaves a reused id's balance trusted at next entry",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    2,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-11-08T00:08:45Z",
+  "updated": "2026-11-08T00:08:45Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0890"
+    ]
+  },
+  "body": "Before enforce. After a refused entry `ledger_open`, the re-write stamps `updated_at` with the current time. If every settle of that bag is also refused for the rest of the session, the next entry reads the old (reused-id) balance as the character's own: grace adopts it, enforce would set the stack to it. Named in `.claude/design/plans/stack_ledger_contract.md` sect. 4.10 (HB-0890 residual).\n"
+}

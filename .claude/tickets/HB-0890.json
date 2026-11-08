@@ -1,7 +1,7 @@
 {
   "id": "HB-0890",
   "summary": "Entry waits out a ledger sweep instead of failing; ledger R10 before-enforce fixes",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,9 +11,11 @@
   ],
   "author": "pm",
   "created": "2026-11-07T23:20:55Z",
-  "updated": "2026-11-07T23:20:55Z",
+  "updated": "2026-11-08T00:08:50Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "612698d1"
+    ],
     "files": [
       ".claude/design/plans/stack_ledger_contract.md"
     ],
@@ -22,5 +24,12 @@
       "HB-0889"
     ]
   },
-  "body": "Follow-up to HB-0889 (user, 2026-11-07: \"Yes, build #2 and fix the R10 items too\").\n\n1. Delayed entry: a preload whose character was written since its read was queued (`written_since`,\n   `world_runtime_login_link.cpp`) is re-read instead of answered `server_error`, at most two re-reads, inside the\n   login server's reply window. Server-only; no wire change. Falls back to today's refusal past the cap.\n2. R10 (a): a sweep suspect whose rows all prove its own no longer moves its character's write serial.\n3. R10 (b): `m_character_last_write` entries for swept deleted characters are pruned.\n4. R10 (c): a self-test drives a refused entry `ledger_open` unit and proves the restored balances are not trusted\n   by the settle in enforce mode.\n\nContract: `.claude/design/plans/stack_ledger_contract.md` sect. 4.10, R10.\n"
+  "body": "Follow-up to HB-0889 (user, 2026-11-07: \"Yes, build #2 and fix the R10 items too\").\n\n1. Delayed entry: a preload whose character was written since its read was queued (`written_since`,\n   `world_runtime_login_link.cpp`) is re-read instead of answered `server_error`, at most two re-reads, inside the\n   login server's reply window. Server-only; no wire change. Falls back to today's refusal past the cap.\n2. R10 (a): a sweep suspect whose rows all prove its own no longer moves its character's write serial.\n3. R10 (b): `m_character_last_write` entries for swept deleted characters are pruned.\n4. R10 (c): a self-test drives a refused entry `ledger_open` unit and proves the restored balances are not trusted\n   by the settle in enforce mode.\n\nContract: `.claude/design/plans/stack_ledger_contract.md` sect. 4.10, R10.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-08T00:08:45Z",
+      "body": "Done on 612698d1. Three Opus review rounds (PASS; round 1 and 2 should-fixes applied: untrusted mark cleared on settle, re-mark only corrected keys of the same load generation). Debug build clean; world self-test 4093/4093 incl. cases 21-23. DEV restarted 18:06: 0 ERROR, 30 balances resumed, 162 types, grace mode. Not exercised with live clients."
+    }
+  ]
 }
