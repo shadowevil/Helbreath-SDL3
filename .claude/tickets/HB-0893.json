@@ -1,7 +1,7 @@
 {
   "id": "HB-0893",
   "summary": "Stack row with a backdated last_updated opens silently as an opening balance",
-  "status": "open",
+  "status": "done",
   "severity": "high",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,14 +11,28 @@
   ],
   "author": "pm",
   "created": "2026-11-08T03:07:59Z",
-  "updated": "2026-11-08T03:07:59Z",
+  "updated": "2026-11-08T06:45:41Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "894029e9"
+    ],
     "files": [],
     "tickets": [],
     "relates_to": [
       "HB-0887"
     ]
   },
-  "body": "Found by the dupe simulation 2026-11-07 (code read, not yet run live). A new stack row of a type the character has no balance for, with `last_updated` set before that type's `stack_ledger_types.opened_at`, is opened silently as an opening balance: `open_ledger_holder` (`src/server/world_runtime_ledger.cpp:763`) credits source 1, logs info, writes no correction or flag. The timestamp is forgeable, so any amount is accepted. Planned test 6 confirms it live.\n"
+  "body": "Found by the dupe simulation 2026-11-07 (code read, not yet run live). A new stack row of a type the character has no balance for, with `last_updated` set before that type's `stack_ledger_types.opened_at`, is opened silently as an opening balance: `open_ledger_holder` (`src/server/world_runtime_ledger.cpp:763`) credits source 1, logs info, writes no correction or flag. The timestamp is forgeable, so any amount is accepted. Planned test 6 confirms it live.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-08T05:26:58Z",
+      "body": "Confirmed live 2026-11-07 23:20 (dupe sim test 6b, grace mode): new stack row item 41 x7 with last_updated 1794000000 (< opened_at 1794039742) logged `[INFO] ledger: bag 32 opened with 7 of item 41`, wrote balance (1,32,41,7), no correction, no flag. Contrast: same with last_updated = now was recorded as a correction. Path: `open_ledger_holder` world_runtime_ledger.cpp 762-768; `since` comes from the row's own last_updated (`check_entry_ledger` 778-782, 822-823). All 162 types have opened_at 1794039742. Also confirmed test 5: enforce sets forged +1000 / -500 back to the ledger with flag_kind 2. User 2026-11-07: \"fix HB-0892 and HB-0893\"."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-08T06:45:40Z",
+      "body": "Done on 894029e9 (HB-0892 + HB-0893 together). Three Opus review rounds (final PASS). Debug build clean; world self-test 4108/4108; world_boot_verify PASS; DEV boot 00:42 clean (0 ERROR, 162 types, grace). Live re-run 2026-11-08 00:44 (Pool02, grace): a copied dagger with no provenance was quarantined + flagged kind 1, original kept, one Dagger in game; a dagger row raised to 4 kept 1, quarantined 3, flagged; a backdated potion stack recorded a stack_corrections row instead of the old silent opening; a control entry with no forgery wrote nothing. DEV restored from snapshot 20261108-004233-hb0892-before-boot afterwards. Not exercised on real data: a type joining or leaving ledger coverage at boot (self-test only). Left open: HB-0894."
+    }
+  ]
 }
