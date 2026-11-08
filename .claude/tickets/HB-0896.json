@@ -1,7 +1,7 @@
 {
   "id": "HB-0896",
   "summary": "Warehouse: per-character and shared item storage at Howard",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "project",
   "target_patch": "next",
@@ -13,9 +13,11 @@
   ],
   "author": "user",
   "created": "2026-11-08T17:41:57Z",
-  "updated": "2026-11-08T19:25:41Z",
+  "updated": "2026-11-08T19:25:59Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "19ebef09"
+    ],
     "files": [
       "working/analysis/warehouse/warehouse_list.png",
       "stage/server/db/player/0008_player_items.sql"
