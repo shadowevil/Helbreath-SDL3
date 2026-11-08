@@ -83,6 +83,10 @@ namespace hb::server
 		constexpr std::uint64_t settled_sword_guid = 885121;
 		constexpr std::uint32_t carol_gold = 500;
 		constexpr std::uint64_t refill_gold_guid = 885122;
+		constexpr std::uint64_t adopted_guid = 885123;      // a row of a type a refused boot left unrecorded
+		constexpr std::uint64_t forged_units_guid = 885124; // a recorded whole row whose quantity was raised
+		constexpr std::uint64_t turned_guid = 885125;       // a stack of a type made whole at a boot
+		constexpr std::int64_t legacy_pool_id = 88591;      // a whole pool row sold before ids were kept
 
 		self_test_rig rig(world, maps);
 		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
@@ -442,25 +446,60 @@ namespace hb::server
 		check(taken == 1 && removes_provenance,
 		      "provenance destruction: /removeitem of a whole non-equipment item deletes its provenance in the same unit");
 
-		// --- 8. the entry check: an unrecorded whole row is adopted; one also on the ground goes to the verdict ---
+		// --- 8. HB-0892 the entry check: a whole row no path recorded is forged; one also on the ground is contested ---
+		const auto inserts_provenance = [](const write_unit& unit, std::uint64_t guid)
+		{
+			return std::ranges::any_of(unit.ops, [guid](const write_op& op)
+			                           {
+				                           return op.kind == write_kind::insert && op.table == item_provenance_table &&
+				                                  op.values.at(std::string(item_uid_column)) ==
+				                                      value{static_cast<std::int64_t>(guid)};
+			                           });
+		};
 		hold(alice, unrecorded_guid, trinket, 1);
+		bag_row(unrecorded_guid, trinket_id, alice_account, alice_character); // a copy under a new guid, no provenance
 		hold(alice, contested_guid, trinket, 1); // stands for an id the ground also holds
 		item_presence presence;
 		presence.ground_rows[static_cast<std::int64_t>(contested_guid)] = 1;
 		presence.provenance[static_cast<std::int64_t>(contested_guid)] = item_holder::player_items;
 		write_unit fixups;
 		sim.check_entry_items(alice, presence, fixups);
-		const bool adopted = std::ranges::any_of(fixups.ops, [](const write_op& op)
-		                                         {
-			                                         return op.kind == write_kind::insert && op.table == item_provenance_table &&
-			                                                op.values.at(std::string(item_uid_column)) ==
-			                                                    value{static_cast<std::int64_t>(unrecorded_guid)} &&
-			                                                !op.values.contains("origin_kind");
-		                                         });
-		check(adopted && sim.item_frozen(static_cast<std::int64_t>(contested_guid)) &&
-		          !sim.item_frozen(static_cast<std::int64_t>(unrecorded_guid)),
-		      "provenance entry: a whole row with no provenance is adopted (origin unknown); an id the ground also holds is "
-		      "frozen for the verdict");
+		check(!inserts_provenance(fixups, unrecorded_guid) && sim.item_frozen(static_cast<std::int64_t>(contested_guid)) &&
+		          sim.item_frozen(static_cast<std::int64_t>(unrecorded_guid)),
+		      "provenance entry: a whole row with no provenance is not adopted - it goes to the verdict, as an id the "
+		      "ground also holds does");
+		const auto alice_flags = count_rows(schema_kind::player, flag_events_table, {{"account_id", alice_account}});
+		sim.apply_item_verdict(static_cast<std::int64_t>(unrecorded_guid),
+		                       load_item_copies(store, static_cast<std::int64_t>(unrecorded_guid)));
+		const std::optional<write_unit> forged_quarantine = last_unit(unit_item_quarantine);
+		check(forged_quarantine.has_value() && land(*forged_quarantine) && !holds(alice, unrecorded_guid) &&
+		          count_rows(schema_kind::player, item_quarantine_table,
+		                     {{"item_uid", static_cast<std::int64_t>(unrecorded_guid)}}) == 1 &&
+		          count_rows(schema_kind::player, flag_events_table, {{"account_id", alice_account}}) == alice_flags + 1 &&
+		          holder_of(unrecorded_guid) == static_cast<std::int64_t>(item_holder::quarantined) &&
+		          !stored(schema_kind::player, player_items_table, "guid", static_cast<std::int64_t>(unrecorded_guid), "guid")
+		               .has_value(),
+		      "provenance forged copy: one copy with no provenance is quarantined, its holder flagged (kind 1), the bag "
+		      "row gone - the same outcome as a second copy of one id");
+		{
+			// a boot whose unit was refused left a type made whole unrecorded: that run still adopts its rows
+			hold(alice, adopted_guid, trinket, 1);
+			sim.m_whole_adopt_fallback.insert(trinket_id);
+			item_presence recorded;
+			for (const net::inventory_item& row : alice.inventory)
+			{
+				if (row.guid != adopted_guid)
+				{
+					recorded.provenance[static_cast<std::int64_t>(row.guid)] = item_holder::player_items;
+				}
+			}
+			write_unit lazy;
+			sim.check_entry_items(alice, recorded, lazy);
+			check(inserts_provenance(lazy, adopted_guid) && !sim.item_frozen(static_cast<std::int64_t>(adopted_guid)),
+			      "provenance fallback: after a refused boot unit, a row of a type it made whole is adopted, origin unknown");
+			sim.m_whole_adopt_fallback.clear();
+			std::erase_if(alice.inventory, [](const net::inventory_item& row) { return row.guid == adopted_guid; });
+		}
 
 		// --- 9. a frozen id goes nowhere: the drop is refused and nothing is queued ---
 		const auto drops_before = count_units(unit_drop);
@@ -495,15 +534,57 @@ namespace hb::server
 			legacy.y = field->centre.y;
 			legacy.quantity = split_units;
 			sim.m_ground_items.push_back(legacy);
+			// HB-0892: the gem was a stack until this boot; the trinket rows were whole before it
+			ground_item no_id = legacy;
+			no_id.instance_id = sim.m_next_ground_item_id++;
+			no_id.item_id = trinket_id;
+			no_id.quantity = 1;
+			sim.m_ground_items.push_back(no_id);
+			ground_item raised = no_id;
+			raised.instance_id = sim.m_next_ground_item_id++;
+			raised.quantity = split_units;
+			raised.item_uid = static_cast<std::int64_t>(forged_units_guid) + 1;
+			sim.m_ground_item_uids[*raised.item_uid] = raised.instance_id;
+			sim.m_ground_items.push_back(raised);
+			const auto adoptions_before = count_units(unit_ground_adoption);
+			sim.m_whole_since_boot = {gem_id};
 			sim.adopt_ground_items();
+			sim.m_whole_since_boot.clear();
 			std::vector<std::int64_t> split = uids_of(gem_id);
 			std::ranges::sort(split);
 			const bool distinct = std::ranges::adjacent_find(split) == split.end();
 			check(split.size() == static_cast<std::size_t>(split_units) && distinct &&
 			          std::ranges::all_of(split, [&sim](std::int64_t uid) { return sim.m_ground_item_uids.contains(uid); }),
-			      "provenance split: a legacy whole ground row of 3 units becomes 3 rows of 1, each with its own id");
+			      "provenance split: a ground stack of a type made whole at this boot becomes 3 rows of 1, each with its "
+			      "own id");
+			const auto pile = [&sim](std::uint32_t instance_id)
+			{
+				return std::ranges::find_if(sim.m_ground_items, [instance_id](const ground_item& item)
+				                            { return item.instance_id == instance_id; });
+			};
+			std::size_t quarantined_units = 0;
+			std::size_t ground_flags = 0;
+			const std::vector<write_unit> boot_units = rig.writer.self_test_outgoing_units();
+			for (const write_unit& unit : boot_units)
+			{
+				for (const write_op& op : unit.ops)
+				{
+					if (unit.label == unit_ground_adoption && op.table == item_quarantine_table)
+					{
+						quarantined_units += static_cast<std::size_t>(std::get<std::int64_t>(op.values.at("quantity")));
+					}
+					ground_flags += unit.label == unit_ground_adoption && op.table == flag_events_table ? 1 : 0;
+				}
+			}
+			check(pile(no_id.instance_id) == sim.m_ground_items.end() && pile(raised.instance_id) != sim.m_ground_items.end() &&
+			          pile(raised.instance_id)->quantity == 1 && quarantined_units == static_cast<std::size_t>(split_units) &&
+			          ground_flags == 0 && count_units(unit_ground_adoption) > adoptions_before,
+			      "provenance forged ground: a whole row with no id is quarantined and leaves the ground; a recorded row of 3 "
+			      "keeps its id on 1 unit and the other 2 are quarantined; nobody is flagged");
 		}
 		{
+			// HB-0892: a recorded whole row and a pool row with an id were each made as one unit; their extra units are
+			// forged. A pool row sold before ids were kept is adopted and split as before.
 			hold(alice, split_guid, trinket, static_cast<std::uint32_t>(split_units));
 			buyback_pool_row pooled_block;
 			pooled_block.id = pool_split_id;
@@ -513,8 +594,15 @@ namespace hb::server
 			pooled_block.sale_value = split_sale_value;
 			pooled_block.item_uid = static_cast<std::int64_t>(pool_split_uid);
 			alice.buyback_pool.push_back(pooled_block);
+			buyback_pool_row legacy_block = pooled_block;
+			legacy_block.id = legacy_pool_id;
+			legacy_block.item_uid.reset();
+			alice.buyback_pool.push_back(legacy_block);
 			item_presence own;
-			own.provenance[static_cast<std::int64_t>(split_guid)] = item_holder::player_items;
+			for (const net::inventory_item& row : alice.inventory)
+			{
+				own.provenance[static_cast<std::int64_t>(row.guid)] = item_holder::player_items;
+			}
 			own.provenance[static_cast<std::int64_t>(pool_split_uid)] = item_holder::buyback_history;
 			own.buyback_rows[static_cast<std::int64_t>(pool_split_uid)] = 1;
 			write_unit split_fixups;
@@ -525,45 +613,97 @@ namespace hb::server
 			}
 			sim.check_entry_items(alice, own, split_fixups);
 			const auto kept = sim.find_inventory_item(alice, split_guid);
-			std::set<std::int64_t> fresh; // every id the split minted, in the bag and in the pool
-			for (const net::inventory_item& row : alice.inventory)
+			const bool bag_minted = std::ranges::any_of(alice.inventory, [&held_before](const net::inventory_item& row)
+			                                            { return !held_before.contains(row.guid); });
+			std::vector<std::int64_t> pulled; // the quantity of each quarantine row
+			std::size_t flags = 0;
+			for (const write_op& op : split_fixups.ops)
 			{
-				if (!held_before.contains(row.guid))
+				if (op.table == item_quarantine_table)
 				{
-					fresh.insert(static_cast<std::int64_t>(row.guid));
+					pulled.push_back(std::get<std::int64_t>(op.values.at("quantity")));
 				}
+				flags += op.table == flag_events_table ? 1 : 0;
 			}
-			std::set<std::int64_t> pool_uids;
-			int pool_units = 0;
-			int pool_value = 0;
+			int legacy_units = 0;
+			int legacy_value = 0;
+			std::set<std::int64_t> legacy_uids;
+			const buyback_pool_row* forged_pool = nullptr;
 			for (const buyback_pool_row& row : alice.buyback_pool)
 			{
-				if (row.item_id == trinket_id && row.item_uid.has_value())
+				if (row.id == pool_split_id)
 				{
-					pool_uids.insert(*row.item_uid);
-					pool_units += row.quantity;
-					pool_value += row.sale_value;
-					if (*row.item_uid != static_cast<std::int64_t>(pool_split_uid))
-					{
-						fresh.insert(*row.item_uid);
-					}
+					forged_pool = &row;
+				}
+				else if (row.item_id == trinket_id && row.item_uid.has_value() &&
+				         *row.item_uid != static_cast<std::int64_t>(pool_split_uid))
+				{
+					legacy_uids.insert(*row.item_uid);
+					legacy_units += row.quantity;
+					legacy_value += row.sale_value;
 				}
 			}
-			const bool all_recorded = std::ranges::all_of(fresh, [&split_fixups](std::int64_t uid)
-			                                              {
-				                                              return std::ranges::any_of(split_fixups.ops, [uid](const write_op& op)
-				                                                                         {
-					                                                                         return op.kind == write_kind::insert &&
-					                                                                                op.table == item_provenance_table &&
-					                                                                                op.values.at(std::string(item_uid_column)) == value{uid};
-				                                                                         });
-			                                              });
-			check(kept != alice.inventory.end() && kept->quantity == 1 &&
-			          fresh.size() == static_cast<std::size_t>(2 * (split_units - 1)) && all_recorded &&
-			          pool_uids.size() == static_cast<std::size_t>(split_units) && pool_units == split_units &&
-			          pool_value == split_sale_value,
-			      "provenance split: at entry a whole bag row and a whole pool row of 3 units become 3 rows each, the extra "
-			      "units minted fresh ids with provenance, the sale value kept whole");
+			const bool legacy_recorded = std::ranges::all_of(legacy_uids, [&split_fixups](std::int64_t uid)
+			                                                 {
+				                                                 return std::ranges::any_of(split_fixups.ops, [uid](const write_op& op)
+				                                                                            {
+					                                                                            return op.kind == write_kind::insert &&
+					                                                                                   op.table == item_provenance_table &&
+					                                                                                   op.values.at(std::string(item_uid_column)) == value{uid};
+				                                                                            });
+			                                                 });
+			const auto unit_value = split_sale_value / split_units;
+			check(kept != alice.inventory.end() && kept->quantity == 1 && !bag_minted && forged_pool != nullptr &&
+			          forged_pool->quantity == 1 &&
+			          forged_pool->sale_value == split_sale_value - unit_value * (split_units - 1) &&
+			          pulled == std::vector<std::int64_t>{split_units - 1, split_units - 1} && flags == 2,
+			      "provenance forged units: a recorded whole bag row and a pool row with an id, each of 3 units, keep 1 unit "
+			      "under their id; the other 2 of each are quarantined and the holder flagged, nothing minted");
+			check(legacy_uids.size() == static_cast<std::size_t>(split_units) && legacy_units == split_units &&
+			          legacy_value == split_sale_value && legacy_recorded,
+			      "provenance legacy pool row: a whole pool row of 3 sold before ids were kept is adopted and becomes 3 rows, "
+			      "each with its own id and provenance, the sale value kept whole");
+		}
+
+		// --- 11b. HB-0892 a boot that makes a type whole records every row of it, a stack one row a unit ---
+		{
+			turned_whole_row worn_stack;
+			worn_stack.guid = static_cast<std::int64_t>(turned_guid);
+			worn_stack.account_id = bob_account;
+			worn_stack.character_id = bob_character;
+			worn_stack.item_id = gem_id;
+			worn_stack.quantity = split_units;
+			worn_stack.location = static_cast<std::int64_t>(game::item_location::equipped);
+			worn_stack.worn_slot = static_cast<std::int64_t>(game::equip_position::right_hand);
+			turned_whole_row recorded_one = worn_stack;
+			recorded_one.guid = static_cast<std::int64_t>(turned_guid) + 1;
+			recorded_one.quantity = 1;
+			recorded_one.recorded = true;
+			write_unit boot;
+			sim.record_turned_whole_rows(boot, turned_whole_read{.rows = {worn_stack, recorded_one}});
+			std::size_t provenance_rows = 0;
+			std::size_t minted_rows = 0;
+			bool minted_in_bag = true;
+			bool kept_one = false;
+			for (const write_op& op : boot.ops)
+			{
+				provenance_rows += op.table == item_provenance_table && op.kind == write_kind::insert ? 1 : 0;
+				if (op.table == player_items_table && op.kind == write_kind::insert)
+				{
+					++minted_rows;
+					minted_in_bag = minted_in_bag &&
+					                op.values.at("location") == value{static_cast<std::int64_t>(game::item_location::inventory)} &&
+					                op.values.at("quantity") == value{std::int64_t{1}};
+				}
+				kept_one = kept_one || (op.table == player_items_table && op.kind == write_kind::update &&
+				                        op.condition.at("guid") == value{static_cast<std::int64_t>(turned_guid)} &&
+				                        op.values.at("quantity") == value{std::int64_t{1}});
+			}
+			check(provenance_rows == static_cast<std::size_t>(split_units) &&
+			          minted_rows == static_cast<std::size_t>(split_units - 1) && minted_in_bag && kept_one &&
+			          inserts_provenance(boot, turned_guid) && !inserts_provenance(boot, turned_guid + 1),
+			      "provenance boot: a stack of a type made whole keeps 1 unit under its guid and gets its provenance; the "
+			      "other 2 become bag rows of 1, each with its own provenance; a recorded row is left");
 		}
 
 		// --- 12. a refused sale puts the bag row, the pool and the gold back (gold writes the absolute quantity) ---

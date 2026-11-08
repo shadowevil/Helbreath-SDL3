@@ -85,6 +85,11 @@ namespace hb::server
 		}
 		row.level = first_level;
 		row.starter_items_granted = true; // HB-0629: an existing character, so the entry grants no creation set
+		// HB-0892: every path records a whole row's provenance with it, so the scripted rows arrive recorded
+		for (const stored_item& item : items)
+		{
+			entry.character.presence.provenance[item.guid] = hb::shared::game::item_holder::player_items;
+		}
 		entry.character.items = std::move(items);
 		hb::shared::net::world_enter_request request;
 		request.character = entry.character_name;

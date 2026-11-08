@@ -1,0 +1,24 @@
+{
+  "id": "HB-0894",
+  "summary": "Whole buy-back row with no item_uid is still adopted at entry (forgeable)",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    2,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-11-08T05:59:05Z",
+  "updated": "2026-11-08T05:59:05Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0892"
+    ]
+  },
+  "body": "Left open by HB-0892. A whole buy-back row (`hb_gamedata.buyback_history`) with no item_uid is still adopted at entry (given a fresh id), so a forged buy-back row with no uid gets through. DEV holds 20 legacy NULL-uid whole buy-back rows (from before HB-0885), which is why the adoption stays. Fix options: backfill those rows once (a data migration giving each a provenance row and uid), then treat a NULL-uid whole buy-back row like a no-provenance bag row (quarantine + flag kind 1).\n"
+}

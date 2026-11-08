@@ -783,12 +783,13 @@ namespace hb::server
 		load_ground_items(gamedata);
 		load_town_treasuries(gamedata);
 		// HB-0887: the ledger after every holder it opens (ground piles, treasuries)
-		if (!load_stack_ledger(player))
+		if (!load_stack_ledger(player, gamedata))
 		{
 			m_game_listener.close();
 			m_interserver_listener.close();
 			return 1;
 		}
+		adopt_ground_items(); // HB-0885 / HB-0892: after the ledger, which names the types made whole at this boot
 		audit_placeable_items();
 		load_placed_objects(player); // HB-0660: the campfires placed before the restart that have not yet expired
 		null_dead_affix_ids(); // HB-0840 F.10: an affix deleted while the server was down leaves no id behind

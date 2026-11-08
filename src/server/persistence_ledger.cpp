@@ -1,16 +1,20 @@
 #include "persistence_ledger.h"
 
+#include "item_affix.h"
 #include "persistence_character.h"
 #include "persistence_mail.h"
 #include "persistence_player.h"
 #include "persistence_provenance.h"
 
+#include "shared/game/item.h"
 #include "shared/util/log.h"
 #include "shared/util/unix_time.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <exception>
+#include <functional>
+#include <set>
 #include <string>
 
 namespace hb::server
@@ -153,43 +157,58 @@ namespace hb::server
 		}
 	}
 
-	bool read_all_balances(hb::shared::db::database& player, ledger_holder kind, std::vector<stored_balance>& into)
+	bool read_all_balances(row_source& source, ledger_holder kind, std::vector<stored_balance>& into)
 	{
-		const std::int64_t read = player.for_each_row(
-			std::string(stack_balances_table), balance_columns(),
-			{{std::string(holder_kind_name), static_cast<std::int64_t>(kind)}},
-			[&into, kind](const hb::shared::db::live_row& row)
+		try
+		{
+			const auto rows = source.select(schema_kind::player, std::string(stack_balances_table), balance_columns(),
+			                                {{std::string(holder_kind_name), static_cast<std::int64_t>(kind)}});
+			if (!rows.has_value())
 			{
-				constexpr hb::shared::db::column_index id_at = 1;
-				constexpr hb::shared::db::column_index item_at = 2;
-				constexpr hb::shared::db::column_index quantity_at = 3;
-				into.push_back({.key = {.account = {.kind = kind, .id = row.int64(id_at)}, .item_id = row.int64(item_at)},
-				                .quantity = row.int64(quantity_at)});
-				return true;
-			});
-		return read >= 0 && player.last_failure().kind == hb::shared::db::failure_kind::none;
+				return false;
+			}
+			for (const hb::shared::db::row_set::row_view stored : *rows)
+			{
+				const strict_row row(*rows, stored);
+				into.push_back({.key = {.account = {.kind = kind, .id = row.integer(holder_id_name)},
+				                        .item_id = row.integer(item_id_name)},
+				                .quantity = row.integer(quantity_name),
+				                .updated_at = row.nullable_integer(updated_at_name)});
+			}
+			return true;
+		}
+		catch (const std::exception& error)
+		{
+			log::error("ledger: the boot balance read failed: {}", error.what());
+			return false;
+		}
 	}
 
 	// --- S6 ---
 
-	std::optional<std::map<std::int64_t, std::optional<std::int64_t>>> read_ledger_types(hb::shared::db::database& player)
+	std::optional<std::map<std::int64_t, std::optional<std::int64_t>>> read_ledger_types(row_source& source)
 	{
-		std::map<std::int64_t, std::optional<std::int64_t>> types;
-		const std::int64_t read = player.for_each_row(
-			std::string(stack_ledger_types_table), {std::string(item_id_name), std::string(opened_at_name)}, {},
-			[&types](const hb::shared::db::live_row& row)
-			{
-				constexpr hb::shared::db::column_index item_at = 0;
-				constexpr hb::shared::db::column_index opened_at = 1;
-				types[row.int64(item_at)] =
-					row.is_null(opened_at) ? std::nullopt : std::optional<std::int64_t>(row.int64(opened_at));
-				return true;
-			});
-		if (read < 0 || player.last_failure().kind != hb::shared::db::failure_kind::none)
+		try
 		{
+			const auto rows = source.select(schema_kind::player, std::string(stack_ledger_types_table),
+			                                {std::string(item_id_name), std::string(opened_at_name)}, {});
+			if (!rows.has_value())
+			{
+				return std::nullopt;
+			}
+			std::map<std::int64_t, std::optional<std::int64_t>> types;
+			for (const hb::shared::db::row_set::row_view stored : *rows)
+			{
+				const strict_row row(*rows, stored);
+				types[row.integer(item_id_name)] = row.nullable_integer(opened_at_name);
+			}
+			return types;
+		}
+		catch (const std::exception& error)
+		{
+			log::error("ledger: stack_ledger_types could not be read: {}", error.what());
 			return std::nullopt;
 		}
-		return types;
 	}
 
 	write_op ledger_type_write(std::int64_t item_id, std::int64_t opened_at)
@@ -205,6 +224,247 @@ namespace hb::server
 	{
 		return write_op{write_kind::remove, schema_kind::player, std::string(stack_ledger_types_table), {},
 		                {{std::string(item_id_name), item_id}}};
+	}
+
+	namespace
+	{
+		[[nodiscard]] hb::shared::db::one_of list_of(std::string_view column, const std::set<std::int64_t>& ids)
+		{
+			return hb::shared::db::one_of{std::string(column), {ids.begin(), ids.end()}};
+		}
+
+		// One read; false when it failed (the caller then fails the boot).
+		[[nodiscard]] bool each_row(row_source& source, schema_kind schema, std::string_view table,
+		                            const std::vector<std::string>& columns, const std::optional<hb::shared::db::one_of>& list,
+		                            const std::function<void(const strict_row&)>& visit)
+		{
+			const auto rows = list.has_value() ? source.select(schema, std::string(table), columns, {}, *list)
+			                                   : source.select(schema, std::string(table), columns, {});
+			if (!rows.has_value())
+			{
+				return false;
+			}
+			for (const hb::shared::db::row_set::row_view stored : *rows)
+			{
+				visit(strict_row(*rows, stored));
+			}
+			return true;
+		}
+
+		// The buy-back stack rows of `types` (no affix, no id): row -> units.
+		[[nodiscard]] bool read_pool_stacks(row_source& source, const std::optional<hb::shared::db::one_of>& types,
+		                                    std::map<ledger_key, std::int64_t>& into)
+		{
+			return each_row(source, schema_kind::gamedata, buyback_history_table,
+			                {std::string(buyback_history_key), std::string(item_id_name), std::string(quantity_name),
+			                 std::string(affix_id_column), std::string(item_uid_column)},
+			                types,
+			                [&into](const strict_row& row)
+			                {
+				                if (row.nullable_integer(affix_id_column).has_value() ||
+				                    row.nullable_integer(item_uid_column).has_value())
+				                {
+					                return;
+				                }
+				                const std::int64_t quantity = row.integer(quantity_name);
+				                if (quantity > 0)
+				                {
+					                into[{.account = {.kind = ledger_holder::buyback, .id = row.integer(buyback_history_key)},
+					                      .item_id = row.integer(item_id_name)}] += quantity;
+				                }
+			                });
+		}
+	} // namespace
+
+	std::optional<joining_holdings> read_joining_holdings(row_source& source, const std::set<std::int64_t>& types,
+	                                                      std::int64_t gold_item_id)
+	{
+		joining_holdings found;
+		if (types.empty())
+		{
+			return found;
+		}
+		using hb::shared::game::item_location;
+		const auto add = [&found](ledger_holder kind, std::int64_t id, std::int64_t item_id, std::int64_t quantity)
+		{
+			if (quantity > 0)
+			{
+				found.held[{.account = {.kind = kind, .id = id}, .item_id = item_id}] += quantity;
+			}
+		};
+		try
+		{
+			// Each plain row as the holder its location names (contract 1; 0009's grouping).
+			const bool rows = each_row(
+				source, schema_kind::player, player_items_table,
+				{"character_id", "account_id", std::string(item_id_name), std::string(quantity_name), "location",
+			     std::string(mail_letter_id_column), std::string(affix_id_column)},
+				list_of(item_id_name, types),
+				[&add](const strict_row& row)
+				{
+					if (row.nullable_integer(affix_id_column).has_value())
+					{
+						return; // an affixed copy is whole: provenance, never the ledger
+					}
+					const std::int64_t location = row.integer("location");
+					const std::int64_t item_id = row.integer(item_id_name);
+					const std::int64_t quantity = row.integer(quantity_name);
+					const std::optional<std::int64_t> character = row.nullable_integer("character_id");
+					const std::optional<std::int64_t> letter = row.nullable_integer(mail_letter_id_column);
+					const bool carried = location == static_cast<std::int64_t>(item_location::inventory) ||
+					                     location == static_cast<std::int64_t>(item_location::equipped);
+					if (carried && character.has_value())
+					{
+						add(ledger_holder::bag, *character, item_id, quantity);
+					}
+					else if (location == static_cast<std::int64_t>(item_location::storage))
+					{
+						add(ledger_holder::storage, row.integer("account_id"), item_id, quantity);
+					}
+					else if (location == static_cast<std::int64_t>(item_location::mail) && letter.has_value())
+					{
+						add(ledger_holder::letter, *letter, item_id, quantity);
+					}
+				});
+			const bool letters =
+				!types.contains(gold_item_id) ||
+				each_row(source, schema_kind::player, mail_letters_table, {std::string(mail_letters_key), "gold"},
+				         std::nullopt,
+				         [&add, gold_item_id](const strict_row& row)
+				         { add(ledger_holder::letter, row.integer(mail_letters_key), gold_item_id, row.integer("gold")); });
+			if (!rows || !letters || !read_pool_stacks(source, list_of(item_id_name, types), found.held))
+			{
+				return std::nullopt;
+			}
+			for (const ledger_holder kind :
+			     {ledger_holder::bag, ledger_holder::storage, ledger_holder::letter, ledger_holder::buyback})
+			{
+				std::vector<stored_balance> all;
+				if (!read_all_balances(source, kind, all))
+				{
+					return std::nullopt;
+				}
+				for (const stored_balance& balance : all)
+				{
+					if (types.contains(balance.key.item_id))
+					{
+						found.balances.push_back(balance);
+					}
+				}
+			}
+			return found;
+		}
+		catch (const std::exception& error)
+		{
+			log::error("ledger: the joining types' holders could not be read: {}", error.what());
+			return std::nullopt;
+		}
+	}
+
+	std::optional<turned_whole_read> read_turned_whole_rows(row_source& source, const std::set<std::int64_t>& types)
+	{
+		turned_whole_read found;
+		if (types.empty())
+		{
+			return found;
+		}
+		try
+		{
+			const bool rows = each_row(
+				source, schema_kind::player, player_items_table,
+				{std::string(player_items_key), "account_id", "character_id", std::string(item_id_name),
+			     std::string(quantity_name), "location", "worn_slot", std::string(mail_letter_id_column), "pos_x",
+			     "pos_y", "pos_z", "current_durability", "usage_count", "is_soulbound", "color_id", "obtained_when",
+			     std::string(affix_id_column)},
+				list_of(item_id_name, types),
+				[&found](const strict_row& row)
+				{
+					if (row.nullable_integer(affix_id_column).has_value())
+					{
+						return; // an affixed copy was whole all along: its provenance was written with it
+					}
+					found.rows.push_back(turned_whole_row{
+						.guid = row.integer(player_items_key),
+						.account_id = row.integer("account_id"),
+						.character_id = row.nullable_integer("character_id"),
+						.item_id = row.integer(item_id_name),
+						.quantity = row.integer(quantity_name),
+						.location = row.integer("location"),
+						.worn_slot = row.integer("worn_slot"),
+						.mail_letter_id = row.nullable_integer(mail_letter_id_column),
+						.pos_x = row.integer("pos_x"),
+						.pos_y = row.integer("pos_y"),
+						.pos_z = row.integer("pos_z"),
+						.current_durability = row.nullable_integer("current_durability"),
+						.usage_count = row.integer("usage_count"),
+						.is_soulbound = row.integer("is_soulbound"),
+						.color_id = row.integer("color_id"),
+						.obtained_when = row.integer("obtained_when"),
+					});
+				});
+			std::set<std::int64_t> recorded;
+			const bool provenance =
+				each_row(source, schema_kind::player, item_provenance_table, {std::string(item_uid_column)},
+				         list_of(item_id_name, types),
+				         [&recorded](const strict_row& row) { recorded.insert(row.integer(item_uid_column)); });
+			if (!rows || !provenance)
+			{
+				return std::nullopt;
+			}
+			std::set<std::int64_t> characters;
+			std::set<std::int64_t> letters;
+			for (turned_whole_row& stored : found.rows)
+			{
+				stored.recorded = recorded.contains(stored.guid);
+				if (stored.character_id.has_value())
+				{
+					characters.insert(*stored.character_id);
+				}
+				if (stored.mail_letter_id.has_value())
+				{
+					letters.insert(*stored.mail_letter_id);
+				}
+			}
+			const auto mail = static_cast<std::int64_t>(hb::shared::game::item_location::mail);
+			const bool held = characters.empty() ||
+			                  each_row(source, schema_kind::player, player_items_table, {"character_id", "location"},
+			                           list_of("character_id", characters),
+			                           [&found, mail](const strict_row& row)
+			                           {
+				                           if (row.integer("location") != mail)
+				                           {
+					                           ++found.character_rows[row.integer("character_id")];
+				                           }
+			                           });
+			const bool attached = letters.empty() ||
+			                      each_row(source, schema_kind::player, player_items_table,
+			                               {std::string(mail_letter_id_column)}, list_of(mail_letter_id_column, letters),
+			                               [&found](const strict_row& row)
+			                               { ++found.letter_rows[row.integer(mail_letter_id_column)]; });
+			const bool holders = letters.empty() ||
+			                     each_row(source, schema_kind::player, mail_letters_table,
+			                              {std::string(mail_letters_key), "recipient_character_id", "gold"},
+			                              list_of(mail_letters_key, letters),
+			                              [&found](const strict_row& row)
+			                              {
+				                              found.letter_holders[row.integer(mail_letters_key)] =
+					                              row.integer("recipient_character_id");
+				                              if (row.integer("gold") > 0)
+				                              {
+					                              ++found.letter_rows[row.integer(mail_letters_key)]; // gold takes a slot
+				                              }
+			                              });
+			if (!held || !attached || !holders)
+			{
+				return std::nullopt;
+			}
+			return found;
+		}
+		catch (const std::exception& error)
+		{
+			log::error("item provenance: the rows of the types made whole could not be read: {}", error.what());
+			return std::nullopt;
+		}
 	}
 
 	// --- HB-0889: the audit ---

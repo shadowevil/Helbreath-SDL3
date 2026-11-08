@@ -608,6 +608,9 @@ namespace hb::server
 			check(world_runtime::self_test_ledger_audit(world, maps),
 			      "stack ledger audit: the fold and reads, drift and its adjustment, a read overlapping a refusal, the "
 			      "orphan sweep, the id seeding, the cadence");
+			check(world_runtime::self_test_ledger_boot(world, maps),
+			      "stack ledger boot: a type joining opens every offline holder, a type made whole records and splits its "
+			      "rows within each holder's room, overflow goes to system letters");
 			check(world_runtime::self_test_citizenship(world, maps),
 			      "citizenship: traveler cap banking, hall town, a notice per refusal, the grant");
 			check(world_runtime::self_test_recall_scroll(world, maps),

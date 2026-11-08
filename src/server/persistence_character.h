@@ -90,6 +90,35 @@ namespace hb::server
 		hb::shared::db::connection& m_connection;
 	};
 
+	// HB-0892 / HB-0893: the boot's own databases (player and gamedata), before the worker serves: the ledger's boot
+	// reads go through a row_source so a self-test drives them over a memory_row_store. Any other schema is refused.
+	class database_row_source final : public row_source
+	{
+	public:
+		database_row_source(hb::shared::db::database& player, hb::shared::db::database& gamedata);
+
+		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+			const hb::shared::db::where& condition) override;
+		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
+			hb::shared::db::schema_kind schema, const hb::shared::db::join_spec& join,
+			const hb::shared::db::where& condition) override;
+		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) override;
+		[[nodiscard]] std::optional<hb::shared::db::row_set> select_grouped(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& group_columns,
+			const std::vector<hb::shared::db::aggregate>& aggregates, const hb::shared::db::where& condition) override;
+
+	private:
+		[[nodiscard]] hb::shared::db::database* view(hb::shared::db::schema_kind schema) const;
+		[[nodiscard]] static std::optional<hb::shared::db::row_set> checked(hb::shared::db::database& db,
+		                                                                    hb::shared::db::row_set rows);
+
+		hb::shared::db::database& m_player;
+		hb::shared::db::database& m_gamedata;
+	};
+
 	enum class stored_character_status
 	{
 		loaded,

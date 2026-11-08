@@ -10,7 +10,7 @@
 - Some loot falls a moment later, a second or two after the kill, and the body stays until it lands.
 - Rare recipes can drop from creatures in the region where their ingredients are found.
 - Loot is free for anyone to pick up.
-- Unique items are now tracked from the moment they are made, so duplicated items are found and taken out of play.
+- Unique items are now tracked from the moment they are made, so duplicated items are found and taken out of play, including copies that appear with no record of where they came from.
 - Gold and stacked items are now accounted for on every gain, spend and move, so amounts that appear from nowhere are caught, and the whole world's totals are checked every 15 minutes.
 - Account protection: logins are recorded, so a GM can confirm whether an action really came from your computer, and bans can be temporary, permanent, or cover the computers an account used.
 - The login screen now says when an account is suspended (and until when) or banned.

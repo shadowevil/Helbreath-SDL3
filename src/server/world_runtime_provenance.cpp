@@ -1,5 +1,6 @@
 #include "world_runtime.h"
 
+#include "item_affix.h"
 #include "persistence_provenance.h"
 
 #include "shared/util/log.h"
@@ -108,6 +109,14 @@ namespace hb::server
 			drop_item_from_memory(uid, nullptr);
 			m_frozen_item_uids.erase(uid);
 			m_item_verdict_rereads.erase(uid);
+			return;
+		}
+		// HB-0892: every path that makes a whole item writes its provenance in the same unit, so one copy with none is
+		// forged (a row copied under a new id): quarantined and its holder flagged, as a second copy would be.
+		if (!found.provenance_holder.has_value() && !whole_adoptable(static_cast<int>(found.item_id)))
+		{
+			log::warning("item verdict: item uid {} has one copy and no provenance - no path made it; quarantined", uid);
+			quarantine_item_copies(uid, found);
 			return;
 		}
 		// D6: one copy is not a dupe. Provenance is pointed at it (or made, origin unknown) and memory ghosts go.
@@ -278,19 +287,26 @@ namespace hb::server
 			const auto uid = static_cast<std::int64_t>(item.guid);
 			const auto provenance = presence.provenance.find(uid);
 			const int live = 1 + count_of(presence.ground_rows, uid) + count_of(presence.buyback_rows, uid);
+			const bool unrecorded = provenance == presence.provenance.end();
 			if (live >= 2 || m_ground_item_uids.contains(uid) ||
-			    (provenance != presence.provenance.end() && provenance->second != item_holder::player_items))
+			    (!unrecorded && provenance->second != item_holder::player_items))
 			{
 				contested.push_back(uid);
 			}
-			else if (provenance == presence.provenance.end())
+			else if (unrecorded && whole_adoptable(static_cast<int>(item.item_id)))
 			{
-				// D5: a whole row no path recorded (a backfill miss, an item made whole since): origin unknown.
+				// D5, only while a refused boot left a type made whole unrecorded: origin unknown
 				fixups.ops.push_back(provenance_row_insert(uid, item.item_id, {}, item_holder::player_items, now));
 				log::warning("item provenance: character {} item guid {} had none - adopted, origin unknown",
 				             session.character_id, uid);
 			}
+			else if (unrecorded)
+			{
+				// HB-0892: a whole row no path recorded is a forged copy; the verdict quarantines it
+				contested.push_back(uid);
+			}
 		}
+		std::set<std::int64_t> adopted_pool_uids;
 		for (buyback_pool_row& pooled : session.buyback_pool)
 		{
 			const item_definition* def = m_items.definition_of(pooled.item_id);
@@ -301,7 +317,9 @@ namespace hb::server
 			if (!pooled.item_uid.has_value())
 			{
 				// A row sold before ids were kept: its id now, provenance first (the buy-back row's key points at it).
+				// Left open (HB-0892): legacy rows still exist, so a forged row with no id is adopted here too.
 				pooled.item_uid = m_item_guids.take();
+				adopted_pool_uids.insert(*pooled.item_uid);
 				fixups.ops.push_back(provenance_row_insert(*pooled.item_uid, pooled.item_id, {}, item_holder::buyback_history, now));
 				fixups.ops.push_back(buyback_row_update(pooled.id, {{std::string(item_uid_column), *pooled.item_uid}}));
 				continue;
@@ -322,13 +340,71 @@ namespace hb::server
 		}
 		// After the checks (the rows they mint already carry provenance), and never a contested id
 		split_whole_bag_rows(session, fixups);
-		split_whole_pool_rows(session, fixups);
+		split_whole_pool_rows(session, fixups, adopted_pool_uids);
+	}
+
+	void world_runtime::quarantine_extra_units(write_unit& unit, hb::shared::db::fields copy, std::int64_t item_id,
+	                                           std::optional<std::int64_t> account_id,
+	                                           std::optional<std::int64_t> character_id)
+	{
+		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds());
+		const std::int64_t uid = m_item_guids.take();
+		const std::int64_t quarantine_id = m_quarantine_ids.take();
+		const auto cell = [](const std::optional<std::int64_t>& held)
+		{ return held.has_value() ? hb::shared::db::value{*held} : hb::shared::db::value{nullptr}; };
+		copy["item_id"] = item_id;
+		copy[std::string(item_uid_column)] = uid;
+		copy["account_id"] = cell(account_id);
+		copy["character_id"] = cell(character_id);
+		unit.ops.push_back(provenance_row_insert(uid, item_id, {}, item_holder::quarantined, now));
+		unit.ops.push_back(quarantine_row_insert(quarantine_id, std::move(copy), now));
+		if (account_id.has_value())
+		{
+			const client_session* holder = character_id.has_value() ? find_session_by_character(*character_id) : nullptr;
+			const std::optional<std::int64_t> connection_id =
+				holder != nullptr && holder->connection_id > 0 ? std::optional<std::int64_t>(holder->connection_id)
+				                                               : std::nullopt;
+			unit.ops.push_back(flag_event_insert(m_flag_event_ids.take(), *account_id, character_id,
+			                                     flag_kind::dupe_quarantine, uid, quarantine_id, connection_id, now));
+		}
+	}
+
+	void world_runtime::quarantine_unrecorded_ground_row(write_unit& unit, const ground_item& item)
+	{
+		hb::shared::db::fields copy = ground_quarantine_fields(item, item.quantity);
+		quarantine_extra_units(unit, std::move(copy), item.item_id, std::nullopt, std::nullopt);
+		write_op removal = ground_row_remove(static_cast<std::int64_t>(item.instance_id));
+		removal.must_match = true;
+		unit.ops.push_back(std::move(removal));
+	}
+
+	hb::shared::db::fields world_runtime::ground_quarantine_fields(const ground_item& item, int quantity)
+	{
+		hb::shared::db::fields copy{
+			{"source_kind", static_cast<std::int64_t>(item_holder::ground_items)},
+			{"source_row_id", static_cast<std::int64_t>(item.instance_id)},
+			{"color_id", static_cast<std::int64_t>(item.color_id)},
+			{"quantity", static_cast<std::int64_t>(quantity)},
+			{"current_durability", item.current_durability.has_value()
+			                           ? hb::shared::db::value{static_cast<std::int64_t>(*item.current_durability)}
+			                           : hb::shared::db::value{nullptr}},
+			{"map_id", item.map_id},
+			{"x", static_cast<std::int64_t>(item.x)},
+			{"y", static_cast<std::int64_t>(item.y)}};
+		add_affix_fields(copy, item.affix);
+		return copy;
+	}
+
+	bool world_runtime::ground_row_legacy(const ground_item& item) const
+	{
+		return !item.affix.has_value() && (m_whole_since_boot.contains(item.item_id) || whole_adoptable(item.item_id));
 	}
 
 	void world_runtime::split_whole_ground_rows()
 	{
 		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds());
 		std::size_t split = 0;
+		std::size_t forged = 0;
 		const std::size_t loaded = m_ground_items.size(); // the copies appended below are one unit each already
 		for (std::size_t index = 0; index < loaded; ++index)
 		{
@@ -339,6 +415,23 @@ namespace hb::server
 				continue;
 			}
 			const ground_item original = m_ground_items[index];
+			const bool legacy = ground_row_legacy(original);
+			if (!legacy && !original.item_uid.has_value())
+			{
+				continue; // no id and no path made it: the adoption below quarantines the whole row
+			}
+			write_unit unit = atomic_unit(unit_ground_adoption);
+			m_ground_items[index].quantity = 1;
+			unit.ops.push_back(ground_row_update(static_cast<std::int64_t>(original.instance_id), {{"quantity", std::int64_t{1}}}));
+			if (!legacy)
+			{
+				// HB-0892: the id keeps its one unit; the rest no path made
+				quarantine_extra_units(unit, ground_quarantine_fields(original, original.quantity - 1), original.item_id,
+				                       std::nullopt, std::nullopt);
+				m_persistence.enqueue(std::move(unit));
+				++forged;
+				continue;
+			}
 			int top_z = original.z;
 			for (const ground_item& existing : m_ground_items)
 			{
@@ -347,11 +440,8 @@ namespace hb::server
 					top_z = std::max(top_z, existing.z);
 				}
 			}
-			// One unit: the row keeps one unit, each other unit its own row on the same tile with a fresh id (its
-			// provenance first). The tile may stand over its cap until they are picked up: no unit is dropped.
-			write_unit unit = atomic_unit(unit_ground_adoption);
-			m_ground_items[index].quantity = 1;
-			unit.ops.push_back(ground_row_update(static_cast<std::int64_t>(original.instance_id), {{"quantity", std::int64_t{1}}}));
+			// A stack of a type made whole at this boot: each other unit its own row on the same tile with a fresh id
+			// (its provenance first). The tile may stand over its cap until they are picked up: no unit is dropped.
 			for (int extra = 1; extra < original.quantity; ++extra)
 			{
 				ground_item copy = original;
@@ -371,7 +461,13 @@ namespace hb::server
 		}
 		if (split > 0)
 		{
-			log::warning("item provenance: {} whole ground row(s) held more than one unit - split, one row and id each", split);
+			log::warning("item provenance: {} ground stack(s) of a type made whole held more than one unit - split, one "
+			             "row and id each", split);
+		}
+		if (forged > 0)
+		{
+			log::warning("item provenance: {} whole ground row(s) held more than one unit - the extra units quarantined",
+			             forged);
 		}
 	}
 
@@ -391,6 +487,28 @@ namespace hb::server
 			const hb::shared::net::inventory_item held = *find_inventory_item(session, guid);
 			const item_definition& def = *m_items.definition_of(static_cast<int>(held.item_id));
 			const int extra = static_cast<int>(held.quantity) - 1;
+			const bool affixed = session.item_affixes.contains(guid);
+			if (affixed || !whole_adoptable(def.id))
+			{
+				// HB-0892: the row's id keeps one unit; the rest no path made (the boot split every type it made whole)
+				hb::shared::db::fields copy{{"source_kind", static_cast<std::int64_t>(item_holder::player_items)},
+				                            {"source_row_id", static_cast<std::int64_t>(guid)},
+				                            {"color_id", static_cast<std::int64_t>(held.color_id)},
+				                            {"quantity", static_cast<std::int64_t>(extra)},
+				                            {"current_durability", static_cast<std::int64_t>(held.current_durability)},
+				                            {"is_soulbound", static_cast<std::int64_t>(held.is_soulbound)},
+				                            {"location", static_cast<std::int64_t>(held.location)},
+				                            {"worn_slot", static_cast<std::int64_t>(held.worn_slot)},
+				                            {"obtained_when", now}}; // the row's own time is not held in memory
+				add_affix_fields(copy, affixed ? std::optional<hb::shared::game::item_affix_roll>(session.item_affixes.at(guid))
+				                               : std::nullopt);
+				quarantine_extra_units(fixups, std::move(copy), def.id, session.account_id, session.character_id);
+				find_inventory_item(session, guid)->quantity = 1;
+				fixups.ops.push_back(item_row_update(guid, {{"quantity", std::int64_t{1}}, {"last_updated", now}}));
+				log::warning("item provenance: character {} whole row guid {} held {} unit(s) - {} quarantined, the holder "
+				             "flagged", session.character_id, guid, held.quantity, extra);
+				continue;
+			}
 			// each other unit its own row and id (a mint writes its provenance), up to the rows the snapshot carries
 			const int minted = mint_item_rows(session, def, extra, extra, held.current_durability, m_item_guids,
 			                                  unix_time::now_unix_seconds(), fixups, item_origin::loaded,
@@ -407,7 +525,8 @@ namespace hb::server
 		}
 	}
 
-	void world_runtime::split_whole_pool_rows(client_session& session, write_unit& fixups)
+	void world_runtime::split_whole_pool_rows(client_session& session, write_unit& fixups,
+	                                          const std::set<std::int64_t>& adopted_now)
 	{
 		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds());
 		const std::size_t loaded = session.buyback_pool.size();
@@ -422,26 +541,51 @@ namespace hb::server
 			}
 			// the sale's value shared per unit, the rounding left on the row that keeps the id
 			const int unit_value = original.sale_value / original.quantity;
-			for (int extra = 1; extra < original.quantity; ++extra)
+			const int extra = original.quantity - 1;
+			// HB-0892: a pool row with an id was sold as one unit. A legacy row given its id at this entry (adopted_now)
+			// or a type a refused boot left unrecorded splits as before; any other row's extra units are forged
+			const bool legacy = !original.affix.has_value() && whole_adoptable(original.item_id);
+			if (!legacy && !adopted_now.contains(*original.item_uid))
 			{
-				buyback_pool_row copy = original;
-				copy.id = m_buyback_ids.take();
-				copy.quantity = 1;
-				copy.sale_value = unit_value;
-				copy.item_uid = m_item_guids.take();
-				fixups.ops.push_back(provenance_row_insert(*copy.item_uid, copy.item_id, {}, item_holder::buyback_history, now));
-				hb::shared::db::fields values = buyback_row_fields(session, copy);
-				values[std::string(item_uid_column)] = *copy.item_uid;
-				fixups.ops.push_back(buyback_row_insert(copy.id, std::move(values)));
-				session.buyback_pool.push_back(std::move(copy));
+				hb::shared::db::fields copy{{"source_kind", static_cast<std::int64_t>(item_holder::buyback_history)},
+				                            {"source_row_id", original.id},
+				                            {"color_id", static_cast<std::int64_t>(original.color_id)},
+				                            {"quantity", static_cast<std::int64_t>(extra)},
+				                            {"current_durability", original.current_durability.has_value()
+				                                                       ? hb::shared::db::value{static_cast<std::int64_t>(
+				                                                             *original.current_durability)}
+				                                                       : hb::shared::db::value{nullptr}},
+				                            {"is_soulbound", std::int64_t{original.is_soulbound ? 1 : 0}},
+				                            {"shop_id", static_cast<std::int64_t>(original.shop_id)},
+				                            {"sale_value", static_cast<std::int64_t>(unit_value * extra)}};
+				add_affix_fields(copy, original.affix);
+				quarantine_extra_units(fixups, std::move(copy), original.item_id, session.account_id, session.character_id);
+				log::warning("item provenance: character {} buy-back row {} held {} whole units - {} quarantined, the "
+				             "holder flagged", session.character_id, original.id, original.quantity, extra);
+			}
+			else
+			{
+				for (int unit = 1; unit < original.quantity; ++unit)
+				{
+					buyback_pool_row copy = original;
+					copy.id = m_buyback_ids.take();
+					copy.quantity = 1;
+					copy.sale_value = unit_value;
+					copy.item_uid = m_item_guids.take();
+					fixups.ops.push_back(provenance_row_insert(*copy.item_uid, copy.item_id, {}, item_holder::buyback_history, now));
+					hb::shared::db::fields values = buyback_row_fields(session, copy);
+					values[std::string(item_uid_column)] = *copy.item_uid;
+					fixups.ops.push_back(buyback_row_insert(copy.id, std::move(values)));
+					session.buyback_pool.push_back(std::move(copy));
+				}
+				log::warning("item provenance: character {} buy-back row {} held {} whole units - split, one row and id each",
+				             session.character_id, original.id, original.quantity);
 			}
 			buyback_pool_row& kept = session.buyback_pool[index];
 			kept.quantity = 1;
-			kept.sale_value = original.sale_value - unit_value * (original.quantity - 1);
+			kept.sale_value = original.sale_value - unit_value * extra;
 			fixups.ops.push_back(buyback_row_update(kept.id, {{"quantity", std::int64_t{1}},
 			                                                   {"sale_value", static_cast<std::int64_t>(kept.sale_value)}}));
-			log::warning("item provenance: character {} buy-back row {} held {} whole units - split, one row and id each",
-			             session.character_id, original.id, original.quantity);
 		}
 	}
 
@@ -450,6 +594,7 @@ namespace hb::server
 		split_whole_ground_rows();
 		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds());
 		std::size_t adopted = 0;
+		std::vector<std::uint32_t> forged;
 		for (ground_item& item : m_ground_items)
 		{
 			const item_definition* def = m_items.definition_of(item.item_id);
@@ -457,8 +602,16 @@ namespace hb::server
 			{
 				continue;
 			}
-			item.item_uid = m_item_guids.take();
 			write_unit unit = atomic_unit(unit_ground_adoption);
+			if (!ground_row_legacy(item))
+			{
+				// HB-0892: whole before this boot and no id - no path made it
+				quarantine_unrecorded_ground_row(unit, item);
+				m_persistence.enqueue(std::move(unit));
+				forged.push_back(item.instance_id);
+				continue;
+			}
+			item.item_uid = m_item_guids.take();
 			unit.ops.push_back(provenance_row_insert(*item.item_uid, item.item_id, {}, item_holder::ground_items, now));
 			unit.ops.push_back(ground_row_update(static_cast<std::int64_t>(item.instance_id),
 			                                     {{std::string(item_uid_column), *item.item_uid}}));
@@ -466,9 +619,19 @@ namespace hb::server
 			m_ground_item_uids[*item.item_uid] = item.instance_id;
 			++adopted;
 		}
+		for (const std::uint32_t instance_id : forged)
+		{
+			forget_ground_item(instance_id);
+		}
 		if (adopted > 0)
 		{
-			log::warning("item provenance: {} whole ground item(s) had no id - adopted, origin unknown", adopted);
+			log::warning("item provenance: {} ground item(s) of a type made whole had no id - adopted, origin unknown",
+			             adopted);
+		}
+		if (!forged.empty())
+		{
+			log::warning("item provenance: {} whole ground item(s) had no id and no path made them - quarantined",
+			             forged.size());
 		}
 	}
 

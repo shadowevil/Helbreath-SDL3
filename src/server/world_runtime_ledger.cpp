@@ -727,9 +727,7 @@ namespace hb::server
 	// --- opening and loads ---
 
 	void world_runtime::open_ledger_holder(write_unit& unit, ledger_account account,
-	                                       const std::map<std::int64_t, std::int64_t>& actual,
-	                                       const std::map<std::int64_t, std::int64_t>& held_since,
-	                                       client_session* entering)
+	                                       const std::map<std::int64_t, std::int64_t>& actual, client_session* entering)
 	{
 		std::set<std::int64_t> types;
 		for (const auto& [item_id, held] : actual)
@@ -759,27 +757,23 @@ namespace hb::server
 			{
 				continue;
 			}
-			const auto since = held_since.find(type);
-			if (balance == 0 && since != held_since.end() && ledger_predates(item_id, since->second))
+			if (ledger_opens_silently(account, item_id))
 			{
-				// units from before the type joined the ledger: their opening entry
-				ledger_apply(unit, source_account(ledger_source::opening), account, item_id, held);
-				log::info("ledger: {} {} opened with {} of item {}", holder_name(account.kind), account.id, held, item_id);
+				// HB-0893: a holder the world has not opened for this type yet: set to what it holds (a stale balance of
+				// a type that left and came back retires first)
+				settle_opening(unit, key, balance, held);
+				log::info("ledger: {} {} opened with {} of item {} (balance was {})", holder_name(account.kind), account.id,
+				          held, item_id, balance);
 				continue;
 			}
 			correct_ledger(unit, key, held, ledger_check_point::world_entry, 0, entering);
 		}
 	}
 
-	void world_runtime::check_entry_ledger(client_session& session, const std::vector<stored_item>& items,
-	                                       const std::vector<stored_balance>& balances, write_unit& fixups,
+	void world_runtime::check_entry_ledger(client_session& session, const std::vector<stored_balance>& balances,
+	                                       write_unit& fixups,
 	                                       std::optional<std::int64_t> created_at)
 	{
-		std::unordered_map<std::uint64_t, std::int64_t> written;
-		for (const stored_item& stored : items)
-		{
-			written[static_cast<std::uint64_t>(stored.guid)] = stored.last_updated;
-		}
 		const ledger_account bag = bag_of(session.character_id);
 		// A forget still waiting from the last leave is cancelled: the balances below replace the bag's and the pool's,
 		// and its letters stay as the mirror kept them (check_letter_ledger skips a loaded letter).
@@ -809,7 +803,6 @@ namespace hb::server
 			burn_predating_balances(fixups, balances, bag, *created_at);
 		}
 		std::map<std::int64_t, std::int64_t> actual;
-		std::map<std::int64_t, std::int64_t> since;
 		for (const hb::shared::net::inventory_item& held : session.inventory)
 		{
 			const bool carried = held.location == location_inventory || held.location == location_equipped;
@@ -817,24 +810,19 @@ namespace hb::server
 			{
 				continue;
 			}
-			const auto type = static_cast<std::int64_t>(held.item_id);
-			actual[type] += static_cast<std::int64_t>(held.quantity);
-			const auto stamp = written.find(held.guid);
-			since[type] = std::max(since[type], stamp != written.end() ? stamp->second : 0);
+			actual[static_cast<std::int64_t>(held.item_id)] += static_cast<std::int64_t>(held.quantity);
 		}
-		open_ledger_holder(fixups, bag, actual, since, &session);
+		open_ledger_holder(fixups, bag, actual, &session);
 		for (const buyback_pool_row& pooled : session.buyback_pool)
 		{
 			const ledger_account row = buyback_of(pooled.id);
 			m_ledger.mark_loaded(row);
 			std::map<std::int64_t, std::int64_t> pooled_actual;
-			std::map<std::int64_t, std::int64_t> pooled_since;
 			if (!pooled.affix.has_value() && !pooled.item_uid.has_value())
 			{
 				pooled_actual[pooled.item_id] = pooled.quantity;
-				pooled_since[pooled.item_id] = pooled.sold_at;
 			}
-			open_ledger_holder(fixups, row, pooled_actual, pooled_since, &session);
+			open_ledger_holder(fixups, row, pooled_actual, &session);
 		}
 	}
 
@@ -967,23 +955,19 @@ namespace hb::server
 		}
 		m_ledger.mark_loaded(account);
 		std::map<std::int64_t, std::int64_t> actual;
-		std::map<std::int64_t, std::int64_t> since;
 		const auto gold = static_cast<std::int64_t>(m_items.gold_item_id());
 		if (letter.gold > 0)
 		{
 			actual[gold] = letter.gold;
-			since[gold] = letter.sent_at;
 		}
 		for (const mail_attachment& attached : letter.attachments)
 		{
 			if (!attached.affix.has_value())
 			{
-				const auto type = static_cast<std::int64_t>(attached.item.item_id);
-				actual[type] += static_cast<std::int64_t>(attached.item.quantity);
-				since[type] = letter.sent_at;
+				actual[static_cast<std::int64_t>(attached.item.item_id)] += static_cast<std::int64_t>(attached.item.quantity);
 			}
 		}
-		open_ledger_holder(unit, account, actual, since, &session);
+		open_ledger_holder(unit, account, actual, &session);
 	}
 
 	void world_runtime::reread_letter_ledger(std::int64_t character_id, std::int64_t letter_id)
@@ -1033,62 +1017,6 @@ namespace hb::server
 		write_unit unit = atomic_unit(unit_ledger_open);
 		open_letter_ledger(unit, *session, *letter, *balances);
 		enqueue_characters_unit(std::move(unit), {character_id});
-	}
-
-	bool world_runtime::load_stack_ledger(hb::shared::db::database& player)
-	{
-		if (!sync_ledger_types(player))
-		{
-			return false;
-		}
-		std::vector<stored_balance> stored;
-		for (const ledger_holder kind :
-		     {ledger_holder::ground_pile, ledger_holder::treasury, ledger_holder::world_source, ledger_holder::world_sink})
-		{
-			if (!read_all_balances(player, kind, stored))
-			{
-				log::error("ledger: the {} balances could not be read - the world will not serve", holder_name(kind));
-				return false;
-			}
-		}
-		for (const stored_balance& balance : stored)
-		{
-			m_ledger.set_balance(balance.key, balance.quantity);
-		}
-		m_ledger.mark_globals_loaded();
-		raise_ground_ids_past_balances(); // HB-0889
-		write_unit unit = atomic_unit(unit_ledger_open);
-		for (const ground_item& pile : m_ground_items)
-		{
-			std::map<std::int64_t, std::int64_t> actual;
-			std::map<std::int64_t, std::int64_t> since;
-			if (!pile.affix.has_value() && !pile.item_uid.has_value())
-			{
-				actual[pile.item_id] = pile.quantity;
-				since[pile.item_id] = unix_time::to_db(pile.dropped_at);
-			}
-			open_ledger_holder(unit, ground_of(pile.instance_id), actual, since);
-		}
-		const auto gold = static_cast<std::int64_t>(m_items.gold_item_id());
-		// A treasury has no timestamp: it opens with the gold type, and is checked at every boot after.
-		const std::int64_t treasury_since =
-			ledger_opened_this_boot(m_items.gold_item_id()) ? 0 : std::numeric_limits<std::int64_t>::max();
-		for (const auto& [town, held] : m_town_treasuries)
-		{
-			std::map<std::int64_t, std::int64_t> actual;
-			if (held.gold > 0)
-			{
-				actual[gold] = held.gold;
-			}
-			open_ledger_holder(unit, treasury_of(town), actual, {{gold, treasury_since}});
-		}
-		log::info("ledger: {} balance(s) resumed, {} type(s) covered{}", stored.size(), m_ledger_types.size(),
-		          m_ledger_enforce ? "" : " - grace mode: a mismatch is adopted and recorded, never corrected");
-		if (!unit.ops.empty())
-		{
-			m_persistence.enqueue(std::move(unit));
-		}
-		return true;
 	}
 
 } // namespace hb::server

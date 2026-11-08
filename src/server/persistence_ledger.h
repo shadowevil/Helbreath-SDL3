@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <vector>
 
@@ -62,19 +63,63 @@ namespace hb::server
 	[[nodiscard]] bool read_balances(row_source& source, ledger_holder kind, const std::vector<std::int64_t>& ids,
 	                                 std::vector<stored_balance>& into);
 	// Boot: every balance of one holder kind (ground piles, treasuries, source, sink). False when the read failed.
-	[[nodiscard]] bool read_all_balances(hb::shared::db::database& player, ledger_holder kind,
-	                                     std::vector<stored_balance>& into);
+	[[nodiscard]] bool read_all_balances(row_source& source, ledger_holder kind, std::vector<stored_balance>& into);
 
 	// --- S6: hb_player stack_ledger_types, the types the ledger covers and when each joined it. Everything that
-	// knows this table is in this block and in world_runtime_ledger_open.cpp. ---
+	// knows this table is in this block and in world_runtime_ledger_open.cpp. The boot reads go through a row_source
+	// (database_row_source at boot, a memory_row_store in the self-test). ---
 	inline constexpr std::string_view stack_ledger_types_table = "stack_ledger_types";
 
 	// item_id -> opened_at (nullopt = opened by player data migration 0009, not yet stamped). nullopt when the read failed.
-	[[nodiscard]] std::optional<std::map<std::int64_t, std::optional<std::int64_t>>> read_ledger_types(
-		hb::shared::db::database& player);
+	[[nodiscard]] std::optional<std::map<std::int64_t, std::optional<std::int64_t>>> read_ledger_types(row_source& source);
 	[[nodiscard]] write_op ledger_type_write(std::int64_t item_id, std::int64_t opened_at);
 	[[nodiscard]] write_op ledger_type_remove(std::int64_t item_id);
 
+	// HB-0893: what database-held holders (bag, storage, letter, buy-back) hold of some types, and their stored
+	// balances, so the boot opens each holder itself.
+	struct joining_holdings
+	{
+		std::map<ledger_key, std::int64_t> held;
+		std::vector<stored_balance> balances;
+	};
+	// Every row of `types` (player_items, mail_letters.gold when gold joins, buyback_history stack rows) and the
+	// balances of those types. nullopt when a read failed.
+	[[nodiscard]] std::optional<joining_holdings> read_joining_holdings(row_source& source,
+	                                                                    const std::set<std::int64_t>& types,
+	                                                                    std::int64_t gold_item_id);
+	// HB-0892: one plain player_items row of a type that was stackable until this boot and is whole now, as stored.
+	struct turned_whole_row
+	{
+		std::int64_t guid = 0;
+		std::int64_t account_id = 0;
+		std::optional<std::int64_t> character_id;
+		std::int64_t item_id = 0;
+		std::int64_t quantity = 1;
+		std::int64_t location = 0;
+		std::int64_t worn_slot = 0;
+		std::optional<std::int64_t> mail_letter_id;
+		std::int64_t pos_x = 0;
+		std::int64_t pos_y = 0;
+		std::int64_t pos_z = 0;
+		std::optional<std::int64_t> current_durability;
+		std::int64_t usage_count = 0;
+		std::int64_t is_soulbound = 0;
+		std::int64_t color_id = 0;
+		std::int64_t obtained_when = 0;
+		bool recorded = false; // it already has its item_provenance row
+	};
+	// Those rows, and the room their holders have: each character's rows outside letters (the bag snapshot's bound),
+	// each letter's attachment slots taken (its gold counts as one) and its holder.
+	struct turned_whole_read
+	{
+		std::vector<turned_whole_row> rows;
+		std::map<std::int64_t, std::int64_t> character_rows;
+		std::map<std::int64_t, std::int64_t> letter_rows;
+		std::map<std::int64_t, std::int64_t> letter_holders;
+	};
+	// Every plain (unaffixed) player_items row of `types`, and its holders' room. nullopt when a read failed.
+	[[nodiscard]] std::optional<turned_whole_read> read_turned_whole_rows(row_source& source,
+	                                                                     const std::set<std::int64_t>& types);
 	// --- HB-0889: the audit's reads and its record (hb_player ledger_audits; contract sect. 4.10). Every read runs on
 	// the worker in queue order; the database does the summing. ---
 	inline constexpr std::string_view ledger_audits_table = "ledger_audits";

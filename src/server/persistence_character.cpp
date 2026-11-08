@@ -449,6 +449,83 @@ namespace hb::server
 		return rows;
 	}
 
+	database_row_source::database_row_source(hb::shared::db::database& player, hb::shared::db::database& gamedata)
+		: m_player(player)
+		, m_gamedata(gamedata)
+	{
+	}
+
+	hb::shared::db::database* database_row_source::view(hb::shared::db::schema_kind schema) const
+	{
+		if (schema == hb::shared::db::schema_kind::player)
+		{
+			return &m_player;
+		}
+		if (schema == hb::shared::db::schema_kind::gamedata)
+		{
+			return &m_gamedata;
+		}
+		return nullptr;
+	}
+
+	std::optional<hb::shared::db::row_set> database_row_source::checked(hb::shared::db::database& db,
+	                                                                    hb::shared::db::row_set rows)
+	{
+		// every read clears the failure first, so a failure now is this read's own
+		if (db.last_failure().kind != hb::shared::db::failure_kind::none)
+		{
+			return std::nullopt;
+		}
+		return rows;
+	}
+
+	std::optional<hb::shared::db::row_set> database_row_source::select(
+		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+		const hb::shared::db::where& condition)
+	{
+		hb::shared::db::database* db = view(schema);
+		if (db == nullptr)
+		{
+			return std::nullopt;
+		}
+		return checked(*db, db->select_rows(table, columns, condition));
+	}
+
+	std::optional<hb::shared::db::row_set> database_row_source::select(
+		hb::shared::db::schema_kind schema, const hb::shared::db::join_spec& join, const hb::shared::db::where& condition)
+	{
+		hb::shared::db::database* db = view(schema);
+		if (db == nullptr)
+		{
+			return std::nullopt;
+		}
+		return checked(*db, db->select_rows(join, condition));
+	}
+
+	std::optional<hb::shared::db::row_set> database_row_source::select(
+		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+		const hb::shared::db::where& condition, const hb::shared::db::one_of& list)
+	{
+		hb::shared::db::database* db = view(schema);
+		if (db == nullptr)
+		{
+			return std::nullopt;
+		}
+		return checked(*db, db->select_rows(table, columns, condition, list));
+	}
+
+	std::optional<hb::shared::db::row_set> database_row_source::select_grouped(
+		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& group_columns,
+		const std::vector<hb::shared::db::aggregate>& aggregates, const hb::shared::db::where& condition)
+	{
+		hb::shared::db::database* db = view(schema);
+		if (db == nullptr)
+		{
+			return std::nullopt;
+		}
+		return checked(*db, db->select_grouped(table, group_columns, aggregates, condition));
+	}
+
 	stored_character load_stored_character(row_source& source, std::int64_t character_id, std::int64_t account_id)
 	{
 		stored_character loaded;

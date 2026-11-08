@@ -99,10 +99,10 @@ One row per type the ledger covers. `item_id` int key, `references_in(... "world
 `opened_at` int NULL (Unix seconds; NULL = opened by 0009, stamped by the world's first ledger boot).
 Why: C10 keys "new to the ledger" off a recorded content change. At boot the world compares the catalog's
 stackable set with this table: a type that became stackable gets a row (`opened_at` = boot); a type that became
-whole has its row removed and its balances retired (sink 13) as holders load. A missing balance row is opened
-silently ONLY when the holder's units predate the type's `opened_at` (`player_items.last_updated`,
-`ground_items.dropped_at`, `buyback_history.sold_at`, `mail_letters.sent_at`); anything newer is a mismatch.
-Without a table there is nowhere to remember the previous `max_stack` across a restart.
+whole has its row removed and its balances retired (sink 13) as holders load. Without a table there is nowhere to
+remember the previous `max_stack` across a restart. SUPERSEDED 2026-11-07 (HB-0893): a missing balance is no longer
+opened from a row's own timestamp (`player_items.last_updated` and the rest are player-forgeable); the boot that
+changes a type's coverage opens every holder of it itself (4.3).
 
 ### S7 Player data migration `stage/server/db/player/data/0009_stack_ledger_opening.sql`
 `-- release: 0.4.5-alpha`, default phase, every statement NOT EXISTS-guarded, kind 7 last; the 162 stackable ids
@@ -150,12 +150,56 @@ the ledger amount in the same unit, the snapshot (or shop state / ground stream)
 `connection_id`). Both: `log::warn("ledger: '{}' (character {}) {} item {}: actual {} ledger {} at {}")`.
 
 ### 4.3 Opening at the first ledger boot and after content changes (S6)
-At boot, before listening: stamp `opened_at` on NULL `stack_ledger_types` rows; add / remove rows for types whose
-stackability changed; open ground piles, buy-back rows and treasuries with no balance row whose units predate
-`opened_at` (one unit, source 1, logged warn). Bags and letters open the same way at load.
+REBUILT 2026-11-07 (HB-0892, HB-0893): no value a row carries about itself decides an opening or an adoption. A type's
+coverage changes only at a boot (a live `max_stack` reload waits for the next one, 4.9), so that boot settles every
+holder of the type in ONE atomic unit with the S6 change (`load_stack_ledger`, `world_runtime_ledger_open.cpp`):
+- **Joining** (`m_ledger_joined`): a type with no S6 row, or 0009's NULL `opened_at`. Read (`read_joining_holdings`):
+  every plain `player_items` row of the joining types (bag: location 0/1 by character; storage: 2 by account; letter:
+  3 by `mail_letter_id`), `mail_letters.gold` when gold joins, `buyback_history` stack rows (no affix, no `item_uid`),
+  and their kind 1/2/3/5 balances. `open_joining_holders` sets each holder to what it holds: the units above the stored
+  balance from source 1, a stale balance above them (a type that left and came back; a holder that holds none now) to
+  sink 13. 0009's balances equal the rows and write nothing. Piles and treasuries (in memory) open in the same unit.
+- **Leaving** (`m_whole_since_boot`, whole now; a type with no definition only leaves S6): every plain `player_items`
+  row of the type with no provenance gets its row (origin unknown), and a row of more than one unit keeps one under its
+  guid while each other unit becomes its own row with its own provenance (`read_turned_whole_rows`,
+  `record_turned_whole_rows`). The units go where the stack stood while it has room - a letter up to
+  `max_mail_attachments` (its gold, when non-zero, takes one of them), a character's rows outside letters up to `max_inventory_items` (the snapshot's bound; a worn
+  stack's units go to the bag); account storage with no character has no bound - and the rest arrive in system letters
+  ("Items returned") of at most 5 attachments, one unit each, never a multi-unit row. Ground rows of the type are split
+  and given ids after the ledger (`adopt_ground_items`). Balances still retire to sink 13 as holders load.
+- **Buy-back rows sold before the ledger**: 0009 is hb_player only, so it opened no buy-back row, and no boot opens
+  one either (an every-boot catch-up was built and dropped 2026-11-08: raising a pool row offline and deleting its
+  balance would have been opened silently). A buy-back stack with no balance is an ordinary world-entry correction, as
+  a bag's is. DEV holds 5 such legacy rows (measured read-only 2026-11-08): each records one grace correction when its
+  seller next enters (DEV-only test data, nothing shipped, enforce off); the stack is unchanged.
+- The boot's reads go through a `row_source` (`database_row_source` over the boot's player and gamedata databases), so
+  `self_test_ledger_boot` drives whole boots (`boot_stack_ledger`) over a `memory_row_store`: a type joining, the boot
+  after, and the type made whole again with a full bag and a letter.
+- After that boot no holder of the type is unopened, so at every later load (entry, letters, piles, treasuries) a
+  stack with no balance is a world-entry correction (4.2: grace adopts from source 17 with a `stack_corrections` row;
+  enforce sets it back and flags kind 2). `ledger_opens_silently` is true only for a pile or treasury of a type joining
+  at this boot, or any holder of a type in the refused-boot fallback; such a holder is set to what it holds (a stale
+  balance retires to sink 13 first).
+- A read failure refuses to serve. A refused boot unit (`arm_boot_fallback`, logged WARN) leaves S6 as it was, so the
+  next boot redoes it; for this run `m_ledger_open_fallback` / `m_whole_adopt_fallback` let each holder of those types
+  open (source 1) or adopt (provenance) as it loads, and `distrust_on_refusal` keeps a pile or treasury from being
+  enforced.
+- Legacy data under the strict rule (DEV, measured read-only 2026-11-08; DEV is the only environment and nothing has
+  shipped, so no catch-up is added): (a) whole rows (affixed or `max_stack` 1) with no provenance, every location
+  (bag, worn, storage, letters): 0; buy-back rows whose `item_uid` has no provenance: 0. (b) whole rows of more than one
+  unit, `player_items` and `buyback_history`: 0. (c) types that left the ledger at an earlier boot: 0 - S6 holds 162
+  rows, exactly the 162 stackable types, none of them whole now, and the 139 whole types are 0008's list. Left open:
+  20 whole buy-back rows with no `item_uid` (sold before ids were kept), adopted at entry as before.
 
 ### 4.4 Interaction with HB-0885
 - Whole items stay in provenance. A type turning whole retires its balances (sink 13) as each holder loads.
+- HB-0892 (2026-11-07): every path that makes a whole row writes its provenance in the same atomic unit, and the boot
+  that turns a type whole records its rows (4.3), so a whole row with no provenance is forged: the entry sends it to the
+  verdict, and one copy with no provenance is quarantined with its holder flagged (kind 1), as two copies are. A whole
+  row of more than one unit keeps one under its id; the other units are quarantined under one fresh id (provenance 4)
+  with an account holder flagged (bag, buy-back) or nobody (ground). A whole ground row with no id is quarantined at
+  boot. Left open: a whole `buyback_history` row with no `item_uid` is still adopted at entry (legacy rows sold before
+  ids were kept exist: 20 in DEV, 2026-11-07).
 - Refused units: the unit carries its posting journal. Wrapped `on_refused`: revert the postings in the mirror,
   then the existing compensation (`revert_shop_sale`, `revert_shop_buyback`, `revert_mail_take`, `revert_mail_send`,
   `revert_mail_return`, `revert_starter_grant`, `drop_undo`, the pickup undo). The compensation's `fix` unit
@@ -230,7 +274,8 @@ No packet change. Client FYI: a stack may change with no notice (snapshot resend
   the next world entry or boot check corrects it. A refused re-write or settle backs the settle off 30 s and keeps
   its keys.
 - Enforce: a stack that cannot be set (a full bag, a letter) falls back to adoption, so a key is never re-flagged.
-- World-entry openings go in their own unit, ahead of the entry fixups.
+- World-entry openings go in their own unit, ahead of the entry fixups. Since HB-0893 they open nothing silently
+  (4.3): the unit carries the entry's corrections.
 - A character leaving drops its bag, buy-back and letter mirrors (R4) only after a barrier read queued at the leave
   completes with nothing of it written since and no re-write of theirs backing off; a re-entry cancels the drop
   (its entry reloads the bag and pool). A re-write never writes a holder that has left the mirror.

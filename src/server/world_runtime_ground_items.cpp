@@ -196,7 +196,6 @@ namespace hb::server
 			m_ground_items.push_back(std::move(item));
 			++resumed;
 		}
-		adopt_ground_items(); // HB-0885 (D5): a whole row from before the ids gets one
 		log::info("ground items: resumed {} item(s), removed {} with unknown definitions, clamped {} deadline(s) "
 		          "past the configured window",
 		          resumed, removed, clamped);

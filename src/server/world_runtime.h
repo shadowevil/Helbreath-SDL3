@@ -2658,16 +2658,18 @@ namespace hb::server
 		// Freezes `uid` and queues the verdict read behind every unit already queued. Once per uid at a time; a `reread`
 		// (after a refused quarantine) is bounded by item_verdict_rereads_max.
 		void begin_item_verdict(std::int64_t uid, std::string_view cause, bool reread = false);
-		// The read's answer on the tick: 2+ live copies are quarantined, 1 is repaired, 0 is logged.
+		// The read's answer on the tick: 2+ live copies are quarantined, 1 is repaired (HB-0892: 1 with no provenance is
+		// forged and quarantined), 0 is logged.
 		void apply_item_verdict(std::int64_t uid, const item_copies& found);
 		// Every copy into item_quarantine, every resolved holder flagged, provenance at 4: one atomic unit.
 		void quarantine_item_copies(std::int64_t uid, const item_copies& found);
 		// Takes every in-memory copy of `uid` out of play silently, except the one the database holds (`kept`).
 		void drop_item_from_memory(std::int64_t uid, const item_copy* kept);
-		// World entry: adopts a whole row with no provenance (origin unknown) into `fixups`, and sends to the verdict
-		// every id the database or the ground holds more than once.
+		// World entry: sends to the verdict every id the database or the ground holds more than once, and (HB-0892)
+		// every whole row with no provenance - a forged copy, unless a refused boot left its type unrecorded.
 		void check_entry_items(client_session& session, const item_presence& presence, write_unit& fixups);
-		// Boot: a whole ground row with no item_uid gets one, with provenance of unknown origin (D5).
+		// Boot, after the ledger: a whole ground row with no item_uid of a type made whole at this boot gets one (origin
+		// unknown, D5); any other is forged and quarantined (HB-0892).
 		void adopt_ground_items();
 		// A unit touching several characters' rows: each is "written since" a barrier queued before it.
 		void enqueue_characters_unit(write_unit unit, const std::vector<std::int64_t>& characters);
@@ -2720,10 +2722,23 @@ namespace hb::server
 			std::vector<std::uint64_t> spent_gold_guids;
 		};
 		void revert_shop_buyback(const shop_buyback_undo& undo);
-		// Legacy whole rows of more than one unit become one row per unit, each extra one a fresh id (HB-0885).
+		// A whole row of more than one unit. HB-0892: no path writes one, so the row keeps one unit (and its id) and the
+		// extra units are forged copies, quarantined under one fresh id with the holder flagged. Split one row a unit
+		// (HB-0885) only for a type made whole at this boot (ground) or one a refused boot left unrecorded.
 		void split_whole_ground_rows();
 		void split_whole_bag_rows(client_session& session, write_unit& fixups);
-		void split_whole_pool_rows(client_session& session, write_unit& fixups);
+		// `adopted_now`: the legacy pool rows check_entry_items gave an id at this entry (they split as before).
+		void split_whole_pool_rows(client_session& session, write_unit& fixups, const std::set<std::int64_t>& adopted_now);
+		// A whole ground copy's item_quarantine columns, `quantity` units of it.
+		[[nodiscard]] static hb::shared::db::fields ground_quarantine_fields(const ground_item& item, int quantity);
+		// A whole ground row a boot may still split or give an id: a type made whole at this boot (or left unrecorded).
+		[[nodiscard]] bool ground_row_legacy(const ground_item& item) const;
+		// The extra units of one row into item_quarantine: `copy` is the source's columns (source kind and row, the
+		// item state, the extra quantity); the fresh id's provenance reads quarantined; an account holder is flagged.
+		void quarantine_extra_units(write_unit& unit, hb::shared::db::fields copy, std::int64_t item_id,
+		                            std::optional<std::int64_t> account_id, std::optional<std::int64_t> character_id);
+		// Boot: a whole ground row with no id, of a type that was whole before this boot: forged, quarantined whole.
+		void quarantine_unrecorded_ground_row(write_unit& unit, const ground_item& item);
 
 		// --- HB-0887 the stackable ledger (world_runtime_ledger.cpp; S6 in world_runtime_ledger_open.cpp) ---
 
@@ -2784,16 +2799,15 @@ namespace hb::server
 		[[nodiscard]] bool enforce_treasury_stack(write_unit& unit, std::int64_t faction, std::int64_t target);
 		// The posting itself, with no settle mark (a correction's own adjustment).
 		void ledger_apply(write_unit& unit, ledger_account from, ledger_account to, int item_id, std::int64_t quantity);
-		// An opening or a load: what the database held against what the holder holds, per type. A missing balance of a
-		// type whose units predate its opened_at (S6) opens silently; any other difference is a world-entry correction.
+		// An opening or a load: what the database held against what the holder holds, per type. A missing balance opens
+		// silently only where ledger_opens_silently says the world itself has not opened it (HB-0893); any other
+		// difference is a world-entry correction.
 		void open_ledger_holder(write_unit& unit, ledger_account account,
-		                        const std::map<std::int64_t, std::int64_t>& actual,
-		                        const std::map<std::int64_t, std::int64_t>& held_since,
-		                        client_session* entering = nullptr);
+		                        const std::map<std::int64_t, std::int64_t>& actual, client_session* entering = nullptr);
 		// World entry: the bag and the buy-back pool against their balances, into `fixups`.
 		// HB-0889: a bag balance written before `created_at` (the character's) is a reused id's, burned to sink 12.
-		void check_entry_ledger(client_session& session, const std::vector<stored_item>& items,
-		                        const std::vector<stored_balance>& balances, write_unit& fixups,
+		void check_entry_ledger(client_session& session, const std::vector<stored_balance>& balances,
+		                        write_unit& fixups,
 		                        std::optional<std::int64_t> created_at = std::nullopt);
 		// A letter this run never held arrives (an expiry return read from the table): the mirror takes its rows as
 		// they stand, since nothing in memory could have moved them.
@@ -2813,15 +2827,32 @@ namespace hb::server
 		                               const std::optional<std::vector<stored_balance>>& balances);
 		// The inbox loaded: each letter not already known this run against its balances.
 		void check_letter_ledger(client_session& session, const std::vector<stored_balance>& balances);
-		// Boot: S6, then every ground pile, treasury, source and sink balance, and the piles and treasuries opened.
-		[[nodiscard]] bool load_stack_ledger(hb::shared::db::database& player);
+		// Boot: S6, then every ground pile, treasury, source and sink balance, every holder of a joining type opened and
+		// every row of a type made whole recorded, all in one unit with the S6 change.
+		[[nodiscard]] bool load_stack_ledger(hb::shared::db::database& player, hb::shared::db::database& gamedata);
 		// --- S6 (world_runtime_ledger_open.cpp): the only code that knows stack_ledger_types ---
-		// The catalog's stackable types against the table: new types open now, retired ones leave, NULL is stamped.
-		[[nodiscard]] bool sync_ledger_types(hb::shared::db::database& player);
-		// Units held since `held_since` (Unix seconds) predate the type's opening, so a missing balance opens silently.
-		[[nodiscard]] bool ledger_predates(int item_id, std::int64_t held_since) const;
-		// A holder with no timestamp (a treasury): the type joined the ledger at this boot.
-		[[nodiscard]] bool ledger_opened_this_boot(int item_id) const;
+		// The boot itself over any row source (the self-test drives it over a memory_row_store).
+		[[nodiscard]] bool boot_stack_ledger(row_source& source);
+		// The catalog's stackable types against the table, into `boot`: new and unstamped types join
+		// (m_ledger_joined), types made whole leave (m_whole_since_boot; a type with no definition only leaves S6).
+		[[nodiscard]] bool sync_ledger_types(row_source& source, write_unit& boot);
+		// HB-0893: each database holder named set to what it holds (source 1 up, sink 13 down), into `unit`; `why` for
+		// the one warning line.
+		void open_joining_holders(write_unit& unit, const joining_holdings& holdings, std::string_view why);
+		// A holder opened by the world: `balance` brought to `held` from source 1, or down to sink 13.
+		void settle_opening(write_unit& unit, const ledger_key& key, std::int64_t balance, std::int64_t held);
+		// HB-0892: each row of a type made whole at this boot gets its provenance, and a stack of it one row a unit
+		// where it stands while there is room (a letter's attachments, the bag snapshot's bound), the rest in system
+		// letters of at most max_mail_attachments.
+		void record_turned_whole_rows(write_unit& unit, const turned_whole_read& read);
+		// The boot unit refused: this run opens the joining types and adopts the types made whole lazily (logged).
+		void arm_boot_fallback(write_unit& boot);
+		// A missing balance opens silently: a pile or treasury of a type joining at this boot, or any holder of a type
+		// whose boot opening was refused. Never from a row's own timestamp.
+		[[nodiscard]] bool ledger_opens_silently(ledger_account account, int item_id) const;
+		// HB-0892: a whole row with no provenance (or extra units) of this type is adopted, not quarantined: only a
+		// type made whole by a boot whose unit was refused.
+		[[nodiscard]] bool whole_adoptable(int item_id) const;
 		// --- HB-0889 the audit and the orphan sweep (world_runtime_ledger_audit.cpp; contract sect. 4.10) ---
 		// The audit's read in flight, if any.
 		enum class ledger_audit_job
@@ -5489,6 +5520,9 @@ namespace hb::server
 		// HB-0889: the audit's fold and reads, drift and its adjustment, a read overlapping a refusal, the orphan sweep,
 		// the id seeding and the cadence.
 		[[nodiscard]] static bool self_test_ledger_audit(hb::shared::db::database& world, map_service& maps);
+		// HB-0892 / HB-0893: two whole boots over a scripted store - a type joining (max_stack 1 -> 20) opens every
+		// offline holder, then turning whole again (20 -> 1) records and splits its rows within each holder's room.
+		[[nodiscard]] static bool self_test_ledger_boot(hb::shared::db::database& world, map_service& maps);
 		// HB-0603: a dyed copy keeps its colour through drop + pickup and sell + buy-back (self_test_dyes calls it).
 		[[nodiscard]] static bool self_test_dye_round_trips(world_runtime& sim, client_session& dyer,
 		                                                    hb::shared::db::database& world, std::uint64_t dyed_guid,
@@ -7138,6 +7172,12 @@ namespace hb::server
 		std::unordered_set<std::int64_t> m_ledger_letter_reads; // letters whose balance re-read is in flight
 		std::unordered_map<std::int64_t, std::int64_t> m_ledger_types;
 		std::int64_t m_ledger_boot_seconds = 0;
+		// HB-0892 / HB-0893: the types that joined the ledger and that left it (whole now) at this boot, and those whose
+		// boot unit was refused (opened or adopted lazily for the run).
+		std::set<std::int64_t> m_ledger_joined;
+		std::set<std::int64_t> m_whole_since_boot;
+		std::set<std::int64_t> m_ledger_open_fallback;
+		std::set<std::int64_t> m_whole_adopt_fallback;
 		bool m_ledger_enforce = false;
 		// HB-0889: the audit. Refused ledger writes seen on the tick (a read that overlapped one is read again), the
 		// ledger_audits ids, the cadence (ledger.audit_minutes), and the cycle: what is left to read, the read in

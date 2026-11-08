@@ -2,6 +2,7 @@
 
 #include "persistence_character.h"
 #include "persistence_ledger.h"
+#include "persistence_mail.h"
 #include "persistence_player.h"
 #include "persistence_provenance.h"
 
@@ -44,7 +45,6 @@ namespace hb::server
 		constexpr std::int64_t correction_floor = 8870;
 		constexpr std::int64_t flag_floor = 8880;
 		constexpr std::int64_t opened_at = 1'000'000; // the S6 stamp every test type carries
-		constexpr std::int64_t before_opening = opened_at - 1;
 		constexpr std::uint64_t gold_guid = 887101;
 		constexpr std::uint64_t arrows_guid = 887102;
 		constexpr std::int64_t gold_held = 1000;
@@ -79,9 +79,10 @@ namespace hb::server
 		sim.m_ledger_types[gold_id] = opened_at;
 		sim.m_ledger_types[arrows_id] = opened_at;
 		sim.m_ledger.mark_globals_loaded();
-		check(sim.is_ledgered_type(gold_id) && sim.is_ledgered_type(arrows_id) && sim.ledger_predates(gold_id, before_opening) &&
-		          !sim.ledger_predates(gold_id, opened_at),
-		      "ledger: S6 - a covered type, and units from before its opening predate it");
+		check(sim.is_ledgered_type(gold_id) && sim.is_ledgered_type(arrows_id) &&
+		          !sim.ledger_opens_silently(bag_of(alice_character), gold_id) &&
+		          !sim.ledger_opens_silently(treasury_of(game::faction::aresden), gold_id),
+		      "ledger: S6 - covered types opened at an earlier boot: no holder opens silently");
 
 		sim.m_clients.reserve(sessions);
 		const auto enter = [&](std::int64_t character, std::int64_t account, std::string name, int dx) -> client_session&
@@ -267,25 +268,109 @@ namespace hb::server
 		sim.m_ledger.set_balance({.account = bob_bag, .item_id = arrows_id}, arrows_held);
 		sim.m_ledger_touched.clear();
 
-		// --- 7. world entry: a missing balance opens silently only for units that predate the type's opening ---
+		// --- 7. HB-0893 world entry: a missing balance never opens from the row's own timestamp ---
+		const auto count_corrections = [](const write_unit& unit)
+		{ return std::ranges::count_if(unit.ops, [](const write_op& op) { return op.table == stack_corrections_table; }); };
 		alice.inventory.clear();
-		hold(alice, arrows_guid + 1, arrows_id, arrows_held);
+		hold(alice, arrows_guid + 1, arrows_id, arrows_held); // a new row, last_updated backdated past the opening
 		hold(alice, gold_guid + 1, gold_id, gold_held);
-		std::vector<stored_item> stored(2);
-		stored[0].guid = static_cast<std::int64_t>(arrows_guid + 1);
-		stored[0].last_updated = before_opening; // older than the ledger: its opening entry
-		stored[1].guid = static_cast<std::int64_t>(gold_guid + 1);
-		stored[1].last_updated = opened_at; // written since: a balance should exist
+		// a buy-back stack with no balance (sold before the ledger, or raised and its balance deleted offline)
+		constexpr std::int64_t unopened_pool_row = 88799;
+		constexpr int unopened_pool_units = 7;
+		buyback_pool_row unopened_pool;
+		unopened_pool.id = unopened_pool_row;
+		unopened_pool.item_id = arrows_id;
+		unopened_pool.quantity = unopened_pool_units;
+		alice.buyback_pool.push_back(unopened_pool);
 		write_unit fixups = atomic_unit(unit_enter_fixup);
 		const std::int64_t opening_before = balance(source_account(ledger_source::opening), arrows_id);
-		sim.check_entry_ledger(alice, stored, {}, fixups);
-		const auto entry_corrections = std::ranges::count_if(fixups.ops, [](const write_op& op)
-		                                                     { return op.table == stack_corrections_table; });
+		const std::int64_t adjusted_before = balance(source_account(ledger_source::adjustment), arrows_id);
+		sim.check_entry_ledger(alice, {}, fixups);
 		check(balance(alice_bag, arrows_id) == arrows_held &&
-		          balance(source_account(ledger_source::opening), arrows_id) == opening_before + arrows_held &&
-		          balance(alice_bag, gold_id) == gold_held && entry_corrections == 1,
-		      "ledger entry: units from before the opening open silently from the opening source; units written since "
-		      "with no balance are a world-entry correction");
+		          balance(source_account(ledger_source::opening), arrows_id) == opening_before &&
+		          balance(source_account(ledger_source::adjustment), arrows_id) ==
+		              adjusted_before + arrows_held + unopened_pool_units &&
+		          balance(buyback_of(unopened_pool_row), arrows_id) == unopened_pool_units &&
+		          balance(alice_bag, gold_id) == gold_held && count_corrections(fixups) == 3,
+		      "ledger entry: a bag or buy-back stack with no balance is a world-entry correction whatever its rows say "
+		      "(grace adopts it from the adjustment source, never the opening one)");
+		alice.buyback_pool.clear();
+
+		// --- 8. HB-0893 a boot whose opening unit was refused: that run opens its joining types as holders load ---
+		alice.inventory.clear();
+		hold(alice, arrows_guid + 2, arrows_id, arrows_held);
+		sim.m_ledger_joined = {arrows_id};
+		write_unit refused_boot = atomic_unit(unit_ledger_open);
+		sim.arm_boot_fallback(refused_boot);
+		const bool opens_before = sim.ledger_opens_silently(alice_bag, arrows_id);
+		if (refused_boot.on_refused)
+		{
+			refused_boot.on_refused();
+		}
+		write_unit fallback_entry = atomic_unit(unit_enter_fixup);
+		const std::int64_t opening_fallback = balance(source_account(ledger_source::opening), arrows_id);
+		sim.check_entry_ledger(alice, {}, fallback_entry);
+		check(!opens_before && sim.ledger_opens_silently(ground_of(1), arrows_id) &&
+		          sim.ledger_opens_silently(alice_bag, arrows_id) && count_corrections(fallback_entry) == 0 &&
+		          balance(source_account(ledger_source::opening), arrows_id) == opening_fallback + arrows_held,
+		      "ledger fallback: a joining type opens silently only on piles and treasuries; after a refused boot unit "
+		      "every holder of it opens from the opening source, unrecorded");
+		sim.m_ledger_open_fallback.clear();
+		sim.m_ledger_joined.clear();
+
+		// --- 9. HB-0893 the boot opens every database holder of a joining type, offline, to what it holds ---
+		{
+			constexpr std::int64_t offline_character = 9879;
+			constexpr std::int64_t offline_letter = 88701;
+			constexpr std::int64_t offline_storage = 879;
+			constexpr std::int64_t stale_pool_row = 88702;
+			constexpr std::int64_t bag_units = 25;
+			constexpr std::int64_t letter_units = 6;
+			constexpr std::int64_t stale_balance = 10;
+			constexpr std::int64_t pool_units = 4;
+			constexpr std::int64_t storage_balance = 7;
+			const auto key = [arrows_id](ledger_holder kind, std::int64_t id)
+			{ return ledger_key{.account = {.kind = kind, .id = id}, .item_id = arrows_id}; };
+			joining_holdings holdings;
+			holdings.held[key(ledger_holder::bag, offline_character)] = bag_units;
+			holdings.held[key(ledger_holder::letter, offline_letter)] = letter_units;
+			holdings.held[key(ledger_holder::buyback, stale_pool_row)] = pool_units;
+			holdings.balances.push_back({.key = key(ledger_holder::letter, offline_letter), .quantity = letter_units});
+			holdings.balances.push_back({.key = key(ledger_holder::buyback, stale_pool_row), .quantity = stale_balance});
+			holdings.balances.push_back({.key = key(ledger_holder::storage, offline_storage), .quantity = storage_balance});
+			const std::int64_t opening = balance(source_account(ledger_source::opening), arrows_id);
+			const std::int64_t retired = balance(sink_account(ledger_sink::retired_type), arrows_id);
+			write_unit boot = atomic_unit(unit_ledger_open);
+			sim.open_joining_holders(boot, holdings, "the self-test");
+			const auto written = [&boot](const ledger_key& wanted) -> std::optional<std::int64_t>
+			{
+				std::optional<std::int64_t> found;
+				for (const write_op& op : boot.ops)
+				{
+					const write_op plain = unshaped(op);
+					if (plain.table != stack_balances_table ||
+					    plain.condition.at("holder_kind") != hb::shared::db::value{static_cast<std::int64_t>(wanted.account.kind)} ||
+					    plain.condition.at("holder_id") != hb::shared::db::value{wanted.account.id})
+					{
+						continue;
+					}
+					found = plain.kind == write_kind::remove ? 0 : std::get<std::int64_t>(plain.values.at("quantity"));
+				}
+				return found;
+			};
+			check(written(key(ledger_holder::bag, offline_character)) == std::optional<std::int64_t>{bag_units} &&
+			          !written(key(ledger_holder::letter, offline_letter)).has_value() &&
+			          written(key(ledger_holder::buyback, stale_pool_row)) == std::optional<std::int64_t>{pool_units} &&
+			          written(key(ledger_holder::storage, offline_storage)) == std::optional<std::int64_t>{0} &&
+			          balance(source_account(ledger_source::opening), arrows_id) == opening + bag_units &&
+			          balance(sink_account(ledger_sink::retired_type), arrows_id) ==
+			              retired + (stale_balance - pool_units) + storage_balance &&
+			          !sim.m_ledger.is_loaded(bag_of(offline_character)) &&
+			          balance(bag_of(offline_character), arrows_id) == 0 && count_corrections(boot) == 0,
+			      "ledger boot opening: an offline bag opens with what it holds, a letter already opened is left, a stale "
+			      "buy-back balance and a storage holding none retire to sink 13; nothing stays in the mirror, no "
+			      "correction");
+		}
 		return check.ok();
 	}
 
@@ -721,7 +806,7 @@ namespace hb::server
 		const std::int64_t gold_gone = balance(holder_gone, gold_id);
 		const std::int64_t arrows_gone = balance(holder_gone, arrows_id);
 		write_unit entry = atomic_unit(unit_enter_fixup);
-		sim.check_entry_ledger(reused, {},
+		sim.check_entry_ledger(reused,
 		                       {orphan_row(reused_bag, gold_id, stale_gold, written_before),
 		                        orphan_row(reused_bag, arrows_id, arrows_held, std::nullopt)},
 		                       entry, reused_created);
@@ -730,11 +815,11 @@ namespace hb::server
 		                          balance(reused_bag, gold_id) == 0 && balance(reused_bag, arrows_id) == 0 &&
 		                          writes_table(entry, stack_corrections_table) == 0;
 		write_unit kept_entry = atomic_unit(unit_enter_fixup);
-		sim.check_entry_ledger(reused, {}, {orphan_row(reused_bag, gold_id, stale_gold, reused_created)}, kept_entry,
+		sim.check_entry_ledger(reused, {orphan_row(reused_bag, gold_id, stale_gold, reused_created)}, kept_entry,
 		                       reused_created);
 		const bool own_kept = balance(holder_gone, gold_id) == gold_gone + stale_gold;
 		write_unit elder_entry = atomic_unit(unit_enter_fixup);
-		sim.check_entry_ledger(elder, {}, {orphan_row(bag_of(living_character), gold_id, bag_held, std::nullopt)},
+		sim.check_entry_ledger(elder, {orphan_row(bag_of(living_character), gold_id, bag_held, std::nullopt)},
 		                       elder_entry, living_created);
 		check(entry_burned && own_kept && balance(holder_gone, gold_id) == gold_gone + stale_gold,
 		      "ledger reused id: at entry, a dated balance from before the character's creation and an opening from "
@@ -770,7 +855,7 @@ namespace hb::server
 		      "opening dates from its type's opening, and with none known is trusted");
 		const std::int64_t gold_before_skew = balance(holder_gone, gold_id);
 		write_unit skew_entry = atomic_unit(unit_enter_fixup);
-		sim.check_entry_ledger(reused, {}, {skewed}, skew_entry, reused_created);
+		sim.check_entry_ledger(reused, {skewed}, skew_entry, reused_created);
 		memory_row_store skew_store;
 		skew_store.apply(write_op{.kind = write_kind::insert, .schema = schema_kind::player,
 		                          .table = std::string(stack_balances_table),
@@ -873,7 +958,7 @@ namespace hb::server
 		const auto refuse_opening = [&](bool distrusted)
 		{
 			write_unit opening = atomic_unit(unit_ledger_open);
-			sim.check_entry_ledger(reused, {}, {orphan_row(reused_bag, gold_id, stale_gold, written_before)}, opening,
+			sim.check_entry_ledger(reused, {orphan_row(reused_bag, gold_id, stale_gold, written_before)}, opening,
 			                       reused_created);
 			sim.distrust_on_refusal(opening);
 			// burned, and what the bag holds opened or adopted
@@ -917,7 +1002,7 @@ namespace hb::server
 		sim.settle_ledger();
 		const bool readopted = !marked(reused_gold) && balance(reused_bag, gold_id) == own_gold;
 		write_unit reload = atomic_unit(unit_ledger_open);
-		sim.check_entry_ledger(reused, {}, {}, reload, std::nullopt);
+		sim.check_entry_ledger(reused, {}, reload, std::nullopt);
 		refuse_last_settle();
 		const bool reload_unmarked = !marked(reused_gold);
 		// a real drift later in the session is enforced again: the ledger says more than the bag shows
@@ -1031,6 +1116,225 @@ namespace hb::server
 		check(read_again && reserved_after && refused_at_cap && dropped,
 		      "preload: written behind its read, it is read again and answered from that read; past preload_rereads_max "
 		      "it is refused as server_error; a cancel or a closed link while queued reserves nothing");
+		return check.ok();
+	}
+
+	// HB-0892 / HB-0893: the boot settles every holder of a type whose coverage changed, read through a row source. Three
+	// whole boots over a scripted store, each boot unit landed on it before the next.
+	bool world_runtime::self_test_ledger_boot(hb::shared::db::database& world, map_service& maps)
+	{
+		using hb::shared::db::schema_kind;
+		using hb::shared::db::value;
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+		constexpr int field_half = 4;
+		constexpr int turn_id = 990875;      // stackable at the first boot, whole at the third
+		constexpr int turn_stack = 20;
+		constexpr std::int64_t opened_before = 1'000'000;
+		constexpr std::int64_t guid_floor = 887500;
+		constexpr std::int64_t letter_floor = 88750;
+		constexpr std::int64_t roomy_character = 9875; // holds the bag stack and the letter
+		constexpr std::int64_t full_character = 9876;  // one row short of the bag bound
+		constexpr std::int64_t account = 875;
+		constexpr std::int64_t bag_guid = 887401;
+		constexpr std::int64_t storage_guid = 887402;
+		constexpr std::int64_t letter_guid = 887403;
+		constexpr std::int64_t full_guid = 887404;
+		constexpr std::int64_t filler_guid = 8'875'000; // and up: clear of the guids the boot mints from guid_floor
+		constexpr std::int64_t letter_id = 88741;
+		constexpr std::int64_t pool_row = 88742;
+		constexpr std::int64_t bag_units = 5;
+		constexpr std::int64_t storage_units = 3;
+		constexpr std::int64_t letter_units = 5;  // 1 row + 3 split in place (gold takes a slot) + 1 mailed
+		constexpr std::int64_t letter_gold = 100;
+		constexpr std::int64_t pool_units = 4;
+		constexpr std::int64_t full_units = 5;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && field.has_value(), "ledger boot: the catalogs load");
+		if (!rig.loaded || !field.has_value())
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		const auto gold_id = static_cast<std::int64_t>(rig.items.gold_item_id());
+		item_definition turning;
+		turning.id = turn_id;
+		turning.item_name = "ledger_boot_test_item";
+		turning.item_type = static_cast<int>(game::item_type::resource);
+		turning.max_stack = turn_stack;
+		rig.items.self_test_define(turning);
+		check(sim.m_item_guids.seed(guid_floor) && sim.m_mail_letter_ids.seed(letter_floor), "ledger boot: ids seeded");
+
+		memory_row_store store;
+		const auto put = [&store](schema_kind schema, std::string_view table, hb::shared::db::fields values,
+		                          std::string_view key)
+		{
+			const value id = values.at(std::string(key));
+			store.apply(write_op{write_kind::insert, schema, std::string(table), std::move(values), {{std::string(key), id}}});
+		};
+		// S6 as an earlier boot left it: every stackable type but the test's
+		for (const auto& [item_id, def] : rig.items.definitions())
+		{
+			if (stack_cap(def) != 1 && item_id != turn_id)
+			{
+				put(schema_kind::player, stack_ledger_types_table,
+				    {{"item_id", static_cast<std::int64_t>(item_id)}, {"opened_at", opened_before}}, "item_id");
+			}
+		}
+		const auto item_row = [&put](std::int64_t guid, std::optional<std::int64_t> character, std::int64_t item_id,
+		                             std::int64_t quantity, game::item_location location, std::optional<std::int64_t> letter)
+		{
+			put(schema_kind::player, player_items_table,
+			    {{"guid", guid}, {"account_id", account},
+			     {"character_id", character.has_value() ? value{*character} : value{nullptr}},
+			     {"item_id", item_id}, {"quantity", quantity}, {"location", static_cast<std::int64_t>(location)},
+			     {"worn_slot", std::int64_t{0}}, {"mail_letter_id", letter.has_value() ? value{*letter} : value{nullptr}},
+			     {"pos_x", std::int64_t{1}}, {"pos_y", std::int64_t{1}}, {"pos_z", std::int64_t{0}},
+			     {"current_durability", nullptr}, {"usage_count", std::int64_t{0}}, {"is_soulbound", std::int64_t{0}},
+			     {"color_id", std::int64_t{0}}, {"obtained_when", std::int64_t{1}}, {"affix_id", nullptr}},
+			    "guid");
+		};
+		const auto pool = [&put](std::int64_t id, std::int64_t item_id, std::int64_t quantity)
+		{
+			put(schema_kind::gamedata, buyback_history_table,
+			    {{"id", id}, {"item_id", item_id}, {"quantity", quantity}, {"affix_id", nullptr}, {"item_uid", nullptr}},
+			    "id");
+		};
+		item_row(bag_guid, roomy_character, turn_id, bag_units, game::item_location::inventory, std::nullopt);
+		item_row(storage_guid, std::nullopt, turn_id, storage_units, game::item_location::storage, std::nullopt);
+		item_row(letter_guid, roomy_character, turn_id, letter_units, game::item_location::mail, letter_id);
+		put(schema_kind::player, mail_letters_table,
+		    {{"id", letter_id}, {"recipient_character_id", roomy_character}, {"gold", letter_gold}}, "id");
+		pool(pool_row, turn_id, pool_units);
+		item_row(full_guid, full_character, turn_id, full_units, game::item_location::inventory, std::nullopt);
+		const auto bound = static_cast<std::int64_t>(net::max_inventory_items);
+		for (std::int64_t filler = 0; filler < bound - 2; ++filler)
+		{
+			item_row(filler_guid + filler, full_character, gold_id, 1, game::item_location::inventory, std::nullopt);
+		}
+
+		// Each boot's unit landed whole; the count of units, to see whether a boot wrote anything.
+		const auto boot_units = [&rig]()
+		{
+			std::vector<write_unit> found;
+			for (write_unit& unit : rig.writer.self_test_outgoing_units())
+			{
+				if (unit.label == unit_ledger_open)
+				{
+					found.push_back(std::move(unit));
+				}
+			}
+			return found;
+		};
+		const auto land_last = [&store, &boot_units]()
+		{
+			const std::vector<write_unit> units = boot_units();
+			if (units.empty())
+			{
+				return false;
+			}
+			for (const write_op& op : units.back().ops)
+			{
+				store.apply(unshaped(op));
+			}
+			return true;
+		};
+		const auto stored_balance_of = [&store](ledger_holder kind, std::int64_t holder, std::int64_t item_id)
+		{
+			const auto rows = store.select(schema_kind::player, std::string(stack_balances_table), {"quantity"},
+			                               {{"holder_kind", static_cast<std::int64_t>(kind)}, {"holder_id", holder},
+			                                {"item_id", item_id}});
+			return rows.has_value() && !rows->empty() ? (*rows)[0].int64(0) : std::int64_t{0};
+		};
+		const auto rows_of = [&store](hb::shared::db::where condition)
+		{
+			condition["item_id"] = std::int64_t{turn_id};
+			return store.select(schema_kind::player, std::string(player_items_table), {"guid", "quantity"}, condition)
+			    .value_or(hb::shared::db::row_set({"guid", "quantity"}));
+		};
+
+		// --- 1. the type joins (max_stack 1 -> 20): every offline holder opens with what it holds ---
+		const bool joined = sim.boot_stack_ledger(store) && sim.m_ledger_joined == std::set<std::int64_t>{turn_id} &&
+		                    land_last();
+		check(joined && stored_balance_of(ledger_holder::bag, roomy_character, turn_id) == bag_units &&
+		          stored_balance_of(ledger_holder::bag, full_character, turn_id) == full_units &&
+		          stored_balance_of(ledger_holder::storage, account, turn_id) == storage_units &&
+		          stored_balance_of(ledger_holder::letter, letter_id, turn_id) == letter_units &&
+		          stored_balance_of(ledger_holder::buyback, pool_row, turn_id) == pool_units &&
+		          stored_balance_of(ledger_holder::world_source, static_cast<std::int64_t>(ledger_source::opening), turn_id) ==
+		              bag_units + full_units + storage_units + letter_units + pool_units,
+		      "ledger boot: a type joining opens the offline bag, storage, letter and buy-back holders from the opening "
+		      "source, in the boot's own unit with its S6 row");
+
+		// --- 2. the next boot changes nothing: every holder is opened, so nothing reopens ---
+		const std::size_t units_before = boot_units().size();
+		const bool rebooted = sim.boot_stack_ledger(store);
+		const std::vector<write_unit> after = boot_units();
+		const bool wrote_balances =
+			after.size() > units_before && std::ranges::any_of(after.back().ops, [](const write_op& op)
+			                                                   { return unshaped(op).table == stack_balances_table; });
+		check(rebooted && sim.m_ledger_joined.empty() && !wrote_balances,
+		      "ledger boot: the boot after opens nothing");
+
+		// --- 3. the type is made whole again (20 -> 1): its rows are recorded and split within each holder's room ---
+		turning.max_stack = 1;
+		rig.items.self_test_define(turning);
+		const bool made_whole = sim.boot_stack_ledger(store) &&
+		                        sim.m_whole_since_boot == std::set<std::int64_t>{turn_id} && land_last();
+		const auto all_single = [&rows_of]()
+		{
+			const hb::shared::db::row_set rows = rows_of({});
+			bool single = !rows.empty();
+			for (const hb::shared::db::row_set::row_view row : rows)
+			{
+				single = single && row.int64(1) == 1;
+			}
+			return single;
+		};
+		const auto all_recorded = [&store, &rows_of]()
+		{
+			for (const hb::shared::db::row_set::row_view row : rows_of({}))
+			{
+				const auto found = store.select(schema_kind::player, std::string(item_provenance_table), {"item_uid"},
+				                                {{"item_uid", row.int64(0)}});
+				if (!found.has_value() || found->empty())
+				{
+					return false;
+				}
+			}
+			return true;
+		};
+		const auto overflow = store.select(schema_kind::player, std::string(mail_letters_table), {"id"},
+		                                   {{"recipient_character_id", full_character}});
+		const std::int64_t overflow_letter = overflow.has_value() && overflow->size() == 1 ? (*overflow)[0].int64(0) : 0;
+		const auto in_location = [](game::item_location location) { return static_cast<std::int64_t>(location); };
+		check(made_whole && all_single() && all_recorded() &&
+		          store.select(schema_kind::player, std::string(stack_ledger_types_table), {"item_id"},
+		                       {{"item_id", std::int64_t{turn_id}}})
+		              .value_or(hb::shared::db::row_set({"item_id"}))
+		              .empty() &&
+		          rows_of({{"character_id", roomy_character}, {"location", in_location(game::item_location::inventory)}})
+		                  .size() == static_cast<std::size_t>(bag_units) &&
+		          rows_of({{"account_id", account}, {"location", in_location(game::item_location::storage)}}).size() ==
+		              static_cast<std::size_t>(storage_units) &&
+		          rows_of({{"mail_letter_id", letter_id}}).size() == net::max_mail_attachments - 1,
+		      "ledger boot: a type made whole leaves S6; every row of it is one unit with its provenance, the bag stack, "
+		      "the storage stack and the letter's stack split where they stood (the letter's gold takes one of its 5 slots)");
+		const auto roomy_letters = store.select(schema_kind::player, std::string(mail_letters_table), {"id"},
+		                                       {{"recipient_character_id", roomy_character}});
+		const bool one_mailed = roomy_letters.has_value() && roomy_letters->size() == 2 &&
+		                        rows_of({{"mail_letter_id", (*roomy_letters)[1].int64(0)}}).size() == 1;
+		check(one_mailed, "ledger boot: the letter's unit with no slot left arrives in a system letter of its own");
+		check(rows_of({{"character_id", full_character}, {"location", in_location(game::item_location::inventory)}})
+		                  .size() == 2 &&
+		          overflow_letter != 0 &&
+		          rows_of({{"mail_letter_id", overflow_letter}}).size() == static_cast<std::size_t>(full_units - 2) &&
+		          rows_of({{"mail_letter_id", overflow_letter}}).size() <= net::max_mail_attachments,
+		      "ledger boot: a bag one row short of the snapshot's bound takes one unit; the rest arrive in a system letter "
+		      "of at most 5 attachments, one unit each");
 		return check.ok();
 	}
 
