@@ -1,7 +1,7 @@
 {
   "id": "HB-0843",
   "summary": "Item uniqueness groups (owned / equipped, with limits) on item types, effects and affixes",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "backlog",
@@ -13,7 +13,7 @@
   ],
   "author": "pm",
   "created": "2026-11-03T16:58:58Z",
-  "updated": "2026-11-09T16:23:00Z",
+  "updated": "2026-11-09T17:02:33Z",
   "links": {
     "commits": [
       "c6eb8d1d"
@@ -35,6 +35,11 @@
       "author": "pm",
       "at": "2026-11-09T16:23:00Z",
       "body": "PM 2026-11-09 live: tooltip 'Unique: Staff of Resurrection (1 owned)' VERIFIED; equip refusal 'You can wear only 1 of Special ability, so Xelima Rapier stays in your bag.' VERIFIED; second GM grant refused and --force did not lift it (log 'capped at 0 by a unique group') VERIFIED - but the GM chat reply says \"Pool02's bag has no room.\" instead of naming the item and group: FAILED wording, fix queued."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T17:02:33Z",
+      "body": "PM 2026-11-09 live: second grant now reads 'Pool01B already holds the most ... allowed (..., 1 owned)'; --force gives the same refusal, 1 staff in the bag. Verified. The raw internal names in command replies are pre-existing for every item reply - filed separately."
     }
   ]
 }
