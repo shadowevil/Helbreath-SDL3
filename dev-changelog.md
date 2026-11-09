@@ -65,6 +65,7 @@
 
 ### Project
 **Added**
+- Item Forge reseed (`local_forge.py` `seed_items`) copies every non-zero named `item_effects` column (`lifetime_seconds`, `status_effect_id`, `creature_category_id`) even for kinds outside the legacy named-kind map, so `--seed-from-game` and `forge_drift.py` agree (items 287-291, 301, 303, 304); the Forge was reseeded after the sweep's item migrations.
 - Agent MCP: `hb_widgets` `screen` / `prefix` / `contains` filters (HB-0693); `hb_batch` `terse` and per-step `return` (HB-0694); `hb_cast_at` takes a `name` resolved at call time, pins the id for the post-wind-up lookup and answers an unknown id with a stale-id hint and the nearest names (HB-0706); `hb_journal_drain` accepts `limit` as `max`, `hb_key` aliases (Enter, Return, Esc, PgUp...) and the full key list, `hb_flow` lists its flows (HB-0696).
 - `db_migrate_verify.py` checks the world `-- content sha256:` header (step 1) and the booted schema's hash against it (step 3) via shared `verify_servers` helpers (HB-0553).
 - `dev_servers.py` refuses to launch when exactly one of login / world lacks the current hb_schema hash, naming the stale exe (HB-0731).
