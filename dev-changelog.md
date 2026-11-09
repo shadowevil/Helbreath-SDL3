@@ -11,11 +11,17 @@
 
 ### Server (login/world)
 **Added**
+- One character in the world per account (HB-0900): entry is refused while any character of the account is online, and the refusal names it; an entry sent with `force_logout` logs the old character out (normal save) only after the new entry's own checks pass, holds the entry up to 2 s, then re-reads it as a plain entry behind the old save. Wire: `enter_game_request` +u8 `force_logout`; `enter_game_response` result 5 + `in_use_character`; `preload_request` +u8 flags (required, bit 0 force); `preload_response` result 5 + name; new `session_ended` 0x0250 (u8 `session_end_reason`, 1 = `logged_in_elsewhere`). Client and both servers ship together.
+- Login password queue: at most 4 password jobs per IP address inside the 16-job queue, refusal warnings rate-capped; account-create no longer re-checks the name on its second pass (HB-0550).
 - GM `/kill --radius N` (1-40, required; `chat_command_id::kill = 22`, `cmd_kill.cpp`, `kill_creatures_near`): kills every living creature in range, never players, summons or invulnerable creatures, crediting the GM so drops, kill statistics and death hooks fire (HB-0882).
 - Bag overflow at entry (`mail_bag_overflow` / `revert_bag_overflow`, end of `finish_mail_load`): rows past the 1.5x slot ceiling, newest first, go out in system letters of up to 5, one atomic unit per letter with `on_refused`; uiids and provenance kept; currency, bound, frozen and ledger-uncovered rows stay (HB-0536).
 
 **Changed**
 - A summon's kill on a creature credits its present, living summoner in full (experience, kill statistics, drops, hooks); a summon's blow, miss or affliction on a player is judged as its summoner's (aggression mark, murder / PK brand) via `summoner_standing_in`; a dead summoner gets neither (HB-0431).
+
+### Client
+**Added**
+- Entering a character whose account already has one in the world opens a kit choice popup naming the character in use (raw) with Force logout (bold) and Cancel; Force reruns the entry login and `enter_game_request` with `force_logout = 1`, only on the click. `overlay` gained a two-button `show_choice` state. `session_ended` reason 1 shows `world.logged_in_elsewhere` on the connection-lost dialog; the client never auto-retries. lang.json: `entergame.already_in_game`, `entergame.force_logout`, `entergame.force_cancel`, `world.logged_in_elsewhere` added, `entergame.failed_already_in_game` removed (HB-0900).
 
 ### Project
 **Added**

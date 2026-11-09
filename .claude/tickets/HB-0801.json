@@ -1,7 +1,7 @@
 {
   "id": "HB-0801",
   "summary": "Some poisonous creatures do not show their poison effect",
-  "status": "open",
+  "status": "in_progress",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -13,7 +13,7 @@
   ],
   "author": "user",
   "created": "2026-10-30T21:32:25Z",
-  "updated": "2026-10-30T21:32:25Z",
+  "updated": "2026-11-09T07:06:21Z",
   "links": {
     "commits": [],
     "files": [],

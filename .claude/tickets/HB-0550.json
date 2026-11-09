@@ -1,7 +1,7 @@
 {
   "id": "HB-0550",
   "summary": "Login password queue: per-IP fairness and extra count query",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,9 +11,11 @@
   ],
   "author": "pm",
   "created": "2026-10-14T15:51:55Z",
-  "updated": "2026-11-09T05:00:11Z",
+  "updated": "2026-11-09T07:14:03Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "ae779203"
+    ],
     "files": [
       "src/loginserver/password_worker.h"
     ],
