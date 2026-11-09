@@ -108,7 +108,8 @@ namespace hb::client
 		[[nodiscard]] bool begin_smoke_depth(const smoke_noise* noise, const ground_depth& depth) override;
 		[[nodiscard]] bool water_available() const override;
 		[[nodiscard]] bool begin_water_mask() override;
-		void draw_water_chunk(const texture& chunk, int dest_x, int dest_y) override;
+		void draw_water_chunk(const texture& chunk, int dest_x, int dest_y, int visible_width,
+		                      int visible_height) override;
 		void end_water(const water_pass& pass) override;
 		[[nodiscard]] bool begin_water_fish() override;
 		void end_water_fish() override;

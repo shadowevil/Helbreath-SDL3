@@ -505,7 +505,9 @@ namespace hb::client
 		// end_water. False = nothing opened; draw nothing into it and skip end_water.
 		[[nodiscard]] virtual bool begin_water_mask() = 0;
 		// Draws one baked chunk into the open mask, replacing what is there: its alpha is data (room), not opacity.
-		virtual void draw_water_chunk(const texture& chunk, int dest_x, int dest_y) = 0;
+		// Only its top-left visible_width x visible_height px are drawn (a map-edge chunk is cropped to the map).
+		virtual void draw_water_chunk(const texture& chunk, int dest_x, int dest_y, int visible_width,
+		                              int visible_height) = 0;
 		// Closes the mask and runs the pass over the world layer drawn so far, back on the world layer.
 		virtual void end_water(const water_pass& pass) = 0;
 		// HB-0721: inside the world layer, before begin_water_mask: draws now go to the fish layer (world layer size,

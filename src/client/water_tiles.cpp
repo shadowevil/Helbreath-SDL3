@@ -201,8 +201,8 @@ namespace hb::client
 			if (!read_rows(entry, painted_rows_key, tile.water))
 			{
 				// one line per bad tile; it still shows water, through the masked rule
-				log::warning("water tiles: painted tile {} needs {} rows of {} hex digits - drawn masked unless another entry paints it", id,
-				             tile_px, row_hex_digits);
+				log::warning("water tiles: painted tile {} needs {} rows of {} hex digits - drawn masked unless another entry "
+				             "paints it", id, tile_px, row_hex_digits);
 				bad_ids.push_back(id);
 				continue;
 			}

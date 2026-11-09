@@ -11,7 +11,8 @@ namespace hb::client::water_bake
 {
 	// The CPU half of the water chunk bake (HB-0714), free of the renderer and the map so it runs on a worker:
 	// tile kinds around one 8x8-tile chunk in, the chunk's RGBA out (red = soft water mask, green = how much shore foam
-	// is allowed, blue = signed shore distance, 128 at the waterline, alpha = room to the nearest edge). The rule is the preview's bake_patch (plans/completed/water_and_fish.md sect. 2).
+	// is allowed, blue = signed shore distance, 128 at the waterline, alpha = room to the nearest edge). The rule is
+	// the preview's bake_patch (plans/completed/water_and_fish.md sect. 2).
 
 	inline constexpr int chunk_tiles = 8;  // small chunks: one bake stays short and a new view row needs few
 	inline constexpr int tile_px = hb::shared::game::tile_pixels;
