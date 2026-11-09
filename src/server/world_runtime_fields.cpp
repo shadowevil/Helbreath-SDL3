@@ -697,7 +697,9 @@ namespace hb::server
 		// The field's own aspect snapshot (legacy world 0112): the placing spell may have changed since.
 		const double magic_scale = catalog_protection_scale(m_spells, victim_statuses, field.aspects);
 		const bool immune = !resisted && magic_scale <= 0.0;
-		const int amount = protection_scaled_damage(splashed, magic_scale);
+		// HB-0488: a player's worn element absorb, after the statuses
+		const double worn_scale = victim_player != nullptr ? worn_element_scale(*victim_player, field.aspects) : 1.0;
+		const int amount = protection_scaled_damage(splashed, magic_scale * worn_scale);
 		// No field-specific branding: the shared damage path marks aggression and judge_player_kill brands on
 		// the kill (1999 branded at placement). A logged-out caster's field kills unbranded.
 		const health_source source =

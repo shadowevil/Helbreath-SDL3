@@ -143,3 +143,8 @@ what has actually bitten someone. All of it was measured 2026-09-03.
   wait matches from `next_seq()` at REGISTRATION, so anything that already happened is behind it),
   but it reads as a broken tool and has now cost one session. Put the wait BEFORE the action, or
   read the returned trail instead of trusting the verdict.
+- **Combat only: `hb_journal_drain {combat:true}`** (HB-0724) returns `visual.damage` (damage_number, evade_word) plus
+  the `attack_event` and `entity_hp` packets and drops the other traffic. Channel names: state.player, state.map,
+  state.entity, state.entity.motion, audio.sound, visual.damage, visual.effect, render.bubble, perf.frame, net.packet,
+  chat.message, ui.screen, ui.window, ui.button, client.warnings, client.errors, net.warnings, net.errors
+  (`hb_journal_config` with no arguments lists them live).

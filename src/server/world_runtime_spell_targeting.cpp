@@ -847,7 +847,6 @@ namespace hb::server
 			beat.tile_x = static_cast<std::uint16_t>(tile_x);
 			beat.tile_y = static_cast<std::uint16_t>(tile_y);
 			beat.offset_ms = static_cast<std::uint16_t>(offset_ms);
-			beat.variant = 0;
 			beat.target_id = anchor_id;
 			beats.push_back(beat);
 		};

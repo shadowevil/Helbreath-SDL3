@@ -27,6 +27,38 @@ namespace hb::shared::game
 		int agility = 0;
 	};
 
+	// HB-0776: adds a stat-bonus item effect's value to a gear sum; false for any other kind. The server and the client
+	// fold worn effects through this one switch.
+	constexpr bool add_stat_bonus(requirement_stats& gear, item_effect kind, int value)
+	{
+		switch (kind)
+		{
+		case item_effect::strength_bonus:
+			gear.strength += value;
+			return true;
+		case item_effect::vitality_bonus:
+			gear.vitality += value;
+			return true;
+		case item_effect::dexterity_bonus:
+			gear.dexterity += value;
+			return true;
+		case item_effect::intelligence_bonus:
+			gear.intelligence += value;
+			return true;
+		case item_effect::magic_bonus:
+			gear.magic += value;
+			return true;
+		case item_effect::spirit_bonus:
+			gear.spirit += value;
+			return true;
+		case item_effect::agility_bonus:
+			gear.agility += value;
+			return true;
+		default:
+			return false;
+		}
+	}
+
 	[[nodiscard]] constexpr requirement_stats full_stats(const requirement_stats& base, const requirement_stats& gear,
 	                                                     const requirement_stats& status)
 	{

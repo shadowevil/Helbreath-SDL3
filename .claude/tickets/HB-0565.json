@@ -1,7 +1,7 @@
 {
   "id": "HB-0565",
   "summary": "Shop: retire the buy-back markup wire field, and send per-shop sell prices",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -12,13 +12,22 @@
   ],
   "author": "pm",
   "created": "2026-10-14T17:09:46Z",
-  "updated": "2026-10-21T02:25:21Z",
+  "updated": "2026-11-09T14:12:55Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "07051d85"
+    ],
     "files": [],
     "tickets": [
       "HB-0564"
     ]
   },
-  "body": "Follow-ups from HB-0564, where the buy-back markup was removed: buy-back now refunds the sale value.\n\n1. **Retire the leftover markup field.** The packet field `world_rules.shop_buyback_markup_per_mille` (protocol.h:692, protocol.cpp:758/777) and the client field `shop_rates.buyback_markup_per_mille` (in_game_screen.cpp:384/399) have no reader left. The server sends a neutral 1000. Retire both together; it is a client+server packet change.\n\n2. **Per-shop sell prices.** The item cache `sell_price` is global, so it cannot reflect a shop's `buy_rate`. Until this is fixed, the world refuses to boot when any shop's buy_rate is not 1000. Send per-shop unit values in shop_open/shop_state so a non-default buy_rate shows correctly, then lift that boot guard. This is a packet change.\n"
+  "body": "Follow-ups from HB-0564, where the buy-back markup was removed: buy-back now refunds the sale value.\n\n1. **Retire the leftover markup field.** The packet field `world_rules.shop_buyback_markup_per_mille` (protocol.h:692, protocol.cpp:758/777) and the client field `shop_rates.buyback_markup_per_mille` (in_game_screen.cpp:384/399) have no reader left. The server sends a neutral 1000. Retire both together; it is a client+server packet change.\n\n2. **Per-shop sell prices.** The item cache `sell_price` is global, so it cannot reflect a shop's `buy_rate`. Until this is fixed, the world refuses to boot when any shop's buy_rate is not 1000. Send per-shop unit values in shop_open/shop_state so a non-default buy_rate shows correctly, then lift that boot guard. This is a packet change.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T14:12:54Z",
+      "body": "PM 2026-11-09: part 1 retired on 07051d85; part 2 (per-shop sell offers) shipped earlier with HB-0596 (shop_sell_offers 0x0206), and there is no buy_rate boot guard left (shop_service.cpp only range-checks the rate). Closed."
+    }
+  ]
 }

@@ -17,11 +17,8 @@ namespace hb::shared::game
 	// values and sends them in world_rules, so both sides price with the same integers.
 	struct shop_rates
 	{
-		// HB-0564: a buy-back costs exactly the sale value; kept only for the world_rules slot, sent as a neutral 1000
-		static constexpr std::int32_t default_buyback_markup_per_mille = 1000;
-		static constexpr std::int32_t default_repair_rate_per_mille = 500;     // a broken item costs half its sell value
+		static constexpr std::int32_t default_repair_rate_per_mille = 500; // a broken item costs half its sell value
 
-		std::int32_t buyback_markup_per_mille = default_buyback_markup_per_mille;
 		std::int32_t repair_rate_per_mille = default_repair_rate_per_mille;
 
 		[[nodiscard]] bool operator==(const shop_rates&) const = default;

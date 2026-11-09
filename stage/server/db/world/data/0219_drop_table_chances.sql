@@ -1,5 +1,5 @@
 -- release: 0.4.5-alpha
--- content sha256: 13c034d8c84e730a5e796aa12532d2db92690a7555e036fd852f06086794f0d6
+-- content sha256: 95560c08663f3a9c01deaa7b6c8d0baa138bcc3e498bc2a55a6c37467f271165
 -- HB-0841: fishing, mining and wood drop tables move to the rarest-first roll. drop_table_entries gains chance (nullable
 --   until the next baseline, which makes it required and drops the retired weight / always_drops / drop_tables.rolls: the
 --   baselines 0162 and 0201 still write those). This states the chance of all 178 entries, keyed by (drop_table_id, item_id).

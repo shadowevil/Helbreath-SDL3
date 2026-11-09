@@ -262,6 +262,9 @@
     <ClCompile Include="world_runtime_self_test_mana_recovery.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_stat_absorb.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_self_test_damage_dice.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>

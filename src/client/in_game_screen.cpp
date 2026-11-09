@@ -557,7 +557,6 @@ namespace hb::client
 		// HB-0775: the slowest a melee swing gets at its equip minimum; the own swing and the tooltip read it
 		m_full_swing_slowest_pct = static_cast<int>(rules.full_swing_slowest_pct);
 		// the shop prices with these exact per-mille integers, so the shown price is the debited one
-		m_shop_rates.buyback_markup_per_mille = rules.shop_buyback_markup_per_mille;
 		m_shop_rates.repair_rate_per_mille = rules.shop_repair_rate_per_mille;
 		refresh_shop_wallet(); // the Repair-All total is priced with the repair rate
 #ifdef DEF_CLAUDE_TESTING
@@ -570,7 +569,6 @@ namespace hb::client
 				.add("hand_damage_floor", rules.hand_damage_floor)
 				.add("hand_str_per_damage_side", rules.hand_str_per_damage_side)
 				.add("str_damage_ppm_per_point", rules.str_damage_ppm_per_point)
-				.add("shop_buyback_markup_per_mille", rules.shop_buyback_markup_per_mille)
 				.add("shop_repair_rate_per_mille", rules.shop_repair_rate_per_mille)
 				.add("ranged_max_range_tiles", rules.ranged_max_range_tiles)
 				.add("spell_int_requirement_ignored", rules.spell_int_requirement_ignored)

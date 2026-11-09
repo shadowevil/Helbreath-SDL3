@@ -984,6 +984,11 @@ namespace hb::server
 			// applied where it is read) and the recovery percent of each regen pool, indexed by recovery_hp_index, recovery_mp_index and recovery_sp_index
 			int damage_to_mana_pct = 0;
 			std::array<int, recovery_pool_count> recovery_pct{};
+			// HB-0488: the summed element absorb percent of every worn unbroken piece, in game::all_elements order
+			// (uncapped; combat.absorb.cap_pct is applied where it is read)
+			std::array<int, hb::shared::game::all_elements.size()> element_absorb_pct{};
+			// HB-0776: the summed stat-bonus effects of the worn pieces (full_stats_of's gear term)
+			hb::shared::game::requirement_stats gear_stats;
 		};
 
 		struct client_session
@@ -1336,8 +1341,9 @@ namespace hb::server
 			// --- combat stats (HB-0770) ---
 			// The worn gear and stats as the physical resolve reads them, rebuilt by combat_profile_of when stale (an
 			// equip, an unequip or break, a mastery move, a stat or level change, a status change, a config reload).
-			session_combat_profile combat_profile;
-			bool combat_profile_stale = true;
+			// mutable: full_stats_of (const) refreshes a stale profile for its gear sum
+			mutable session_combat_profile combat_profile;
+			mutable bool combat_profile_stale = true;
 			bool combat_stats_unsent = false; // a change since the last flush_combat_stats
 			// HB-0775: the full stats may have moved, so settle_worn_requirements re-checks what is worn. Set with the
 			// profile (invalidate_combat_profile), the one mark every stat, level, gear and status change passes.
@@ -3745,6 +3751,10 @@ namespace hb::server
 
 		// The player's cached profile, rebuilt first when stale.
 		[[nodiscard]] const session_combat_profile& combat_profile_of(client_session& session);
+		// HB-0488: the remainder (1.0 none) a player's worn element absorb lets through for a hit carrying these
+		// aspects, each element it carries capped at combat.absorb.cap_pct and multiplied in.
+		[[nodiscard]] double worn_element_scale(client_session& session,
+		                                        const hb::shared::game::aspect_set& carried);
 		// Builds the profile from the worn, unbroken gear, the stats, the masteries and the statuses.
 		[[nodiscard]] session_combat_profile build_combat_profile(const client_session& session) const;
 		// HB-0840: a Poisonous affix's four values as the hit path reads them.
@@ -5712,6 +5722,8 @@ namespace hb::server
 		// HB-0846 / HB-0850: Mana Converting and the HP / MP / SP recovery kinds - the profile sums, the converting
 		// funnel with its live cap, and the recovery percent the regen tick reads.
 		[[nodiscard]] static bool self_test_mana_recovery(hb::shared::db::database& world, map_service& maps);
+		// HB-0488 / HB-0776: per-element absorb under the shared cap, and stat bonuses past the per-stat cap.
+		[[nodiscard]] static bool self_test_stat_absorb(hb::shared::db::database& world, map_service& maps);
 		// HB-0873: weapon damage as 1999 dice (the shape, the bell-shaped roll) and the melee STR multiplier.
 		[[nodiscard]] static bool self_test_damage_dice();
 		// HB-0875: the drop spiral's shape, a blocked tile skipped, the gold range, no drops for drops_nothing / a

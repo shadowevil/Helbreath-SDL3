@@ -787,6 +787,8 @@ namespace hb::client
 		const double block_width = row->area_x_tiles > 0 ? row->area_x_tiles * 2.0 + 1.0 : 0.0;
 		const double block_height = row->area_y_tiles > 0 ? row->area_y_tiles * 2.0 + 1.0 : 0.0;
 
+		// The wire names no look any more (the field was always 0): 0 = compose the pick here.
+		constexpr int default_beat_variant = 0;
 		bool sounded = false;
 		std::size_t beat_index = 0;
 		for (const hb::shared::net::spell_beat& beat : resolved.beats)
@@ -798,13 +800,13 @@ namespace hb::client
 			if (authored_volley)
 			{
 				m_spells.cast_volley_beat(row->display_id, direction, origin_x, origin_y, to_x, to_y,
-				                          cast_launch_fraction * caster_body_height, delay, beat.variant,
+				                          cast_launch_fraction * caster_body_height, delay, default_beat_variant,
 				                          !sounded, block_width, block_height, resolved.cast_id);
 			}
 			else
 			{
 				m_spells.cast_beat(row->display_id, direction, origin_x, origin_y, to_x, to_y,
-				                   cast_launch_fraction * caster_body_height, delay, beat.variant, !sounded,
+				                   cast_launch_fraction * caster_body_height, delay, default_beat_variant, !sounded,
 				                   resolved.cast_id);
 			}
 			sounded = true;

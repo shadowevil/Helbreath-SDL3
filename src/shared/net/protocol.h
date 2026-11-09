@@ -1175,7 +1175,6 @@ namespace hb::shared::net
 		std::int32_t hand_str_per_damage_side = 0;      // bare hands roll one die of full STR / this sides
 		std::int32_t str_damage_ppm_per_point = 0;      // melee damage per STR point, parts per million (2000 = +0.2%)
 		// (HB-0770: defense_k / defense_cap_per_mille removed; combat_stats carries the defensive totals)
-		std::int32_t shop_buyback_markup_per_mille = 0; // unused, always 1000: a buy-back costs the sale value (HB-0565 retires it)
 		std::int32_t shop_repair_rate_per_mille = 0;    // a full repair costs the sell price times this, 500 = 0.5
 		// a bow shot's farthest reach in tiles (Euclidean), inside the shared attack circle (game/attack_reach.h)
 		std::int32_t ranged_max_range_tiles = 0;
@@ -5311,7 +5310,6 @@ namespace hb::shared::net
 		std::uint16_t tile_x = 0;
 		std::uint16_t tile_y = 0;
 		std::uint16_t offset_ms = 0; // from the RESOLVE, not from the begin
-		std::uint8_t variant = 0;    // which of several authored looks; 0 = default
 		std::uint32_t target_id = 0; // 0 = a ground beat. An id the viewer does not know is drawn at its tile
 		                             // with the id ignored - it is an ANCHOR, never a hit list.
 	};

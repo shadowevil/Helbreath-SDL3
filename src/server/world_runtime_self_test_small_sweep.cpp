@@ -68,6 +68,8 @@ namespace hb::server
 			return check.ok();
 		}
 		world_runtime& sim = *rig.sim;
+		// The rig's default 50% modifier chance made kills random: an absorbing modifier can leave the creature alive
+		sim.m_scripts.set_modifier_chance_percent(0);
 		constexpr std::size_t sessions = 2;
 		sim.m_clients.reserve(sessions);
 		const game::tile_coord centre{field->centre.x, field->centre.y};

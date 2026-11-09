@@ -490,7 +490,9 @@ namespace hb::server
 		// The same aspect set on the victim's side (0112): one ward row on an element covers every spell of it.
 		const double magic_scale = catalog_protection_scale(m_spells, victim_statuses, spell.aspects);
 		const bool immune = !resisted && magic_scale <= 0.0;
-		const int amount = protection_scaled_damage(grazed, magic_scale);
+		// HB-0488: a player's worn element absorb, after the statuses (never immunity: it is capped)
+		const double worn_scale = victim_player != nullptr ? worn_element_scale(*victim_player, spell.aspects) : 1.0;
+		const int amount = protection_scaled_damage(grazed, magic_scale * worn_scale);
 		// Experience follows the authored switch alone, splash included (HB-0881); field outcomes author it off.
 		const health_source source =
 			caster != nullptr && outcome.grants_experience

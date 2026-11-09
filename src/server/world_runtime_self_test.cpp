@@ -13073,9 +13073,10 @@ namespace hb::server
 		namespace net = hb::shared::net;
 		hb::shared::util::self_test_checks check;
 
-		// 1. THE WIRE: the id, ten i32 in the contract's order (HB-0770 took the two defense fields), then the u8
-		// INT-lift flag (HB-0568), then (HB-0775) the i32 AGI bow bonus and the u8 full swing slowest percent.
-		constexpr std::size_t rules_field_count = 10;
+		// 1. THE WIRE: the id, nine i32 in the contract's order (HB-0770 took the two defense fields, HB-0565 the
+		// buy-back markup), then the u8 INT-lift flag (HB-0568), then (HB-0775) the i32 AGI bow bonus and the u8 full
+		// swing slowest percent.
+		constexpr std::size_t rules_field_count = 9;
 		constexpr std::size_t rules_flag_offset = net::message_id_size + rules_field_count * sizeof(std::int32_t);
 		constexpr std::size_t rules_agi_offset = rules_flag_offset + sizeof(std::uint8_t);
 		// HB-0840 appends the u16 attack_swing_floor_ms
@@ -13097,9 +13098,8 @@ namespace hb::server
 		sample.hand_damage_floor = 5;
 		sample.hand_str_per_damage_side = 6;
 		sample.str_damage_ppm_per_point = 7;
-		sample.shop_buyback_markup_per_mille = 8;
-		sample.shop_repair_rate_per_mille = 9;
-		sample.ranged_max_range_tiles = 10;
+		sample.shop_repair_rate_per_mille = 8;
+		sample.ranged_max_range_tiles = 9;
 		sample.spell_int_requirement_ignored = rules_flag_sample;
 		sample.agi_damage_bonus_per_mille = rules_agi_sample;
 		sample.full_swing_slowest_pct = rules_slowest_sample;
@@ -13120,9 +13120,9 @@ namespace hb::server
 		                  packed.payload[rules_poison_offset] == rules_poison_sample;
 		check(fields_in_order && packed.payload[0] == rules_id_low && packed.payload[1] == 0 &&
 		          read_back.has_value() && *read_back == sample,
-		      "world_rules: id 0x00F8, ten little-endian i32 in the contract's order, the u8 INT-lift flag, then the "
+		      "world_rules: id 0x00F8, nine little-endian i32 in the contract's order, the u8 INT-lift flag, then the "
 		      "i32 AGI bow bonus and the u8 full swing slowest percent (HB-0775), then the u16 swing floor and the u32 "
-		      "poison tick (HB-0840), 54 bytes, round trip");
+		      "poison tick (HB-0840), 50 bytes, round trip");
 
 		constexpr int field_half = 4;
 		constexpr int player_offset = 2;
@@ -13200,7 +13200,6 @@ namespace hb::server
 		check(seeded_rules.stat_cap_per == seeded.combat.stat_cap_per && seeded_rules.stat_total_max == derived_total &&
 		          seeded_rules.attack_swing_ms == seeded.combat.attack_swing_ms &&
 		          seeded_rules.str_damage_ppm_per_point == seeded_str_ppm &&
-		          seeded_rules.shop_buyback_markup_per_mille == game::shop_rates::default_buyback_markup_per_mille &&
 		          seeded_rules.ranged_max_range_tiles == seeded.combat.ranged.max_range_tiles,
 		      "config push: the seeded rules, per-mille fractions, the STR damage per point in ppm, the derived stat total and the bow's reach");
 

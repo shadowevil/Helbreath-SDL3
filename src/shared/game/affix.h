@@ -59,7 +59,8 @@ namespace hb::shared::game
 		item_effect::poison_on_hit, item_effect::critical_strike_capacity, item_effect::attack_speed_percent,
 		item_effect::durability_percent, item_effect::weapon_damage_dice_sides, item_effect::physical_absorb_location,
 		item_effect::damage_to_mana, item_effect::health_recovery_percent, item_effect::mana_recovery_percent,
-		item_effect::stamina_recovery_percent};
+		item_effect::stamina_recovery_percent, item_effect::magic_absorb, item_effect::earth_absorb,
+		item_effect::lightning_absorb, item_effect::fire_absorb, item_effect::ice_absorb};
 	// G.8: an affix acts through up to this many effect rows (affixes.effect_id1..4), as an item type does.
 	inline constexpr std::size_t affix_effect_slot_count = item_effect_slot_count;
 
@@ -123,6 +124,11 @@ namespace hb::shared::game
 			return shield;
 		case item_effect::hit_ratio_bonus:
 		case item_effect::physical_absorb:
+		case item_effect::magic_absorb: // HB-0488: the element absorbs fit every class, as physical absorb does
+		case item_effect::earth_absorb:
+		case item_effect::lightning_absorb:
+		case item_effect::fire_absorb:
+		case item_effect::ice_absorb:
 		case item_effect::durability_percent:
 			return affix_item_class_all;
 		default:
