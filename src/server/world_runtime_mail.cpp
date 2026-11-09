@@ -355,10 +355,16 @@ namespace hb::server
 				refuse(net::mail_reason::stack_full); // one bag stack per item id (HB-0376), and it is full
 				return;
 			}
+			// HB-0843: past an owned uniqueness group the take is refused, the letter keeps it (a grouped type is one copy)
+			const int attached_affix = attached->affix.has_value() ? attached->affix->affix_id : 0;
+			if (const std::optional<int> group = owned_limit_breach(session, *def, attached_affix, 1))
+			{
+				send_unique_refusal(session, net::notice_code::item_unique_held, def->id, *group);
+				refuse(net::mail_reason::unique_held);
+				return;
+			}
 			// A stacking attachment tops up the held stack as far as it holds; the rest stays in the letter.
-			const int accepted = item_may_obtain(session, *def)
-			                         ? bag_intake_of(session, *def, quantity, attached->affix.has_value()).accepted
-			                         : 0;
+			const int accepted = bag_intake_of(session, *def, quantity, attached->affix.has_value()).accepted;
 			if (accepted <= 0 || (held_stack == nullptr && accepted < quantity))
 			{
 				refuse(net::mail_reason::bag_full); // a new row is all or nothing: a letter never splits one into the bag
@@ -1474,8 +1480,18 @@ namespace hb::server
 		}
 		log::warning("bag: '{}' (character {}) holds {} slot(s), past the ceiling {} - the newest {} row(s) mailed back",
 		             session.name, session.character_id, bag_slots_used(session), bag_slot_ceiling(), leaving.size());
+		return mail_bag_rows_home(session, leaving, items_returned_subject, bag_overflow_body);
+	}
+
+	std::size_t world_runtime::mail_bag_rows_home(client_session& session,
+	                                              const std::vector<hb::shared::net::inventory_item>& leaving,
+	                                              std::string_view subject, std::string_view body)
+	{
+		namespace net = hb::shared::net;
+		namespace game = hb::shared::game;
 		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds());
 		const auto mail = static_cast<std::int64_t>(game::item_location::mail);
+		const ledger_account bag = bag_of(session.character_id);
 		std::size_t letters = 0;
 		for (std::size_t first = 0; first < leaving.size(); first += net::max_mail_attachments)
 		{
@@ -1484,8 +1500,8 @@ namespace hb::server
 			letter.id = m_mail_letter_ids.take();
 			letter.holder_character_id = session.character_id;
 			letter.sender_kind = net::mail_sender_kind::system;
-			letter.subject = std::string(items_returned_subject);
-			letter.body = std::string(bag_overflow_body);
+			letter.subject = std::string(subject);
+			letter.body = std::string(body);
 			letter.sent_at = now;
 			letter.pending = true;
 			fit_system_text(letter.subject, letter.body, session.character_id);
@@ -1556,8 +1572,8 @@ namespace hb::server
 			}
 			static_cast<void>(enqueue_mail_unit(std::move(unit), {session.character_id}, {session.character_id},
 			                                    letter_id));
-			log::info("bag audit: '{}' (character {}) bag past the ceiling - letter {} MAILED {} item row(s)",
-			          session.name, session.character_id, letter_id, letter.attachments.size());
+			log::info("bag audit: '{}' (character {}) - letter {} MAILED {} item row(s) home ('{}')", session.name,
+			          session.character_id, letter_id, letter.attachments.size(), subject);
 			place_arrived_letter(std::move(letter), false); // the caller sends one unread count for all
 			++letters;
 		}
@@ -1567,7 +1583,7 @@ namespace hb::server
 
 	void world_runtime::revert_bag_overflow(const bag_overflow_undo& undo)
 	{
-		log::warning("bag: the database refused letter {} of character {}'s bag overflow - its {} row(s) stay in the bag",
+		log::warning("bag: the database refused letter {} of character {}'s mailed-home rows - its {} row(s) stay in the bag",
 		             undo.letter_id, undo.character_id, undo.items.size());
 		client_session* session = find_session_by_character(undo.character_id);
 		if (session == nullptr)
@@ -2209,6 +2225,7 @@ namespace hb::server
 		}
 		session->mail_load_attempts = 0;
 		static_cast<void>(mail_bag_overflow(*session)); // HB-0536: the unread count below covers its letters
+		static_cast<void>(mail_unique_extras(*session)); // HB-0843: copies past an owned uniqueness group go home
 		session->mail_unread_sent.reset(); // the count at entry goes out whatever it is
 		send_mail_unread(*session);
 		if (session->mail_inbox_owed || mailbox_in_reach(*session))

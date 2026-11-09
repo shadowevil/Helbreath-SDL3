@@ -123,9 +123,11 @@ namespace hb::server
 			constexpr std::size_t string_length_bytes = sizeof(std::uint16_t);
 			constexpr std::size_t attribute_fixed_bytes = sizeof(std::uint16_t) + string_length_bytes +
 			                                              2 * sizeof(std::uint8_t) + sizeof(std::uint16_t);
+			// HB-0843 appended the u16 unique_group_id to each affix
 			constexpr std::size_t affix_fixed_bytes = sizeof(std::uint16_t) + string_length_bytes + sizeof(std::uint16_t) +
 			                                          sizeof(std::uint8_t) +
-			                                          game::affix_effect_slot_count * sizeof(std::uint16_t);
+			                                          game::affix_effect_slot_count * sizeof(std::uint16_t) +
+			                                          sizeof(std::uint16_t);
 			const net::affix_catalog_cache parsed = net::parse_affixes_blob(blob);
 			const net::affix_catalog_cache short_parsed = net::parse_affixes_blob(truncated);
 			check(parsed == affix_catalog &&
@@ -149,12 +151,13 @@ namespace hb::server
 				.proc_chance = chance_ticks, .lifetime_seconds = lifetime, .status_effect_id = status_id});
 			const std::vector<std::uint8_t> items_blob = net::serialize_items_blob(catalog);
 			const net::item_catalog_cache items_back = net::parse_items_blob(items_blob);
-			check(items_blob.size() == effect_count_bytes + effect_row_bytes + empty_list_bytes + empty_list_bytes &&
+			// the empty items, sets and unique groups (HB-0843) lists
+			check(items_blob.size() == effect_count_bytes + effect_row_bytes + 3 * empty_list_bytes &&
 			          items_back.effects.size() == 1 && items_back.effects[0].proc_chance == chance_ticks &&
 			          items_back.effects[0].lifetime_seconds == lifetime &&
 			          items_back.effects[0].status_effect_id == status_id,
-			      "affix wire: an item-effect cache row is 26 bytes and carries proc_chance, lifetime_seconds and "
-			      "status_effect_id");
+			      "affix wire: an item-effect cache row (28 bytes since HB-0843) carries proc_chance, lifetime_seconds "
+			      "and status_effect_id");
 
 			// G.6: the item cache row carries damage_dice, the last byte of its row
 			constexpr std::uint8_t three_dice = 3;

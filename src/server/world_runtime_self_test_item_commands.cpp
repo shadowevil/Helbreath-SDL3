@@ -749,7 +749,7 @@ namespace hb::server
 		keen_blade.required_mag = 0;
 		keen_blade.faction_restriction = 0;
 		keen_blade.sex_restriction = 0;
-		keen_blade.unique_equipped_limit = 0;
+		keen_blade.unique_group_id = 0;
 		keen_blade.affix_store_id = 0;
 		keen_blade.max_durability = blade_durability;
 		items.self_test_define(keen_blade);

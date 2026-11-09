@@ -44,6 +44,8 @@ namespace hb::shared::game
 		int color_id = 0; // the attribute's tint, not the effects'
 		int price_flat = 0;
 		int price_multiplier_pct = percent_whole;
+		// HB-0843: affixes.unique_group_id, the uniqueness group a copy carrying it joins; 0 = none
+		int unique_group_id = 0;
 		// G.7: one of its effects acts where a blow lands; derived when it is served (affix_needs_hit_location)
 		bool needs_hit_location = false;
 	};

@@ -404,6 +404,16 @@ namespace hb::server
 		const int rows_wanted = cap > 1 ? (rest + cap - 1) / cap : rest;
 		intake.new_rows = std::min(rows_wanted, free_slots);
 		intake.minted = std::min(rest, intake.new_rows * std::max(cap, 1));
+		// HB-0843: an owned uniqueness group caps the grant, --force included (it lifts the bag limit only). A grouped
+		// type never stacks, so one row is one copy.
+		const int unique_room = owned_unique_room(session, def, 0);
+		if (unique_room < intake.minted)
+		{
+			log::info("world: a grant of {}x '{}' to character {} is capped at {} by a unique group", quantity,
+			          def.item_name, session.character_id, unique_room);
+			intake.minted = unique_room;
+			intake.new_rows = std::min(intake.new_rows, unique_room);
+		}
 		return intake;
 	}
 

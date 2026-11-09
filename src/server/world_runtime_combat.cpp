@@ -2419,28 +2419,6 @@ namespace hb::server
 		return !bound_by_type && instance.is_soulbound == 0;
 	}
 
-	bool world_runtime::item_may_obtain(const client_session& session, const item_definition& def)
-	{
-		if (session.gm_mode || !def.is_unique)
-		{
-			return true;
-		}
-		return std::ranges::none_of(session.inventory, [&def](const hb::shared::net::inventory_item& held)
-		                            { return static_cast<int>(held.item_id) == def.id; });
-	}
-
-	bool world_runtime::item_may_wear_another(const client_session& session, const item_definition& def)
-	{
-		if (session.gm_mode || def.unique_equipped_limit <= 0)
-		{
-			return true;
-		}
-		const auto worn = std::ranges::count_if(session.inventory, [&def](const hb::shared::net::inventory_item& held)
-		                                        { return held.location == location_equipped &&
-		                                                 static_cast<int>(held.item_id) == def.id; });
-		return worn < def.unique_equipped_limit;
-	}
-
 	worn_set_bonuses world_runtime::worn_set_bonus(const client_session& session) const
 	{
 		std::vector<int> worn_item_ids;

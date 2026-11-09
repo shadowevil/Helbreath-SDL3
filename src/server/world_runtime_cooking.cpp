@@ -111,7 +111,8 @@ namespace hb::server
 				return false;
 			}
 			const bag_intake intake = bag_intake_of(session, *def, output.qty);
-			if (intake.accepted < output.qty)
+			// HB-0843: an output past an owned uniqueness group does not fit either
+			if (intake.accepted < output.qty || owned_limit_breach(session, *def, 0, output.qty).has_value())
 			{
 				return false;
 			}

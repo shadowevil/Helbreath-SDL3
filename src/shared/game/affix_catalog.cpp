@@ -291,7 +291,7 @@ namespace hb::shared::game
 	{
 		std::vector<std::string> columns = {"id", "internal_name", "attribute_id", "version", "item_classes"};
 		columns.insert(columns.end(), affix_effect_slot_columns.begin(), affix_effect_slot_columns.end());
-		columns.insert(columns.end(), {"price_flat", "price_multiplier_pct"});
+		columns.insert(columns.end(), {"price_flat", "price_multiplier_pct", "unique_group_id"});
 		return columns;
 	}
 
@@ -325,6 +325,7 @@ namespace hb::shared::game
 		}
 		affix.price_flat = integer_of(rows, row, "price_flat");
 		affix.price_multiplier_pct = integer_of(rows, row, "price_multiplier_pct");
+		affix.unique_group_id = integer_of(rows, row, "unique_group_id"); // HB-0843; NULL = none
 		return affix;
 	}
 

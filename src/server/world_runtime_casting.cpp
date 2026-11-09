@@ -904,6 +904,13 @@ namespace hb::server
 				           need.slots_wanted, need.fits_whole ? 1 : 0);
 				return hb::shared::net::notice_code::inventory_full;
 			}
+			if (!need.unique_room)
+			{
+				// HB-0843: required_value 0 here - the release gate names no group; the beat's own refusal would
+				log::debug("release refused: player {} cannot cast '{}' - a grant would pass a unique group",
+				           session.entity.id(), spell.spell_name);
+				return hb::shared::net::notice_code::item_unique_held;
+			}
 		}
 
 		// 8c. One ward at a time (spells.md 4.46): refused, not replaced, before anything is spent (1999 charged

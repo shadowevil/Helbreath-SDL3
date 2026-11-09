@@ -64,8 +64,7 @@ namespace hb::server
 			def.max_stack = static_cast<int>(items_columns.integer(row, "max_stack"));
 			def.ammo_sub_type = static_cast<int>(items_columns.integer(row, "ammo_sub_type"));
 			def.faction_restriction = static_cast<int>(items_columns.integer(row, "faction_restriction"));
-			def.unique_equipped_limit = static_cast<int>(items_columns.integer(row, "unique_equipped_limit"));
-			def.is_unique = items_columns.integer(row, "is_unique") != 0;
+			def.unique_group_id = static_cast<int>(items_columns.integer(row, "unique_group_id")); // HB-0843; NULL -> 0
 			def.bind_type = static_cast<int>(items_columns.integer(row, "bind_type"));
 			def.damage_min = static_cast<int>(items_columns.integer(row, "damage_min"));
 			def.damage_max = static_cast<int>(items_columns.integer(row, "damage_max"));
@@ -151,6 +150,7 @@ namespace hb::server
 			eff.recipe_id = static_cast<int>(item_effects_columns.integer(row, "recipe_id"));               // HB-0834
 			eff.creature_category_id = static_cast<int>(item_effects_columns.integer(row, "creature_category_id"));
 			eff.cooldown_ms = static_cast<int>(item_effects_columns.integer(row, "cooldown_ms"));
+			eff.unique_group_id = static_cast<int>(item_effects_columns.integer(row, "unique_group_id")); // HB-0843
 			// A BIGINT checked >= 0; clamped into int so the mana math never overflows.
 			eff.mana_cost = static_cast<int>(std::clamp<std::int64_t>(item_effects_columns.integer(row, "mana_cost"), 0,
 			                                                          std::numeric_limits<int>::max()));
@@ -228,6 +228,10 @@ namespace hb::server
 			{
 				continue; // a set name (item.set.<set_name>.name) is client-cache text only
 			}
+			if (identifier == loc::ns_item && entity.starts_with(unique_group_text_prefix))
+			{
+				continue; // HB-0843: a group name (item.unique_group.<name>.name) is client-cache text only
+			}
 			if (identifier == loc::ns_item)
 			{
 				const std::size_t bound = bind_item_text(m_definitions, item_ids_by_name, entity, field, locale, text);
@@ -292,12 +296,116 @@ namespace hb::server
 		}
 
 		load_affixes(world); // HB-0840
+		load_unique_groups(world); // HB-0843
 
 		log::info("items: loaded {} definition(s), {} localized string(s); {} effect(s), {} effect string(s), {} "
-		          "unresolved effect reference(s); {} set(s); {} affix(es) in {} store(s)",
+		          "unresolved effect reference(s); {} set(s); {} affix(es) in {} store(s); {} unique group(s)",
 		          m_definitions.size(), item_strings, m_effects.size(), effect_strings, unresolved.size(), m_sets.size(),
-		          m_affixes.size(), m_affix_stores.size());
+		          m_affixes.size(), m_affix_stores.size(), m_unique_groups.size());
 		return true;
+	}
+
+	void item_service::load_unique_groups(hb::shared::db::database& world)
+	{
+		namespace game = hb::shared::game;
+		m_unique_groups.clear();
+		const hb::shared::db::row_set rows = m_report.read(world, "unique_groups", {}, {});
+		const named_columns columns(rows);
+		for (const hb::shared::db::row_set::row_view row : rows)
+		{
+			unique_group_definition group;
+			group.id = static_cast<int>(columns.integer(row, "id"));
+			group.internal_name = columns.text(row, "internal_name");
+			const auto scope = columns.integer(row, "scope");
+			group.max_count = static_cast<int>(columns.integer(row, "max_count"));
+			const bool scope_known = scope >= static_cast<std::int64_t>(game::unique_scope_first) &&
+			                         scope <= static_cast<std::int64_t>(game::unique_scope_last);
+			// the id rides a u16 (MySQL refuses a CHECK on the row id, so the bound is read here)
+			const bool id_fits = group.id >= 1 && group.id <= game::unique_group_id_max;
+			if (!id_fits || !scope_known || group.max_count < game::unique_group_max_count_min ||
+			    group.max_count > game::unique_group_max_count_max)
+			{
+				// a group read anyway would limit the wrong thing (or one the client cannot name), so it is not loaded
+				m_report.fault("items: unique group '{}' (id {}) has scope {} / max_count {} outside the rules - not "
+				               "loaded, its items carry no limit from it",
+				               group.internal_name, group.id, scope, group.max_count);
+				continue;
+			}
+			group.scope = static_cast<game::unique_scope>(scope);
+			m_unique_groups.emplace(group.id, std::move(group));
+		}
+		for (auto& [item_id, definition] : m_definitions)
+		{
+			if (!resolve_unique_groups(definition))
+			{
+				m_report.fault("items: item '{}' (id {}) reaches a unique group but stacks (max_stack {}, type {}) - a "
+				               "group counts copies, so its links read as none",
+				               definition.item_name, item_id, definition.max_stack, definition.item_type);
+			}
+		}
+	}
+
+	bool item_service::resolve_unique_groups(item_definition& def) const
+	{
+		namespace game = hb::shared::game;
+		def.unique_groups.clear();
+		const auto add = [this, &def](int group_id)
+		{
+			if (group_id != 0 && m_unique_groups.contains(group_id))
+			{
+				def.unique_groups.push_back(group_id);
+			}
+		};
+		add(def.unique_group_id);
+		for (const int effect_id : def.effect_ids)
+		{
+			if (const effect_definition* effect = effect_of(effect_id))
+			{
+				add(effect->unique_group_id);
+			}
+		}
+		std::ranges::sort(def.unique_groups);
+		const auto [first, last] = std::ranges::unique(def.unique_groups);
+		def.unique_groups.erase(first, last);
+		const bool copies_only = def.max_stack == 1 && def.item_type != static_cast<int>(game::item_type::currency);
+		if (!def.unique_groups.empty() && !copies_only)
+		{
+			def.unique_groups.clear();
+			return false;
+		}
+		return true;
+	}
+
+	const unique_group_definition* item_service::unique_group_of(int group_id) const
+	{
+		const auto found = m_unique_groups.find(group_id);
+		return found != m_unique_groups.end() ? &found->second : nullptr;
+	}
+
+	std::vector<int> item_service::unique_groups_of(const item_definition& def, int affix_id) const
+	{
+		std::vector<int> groups = def.unique_groups;
+		const affix_definition* affix = affix_id != 0 ? affix_of(affix_id) : nullptr;
+		if (affix == nullptr)
+		{
+			return groups;
+		}
+		const auto add = [this, &groups](int group_id)
+		{
+			if (group_id != 0 && m_unique_groups.contains(group_id))
+			{
+				groups.push_back(group_id);
+			}
+		};
+		add(affix->unique_group_id);
+		for (const effect_definition* effect : affix_effects(affix_id))
+		{
+			add(effect->unique_group_id);
+		}
+		std::ranges::sort(groups);
+		const auto [first, last] = std::ranges::unique(groups);
+		groups.erase(first, last);
+		return groups;
 	}
 
 	bool item_service::value_band_inverted(const effect_definition& effect)
@@ -612,7 +720,89 @@ namespace hb::server
 			definition.base_max_durability = definition.max_durability;
 		}
 		definition.max_durability = copy_max_durability(definition, hb::shared::game::no_affix);
+		static_cast<void>(resolve_unique_groups(definition)); // HB-0843: as a load (define groups and effects first)
 		m_definitions.insert_or_assign(id, std::move(definition));
+	}
+
+	void item_service::self_test_define_unique_group(unique_group_definition group)
+	{
+		const int id = group.id;
+		m_unique_groups.insert_or_assign(id, std::move(group));
+	}
+
+	void item_service::self_test_resolve_unique_groups(int item_id)
+	{
+		const auto found = m_definitions.find(item_id);
+		if (found != m_definitions.end())
+		{
+			static_cast<void>(resolve_unique_groups(found->second));
+		}
+	}
+
+	bool item_service::self_test_unique_groups()
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+		constexpr int owned_group = 1;
+		constexpr int equipped_group = 2;
+		constexpr int affix_group = 3;
+		constexpr int unknown_group = 99; // no such row: reaches nothing
+		constexpr int ring_effect = 1;
+		constexpr int affix_effect = 2;
+		constexpr int ring_id = 10;
+		constexpr int arrow_id = 11;
+		constexpr int sharp_affix = 1;
+		constexpr int arrow_stack = 100;
+		item_service items;
+		items.self_test_define_unique_group({.id = owned_group, .internal_name = "owned_one",
+		                                     .scope = game::unique_scope::owned, .max_count = 1});
+		items.self_test_define_unique_group({.id = equipped_group, .internal_name = "worn_two",
+		                                     .scope = game::unique_scope::equipped, .max_count = 2});
+		items.self_test_define_unique_group({.id = affix_group, .internal_name = "affix_one",
+		                                     .scope = game::unique_scope::equipped, .max_count = 1});
+		effect_definition ring_slot;
+		ring_slot.id = ring_effect;
+		ring_slot.unique_group_id = equipped_group;
+		items.self_test_define_effect(ring_slot);
+		effect_definition affix_slot;
+		affix_slot.id = affix_effect;
+		affix_slot.unique_group_id = equipped_group; // the same group the type reaches: still counted once
+		items.self_test_define_effect(affix_slot);
+		item_definition ring;
+		ring.id = ring_id;
+		ring.item_name = "probe_ring";
+		ring.unique_group_id = owned_group;
+		ring.effect_ids[0] = ring_effect;
+		ring.effect_ids[1] = ring_effect; // twice: once
+		items.self_test_define(ring);
+		item_definition arrows;
+		arrows.id = arrow_id;
+		arrows.item_name = "probe_arrows";
+		arrows.max_stack = arrow_stack;
+		arrows.unique_group_id = owned_group;
+		items.self_test_define(arrows);
+		affix_definition sharp;
+		sharp.id = sharp_affix;
+		sharp.unique_group_id = affix_group;
+		sharp.effect_ids[0] = affix_effect;
+		items.self_test_define_affix(sharp);
+		const item_definition* ring_def = items.definition_of(ring_id);
+		check(ring_def != nullptr && ring_def->unique_groups == std::vector<int>{owned_group, equipped_group},
+		      "a plain copy reaches its type's group and its slot's, the repeated slot once");
+		check(ring_def != nullptr &&
+		          items.unique_groups_of(*ring_def, sharp_affix) ==
+		              std::vector<int>{owned_group, equipped_group, affix_group},
+		      "an affixed copy adds the affix's group; its effect's group, already reached, counts once");
+		check(ring_def != nullptr && items.unique_groups_of(*ring_def, unknown_group) == ring_def->unique_groups,
+		      "an affix that is not loaded adds nothing");
+		const item_definition* arrow_def = items.definition_of(arrow_id);
+		check(arrow_def != nullptr && arrow_def->unique_groups.empty(),
+		      "a stacking type's links read as none (a group counts copies)");
+		item_definition stray = ring;
+		stray.unique_group_id = unknown_group;
+		stray.effect_ids = {};
+		check(items.resolve_unique_groups(stray) && stray.unique_groups.empty(), "a group id with no row reaches nothing");
+		return check.ok();
 	}
 
 	bool item_service::self_test_gold_item()

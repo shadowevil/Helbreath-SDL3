@@ -20,6 +20,7 @@
 #include "shared/db/connection.h"
 #include "shared/db/database.h"
 #include "shared/db/schemas.h"
+#include "shared/game/loc_reference.h"
 #include "shared/game/rich_text_parse.h"
 #include "shared/game/spawn.h"
 #include "shared/net/cache_service.h"
@@ -436,6 +437,8 @@ namespace hb::server
 			check(item_service::self_test_effect_slots(), "item effect slots: the trigger picks the slot");
 			check(item_service::self_test_gold_item(), "gold item: found by data, never by a fixed id");
 			check(item_service::self_test_item_sets(), "item sets: a full set grants its bonus, shared pieces count twice");
+			check(item_service::self_test_unique_groups(), "unique groups: a copy's groups from type, slots and affix");
+			check(hb::shared::game::loc_reference::self_test(), "loc reference: the system letter's localized text");
 			// HB-0840: the rarest-first roll (1.0 pool last, mid ties by value multiplier), values and load faults.
 			check(self_test_affix_roll(), "item affixes: the rarest-first store roll and its 1.0 pool");
 			check(self_test_affix_columns(), "item affixes: the affix_id column a copy is stored by");
@@ -561,9 +564,11 @@ namespace hb::server
 			check(world_runtime::self_test_god_mode(world, maps),
 			      "god mode: every damage path lands 0, no death, no prey/retaliation/summons/strike, chase dropped, off restores");
 			check(world_runtime::self_test_special_items_wire(),
-			      "special items wire: 0x0248 10 bytes, 26-byte effect row, glow, worn_glow, creature categories");
+			      "special items wire: 0x0248 10 bytes, 28-byte effect row, glow, worn_glow, creature categories");
 			check(world_runtime::self_test_special_items(world, maps),
 			      "special items: ability states, one-ability rule, half-health, chill, break, untouchable, Blood, bonuses, reach");
+			check(world_runtime::self_test_unique_groups_paths(world, maps),
+			      "unique groups: equip limit, GM obeys, pickup, GM grant, entry shed, letter home, refused take and unit");
 			check(world_runtime::self_test_mana_recovery(world, maps),
 			      "mana recovery: profile sums, the converting funnel and its live cap, recovery percent per pool");
 			check(world_runtime::self_test_damage_dice(),

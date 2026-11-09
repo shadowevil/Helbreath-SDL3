@@ -2311,6 +2311,8 @@ namespace hb::server
 		arrow_row.damage_dice = probe_dice;
 		constexpr std::uint8_t probe_glow = static_cast<std::uint8_t>(game::item_glow::green); // HB-0858
 		arrow_row.glow = probe_glow;
+		constexpr std::uint16_t probe_unique_group = 0x0506; // HB-0843: two distinct bytes, so the byte order shows
+		arrow_row.unique_group_id = probe_unique_group;
 		net::item_catalog_cache arrow_catalog;
 		arrow_catalog.items.push_back(arrow_row);
 		const std::vector<std::uint8_t> blob = net::serialize_items_blob(arrow_catalog);
@@ -2325,13 +2327,18 @@ namespace hb::server
 		// HB-0840 G.6 appended the u8 damage_dice after mag; HB-0858 the u8 glow after it, the row's last byte
 		constexpr std::size_t damage_dice_bytes = sizeof(std::uint8_t);
 		constexpr std::size_t glow_bytes = sizeof(std::uint8_t);
-		constexpr std::size_t item_row_fixed_bytes = 50 + requirement_bytes + damage_dice_bytes + glow_bytes;
+		// HB-0843 appended the u16 unique_group_id after glow, and the blob a fourth section (the groups' u16 count)
+		constexpr std::size_t unique_group_bytes = sizeof(std::uint16_t);
+		constexpr std::size_t item_row_fixed_bytes =
+			50 + requirement_bytes + damage_dice_bytes + glow_bytes + unique_group_bytes;
 		const std::size_t expected_blob_bytes =
-			3 * sizeof(std::uint16_t) + item_row_fixed_bytes + arrow_row.item_name.size();
-		// from the end: the set count, glow, damage_dice, the eight requirements, block_chance, profession_id,
-		// is_dyable, bind_type, is_unique, unique_equipped_limit, mastery_id, faction_restriction, color_id, then
-		// ammo_sub_type
-		constexpr std::size_t glow_from_end = sizeof(std::uint16_t) + sizeof(std::uint8_t);
+			4 * sizeof(std::uint16_t) + item_row_fixed_bytes + arrow_row.item_name.size();
+		// from the end: the group count, the set count, unique_group_id, glow, damage_dice, the eight requirements,
+		// block_chance, profession_id, is_dyable, bind_type, the two retired uniqueness bytes, mastery_id,
+		// faction_restriction, color_id, then ammo_sub_type
+		constexpr std::size_t unique_group_low_from_end = 3 * sizeof(std::uint16_t); // low byte first
+		constexpr std::size_t unique_group_high_from_end = unique_group_low_from_end - 1;
+		constexpr std::size_t glow_from_end = unique_group_low_from_end + sizeof(std::uint8_t);
 		constexpr std::size_t damage_dice_from_end = glow_from_end + glow_bytes;
 		constexpr std::size_t required_mag_from_end = damage_dice_from_end + damage_dice_bytes;
 		constexpr std::size_t required_agi_from_end = required_mag_from_end + 3 * sizeof(std::uint8_t); // vit, int, mag follow
@@ -2366,12 +2373,16 @@ namespace hb::server
 		          parsed.front().required_vit == probe_vit && parsed.front().required_int == probe_int &&
 		          parsed.front().required_mag == probe_mag && blob[blob.size() - damage_dice_from_end] == probe_dice &&
 		          parsed.front().damage_dice == probe_dice && blob[blob.size() - glow_from_end] == probe_glow &&
-		          parsed.front().glow == probe_glow,
+		          parsed.front().glow == probe_glow &&
+		          blob[blob.size() - unique_group_low_from_end] == static_cast<std::uint8_t>(probe_unique_group) &&
+		          blob[blob.size() - unique_group_high_from_end] ==
+		              static_cast<std::uint8_t>(probe_unique_group >> std::numeric_limits<std::uint8_t>::digits) &&
+		          parsed.front().unique_group_id == probe_unique_group,
 		      std::format("ranged wire: the item row ends in ammo_sub_type, color_id, faction_restriction, mastery_id, the binding fields, "
 		                  "is_dyable, the u16 profession_id (HB-0750), the u8 block_chance (HB-0770) and the eight u8 "
 		                  "requirements level / str / dex / spi / agi / vit / int / mag (HB-0775), then the u8 "
-		                  "damage_dice (HB-0840 G.6) and the u8 glow (HB-0858), {} bytes for one arrow row and no sets "
-		                  "(got {})",
+		                  "damage_dice (HB-0840 G.6), the u8 glow (HB-0858) and the u16 unique_group_id (HB-0843), {} "
+		                  "bytes for one arrow row, no sets and no groups (got {})",
 		                  expected_blob_bytes, blob.size()));
 		// the set section round-trips: a set naming two pieces, one shared with another set
 		constexpr std::uint16_t first_set_id = 1;
@@ -3106,23 +3117,36 @@ namespace hb::server
 		      "item rules: GM mode wears another faction's cape; off, it stays worn, and once removed is refused again");
 		sim.handle_equip(player, net::equip_request{.row_id = aresden_cape_row_id}); // back to step 1's state
 
-		// 1c. BINDING (HB-0502): bound items stay, a unique one is held once, a wear limit caps the worn count; GM
-		// mode passes all three. The Aresden cape is worn here.
+		// 1c. BINDING (HB-0502): bound items stay, even in GM mode. HB-0843: an owned uniqueness group counts the worn
+		// cape, an equipped one does not limit obtaining, and GM mode obeys both. The Aresden cape is worn here.
 		constexpr int bound_item_id = 990'307;
 		constexpr std::uint64_t bound_item_row_id = 462'010;
+		constexpr int cape_owned_group = 64'001;
+		constexpr int cape_worn_group = 64'002;
 		constexpr int wear_limit_reached = 1; // the one worn cape fills it
 		constexpr int wear_limit_open = 2;
+		rig.items.self_test_define_unique_group({.id = cape_owned_group, .internal_name = "self_test_cape_owned",
+		                                         .scope = game::unique_scope::owned, .max_count = wear_limit_reached});
+		rig.items.self_test_define_unique_group({.id = cape_worn_group, .internal_name = "self_test_cape_worn",
+		                                         .scope = game::unique_scope::equipped, .max_count = wear_limit_open});
 		item_definition bound;
 		bound.id = bound_item_id;
 		bound.item_name = "self_test_bound";
 		bound.bind_type = static_cast<int>(game::item_bind::soulbound_on_pickup);
 		rig.items.self_test_define(bound);
-		item_definition cape_rules = *rig.items.definition_of(aresden_cape_id);
-		cape_rules.is_unique = true;
-		cape_rules.unique_equipped_limit = wear_limit_reached;
-		item_definition cape_open = cape_rules;
-		cape_open.is_unique = false;
-		cape_open.unique_equipped_limit = wear_limit_open;
+		const item_definition cape_plain = *rig.items.definition_of(aresden_cape_id);
+		item_definition cape_rules = cape_plain;
+		cape_rules.unique_group_id = cape_owned_group;
+		rig.items.self_test_define(cape_rules);
+		const bool owned_full = sim.owned_limit_breach(player, *rig.items.definition_of(aresden_cape_id),
+		                                               game::no_affix, 1) == cape_owned_group &&
+		                        sim.owned_unique_room(player, *rig.items.definition_of(aresden_cape_id),
+		                                              game::no_affix) == 0;
+		item_definition cape_open = cape_plain;
+		cape_open.unique_group_id = cape_worn_group;
+		rig.items.self_test_define(cape_open);
+		const bool worn_scope_obtains =
+			!sim.owned_limit_breach(player, *rig.items.definition_of(aresden_cape_id), game::no_affix, 1).has_value();
 		const net::inventory_item free_instance;
 		net::inventory_item worn_once_instance;
 		worn_once_instance.is_soulbound = 1;
@@ -3130,12 +3154,13 @@ namespace hb::server
 		on_equip.bind_type = static_cast<int>(game::item_bind::soulbound_on_equip);
 		const bool player_rules = !item_may_leave(bound, free_instance) &&
 		                          item_may_leave(on_equip, free_instance) &&
-		                          !item_may_leave(on_equip, worn_once_instance) && !item_may_obtain(player, cape_rules) &&
-		                          !item_may_wear_another(player, cape_rules) && item_may_obtain(player, cape_open) &&
-		                          item_may_wear_another(player, cape_open);
+		                          !item_may_leave(on_equip, worn_once_instance) && owned_full && worn_scope_obtains;
 		player.gm_mode = true;
-		const bool gm_rules = !item_may_leave(bound, free_instance) && item_may_obtain(player, cape_rules) &&
-		                      item_may_wear_another(player, cape_rules);
+		rig.items.self_test_define(cape_rules);
+		const bool gm_rules = !item_may_leave(bound, free_instance) &&
+		                      sim.owned_limit_breach(player, *rig.items.definition_of(aresden_cape_id), game::no_affix,
+		                                             1) == cape_owned_group;
+		rig.items.self_test_define(cape_plain);
 		// HB-0511: the drop is tried IN GM mode; the refusal sends the notice and the bag, never a ground spawn.
 		hold(bound_item_row_id, bound_item_id, 1, location_inventory);
 		bool bound_notice = false;
@@ -3178,9 +3203,9 @@ namespace hb::server
 		      "item rules: a soulbound_on_equip item is free in the bag and bound (is_soulbound) by its first wear");
 		check(player_rules && gm_rules && bound_kept && bound_notice && bag_resent && other_sent == 0 &&
 		          sim.m_ground_items.size() == ground_before,
-		      "item rules: a bound item is not dropped (item_bound), a held unique is not obtained again, the wear limit "
-		      "caps the worn count; GM mode passes the last two but never drops a bound item, and the refusal sends "
-		      "only the notice and the bag");
+		      "item rules: a bound item is not dropped (item_bound); an owned unique group counts the worn copy and an "
+		      "equipped one never limits obtaining (HB-0843); GM mode obeys the group and never drops a bound item, and "
+		      "the refusal sends only the notice and the bag");
 
 		// 2. PICKUP: the Elvine cape, dropped, cannot be picked up by an Aresden player; an Elvine one takes it.
 		sim.handle_drop(player, net::drop_item_request{.row_id = elvine_cape_row_id, .quantity = whole_stack});

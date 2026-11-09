@@ -150,6 +150,14 @@ namespace hb::server
 				}
 			}
 			item.minted = count - item.topped_up;
+			// HB-0843: a grant past an owned uniqueness group is refused whole (a grouped type never stacks)
+			if (const std::optional<int> group = owned_limit_breach(session, *def, 0, item.minted))
+			{
+				log::warning("paths: archetype {} ('{}') would give character {} {}x '{}', past unique group {} - nothing "
+				             "granted",
+				             set.id, set.internal_name, session.character_id, item.minted, def->item_name, *group);
+				return false;
+			}
 			item.new_rows = cap > 1 ? (item.minted + cap - 1) / cap : item.minted;
 			item.wear = honour_equip && entry.is_equipped != 0 && item.new_rows > 0;
 			slots_needed += row_slots(def, item.minted);
@@ -237,8 +245,8 @@ namespace hb::server
 					                               static_cast<game::equip_position>(other.worn_slot), other_sub_type);
 				});
 				if (!slot_free || !game::sex_can_wear(item.def->sex_restriction, session.entity.look().sex) ||
-				    !item_serves_faction(session, *item.def) || !item_may_wear_another(session, *item.def) ||
-				    !item_may_wear_ability(session, *item.def, owned.id, target, item.def->item_sub_type))
+				    !item_serves_faction(session, *item.def) ||
+				    equip_limit_breach(session, *item.def, owned, target).has_value())
 				{
 					log::warning("paths: character {} could not wear '{}' from archetype '{}' - left in the bag",
 					             session.character_id, item.def->item_name, set.internal_name);

@@ -1185,9 +1185,14 @@ namespace hb::server
 			send_warehouse_tab(session, *held, request.tab, 0);
 			return;
 		}
-		if (!item_may_obtain(session, *def))
+		// HB-0843: a withdraw past an owned uniqueness group is refused (a deposit never is)
+		if (const std::optional<int> group =
+		        owned_limit_breach(session, *def, found->affix.has_value() ? found->affix->affix_id : 0, 1))
 		{
-			refuse(notice_code::item_unique_held, "a unique item already held");
+			log::info("warehouse: '{}' (character {}) take of row {} refused - past unique group {}", session.name,
+			          session.character_id, request.row_id, *group);
+			send_unique_refusal(session, notice_code::item_unique_held, def->id, *group);
+			send_warehouse_tab(session, *held, request.tab, 0);
 			return;
 		}
 		const int row_quantity = std::max(1, static_cast<int>(found->item.quantity));
