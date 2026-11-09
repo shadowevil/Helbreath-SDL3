@@ -992,6 +992,8 @@ namespace hb::server
 			std::int64_t connection_id = 0;
 			// HB-0886: a ban took the account: the session closes at the next client pump
 			bool ban_kick = false;
+			// HB-0900: another login of the account forced this character out: session_ended, then the same close
+			bool forced_logout = false;
 			int bow_shots_since_wear = 0;     // HB-0779: shots fired since the bow last wore (combat.durability.bow_shots_per_wear)
 			// HB-0782: set while the world enter loads the bag; the level gold owed by then is paid once it has.
 			bool defer_level_gold = false;
@@ -1983,6 +1985,24 @@ namespace hb::server
 		void route_preload_request(peer_session& peer, const hb::shared::net::message& received);
 		void route_preload_cancel(const hb::shared::net::message& received);
 		void route_presence_request(peer_session& peer, const hb::shared::net::message& received);
+		// HB-0900: a forced entry marks the account's entered sessions for logout and drops its reservations; how many
+		// sessions were marked.
+		std::size_t force_logout_account(std::int64_t account_id);
+		// HB-0900: a forced preload whose own checks passed met the account's session: kick it and hold the preload
+		// for a second, plain read. True when held (nothing is answered yet).
+		[[nodiscard]] bool begin_forced_hold(std::uint64_t link_id, const hb::shared::net::preload_request& request,
+		                                     const hb::shared::net::preload_response& answer);
+		// HB-0900: forced preloads wait here until the account's sessions have closed (their logout saves queued),
+		// then take the normal barrier read; past force_logout_wait_seconds they answer server_error.
+		void service_held_preloads(double now);
+		enum class held_preload_step : std::uint8_t
+		{
+			wait,
+			release,
+			expire,
+		};
+		[[nodiscard]] static held_preload_step next_held_preload_step(bool account_in_world, double now,
+		                                                              double deadline_seconds);
 		// The login server's delete guard, answered from memory: is this character entered, or reserved and
 		// unclaimed? The account id is logged, not matched. A present answer goes at once; absent waits.
 		[[nodiscard]] hb::shared::net::character_presence_response handle_character_presence(
@@ -3598,6 +3618,8 @@ namespace hb::server
 		// The entered session playing this CHARACTER, or nullptr (the character is offline). The bridge from a
 		// persisted character id to a runtime object id - a ground item's owner goes through it on every send.
 		[[nodiscard]] const client_session* find_session_by_character(std::int64_t character_id) const;
+		// HB-0900: the entered session of any character of this ACCOUNT, or nullptr (0 matches nobody).
+		[[nodiscard]] const client_session* find_session_by_account(std::int64_t account_id) const;
 		// The live creature with this object id (== its guid), or nullptr.
 		[[nodiscard]] npc* find_npc(std::uint32_t object_id);
 		[[nodiscard]] const npc* find_npc(std::uint32_t object_id) const;
@@ -5662,7 +5684,8 @@ namespace hb::server
 		// HB-0394: the 1999 cadence - jitter and tick rounding, one action per beat, troll and wyvern beats against
 		// 1999's projected means, and the walk_ms default path.
 		[[nodiscard]] static bool self_test_creature_cadence(hb::shared::db::database& world, map_service& maps);
-		// HB-0329: a preload for a character still in the world answers already_in_game, not server_error.
+		// HB-0329 / HB-0900: a preload for any character of an account in the world answers already_in_game naming it;
+		// a forced entry marks the account's session and holds its preload until the session is gone.
 		[[nodiscard]] static bool self_test_preload_duplicate(hb::shared::db::database& world, map_service& maps);
 		[[nodiscard]] static bool self_test_entry_recall(hb::shared::db::database& world, map_service& maps);
 		// HB-0483 end to end through a scripted store: the recall's row rewrite, the next login, the untouched cases.
@@ -7566,6 +7589,16 @@ namespace hb::server
 		static constexpr int preload_rereads_max = 2;
 		// Preload tickets waiting on their barrier; a preload_cancel removes one so its completion reserves nothing.
 		std::unordered_set<std::string> m_deferred_preloads;
+		// HB-0900: a forced preload waits at most this long for the kicked session to close. A close takes one client
+		// pump (one 50 ms tick); 2 s leaves the read and its answer most of the login server's 5 s window.
+		static constexpr double force_logout_wait_seconds = 2.0;
+		struct held_preload
+		{
+			std::uint64_t link_id = 0;
+			hb::shared::net::preload_request request;
+			double deadline_seconds = 0.0; // monotonic
+		};
+		std::vector<held_preload> m_held_preloads;
 		double m_last_durability_flush_seconds = 0.0; // monotonic time of the last dirty-durability flush
 		double m_last_statistics_push_seconds = 0.0;  // HB-0794: monotonic time of the last bundled statistics pass
 

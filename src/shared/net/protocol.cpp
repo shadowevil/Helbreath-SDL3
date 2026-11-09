@@ -1066,13 +1066,14 @@ namespace hb::shared::net
 		if (build.has_value() && ledger_id.has_value())
 		{
 			writer.write_u64(*ledger_id);
+			writer.write_u8(force_logout ? enter_force_logout_on : enter_force_logout_off);
 		}
 		return writer.take();
 	}
 
 	std::optional<enter_game_request> enter_game_request::deserialize(const message& received)
 	{
-		return read_message<enter_game_request>(received, [](payload_reader& reader, auto& request)
+		return read_checked_message<enter_game_request>(received, [](payload_reader& reader, auto& request)
 		{
 			request.account = reader.read_fixed_string(account_name_size);
 			request.password = reader.read_fixed_string(account_password_size);
@@ -1081,7 +1082,17 @@ namespace hb::shared::net
 			if (request.build.has_value() && reader.remaining() >= sizeof(std::uint64_t))
 			{
 				request.ledger_id = reader.read_u64();
+				if (reader.remaining() >= sizeof(std::uint8_t))
+				{
+					const std::uint8_t force = reader.read_u8();
+					if (force != enter_force_logout_off && force != enter_force_logout_on)
+					{
+						return false; // HB-0900: no third value
+					}
+					request.force_logout = force == enter_force_logout_on;
+				}
 			}
+			return true;
 		});
 	}
 
@@ -1099,6 +1110,9 @@ namespace hb::shared::net
 			break;
 		case enter_game_result::account_suspended:
 			write_i64(writer, suspended_until);
+			break;
+		case enter_game_result::already_in_game:
+			writer.write_fixed_string(in_use_character, character_name_size);
 			break;
 		default:
 			break;
@@ -1121,6 +1135,9 @@ namespace hb::shared::net
 				break;
 			case enter_game_result::account_suspended:
 				response.suspended_until = read_i64(reader);
+				break;
+			case enter_game_result::already_in_game:
+				response.in_use_character = reader.read_fixed_string(character_name_size);
 				break;
 			default:
 				break;
@@ -3623,6 +3640,22 @@ namespace hb::shared::net
 	std::optional<warehouse_closed> warehouse_closed::deserialize(const message& received)
 	{
 		return read_exact_message<warehouse_closed>(received, [](payload_reader&, auto&) { return true; });
+	}
+
+	message session_ended::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(static_cast<std::uint8_t>(reason));
+		return writer.take();
+	}
+
+	std::optional<session_ended> session_ended::deserialize(const message& received)
+	{
+		return read_exact_message<session_ended>(received, [](payload_reader& reader, auto& value)
+		{
+			value.reason = static_cast<session_end_reason>(reader.read_u8());
+			return true;
+		});
 	}
 
 	message mail_unread::serialize() const
@@ -7151,18 +7184,22 @@ namespace hb::shared::net
 		writer.write_u64(character_id);
 		writer.write_fixed_string(character_name, character_name_size);
 		writer.write_u64(connection_id);
+		writer.write_u8(force_logout ? preload_flag_force_logout : 0);
 		return writer.take();
 	}
 
 	std::optional<preload_request> preload_request::deserialize(const message& received)
 	{
-		return read_message<preload_request>(received, [](payload_reader& reader, auto& request)
+		return read_checked_message<preload_request>(received, [](payload_reader& reader, auto& request)
 		{
 			request.ticket = reader.read_fixed_string(ticket_hex_size);
 			request.account_id = reader.read_u64();
 			request.character_id = reader.read_u64();
 			request.character_name = reader.read_fixed_string(character_name_size);
 			request.connection_id = reader.read_u64();
+			const std::uint8_t flags = reader.read_u8();
+			request.force_logout = (flags & preload_flag_force_logout) != 0;
+			return (flags & ~preload_flags_known) == 0;
 		});
 	}
 
@@ -7171,6 +7208,10 @@ namespace hb::shared::net
 		payload_writer writer(id);
 		writer.write_fixed_string(ticket, ticket_hex_size);
 		writer.write_u8(static_cast<std::uint8_t>(result));
+		if (result == preload_result::already_in_game)
+		{
+			writer.write_fixed_string(in_use_character, character_name_size);
+		}
 		return writer.take();
 	}
 
@@ -7180,6 +7221,10 @@ namespace hb::shared::net
 		{
 			response.ticket = reader.read_fixed_string(ticket_hex_size);
 			response.result = static_cast<preload_result>(reader.read_u8());
+			if (response.result == preload_result::already_in_game)
+			{
+				response.in_use_character = reader.read_fixed_string(character_name_size);
+			}
 		});
 	}
 
