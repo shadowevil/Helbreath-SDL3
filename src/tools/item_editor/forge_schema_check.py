@@ -42,7 +42,8 @@ EXIT_DRIFT = 1
 EXIT_UNVERIFIED = 2
 # item_effects columns that are not named per-kind columns.
 EFFECT_BASE_COLUMNS = {"id", "effect_name", "kind", "trigger_type", "value_min", "value_max", "cooldown_ms", "mana_cost",
-	"proc_chance"}  # proc_chance is a decimal fraction, tracked by forge_drift.EFFECT_DECIMAL_COLUMNS
+	"proc_chance",  # proc_chance is a decimal fraction, tracked by forge_drift.EFFECT_DECIMAL_COLUMNS
+	"unique_group_id"}  # HB-0843: a row link, not a per-kind named value
 EXTRA_NAMED_FLAG = "EXTRA_NAMED"
 # Page labels that legitimately differ from the enum name: (table, code) -> accepted normalized labels.
 ALIASES = {
@@ -212,11 +213,18 @@ class World:
 			"WHERE cc.constraint_schema='{}' AND tc.table_name IN ('items','item_effects','recipes')".format(WORLD_SCHEMA), checks)
 
 	def between(self, table, column):
+		# The column's own range CHECK is the clause holding nothing else; a compound rule that also names the
+		# column (an ability-kind group rule, say) must not stand in for it.
+		pattern = r"`" + column + r"` between (\d+) and (\d+)"
+		ranges = []
 		for clause in (self.checks or {}).get(table, []):
-			match = re.search(r"`" + column + r"` between (\d+) and (\d+)", clause)
+			match = re.search(pattern, clause)
 			if match and "not between" not in clause:
-				return int(match.group(1)), int(match.group(2))
-		return None
+				bounds = (int(match.group(1)), int(match.group(2)))
+				if re.fullmatch(r"\(*" + pattern + r"\)*", clause.strip()):
+					return bounds
+				ranges.append(bounds)
+		return max(ranges, key=lambda bounds: bounds[1] - bounds[0]) if ranges else None
 
 	def in_set(self, table, column):
 		for clause in (self.checks or {}).get(table, []):
