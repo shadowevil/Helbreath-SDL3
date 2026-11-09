@@ -8,6 +8,7 @@
 #include "server/chat_commands/cmd_gm.h"
 #include "server/chat_commands/cmd_god.h"
 #include "server/chat_commands/cmd_holiday.h"
+#include "server/chat_commands/cmd_kill.h"
 #include "server/chat_commands/cmd_learn_spell.h"
 #include "server/chat_commands/cmd_reload.h"
 #include "server/chat_commands/cmd_remove_item.h"
@@ -48,6 +49,7 @@ namespace hb::server::chat_commands
 		manager.add<cmd_ban>(chat_command_id::ban);
 		manager.add<cmd_unban>(chat_command_id::unban);
 		manager.add<cmd_ban_info>(chat_command_id::ban_info);
+		manager.add<cmd_kill>(chat_command_id::kill);
 	}
 
 } // namespace hb::server::chat_commands

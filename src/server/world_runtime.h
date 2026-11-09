@@ -292,6 +292,11 @@ namespace hb::server
 		[[nodiscard]] const creature_template* creature_by_ref(std::string_view text) const;
 		// Takes every creature but summons out of the world (their saved rows too); spawns refill on their timers.
 		int clear_creatures();
+		// HB-0882, for /kill: kills living creatures on the character's map with the character as the killer, through
+		// the health funnel (experience, statistics, drops, hooks as for a blow): every one within radius_tiles (>= 1).
+		// Summons and invulnerable creatures are never taken. Returns creatures killed; 0 for an unknown character,
+		// a radius below 1 or none in reach.
+		int kill_creatures_near(std::int64_t character_id, int radius_tiles);
 		// HB-0676, for /rocks: logs the map's rock spawner (pool, cap, live, clusters, respawns, cooling tiles) to the
 		// console. False when the map has no rock spawner.
 		bool report_rocks(std::int64_t map_id) const;
@@ -2607,6 +2612,9 @@ namespace hb::server
 		[[nodiscard]] static bool harm_is_self_inflicted(const health_source& source, std::uint32_t victim_id);
 		// The blow's aggression rule: a harm that took something, from a live player who is not the victim, makes
 		// that player the aggressor. Faction is not a term; attack_permission_of already gated it.
+		// HB-0431: the blow's source with a present summoner standing in for their summon, so a summon's harm to a
+		// player is judged (aggression, murder) as the summoner's own. Any other source comes back unchanged.
+		[[nodiscard]] health_source summoner_standing_in(const health_source& source);
 		static void note_harm_aggression(client_session& victim, const health_source& source, bool harmed,
 		                                 double window_seconds, double now);
 		// A harmful status is an attack (user, 2026-09-10; spells.md 4.77): an applied affliction on a player,
@@ -3144,6 +3152,20 @@ namespace hb::server
 		                                                 const spell_definition& spell) const;
 		// After the limit is lowered: one line per entered character now over it, and the count.
 		void log_bags_over_limit() const;
+		// HB-0536: at the inbox load, the newest bag rows past the 1.5x ceiling go to system letters of at most
+		// max_mail_attachments rows each; one atomic unit a letter. Returns the letters written.
+		std::size_t mail_bag_overflow(client_session& session);
+		struct bag_overflow_undo
+		{
+			std::int64_t character_id = 0;
+			std::int64_t letter_id = 0;
+			std::vector<mail_attachment> items; // the bag rows as they left, with their use counts
+		};
+		// The letter never landed: it leaves the inbox and its rows come back into the bag.
+		void revert_bag_overflow(const bag_overflow_undo& undo);
+		static constexpr std::string_view unit_bag_overflow = "bag overflow";
+		static constexpr std::string_view bag_overflow_body =
+			"Your bag held more than it has room for. These are the newest of what it held.";
 
 		// Where a newly minted stack lands in the bag panel: fanned near the chest's middle, on top. One function
 		// for both ways an item is minted (pickup and every grant), which used to carry copies.
@@ -5514,6 +5536,11 @@ namespace hb::server
 		// HB-0593: the chat_value packets, /createitem (bag limit, force), /removeitem (over-ask), the dropdown query's
 		// gate and the audit direction.
 		[[nodiscard]] static bool self_test_item_commands(hb::shared::db::database& world, map_service& maps);
+		// HB-0882: /kill (nearest, --radius, bad radius, nothing in reach, invulnerable spared, GM credited).
+		[[nodiscard]] static bool self_test_kill_command(hb::shared::db::database& world, map_service& maps);
+		// HB-0536: bag rows past the ceiling mailed newest first, split by the attachment limit, uiids kept, one atomic
+		// unit a letter, a refused letter returning its rows.
+		[[nodiscard]] static bool self_test_bag_overflow(hb::shared::db::database& world, map_service& maps);
 		// HB-0840: Agile's haste and floor, Poisonous (chance, tick band, G.5's no-reapply, shake and no expiry), copy
 		// prices, drop / pickup and sell / buy-back keeping the roll, and every new wire field.
 		[[nodiscard]] static bool self_test_affix_paths(hb::shared::db::database& world, map_service& maps);
