@@ -401,7 +401,7 @@ namespace hb::client
 
 	void in_game_screen::mark_connection_lost()
 	{
-		m_dye_tool_guid = 0; // HB-0597: the pick dies with the link; the lost-connection notice says enough
+		m_dye_tool_row_id = 0; // HB-0597: the pick dies with the link; the lost-connection notice says enough
 		m_bobbers.clear();   // HB-0715: and the line; cleared first, so disarming sends no cancel down a dead link
 		end_fishing(false);
 		m_fishing_interrupt_hold = 0.0; // a held notice dies with the link too
@@ -1036,7 +1036,7 @@ namespace hb::client
 			break;
 		case hb::shared::net::notice_code::on_cooldown:
 			// an item use just sent names its item; any other cooldown (an object) keeps the general line
-			if (const panel_item* used = m_last_use_seconds > 0.0 ? find_owned_item_by_guid(m_last_use_guid) : nullptr;
+			if (const panel_item* used = m_last_use_seconds > 0.0 ? find_owned_item_by_row_id(m_last_use_row_id) : nullptr;
 			    used != nullptr)
 			{
 				const std::string name = item_text::instance_name(m_context.content, used->name, used->affix_id);
@@ -1504,7 +1504,7 @@ namespace hb::client
 	{
 		// The screen keeps polling through its fade-out; this marks the closed link as ours, not a drop.
 		m_connection_closed_on_purpose = true;
-		m_dye_tool_guid = 0; // HB-0597: leaving the world drops an armed dye pick
+		m_dye_tool_row_id = 0; // HB-0597: leaving the world drops an armed dye pick
 		cancel_placing_object(false);
 		end_fishing(false); // HB-0715: and an armed rod
 		m_connection.close();
@@ -1920,7 +1920,7 @@ namespace hb::client
 		// a held item that left the bag (consumed, dropped, sold) is let go (HB-0834)
 		if (bag_reservations& held = m_dialogs.broker().reservations(); !held.empty())
 		{
-			held.release_absent([this](std::uint64_t guid) { return find_owned_item_by_guid(guid) != nullptr; });
+			held.release_absent([this](std::uint64_t row_id) { return find_owned_item_by_row_id(row_id) != nullptr; });
 		}
 		if (auto* inv = m_dialogs.find_as<inventory_dialog>(dialog_id::inventory))
 		{
@@ -2076,7 +2076,7 @@ namespace hb::client
 		m_pending_drop_seconds = std::max(0.0, m_pending_drop_seconds - step_seconds);
 		if (m_pending_drop_seconds <= 0.0)
 		{
-			m_pending_drop_sound_guid = 0; // no snapshot proved it in time: the drop was refused or lost
+			m_pending_drop_sound_row_id = 0; // no snapshot proved it in time: the drop was refused or lost
 		}
 		m_last_use_seconds = std::max(0.0, m_last_use_seconds - step_seconds);
 		for (pending_use_gulp& use : m_pending_use_gulps)

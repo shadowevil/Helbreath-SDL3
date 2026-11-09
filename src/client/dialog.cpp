@@ -993,25 +993,25 @@ namespace hb::client
 		}
 	}
 
-	bool dialog::bag_item_disabled(std::uint64_t guid, int stack) const
+	bool dialog::bag_item_disabled(std::uint64_t row_id, int stack) const
 	{
-		return m_broker != nullptr && m_broker->reservations().disabled(guid, stack);
+		return m_broker != nullptr && m_broker->reservations().disabled(row_id, stack);
 	}
 
-	int dialog::bag_item_free_units(std::uint64_t guid, int stack) const
+	int dialog::bag_item_free_units(std::uint64_t row_id, int stack) const
 	{
-		return m_broker != nullptr ? m_broker->reservations().free_units(guid, stack) : stack;
+		return m_broker != nullptr ? m_broker->reservations().free_units(row_id, stack) : stack;
 	}
 
-	int dialog::bag_item_free_units_for_me(std::uint64_t guid, int stack) const
+	int dialog::bag_item_free_units_for_me(std::uint64_t row_id, int stack) const
 	{
-		return m_broker != nullptr ? m_broker->reservations().free_units_for(guid, stack, m_id) : stack;
+		return m_broker != nullptr ? m_broker->reservations().free_units_for(row_id, stack, m_id) : stack;
 	}
 
-	bool dialog::bag_item_held_elsewhere(std::uint64_t guid) const
+	bool dialog::bag_item_held_elsewhere(std::uint64_t row_id) const
 	{
 		return m_broker != nullptr
-		       && m_broker->reservations().held_units(guid) > m_broker->reservations().held_units_by(guid, m_id);
+		       && m_broker->reservations().held_units(row_id) > m_broker->reservations().held_units_by(row_id, m_id);
 	}
 
 	void dialog::pick_hold_units(int free_units, std::function<void(dialog&, int)> on_units)

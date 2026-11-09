@@ -1,6 +1,9 @@
 #include "persistence_player.h"
 
 #include "item_affix.h"
+#include "persistence_provenance.h"
+
+#include "shared/util/log.h"
 
 #include <initializer_list>
 #include <string>
@@ -34,24 +37,36 @@ namespace hb::server
 		return unit;
 	}
 
-	write_op item_row_insert(std::int64_t guid, hb::shared::db::fields values)
+	write_op item_row_insert(std::int64_t row_id, hb::shared::game::item_uiid link, hb::shared::db::fields values)
 	{
 		const std::string key(player_items_key);
-		values[key] = guid;
+		values[key] = row_id;
+		values[std::string(item_provenance_link)] = link_cell(link);
 		return write_op{write_kind::insert, hb::shared::db::schema_kind::player, std::string(player_items_table),
-		                std::move(values), {{key, guid}}};
+		                std::move(values), {{key, row_id}}};
 	}
 
-	write_op item_row_update(std::uint64_t guid, hb::shared::db::fields values)
+	write_op item_row_update(std::uint64_t row_id, hb::shared::db::fields values)
+	{
+		if (values.erase(std::string(item_provenance_link)) > 0)
+		{
+			log::error("item rows: an update of row {} named its provenance link - dropped (item_row_link sets it)", row_id);
+		}
+		return write_op{write_kind::update, hb::shared::db::schema_kind::player, std::string(player_items_table),
+		                std::move(values), {{std::string(player_items_key), static_cast<std::int64_t>(row_id)}}};
+	}
+
+	write_op item_row_link(std::uint64_t row_id, hb::shared::game::item_uiid link)
 	{
 		return write_op{write_kind::update, hb::shared::db::schema_kind::player, std::string(player_items_table),
-		                std::move(values), {{std::string(player_items_key), static_cast<std::int64_t>(guid)}}};
+		                {{std::string(item_provenance_link), link_cell(link)}},
+		                {{std::string(player_items_key), static_cast<std::int64_t>(row_id)}}};
 	}
 
-	write_op item_row_remove(std::uint64_t guid)
+	write_op item_row_remove(std::uint64_t row_id)
 	{
 		return write_op{write_kind::remove, hb::shared::db::schema_kind::player, std::string(player_items_table),
-		                {}, {{std::string(player_items_key), static_cast<std::int64_t>(guid)}}};
+		                {}, {{std::string(player_items_key), static_cast<std::int64_t>(row_id)}}};
 	}
 
 	write_op spell_row_insert(std::int64_t account_id, std::int64_t character_id, int spell_id)

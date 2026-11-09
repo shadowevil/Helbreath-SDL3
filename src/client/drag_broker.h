@@ -20,42 +20,42 @@ namespace hb::client
 	// draws a fully held item faded, as the 1999 client drew a disabled one, with zero interaction, until released: by
 	// the holder, by its window closing, or by the item leaving the bag. A window reaches it through
 	// dialog::hold_bag_items; the in-game screen through the broker.
-	// Holds are per UNIT (user, 2026-11-02: only the units a window uses are disabled): a window holds a guid AND a
+	// Holds are per UNIT (user, 2026-11-02: only the units a window uses are disabled): a window holds a row_id AND a
 	// unit count. An item fades only when every unit of its stack is held; a partly held stack stays live and every
 	// bag action is limited to its free units.
 	struct bag_hold
 	{
 		static constexpr int whole_stack = 1 << 28; // "every unit": a letter's attachment, the repair slot
 
-		std::uint64_t guid = 0;
+		std::uint64_t row_id = 0;
 		int units = 1;
 	};
 
 	class bag_reservations
 	{
 	public:
-		// replaces everything `owner` held with `holds`; entries with no guid or no units are skipped. A holder never
+		// replaces everything `owner` held with `holds`; entries with no row_id or no units are skipped. A holder never
 		// asks for more than its own free units (see free_units_for)
 		void hold(dialog_id owner, std::span<const bag_hold> holds);
 		void release(dialog_id owner);
-		[[nodiscard]] int held_units(std::uint64_t guid) const;                         // across every owner
-		[[nodiscard]] int held_units_by(std::uint64_t guid, dialog_id owner) const;
-		[[nodiscard]] bool reserved(std::uint64_t guid) const { return held_units(guid) > 0; } // any unit held
-		[[nodiscard]] bool held_by(std::uint64_t guid, dialog_id owner) const { return held_units_by(guid, owner) > 0; }
+		[[nodiscard]] int held_units(std::uint64_t row_id) const;                         // across every owner
+		[[nodiscard]] int held_units_by(std::uint64_t row_id, dialog_id owner) const;
+		[[nodiscard]] bool reserved(std::uint64_t row_id) const { return held_units(row_id) > 0; } // any unit held
+		[[nodiscard]] bool held_by(std::uint64_t row_id, dialog_id owner) const { return held_units_by(row_id, owner) > 0; }
 		// the units of a `stack` no window holds, and the units no window OTHER than `owner` holds
-		[[nodiscard]] int free_units(std::uint64_t guid, int stack) const;
-		[[nodiscard]] int free_units_for(std::uint64_t guid, int stack, dialog_id owner) const;
+		[[nodiscard]] int free_units(std::uint64_t row_id, int stack) const;
+		[[nodiscard]] int free_units_for(std::uint64_t row_id, int stack, dialog_id owner) const;
 		// every unit held: the bag draws it faded and takes no input on it
-		[[nodiscard]] bool disabled(std::uint64_t guid, int stack) const
+		[[nodiscard]] bool disabled(std::uint64_t row_id, int stack) const
 		{
-			return reserved(guid) && free_units(guid, stack) <= 0;
+			return reserved(row_id) && free_units(row_id, stack) <= 0;
 		}
 		[[nodiscard]] bool empty() const { return m_holds.empty(); }
-		// drops every hold whose item `in_bag(guid)` says is gone (consumed, dropped, sold)
+		// drops every hold whose item `in_bag(row_id)` says is gone (consumed, dropped, sold)
 		template <typename Present>
 		void release_absent(Present in_bag)
 		{
-			std::erase_if(m_holds, [&](const hold_entry& entry) { return !in_bag(entry.guid); });
+			std::erase_if(m_holds, [&](const hold_entry& entry) { return !in_bag(entry.row_id); });
 		}
 		// drops every hold whose window `open(owner)` says is closed
 		template <typename Open>
@@ -68,19 +68,19 @@ namespace hb::client
 		struct hold_entry
 		{
 			dialog_id owner = dialog_id::inventory;
-			std::uint64_t guid = 0;
+			std::uint64_t row_id = 0;
 			int units = 0;
 		};
 		std::vector<hold_entry> m_holds;
 
-		// the units the owners `wanted(owner)` hold of a guid, summed wide and capped (whole-stack holds never overflow)
+		// the units the owners `wanted(owner)` hold of a row_id, summed wide and capped (whole-stack holds never overflow)
 		template <typename Wanted>
-		[[nodiscard]] int units_held(std::uint64_t guid, Wanted wanted) const
+		[[nodiscard]] int units_held(std::uint64_t row_id, Wanted wanted) const
 		{
 			std::int64_t total = 0;
 			for (const hold_entry& entry : m_holds)
 			{
-				total += entry.guid == guid && guid != 0 && wanted(entry.owner) ? entry.units : 0;
+				total += entry.row_id == row_id && row_id != 0 && wanted(entry.owner) ? entry.units : 0;
 			}
 			return static_cast<int>(std::min<std::int64_t>(total, bag_hold::whole_stack));
 		}

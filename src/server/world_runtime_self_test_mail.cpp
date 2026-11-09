@@ -41,22 +41,22 @@ namespace hb::server
 		constexpr std::int64_t bob_account = 502;
 		constexpr std::int64_t offline_account = 590;
 		constexpr std::int64_t letter_id_floor = 70000;
-		constexpr std::int64_t guid_floor = 880000;
+		constexpr std::int64_t row_id_floor = 880000;
 		constexpr int sword_id = 990601;
 		constexpr int arrow_id = 990602;
 		constexpr int soulbound_id = 990603;
 		constexpr int account_bound_id = 990604;
 		constexpr int sword_durability = 120;
 		constexpr int arrow_stack_cap = 1000;
-		constexpr std::uint64_t sword_guid = 880101;
-		constexpr std::uint64_t arrow_guid = 880102;
-		constexpr std::uint64_t soulbound_guid = 880103;
-		constexpr std::uint64_t account_bound_guid = 880104;
-		constexpr std::uint64_t bound_instance_guid = 880105;
-		constexpr std::uint64_t worn_guid = 880106;
-		constexpr std::uint64_t alice_gold_guid = 880107;
-		constexpr std::uint64_t bob_arrow_guid = 880108;
-		constexpr std::uint64_t spare_guid_base = 880200;
+		constexpr std::uint64_t sword_row_id = 880101;
+		constexpr std::uint64_t arrow_row_id = 880102;
+		constexpr std::uint64_t soulbound_row_id = 880103;
+		constexpr std::uint64_t account_bound_row_id = 880104;
+		constexpr std::uint64_t bound_instance_row_id = 880105;
+		constexpr std::uint64_t worn_row_id = 880106;
+		constexpr std::uint64_t alice_gold_row_id = 880107;
+		constexpr std::uint64_t bob_arrow_row_id = 880108;
+		constexpr std::uint64_t spare_row_id_base = 880200;
 		constexpr std::uint32_t alice_gold = 10000;
 		constexpr std::uint32_t arrows_sent = 40;
 		constexpr std::uint32_t bob_arrows = 10;
@@ -119,7 +119,7 @@ namespace hb::server
 		letter_wire.body = "line one\nline two";
 		letter_wire.gold = 50;
 		net::inventory_item wire_item;
-		wire_item.guid = sword_guid;
+		wire_item.id = sword_row_id;
 		wire_item.item_id = sword_id;
 		wire_item.location = static_cast<std::uint8_t>(game::item_location::mail);
 		wire_item.current_durability = 90;
@@ -129,7 +129,7 @@ namespace hb::server
 		const net::message letter_message = letter_wire.serialize();
 		const std::optional<net::mail_letter> letter_back = net::mail_letter::deserialize(letter_message);
 		check(letter_back.has_value() && letter_back->body == letter_wire.body && letter_back->gold == 50 &&
-		          letter_back->items.size() == 1 && letter_back->items[0].guid == sword_guid &&
+		          letter_back->items.size() == 1 && letter_back->items[0].id == sword_row_id &&
 		          letter_back->items[0].location == 3 && letter_back->items[0].color_id == 7 &&
 		          letter_message.payload.size() == net::message_id_size + 8 + 2 + letter_wire.body.size() + 8 + 1 +
 		                                               net::inventory_item_wire_size,
@@ -139,7 +139,7 @@ namespace hb::server
 		send_wire.subject = "Hello";
 		send_wire.body = "A body";
 		send_wire.gold = 25;
-		send_wire.item_guids = {sword_guid, arrow_guid};
+		send_wire.item_row_ids = {sword_row_id, arrow_row_id};
 		send_wire.as_gm = 1;
 		const std::optional<net::mail_send_request> send_back = net::mail_send_request::deserialize(send_wire.serialize());
 		net::message send_bad_gm = send_wire.serialize();
@@ -149,7 +149,7 @@ namespace hb::server
 		send_over_cap.payload[send_over_cap.payload.size() - send_count_offset_from_end] =
 			static_cast<std::uint8_t>(net::max_mail_attachments + 1);
 		check(send_back.has_value() && send_back->recipient_name == "Bob" && send_back->subject == "Hello" &&
-		          send_back->body == "A body" && send_back->gold == 25 && send_back->item_guids == send_wire.item_guids &&
+		          send_back->body == "A body" && send_back->gold == 25 && send_back->item_row_ids == send_wire.item_row_ids &&
 		          send_back->as_gm == 1 && !net::mail_send_request::deserialize(send_bad_gm).has_value() &&
 		          !net::mail_send_request::deserialize(send_over_cap).has_value(),
 		      "mail wire: mail_send_request round-trips and refuses as_gm 2 or six attachments");
@@ -169,7 +169,7 @@ namespace hb::server
 		      "mail wire: mail_result round-trips, passes a newer reason and refuses an unknown operation");
 		net::mail_take_request take_wire;
 		take_wire.letter_id = 71;
-		take_wire.item_guid = sword_guid;
+		take_wire.item_row_id = sword_row_id;
 		net::mail_open_request open_wire;
 		open_wire.letter_id = 72;
 		net::mail_delete_request delete_wire;
@@ -180,7 +180,7 @@ namespace hb::server
 		const auto open_back = net::mail_open_request::deserialize(open_wire.serialize());
 		const auto delete_back = net::mail_delete_request::deserialize(delete_wire.serialize());
 		const auto unread_back = net::mail_unread::deserialize(unread_wire.serialize());
-		check(take_back.has_value() && take_back->letter_id == 71 && take_back->item_guid == sword_guid &&
+		check(take_back.has_value() && take_back->letter_id == 71 && take_back->item_row_id == sword_row_id &&
 		          open_back.has_value() && open_back->letter_id == 72 && delete_back.has_value() &&
 		          delete_back->letter_id == 73 && unread_back.has_value() && unread_back->unread_count == 4,
 		      "mail wire: take, open, delete and unread round-trip");
@@ -257,7 +257,7 @@ namespace hb::server
 		rig.items.self_test_define(account_bound);
 
 		world_runtime& sim = *rig.sim;
-		check(sim.m_mail_letter_ids.seed(letter_id_floor) && sim.m_item_guids.seed(guid_floor), "mail: id sequences seeded");
+		check(sim.m_mail_letter_ids.seed(letter_id_floor) && sim.m_item_ids.self_test_seed(row_id_floor), "mail: id sequences seeded");
 		sim.m_clients.reserve(sessions);
 		const auto enter = [&](std::int64_t character, std::int64_t account, std::string name, game::faction side, int dx)
 			-> client_session&
@@ -276,11 +276,11 @@ namespace hb::server
 		client_session& tom = enter(tom_character, 504, "Tom", game::faction::traveler, 3);
 		client_session& alt = enter(alt_character, alice_account, "Alt", game::faction::aresden, -1);
 		client_session& dan = enter(dan_character, 506, "Dan", game::faction::aresden, -2);
-		const auto hold = [](client_session& who, std::uint64_t guid, const item_definition& def, std::uint32_t quantity,
+		const auto hold = [](client_session& who, std::uint64_t row_id, const item_definition& def, std::uint32_t quantity,
 		                     std::uint8_t location)
 		{
 			net::inventory_item row;
-			row.guid = guid;
+			row.id = row_id;
 			row.item_id = static_cast<std::uint32_t>(def.id);
 			row.quantity = quantity;
 			row.location = location;
@@ -288,16 +288,16 @@ namespace hb::server
 			row.current_durability = row.max_durability;
 			who.inventory.push_back(row);
 		};
-		hold(alice, alice_gold_guid, *gold_def, alice_gold, location_inventory);
-		hold(alice, sword_guid, sword, 1, location_inventory);
-		hold(alice, arrow_guid, arrow, arrows_sent, location_inventory);
-		hold(alice, soulbound_guid, soulbound, 1, location_inventory);
-		hold(alice, account_bound_guid, account_bound, 1, location_inventory);
-		hold(alice, bound_instance_guid, sword, 1, location_inventory);
+		hold(alice, alice_gold_row_id, *gold_def, alice_gold, location_inventory);
+		hold(alice, sword_row_id, sword, 1, location_inventory);
+		hold(alice, arrow_row_id, arrow, arrows_sent, location_inventory);
+		hold(alice, soulbound_row_id, soulbound, 1, location_inventory);
+		hold(alice, account_bound_row_id, account_bound, 1, location_inventory);
+		hold(alice, bound_instance_row_id, sword, 1, location_inventory);
 		alice.inventory.back().is_soulbound = 1;
-		hold(alice, worn_guid, sword, 1, location_equipped);
-		alice.item_usage_counts[arrow_guid] = 3;
-		hold(bob, bob_arrow_guid, arrow, bob_arrows, location_inventory);
+		hold(alice, worn_row_id, sword, 1, location_equipped);
+		alice.item_usage_counts[arrow_row_id] = 3;
+		hold(bob, bob_arrow_row_id, arrow, bob_arrows, location_inventory);
 
 		const auto mark_of = [](const client_session& session) { return session.conn.queued_bytes().size(); };
 		const auto received = [](const client_session& session, std::size_t mark, net::message_id id)
@@ -340,18 +340,18 @@ namespace hb::server
 			return found;
 		};
 		const auto gold_of = [&sim](const client_session& who) { return sim.player_gold(who); };
-		const auto holds = [](const client_session& who, std::uint64_t guid)
+		const auto holds = [](const client_session& who, std::uint64_t row_id)
 		{
-			return std::ranges::any_of(who.inventory, [guid](const net::inventory_item& row) { return row.guid == guid; });
+			return std::ranges::any_of(who.inventory, [row_id](const net::inventory_item& row) { return row.id == row_id; });
 		};
-		const auto letter_to = [](std::string recipient, std::vector<std::uint64_t> guids, std::int64_t gold)
+		const auto letter_to = [](std::string recipient, std::vector<std::uint64_t> row_ids, std::int64_t gold)
 		{
 			net::mail_send_request request;
 			request.recipient_name = std::move(recipient);
 			request.subject = "Supplies";
 			request.body = "For the road.\nTake care.";
 			request.gold = gold;
-			request.item_guids = std::move(guids);
+			request.item_row_ids = std::move(row_ids);
 			return request;
 		};
 		// A send that reached its unit is answered only when the unit lands: "ok" here means "in flight".
@@ -367,12 +367,12 @@ namespace hb::server
 			}
 			return answer.has_value() ? std::optional<net::mail_reason>(answer->reason) : std::nullopt;
 		};
-		const auto take = [&](client_session& who, std::int64_t letter, std::uint64_t guid)
+		const auto take = [&](client_session& who, std::int64_t letter, std::uint64_t row_id)
 		{
 			const std::size_t mark = mark_of(who);
 			net::mail_take_request request;
 			request.letter_id = static_cast<std::uint64_t>(letter);
-			request.item_guid = guid;
+			request.item_row_id = row_id;
 			sim.take_mail_attachment(who, request);
 			const std::optional<net::mail_result> answer = last_result(who, mark);
 			return answer.has_value() ? std::optional<net::mail_reason>(answer->reason) : std::nullopt;
@@ -429,21 +429,21 @@ namespace hb::server
 		          send(alice, too_long) == net::mail_reason::text_too_long &&
 		          send(alice, invalid) == net::mail_reason::text_invalid && untouched(),
 		      "mail send: not_gm, traveler, an impossible name, self, text_too_long and text_invalid refuse, nothing moves");
-		check(send(alice, letter_to("Bob", {sword_guid, arrow_guid, account_bound_guid, spare_guid_base, spare_guid_base + 1},
+		check(send(alice, letter_to("Bob", {sword_row_id, arrow_row_id, account_bound_row_id, spare_row_id_base, spare_row_id_base + 1},
 		                            1)) == net::mail_reason::too_many_attachments &&
-		          send(alice, letter_to("Bob", {spare_guid_base}, 0)) == net::mail_reason::item_missing &&
-		          send(alice, letter_to("Bob", {sword_guid, sword_guid}, 0)) == net::mail_reason::item_missing &&
-		          send(alice, letter_to("Bob", {alice_gold_guid}, 0)) == net::mail_reason::item_missing &&
-		          send(alice, letter_to("Bob", {worn_guid}, 0)) == net::mail_reason::item_missing &&
-		          send(alice, letter_to("Bob", {soulbound_guid}, 0)) == net::mail_reason::item_bound &&
-		          send(alice, letter_to("Bob", {bound_instance_guid}, 0)) == net::mail_reason::item_bound &&
+		          send(alice, letter_to("Bob", {spare_row_id_base}, 0)) == net::mail_reason::item_missing &&
+		          send(alice, letter_to("Bob", {sword_row_id, sword_row_id}, 0)) == net::mail_reason::item_missing &&
+		          send(alice, letter_to("Bob", {alice_gold_row_id}, 0)) == net::mail_reason::item_missing &&
+		          send(alice, letter_to("Bob", {worn_row_id}, 0)) == net::mail_reason::item_missing &&
+		          send(alice, letter_to("Bob", {soulbound_row_id}, 0)) == net::mail_reason::item_bound &&
+		          send(alice, letter_to("Bob", {bound_instance_row_id}, 0)) == net::mail_reason::item_bound &&
 		          send(alice, letter_to("Bob", {}, alice_gold)) == net::mail_reason::not_enough_gold &&
 		          send(alice, letter_to("Bob", {}, -1)) == net::mail_reason::not_enough_gold && untouched(),
-		      "mail send: five items plus gold, an unknown, doubled, gold or worn guid, a soulbound type or instance, and "
+		      "mail send: five items plus gold, an unknown, doubled, gold or worn row, a soulbound type or instance, and "
 		      "gold past the purse (postage counted) all refuse");
 		check(send(alice, letter_to("Carl", {}, 0)) == net::mail_reason::other_faction &&
 		          send(alice, letter_to("Tom", {}, 0)) == net::mail_reason::other_faction &&
-		          send(alice, letter_to("Bob", {account_bound_guid}, 0)) == net::mail_reason::item_bound && untouched(),
+		          send(alice, letter_to("Bob", {account_bound_row_id}, 0)) == net::mail_reason::item_bound && untouched(),
 		      "mail send: another faction, a traveler, and an account-bound item to another account refuse");
 		bob.ignores.push_back(social_ignore{alice_character, "Alice"});
 		const bool ignored = send(alice, letter_to("Bob", {}, 0)) == net::mail_reason::cannot_receive && untouched();
@@ -470,10 +470,10 @@ namespace hb::server
 		const std::int64_t town_before = treasury != treasuries.end() ? treasury->second.gold : 0;
 		std::size_t bob_mark = mark_of(bob);
 		const std::size_t alice_mark = mark_of(alice);
-		alice.item_affixes[sword_guid] = mail_roll;
-		check(send(alice, letter_to("bob", {sword_guid, arrow_guid}, gold_sent)) == net::mail_reason::ok &&
-		          !holds(alice, sword_guid) && !holds(alice, arrow_guid) &&
-		          gold_of(alice) == alice_gold - gold_sent - net::mail_postage_gold && !alice.item_usage_counts.contains(arrow_guid),
+		alice.item_affixes[sword_row_id] = mail_roll;
+		check(send(alice, letter_to("bob", {sword_row_id, arrow_row_id}, gold_sent)) == net::mail_reason::ok &&
+		          !holds(alice, sword_row_id) && !holds(alice, arrow_row_id) &&
+		          gold_of(alice) == alice_gold - gold_sent - net::mail_postage_gold && !alice.item_usage_counts.contains(arrow_row_id),
 		      "mail send: an ok send takes the items and the gold plus 100 postage from the sender");
 		check(!last_result(alice, alice_mark).has_value() &&
 		          !received(alice, alice_mark, net::message_id::inventory_update).empty(),
@@ -510,7 +510,7 @@ namespace hb::server
 				gold_debited = gold_debited ||
 				               (op_is(op, write_kind::update, player_items_table) &&
 				                op.condition.at(std::string(player_items_key)) ==
-				                    hb::shared::db::value{static_cast<std::int64_t>(alice_gold_guid)} &&
+				                    hb::shared::db::value{static_cast<std::int64_t>(alice_gold_row_id)} &&
 				                op.values.at("quantity") ==
 				                    hb::shared::db::value{std::int64_t{alice_gold - gold_sent - net::mail_postage_gold}});
 				// the treasury row is a shaped overwrite: its table rides the shape
@@ -540,11 +540,11 @@ namespace hb::server
 		// --- a refused send is put back ---
 		const std::int64_t gold_before_refused = gold_of(alice);
 		const std::size_t rows_before_refused = alice.inventory.size();
-		hold(alice, spare_guid_base + 10, sword, 1, location_inventory);
+		hold(alice, spare_row_id_base + 10, sword, 1, location_inventory);
 		const std::size_t refused_mark = mark_of(alice);
-		const bool refused_sent = send(alice, letter_to("Bob", {spare_guid_base + 10}, gold_before_refused - 100)) ==
+		const bool refused_sent = send(alice, letter_to("Bob", {spare_row_id_base + 10}, gold_before_refused - 100)) ==
 		                          net::mail_reason::ok;
-		const bool emptied = gold_of(alice) == 0 && !holds(alice, spare_guid_base + 10) && bob.mail.size() == 2;
+		const bool emptied = gold_of(alice) == 0 && !holds(alice, spare_row_id_base + 10) && bob.mail.size() == 2;
 		const std::int64_t refused_letter_id = bob.mail.size() == 2 ? bob.mail.back().id : 0;
 		sends = units_of(unit_mail_send);
 		if (sends.size() == 2 && sends.back().on_refused)
@@ -561,10 +561,10 @@ namespace hb::server
 			                                             return op.kind == write_kind::update && op.values.contains("pos_x") &&
 			                                                    op.condition.at(std::string(player_items_key)) ==
 			                                                        hb::shared::db::value{
-			                                                            static_cast<std::int64_t>(spare_guid_base + 10)};
+			                                                            static_cast<std::int64_t>(spare_row_id_base + 10)};
 		                                             });
 		const std::optional<net::mail_result> refused_answer = last_result(alice, refused_mark);
-		check(refused_sent && emptied && holds(alice, spare_guid_base + 10) && gold_of(alice) == gold_before_refused &&
+		check(refused_sent && emptied && holds(alice, spare_row_id_base + 10) && gold_of(alice) == gold_before_refused &&
 		          alice.inventory.size() == rows_before_refused + 1 && bob.mail.size() == 1 && removes_spent &&
 		          refused_answer.has_value() && refused_answer->reason == net::mail_reason::try_again,
 		      "mail send: a refused unit gives the item and every coin back (the spent stack's row removed, the refund on "
@@ -577,13 +577,13 @@ namespace hb::server
 
 		// --- a refused send of a sender who has left: refunded onto the gold its bag held at the leave ---
 		const auto gold_stack = [&]() { return sim.bag_stack_of(alice, gold_def->id); };
-		const auto writes_gold = [](const write_unit& unit, std::uint64_t guid, std::int64_t quantity)
+		const auto writes_gold = [](const write_unit& unit, std::uint64_t row_id, std::int64_t quantity)
 		{
-			return std::ranges::any_of(unit.ops, [guid, quantity](const write_op& op)
+			return std::ranges::any_of(unit.ops, [row_id, quantity](const write_op& op)
 			                           {
 				                           return op.kind == write_kind::update && op.values.contains("quantity") &&
 				                                  op.condition.at(std::string(player_items_key)) ==
-				                                      hb::shared::db::value{static_cast<std::int64_t>(guid)} &&
+				                                      hb::shared::db::value{static_cast<std::int64_t>(row_id)} &&
 				                                  op.values.at("quantity") == hb::shared::db::value{quantity};
 			                           });
 		};
@@ -602,18 +602,18 @@ namespace hb::server
 		};
 		constexpr std::int64_t gone_gold_sent = 100;
 		const std::int64_t gone_before = gold_of(alice);
-		const std::uint64_t gone_guid = gold_stack() != nullptr ? gold_stack()->guid : 0;
+		const std::uint64_t gone_row_id = gold_stack() != nullptr ? gold_stack()->id : 0;
 		const bool gone_sent = send(alice, letter_to("Bob", {}, gone_gold_sent)) == net::mail_reason::ok;
 		const std::int64_t gone_after = gold_of(alice);
 		const write_unit gone_refund = refuse_last_send_gone();
 		const std::vector<write_unit> parks_now = units_of(unit_mail_park);
 		check(gone_sent && gone_after == gone_before - gone_gold_sent - net::mail_postage_gold && !parks_now.empty() &&
-		          writes_gold(parks_now.back(), gone_guid, gone_after) && writes_gold(gone_refund, gone_guid, gone_before) &&
+		          writes_gold(parks_now.back(), gone_row_id, gone_after) && writes_gold(gone_refund, gone_row_id, gone_before) &&
 		          !sim.m_mail_parked.contains(alice_character),
 		      "mail send refused after the leave: the gold is rewritten as it stood at the leave and the refund lands on "
 		      "that value");
 		// The session is gone in truth; the test reuses it, so its purse is set to what the table now holds.
-		const auto purse_row = sim.find_inventory_item(alice, gone_guid);
+		const auto purse_row = sim.find_inventory_item(alice, gone_row_id);
 		if (purse_row != alice.inventory.end())
 		{
 			purse_row->quantity = static_cast<std::uint32_t>(gone_before);
@@ -623,11 +623,11 @@ namespace hb::server
 			gold_stack() == nullptr;
 		const bag_slot free_place = next_bag_slot(alice);
 		const write_unit whole_refund = refuse_last_send_gone();
-		const bool spent_removed = std::ranges::any_of(whole_refund.ops, [gone_guid](const write_op& op)
+		const bool spent_removed = std::ranges::any_of(whole_refund.ops, [gone_row_id](const write_op& op)
 		                                               {
 			                                               return op.kind == write_kind::remove &&
 			                                                      op.condition.at(std::string(player_items_key)) ==
-			                                                          hb::shared::db::value{static_cast<std::int64_t>(gone_guid)};
+			                                                          hb::shared::db::value{static_cast<std::int64_t>(gone_row_id)};
 		                                               });
 		const auto minted = std::ranges::find_if(whole_refund.ops, [](const write_op& op)
 		                                         { return op.kind == write_kind::insert && op.table == player_items_table; });
@@ -639,7 +639,7 @@ namespace hb::server
 		          minted->values.at("pos_y") == hb::shared::db::value{static_cast<std::int64_t>(free_place.y)},
 		      "mail send refused after the leave, the stack spent whole: the spent row is removed and the refund is a new "
 		      "stack in the bag's next free place");
-		hold(alice, gone_guid, *gold_def, static_cast<std::uint32_t>(gone_before), location_inventory);
+		hold(alice, gone_row_id, *gold_def, static_cast<std::uint32_t>(gone_before), location_inventory);
 
 		// --- open ---
 		bob_mark = mark_of(bob);
@@ -665,7 +665,7 @@ namespace hb::server
 		      "mail take: the gold lands in the purse once; a second take of it is item_missing");
 		const int saved_bag_limit = sim.m_ground.inventory_max;
 		sim.m_ground.inventory_max = sim.bag_slots_used(bob);
-		const bool full_bag = take(bob, first_letter, sword_guid) == net::mail_reason::bag_full &&
+		const bool full_bag = take(bob, first_letter, sword_row_id) == net::mail_reason::bag_full &&
 		                      bob.mail.back().attachments.size() == 2;
 		sim.m_ground.inventory_max = saved_bag_limit;
 		check(full_bag, "mail take: a bag with no free slot is bag_full and the letter keeps the item");
@@ -673,15 +673,15 @@ namespace hb::server
 		const bool letter_carries_affix =
 			!bob.mail.empty() && std::ranges::any_of(bob.mail.back().attachments, [&](const mail_attachment& attached)
 			{
-				return attached.item.guid == sword_guid && attached.affix == mail_roll;
+				return attached.item.id == sword_row_id && attached.affix == mail_roll;
 			});
-		check(take(bob, first_letter, sword_guid) == net::mail_reason::ok && holds(bob, sword_guid) &&
+		check(take(bob, first_letter, sword_row_id) == net::mail_reason::ok && holds(bob, sword_row_id) &&
 		          bob.mail.back().attachments.size() == 1,
-		      "mail take: a non-stacking item moves into the bag as the same row (its guid)");
+		      "mail take: a non-stacking item moves into the bag as the same row (its row)");
 		const auto taken_sword =
-			std::ranges::find_if(bob.inventory, [](const net::inventory_item& row) { return row.guid == sword_guid; });
-		check(letter_carries_affix && !alice.item_affixes.contains(sword_guid) && bob.item_affixes.contains(sword_guid) &&
-		          bob.item_affixes.at(sword_guid) == mail_roll && taken_sword != bob.inventory.end() &&
+			std::ranges::find_if(bob.inventory, [](const net::inventory_item& row) { return row.id == sword_row_id; });
+		check(letter_carries_affix && !alice.item_affixes.contains(sword_row_id) && bob.item_affixes.contains(sword_row_id) &&
+		          bob.item_affixes.at(sword_row_id) == mail_roll && taken_sword != bob.inventory.end() &&
 		          taken_sword->affix.affix_id == mail_affix_id,
 		      "mail affix: a sent copy keeps its affix in the letter and in the taker's bag");
 		const std::vector<write_unit> takes = units_of(unit_mail_take);
@@ -693,32 +693,32 @@ namespace hb::server
 			                                                  op.values.at(std::string(mail_letter_id_column)) ==
 			                                                      hb::shared::db::value{nullptr};
 		                                           });
-		const auto in_letter = [](const write_op& op, std::uint64_t guid, std::int64_t letter)
+		const auto in_letter = [](const write_op& op, std::uint64_t row_id, std::int64_t letter)
 		{
 			return op.must_match && op.condition.size() == 3 &&
-			       op.condition.at(std::string(player_items_key)) == hb::shared::db::value{static_cast<std::int64_t>(guid)} &&
+			       op.condition.at(std::string(player_items_key)) == hb::shared::db::value{static_cast<std::int64_t>(row_id)} &&
 			       op.condition.at(std::string(mail_letter_id_column)) == hb::shared::db::value{letter} &&
 			       op.condition.at("location") == hb::shared::db::value{std::int64_t{3}};
 		};
 		const bool row_guarded = takes.size() == takes_before + 1 &&
 		                         std::ranges::any_of(takes.back().ops, [&](const write_op& op)
-		                                             { return op.kind == write_kind::update && in_letter(op, sword_guid, first_letter); });
+		                                             { return op.kind == write_kind::update && in_letter(op, sword_row_id, first_letter); });
 		check(row_moved && takes.back().atomic, "mail take: the row update clears mail_letter_id and sets location 0");
-		check(row_guarded, "mail take: the row moves only while it is still in that letter (guid, mail_letter_id, location 3)");
+		check(row_guarded, "mail take: the row moves only while it is still in that letter (row, mail_letter_id, location 3)");
 		const auto bob_arrows_held = [&bob]()
 		{
-			const auto found = std::ranges::find_if(bob.inventory, [](const net::inventory_item& row) { return row.guid == bob_arrow_guid; });
+			const auto found = std::ranges::find_if(bob.inventory, [](const net::inventory_item& row) { return row.id == bob_arrow_row_id; });
 			return found != bob.inventory.end() ? found->quantity : 0;
 		};
-		check(take(bob, first_letter, arrow_guid) == net::mail_reason::ok && bob_arrows_held() == bob_arrows + arrows_sent &&
-		          !holds(bob, arrow_guid) && bob.mail.back().attachments.empty() &&
+		check(take(bob, first_letter, arrow_row_id) == net::mail_reason::ok && bob_arrows_held() == bob_arrows + arrows_sent &&
+		          !holds(bob, arrow_row_id) && bob.mail.back().attachments.empty() &&
 		          std::ranges::any_of(units_of(unit_mail_take).back().ops,
 		                              [&](const write_op& op)
-		                              { return op.kind == write_kind::remove && in_letter(op, arrow_guid, first_letter); }),
+		                              { return op.kind == write_kind::remove && in_letter(op, arrow_row_id, first_letter); }),
 		      "mail take: a stacking item joins the held stack and the letter's row is removed, only while still in "
 		      "that letter");
-		check(take(bob, first_letter, spare_guid_base) == net::mail_reason::item_missing &&
-		          take(bob, 4242, sword_guid) == net::mail_reason::letter_gone,
+		check(take(bob, first_letter, spare_row_id_base) == net::mail_reason::item_missing &&
+		          take(bob, 4242, sword_row_id) == net::mail_reason::letter_gone,
 		      "mail take: an item the letter lacks is item_missing, an unknown letter letter_gone");
 		bob.mail.back().pending = true;
 		const bool pending_take = take(bob, first_letter, net::mail_take_gold) == net::mail_reason::try_again &&
@@ -732,21 +732,21 @@ namespace hb::server
 		      "a letter that left); landed takes drop their undo");
 
 		// --- a refused take is taken back out of the bag exactly ---
-		constexpr std::uint64_t dan_gold_guid = 880301;
-		constexpr std::uint64_t dan_arrow_guid = 880302;
-		constexpr std::uint64_t dan_sword_guid = 880303;
-		constexpr std::uint64_t letter_arrow_guid = 880304;
+		constexpr std::uint64_t dan_gold_row_id = 880301;
+		constexpr std::uint64_t dan_arrow_row_id = 880302;
+		constexpr std::uint64_t dan_sword_row_id = 880303;
+		constexpr std::uint64_t letter_arrow_row_id = 880304;
 		constexpr std::uint32_t dan_gold = 1000;
 		constexpr std::uint32_t dan_arrows = 10;
 		constexpr std::int64_t letter_gold = 300;
 		constexpr std::uint32_t letter_arrows = 40;
 		constexpr std::int64_t refused_letter = 4500;
 		constexpr std::uint32_t spent_down_to = 100;
-		hold(dan, dan_gold_guid, *gold_def, dan_gold, location_inventory);
-		hold(dan, dan_arrow_guid, arrow, dan_arrows, location_inventory);
-		const auto quantity_of = [](const client_session& who, std::uint64_t guid) -> std::int64_t
+		hold(dan, dan_gold_row_id, *gold_def, dan_gold, location_inventory);
+		hold(dan, dan_arrow_row_id, arrow, dan_arrows, location_inventory);
+		const auto quantity_of = [](const client_session& who, std::uint64_t row_id) -> std::int64_t
 		{
-			const auto found = std::ranges::find_if(who.inventory, [guid](const net::inventory_item& row) { return row.guid == guid; });
+			const auto found = std::ranges::find_if(who.inventory, [row_id](const net::inventory_item& row) { return row.id == row_id; });
 			return found != who.inventory.end() ? static_cast<std::int64_t>(found->quantity) : -1;
 		};
 		const auto give_dan_letter = [&]()
@@ -756,12 +756,12 @@ namespace hb::server
 			held.holder_character_id = dan_character;
 			held.gold = letter_gold;
 			mail_attachment arrows_row;
-			arrows_row.item.guid = letter_arrow_guid;
+			arrows_row.item.id = letter_arrow_row_id;
 			arrows_row.item.item_id = arrow_id;
 			arrows_row.item.quantity = letter_arrows;
 			arrows_row.item.location = static_cast<std::uint8_t>(game::item_location::mail);
 			mail_attachment sword_row;
-			sword_row.item.guid = dan_sword_guid;
+			sword_row.item.id = dan_sword_row_id;
 			sword_row.item.item_id = sword_id;
 			sword_row.item.quantity = 1;
 			sword_row.item.location = arrows_row.item.location;
@@ -780,38 +780,38 @@ namespace hb::server
 			const std::vector<write_unit> fixes = units_of(unit_mail_take_revert);
 			return fixes.empty() ? write_unit{} : fixes.back();
 		};
-		const auto writes_quantity = [](const write_unit& unit, std::uint64_t guid, std::int64_t quantity)
+		const auto writes_quantity = [](const write_unit& unit, std::uint64_t row_id, std::int64_t quantity)
 		{
-			return std::ranges::any_of(unit.ops, [guid, quantity](const write_op& op)
+			return std::ranges::any_of(unit.ops, [row_id, quantity](const write_op& op)
 			                           {
 				                           return op.kind == write_kind::update && op.values.contains("quantity") &&
 				                                  op.condition.at(std::string(player_items_key)) ==
-				                                      hb::shared::db::value{static_cast<std::int64_t>(guid)} &&
+				                                      hb::shared::db::value{static_cast<std::int64_t>(row_id)} &&
 				                                  op.values.at("quantity") == hb::shared::db::value{quantity};
 			                           });
 		};
 		give_dan_letter();
 		const bool gold_taken = take(dan, refused_letter, net::mail_take_gold) == net::mail_reason::ok &&
-		                        quantity_of(dan, dan_gold_guid) == dan_gold + letter_gold;
+		                        quantity_of(dan, dan_gold_row_id) == dan_gold + letter_gold;
 		const write_unit gold_fix = refuse_last_take();
-		check(gold_taken && quantity_of(dan, dan_gold_guid) == dan_gold && writes_quantity(gold_fix, dan_gold_guid, dan_gold) &&
+		check(gold_taken && quantity_of(dan, dan_gold_row_id) == dan_gold && writes_quantity(gold_fix, dan_gold_row_id, dan_gold) &&
 		          !dan.mail_loaded,
 		      "mail take refused: the purse gives the letter's gold back (written absolute) and the inbox is read again");
 		give_dan_letter();
-		const bool arrows_taken = take(dan, refused_letter, letter_arrow_guid) == net::mail_reason::ok &&
-		                          quantity_of(dan, dan_arrow_guid) == dan_arrows + letter_arrows;
+		const bool arrows_taken = take(dan, refused_letter, letter_arrow_row_id) == net::mail_reason::ok &&
+		                          quantity_of(dan, dan_arrow_row_id) == dan_arrows + letter_arrows;
 		const write_unit arrow_fix = refuse_last_take();
-		check(arrows_taken && quantity_of(dan, dan_arrow_guid) == dan_arrows &&
-		          writes_quantity(arrow_fix, dan_arrow_guid, dan_arrows) && !holds(dan, letter_arrow_guid),
+		check(arrows_taken && quantity_of(dan, dan_arrow_row_id) == dan_arrows &&
+		          writes_quantity(arrow_fix, dan_arrow_row_id, dan_arrows) && !holds(dan, letter_arrow_row_id),
 		      "mail take refused: a merged stack gives the units back; the letter's row was never removed");
 		give_dan_letter();
-		const bool sword_taken = take(dan, refused_letter, dan_sword_guid) == net::mail_reason::ok && holds(dan, dan_sword_guid);
+		const bool sword_taken = take(dan, refused_letter, dan_sword_row_id) == net::mail_reason::ok && holds(dan, dan_sword_row_id);
 		static_cast<void>(refuse_last_take());
-		check(sword_taken && !holds(dan, dan_sword_guid),
+		check(sword_taken && !holds(dan, dan_sword_row_id),
 		      "mail take refused: a moved row leaves the bag again (the table never let it out of the letter)");
 		give_dan_letter();
 		static_cast<void>(take(dan, refused_letter, net::mail_take_gold));
-		const auto purse = std::ranges::find_if(dan.inventory, [](const net::inventory_item& row) { return row.guid == dan_gold_guid; });
+		const auto purse = std::ranges::find_if(dan.inventory, [](const net::inventory_item& row) { return row.id == dan_gold_row_id; });
 		if (purse != dan.inventory.end())
 		{
 			purse->quantity = spent_down_to; // spent before the refusal came back
@@ -823,40 +823,40 @@ namespace hb::server
 			                                                     op.values.at("gold") ==
 			                                                         hb::shared::db::value{letter_gold - (letter_gold - spent_down_to)};
 		                                              });
-		check(!holds(dan, dan_gold_guid) && letter_short &&
+		check(!holds(dan, dan_gold_row_id) && letter_short &&
 		          std::ranges::any_of(spent_fix.ops, [](const write_op& op) { return op.kind == write_kind::remove; }),
 		      "mail take refused after spending: the purse gives what it has and the letter keeps that much less - "
 		      "never more gold than before the take");
-		hold(dan, dan_gold_guid, *gold_def, dan_gold, location_inventory);
+		hold(dan, dan_gold_row_id, *gold_def, dan_gold, location_inventory);
 		give_dan_letter();
 		static_cast<void>(take(dan, refused_letter, net::mail_take_gold));
 		sim.park_mail_bag(dan);
 		const std::vector<write_unit> parks = units_of(unit_mail_park);
-		const bool parked = !parks.empty() && writes_quantity(parks.back(), dan_gold_guid, dan_gold + letter_gold) &&
+		const bool parked = !parks.empty() && writes_quantity(parks.back(), dan_gold_row_id, dan_gold + letter_gold) &&
 		                    sim.m_mail_parked.contains(dan_character);
 		dan.entered = false; // left before the refusal came back
 		const write_unit gone_fix = refuse_last_take();
 		dan.entered = true;
-		check(parked && writes_quantity(gone_fix, dan_gold_guid, dan_gold) && !sim.m_mail_parked.contains(dan_character),
+		check(parked && writes_quantity(gone_fix, dan_gold_row_id, dan_gold) && !sim.m_mail_parked.contains(dan_character),
 		      "mail take refused after the leave: the stack is rewritten at the leave and corrected from there");
 		dan.inventory.clear();
 
 		// --- a stacking attachment tops up the held stack; one bag stack per item id (HB-0376) ---
-		hold(dan, dan_arrow_guid, arrow, arrow_stack_cap, location_inventory);
+		hold(dan, dan_arrow_row_id, arrow, arrow_stack_cap, location_inventory);
 		give_dan_letter();
-		const bool full_stack = take(dan, refused_letter, letter_arrow_guid) == net::mail_reason::stack_full &&
-		                        dan.mail[0].attachments.size() == 2 && !holds(dan, letter_arrow_guid);
+		const bool full_stack = take(dan, refused_letter, letter_arrow_row_id) == net::mail_reason::stack_full &&
+		                        dan.mail[0].attachments.size() == 2 && !holds(dan, letter_arrow_row_id);
 		check(static_cast<int>(net::mail_reason::stack_full) == 19 && full_stack,
 		      "mail take: beside a full stack of the item the take is stack_full (19) and the letter keeps it all");
 		constexpr std::uint32_t stack_room = 10;
-		const auto dan_stack = std::ranges::find_if(dan.inventory, [](const net::inventory_item& row) { return row.guid == dan_arrow_guid; });
+		const auto dan_stack = std::ranges::find_if(dan.inventory, [](const net::inventory_item& row) { return row.id == dan_arrow_row_id; });
 		if (dan_stack != dan.inventory.end())
 		{
 			dan_stack->quantity = arrow_stack_cap - stack_room;
 		}
 		const std::size_t partial_mark = mark_of(dan);
-		const bool partial = take(dan, refused_letter, letter_arrow_guid) == net::mail_reason::ok &&
-		                     quantity_of(dan, dan_arrow_guid) == arrow_stack_cap && !holds(dan, letter_arrow_guid) &&
+		const bool partial = take(dan, refused_letter, letter_arrow_row_id) == net::mail_reason::ok &&
+		                     quantity_of(dan, dan_arrow_row_id) == arrow_stack_cap && !holds(dan, letter_arrow_row_id) &&
 		                     dan.mail[0].attachments.size() == 2 &&
 		                     dan.mail[0].attachments[0].item.quantity == letter_arrows - stack_room;
 		const std::vector<net::message> resent = received(dan, partial_mark, net::message_id::mail_letter);
@@ -867,7 +867,7 @@ namespace hb::server
 			!partial_takes.empty() && std::ranges::any_of(partial_takes.back().ops, [&](const write_op& op)
 			                                              {
 				                                              return op.kind == write_kind::update &&
-				                                                     in_letter(op, letter_arrow_guid, refused_letter) &&
+				                                                     in_letter(op, letter_arrow_row_id, refused_letter) &&
 				                                                     op.values.at("quantity") ==
 				                                                         hb::shared::db::value{
 				                                                             std::int64_t{letter_arrows - stack_room}};
@@ -876,11 +876,11 @@ namespace hb::server
 		          resent_letter->items[0].quantity == letter_arrows - stack_room,
 		      "mail take: a stack with room for part tops up to max_stack, the rest stays in the letter (a guarded "
 		      "quantity update) and the letter is sent again with it");
-		check(take(dan, refused_letter, letter_arrow_guid) == net::mail_reason::try_again,
+		check(take(dan, refused_letter, letter_arrow_row_id) == net::mail_reason::try_again,
 		      "mail take: the same row again while its part is in flight answers try_again");
 		const write_unit partial_fix = refuse_last_take();
-		check(quantity_of(dan, dan_arrow_guid) == arrow_stack_cap - stack_room &&
-		          writes_quantity(partial_fix, dan_arrow_guid, arrow_stack_cap - stack_room) && !holds(dan, letter_arrow_guid),
+		check(quantity_of(dan, dan_arrow_row_id) == arrow_stack_cap - stack_room &&
+		          writes_quantity(partial_fix, dan_arrow_row_id, arrow_stack_cap - stack_room) && !holds(dan, letter_arrow_row_id),
 		      "mail take refused: the topped-up stack gives the part back exactly (the letter's row never changed)");
 		dan.inventory.clear();
 		dan.mail.clear();
@@ -890,8 +890,8 @@ namespace hb::server
 		check(erase(bob, first_letter) == net::mail_reason::ok && bob.mail.empty() && !units_of(unit_mail_delete).empty() &&
 		          units_of(unit_mail_delete).back().ops.front().kind == write_kind::remove,
 		      "mail delete: a letter with nothing left is deleted");
-		hold(alice, spare_guid_base + 20, sword, 1, location_inventory);
-		send(alice, letter_to("Bob", {spare_guid_base + 20}, 0));
+		hold(alice, spare_row_id_base + 20, sword, 1, location_inventory);
+		send(alice, letter_to("Bob", {spare_row_id_base + 20}, 0));
 		const std::int64_t return_letter = bob.mail.empty() ? 0 : bob.mail.back().id;
 		sim.settle_mail_letter({bob_character}, return_letter);
 		alice.mail.clear();
@@ -932,7 +932,7 @@ namespace hb::server
 		gm_letter.as_gm = 1;
 		net::mail_send_request gm_to_ignorer = letter_to("Bob", {}, 0);
 		gm_to_ignorer.as_gm = 1;
-		net::mail_send_request gm_soulbound = letter_to("Tom", {soulbound_guid}, 0);
+		net::mail_send_request gm_soulbound = letter_to("Tom", {soulbound_row_id}, 0);
 		gm_soulbound.as_gm = 1;
 		check(send(alice, gm_letter) == net::mail_reason::ok && gold_of(alice) == gm_gold_before - 10 && carl.mail.size() == 1 &&
 		          carl.mail.front().sender_kind == net::mail_sender_kind::gm && !carl.mail.front().expires_at.has_value() &&
@@ -947,8 +947,8 @@ namespace hb::server
 		bob.ignores.clear();
 		bob.mail.clear();
 		carl.mail.clear();
-		check(send(alice, letter_to("Alt", {account_bound_guid}, 0)) == net::mail_reason::ok && alt.mail.size() == 1 &&
-		          !holds(alice, account_bound_guid),
+		check(send(alice, letter_to("Alt", {account_bound_row_id}, 0)) == net::mail_reason::ok && alt.mail.size() == 1 &&
+		          !holds(alice, account_bound_row_id),
 		      "mail send: an account-bound item travels to another character on the same account");
 		alt.mail.clear();
 
@@ -1028,9 +1028,9 @@ namespace hb::server
 		bob.mail.clear();
 
 		// --- the expiry sweep ---
-		hold(alice, spare_guid_base + 30, sword, 1, location_inventory);
-		hold(alice, spare_guid_base + 31, sword, 1, location_inventory);
-		send(alice, letter_to("Bob", {spare_guid_base + 30, spare_guid_base + 31}, 0));
+		hold(alice, spare_row_id_base + 30, sword, 1, location_inventory);
+		hold(alice, spare_row_id_base + 31, sword, 1, location_inventory);
+		send(alice, letter_to("Bob", {spare_row_id_base + 30, spare_row_id_base + 31}, 0));
 		mail_letter_record* expiring = bob.mail.empty() ? nullptr : &bob.mail.back();
 		const std::int64_t expiring_id = expiring != nullptr ? expiring->id : 0;
 		const std::int64_t cutoff = expiring != nullptr ? *expiring->expires_at + 1 : 0;
@@ -1043,7 +1043,8 @@ namespace hb::server
 			{
 				stored_mail_attachment row;
 				row.letter_id = expiring_id;
-				row.item.guid = static_cast<std::int64_t>(attached.item.guid);
+				row.item.row_id = static_cast<std::int64_t>(attached.item.id);
+				row.item.uiid = static_cast<item_uiid>(attached.item.uiid);
 				row.item.item_id = attached.item.item_id;
 				row.item.quantity = 1;
 				swept.attachments.push_back(row);
@@ -1052,7 +1053,7 @@ namespace hb::server
 		sim.finish_mail_expiry(swept, cutoff, sim.m_write_serial);
 		check(bob.mail.size() == 1, "mail expiry: a letter whose unit is still pending waits for the next sweep");
 		sim.settle_mail_letter({bob_character}, expiring_id);
-		check(take(bob, expiring_id, spare_guid_base + 30) == net::mail_reason::ok,
+		check(take(bob, expiring_id, spare_row_id_base + 30) == net::mail_reason::ok,
 		      "mail expiry: (a take racing the sweep lands first)");
 		sim.finish_mail_expiry(swept, cutoff, sim.m_write_serial);
 		check(bob.mail.size() == 1,
@@ -1062,7 +1063,7 @@ namespace hb::server
 		sim.finish_mail_expiry(swept, cutoff, sim.m_write_serial);
 		check(bob.mail.empty() && alice.mail.size() == 1 && alice.mail.front().id == expiring_id &&
 		          alice.mail.front().is_returned && alice.mail.front().attachments.size() == 1 &&
-		          alice.mail.front().attachments.front().item.guid == spare_guid_base + 31,
+		          alice.mail.front().attachments.front().item.id == spare_row_id_base + 31,
 		      "mail expiry: an online holder's expired letter goes home with what the session still holds, not what the "
 		      "read saw");
 		sim.finish_mail_expiry(swept, cutoff, sim.m_write_serial);
@@ -1139,7 +1140,7 @@ namespace hb::server
 		check(!sim.m_mail_expiry_in_flight, "mail expiry: a failed read frees the sweep for the next interval");
 
 		// --- the load and its arrivals ---
-		hold(dan, spare_guid_base + 40, sword, 1, location_inventory);
+		hold(dan, spare_row_id_base + 40, sword, 1, location_inventory);
 		const std::size_t dan_load_mark = mark_of(dan);
 		sim.send_system_mail(dan_character, "Arrived", "While loading.", 5, {});
 		check(dan.mail_arrivals.size() == 1 && dan.mail.empty() && last_unread(dan, dan_load_mark) == std::nullopt,
@@ -1157,14 +1158,14 @@ namespace hb::server
 		stored.letters = {stored_new, stored_old};
 		stored_mail_attachment stored_row;
 		stored_row.letter_id = 11;
-		stored_row.item.guid = static_cast<std::int64_t>(spare_guid_base + 40); // also (wrongly) a bag row
+		stored_row.item.row_id = static_cast<std::int64_t>(spare_row_id_base + 40); // also (wrongly) a bag row
 		stored_row.item.item_id = sword_id;
 		stored_row.item.quantity = 1;
 		stored.attachments = {stored_row};
 		sim.finish_mail_load(dan_character, stored);
 		check(dan.mail_loaded && dan.mail.size() == 3 && dan.mail[0].id == 10 && dan.mail[1].id == 11 &&
 		          dan.mail[1].attachments.size() == 1 && dan.mail[1].attachments[0].item.current_durability == sword_durability &&
-		          dan.mail_arrivals.empty() && !holds(dan, spare_guid_base + 40) && last_unread(dan, dan_load_mark) == 2,
+		          dan.mail_arrivals.empty() && !holds(dan, spare_row_id_base + 40) && last_unread(dan, dan_load_mark) == 2,
 		      "mail load: stored letters and arrivals merge oldest first, a row both in a letter and the bag stays with the "
 		      "letter, and the unread count goes out");
 		dan.mail_loaded = false;

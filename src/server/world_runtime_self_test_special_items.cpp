@@ -177,13 +177,13 @@ namespace hb::server
 		constexpr int durable_item_id = 64288;   // an indestructible weapon
 		constexpr int fault_item_id = 64289;     // the S.6 cases' item
 		constexpr int full_ward_status_id = 9181; // a synthetic status, clear of authored rows
-		constexpr std::uint64_t strike_guid = 918101;
-		constexpr std::uint64_t second_strike_guid = 918102;
-		constexpr std::uint64_t plate_guid = 918103;
-		constexpr std::uint64_t blood_guid = 918105;
-		constexpr std::uint64_t storm_guid = 918106;
-		constexpr std::uint64_t sword_guid = 918107;
-		constexpr std::uint64_t durable_guid = 918108;
+		constexpr std::uint64_t strike_row_id = 918101;
+		constexpr std::uint64_t second_strike_row_id = 918102;
+		constexpr std::uint64_t plate_row_id = 918103;
+		constexpr std::uint64_t blood_row_id = 918105;
+		constexpr std::uint64_t storm_row_id = 918106;
+		constexpr std::uint64_t sword_row_id = 918107;
+		constexpr std::uint64_t durable_row_id = 918108;
 		constexpr int lifetime_seconds = 60;
 		constexpr int lifetime_ms = 60000;
 		constexpr int cooldown_ms = 1200000;
@@ -301,10 +301,10 @@ namespace hb::server
 			sim.self_test_enter_player(foe_id, foe_character, field->identity, centre.x + 1, centre.y);
 		wearer.entity.set_faction(game::faction::aresden);
 		foe.entity.set_faction(game::faction::aresden);
-		const auto give = [](client_session& holder, std::uint64_t guid, const item_definition& def, std::uint8_t at)
+		const auto give = [](client_session& holder, std::uint64_t row_id, const item_definition& def, std::uint8_t at)
 		{
 			net::inventory_item row;
-			row.guid = guid;
+			row.id = row_id;
 			row.item_id = static_cast<std::uint32_t>(def.id);
 			row.quantity = 1;
 			row.location = at;
@@ -314,8 +314,8 @@ namespace hb::server
 			holder.inventory.push_back(row);
 			invalidate_combat_profile(holder);
 		};
-		const auto held = [](client_session& holder, std::uint64_t guid) -> net::inventory_item&
-		{ return *std::ranges::find(holder.inventory, guid, &net::inventory_item::guid); };
+		const auto held = [](client_session& holder, std::uint64_t row_id) -> net::inventory_item&
+		{ return *std::ranges::find(holder.inventory, row_id, &net::inventory_item::id); };
 		const auto states_since = [](const client_session& session, std::size_t mark)
 		{
 			std::vector<net::special_ability_state> states;
@@ -386,7 +386,7 @@ namespace hb::server
 		};
 		const auto wall_ms = [] { return hb::shared::util::now_unix_millis().time_since_epoch().count(); };
 		double at = 1000.0;
-		give(wearer, strike_guid, strike, location_equipped);
+		give(wearer, strike_row_id, strike, location_equipped);
 		wearer.special_items_stale = true;
 		std::size_t mark = mark_of(wearer);
 		sim.settle_special_items(wearer, at);
@@ -464,9 +464,9 @@ namespace hb::server
 		at += 1.0;
 		const double cooling_left = wearer.ability_ready_at - at;
 		mark = mark_of(wearer);
-		sim.unequip_item(wearer, held(wearer, strike_guid), unequip_cause::requested);
+		sim.unequip_item(wearer, held(wearer, strike_row_id), unequip_cause::requested);
 		sim.settle_special_items(wearer, at);
-		give(wearer, second_strike_guid, second_strike, location_equipped);
+		give(wearer, second_strike_row_id, second_strike, location_equipped);
 		wearer.special_items_stale = true;
 		sim.settle_special_items(wearer, at);
 		const std::vector<net::special_ability_state> swapped = states_since(wearer, mark);
@@ -478,10 +478,10 @@ namespace hb::server
 		              static_cast<std::uint32_t>(std::lround(cooling_left * units::milliseconds_per_second)) &&
 		          swapped[1].remaining_ms < static_cast<std::uint32_t>(cooldown_ms),
 		      std::format("special items E.1 / HB-0868: a swap keeps the running cooldown ({} states)", swapped.size()));
-		sim.unequip_item(wearer, held(wearer, second_strike_guid), unequip_cause::requested);
-		wearer.inventory.erase(std::ranges::find(wearer.inventory, second_strike_guid, &net::inventory_item::guid));
-		held(wearer, strike_guid).location = location_equipped;
-		held(wearer, strike_guid).worn_slot = static_cast<std::uint8_t>(strike.equip_position);
+		sim.unequip_item(wearer, held(wearer, second_strike_row_id), unequip_cause::requested);
+		wearer.inventory.erase(std::ranges::find(wearer.inventory, second_strike_row_id, &net::inventory_item::id));
+		held(wearer, strike_row_id).location = location_equipped;
+		held(wearer, strike_row_id).worn_slot = static_cast<std::uint8_t>(strike.equip_position);
 		wearer.special_items_stale = true;
 		sim.settle_special_items(wearer, at);
 
@@ -495,7 +495,7 @@ namespace hb::server
 		{
 			session.ability_effect_id = 0;
 			session.ability_kind = 0;
-			session.ability_item_guid = 0;
+			session.ability_item_row_id = 0;
 			session.ability_item_id = 0;
 			session.ability_item_came_off = false;
 			session.ability_last_request.reset();
@@ -549,14 +549,14 @@ namespace hb::server
 		// the original window does not revive it
 		const auto rewear_strike = [&]
 		{
-			held(wearer, strike_guid).location = location_equipped;
-			held(wearer, strike_guid).worn_slot = static_cast<std::uint8_t>(strike.equip_position);
+			held(wearer, strike_row_id).location = location_equipped;
+			held(wearer, strike_row_id).worn_slot = static_cast<std::uint8_t>(strike.equip_position);
 			wearer.special_items_stale = true;
 		};
 		const double kept_ready_at = wearer.ability_ready_at;
 		double mid = entry_now + 1.0;
 		unit_mark = sim.m_persistence.self_test_outgoing_units().size();
-		sim.unequip_item(wearer, held(wearer, strike_guid), unequip_cause::requested);
+		sim.unequip_item(wearer, held(wearer, strike_row_id), unequip_cause::requested);
 		sim.settle_special_items(wearer, mid);
 		const std::vector<write_op> ended_ops = timer_ops(units_since(unit_mark));
 		const bool removal_ended = wearer.ability_active_until == 0.0 && wearer.ability_ready_at == kept_ready_at &&
@@ -578,7 +578,7 @@ namespace hb::server
 		restore_special_ability_timer(wearer, mid_window, entry_now, entry_wall_ms + window_offline_ms);
 		fresh_entry(wearer);
 		sim.settle_special_items(wearer, entry_now);
-		sim.unequip_item(wearer, held(wearer, strike_guid), unequip_cause::requested);
+		sim.unequip_item(wearer, held(wearer, strike_row_id), unequip_cause::requested);
 		rewear_strike();
 		sim.settle_special_items(wearer, entry_now + 1.0);
 		const bool same_poll_ended = wearer.ability_active_until == 0.0;
@@ -586,8 +586,8 @@ namespace hb::server
 		restore_special_ability_timer(wearer, mid_window, entry_now, entry_wall_ms + window_offline_ms);
 		fresh_entry(wearer);
 		sim.settle_special_items(wearer, entry_now);
-		sim.unequip_item(wearer, held(wearer, strike_guid), unequip_cause::requested);
-		give(wearer, second_strike_guid, second_strike, location_equipped);
+		sim.unequip_item(wearer, held(wearer, strike_row_id), unequip_cause::requested);
+		give(wearer, second_strike_row_id, second_strike, location_equipped);
 		wearer.special_items_stale = true;
 		mark = mark_of(wearer);
 		sim.settle_special_items(wearer, entry_now + 1.0);
@@ -598,13 +598,13 @@ namespace hb::server
 		          std::abs(wearer.ability_ready_at - kept_ready_at) < one_ms_seconds,
 		      "special items HB-0868: a swap mid-window ends it (the new item cools, ready_at kept); off and on before a "
 		      "settle ends it too");
-		sim.unequip_item(wearer, held(wearer, second_strike_guid), unequip_cause::requested);
-		wearer.inventory.erase(std::ranges::find(wearer.inventory, second_strike_guid, &net::inventory_item::guid));
+		sim.unequip_item(wearer, held(wearer, second_strike_row_id), unequip_cause::requested);
+		wearer.inventory.erase(std::ranges::find(wearer.inventory, second_strike_row_id, &net::inventory_item::id));
 		rewear_strike();
 		sim.settle_special_items(wearer, entry_now + 1.0);
 
 		// entered with a live window and nothing worn: an equip inside the window comes back cooling
-		sim.unequip_item(wearer, held(wearer, strike_guid), unequip_cause::requested);
+		sim.unequip_item(wearer, held(wearer, strike_row_id), unequip_cause::requested);
 		restore_special_ability_timer(wearer, mid_window, entry_now, entry_wall_ms + window_offline_ms);
 		fresh_entry(wearer);
 		sim.settle_special_items(wearer, entry_now);
@@ -700,7 +700,7 @@ namespace hb::server
 		wearer.ability_active_until = at + broken_window_seconds; // on when it breaks
 		wearer.ability_ready_at = wearer.ability_active_until + cooldown_seconds;
 		const double broken_ready_at = wearer.ability_ready_at;
-		held(wearer, strike_guid).current_durability = 0;
+		held(wearer, strike_row_id).current_durability = 0;
 		wearer.special_items_stale = true;
 		mark = mark_of(wearer);
 		sim.settle_special_items(wearer, at);
@@ -712,8 +712,8 @@ namespace hb::server
 		wearer.ability_ready_at = 0.0; // ready again, so the request below meets only the broken gate
 		const std::optional<worn_ability> broken_worn = sim.worn_ability_of(wearer);
 		const bool broken_holds_slot =
-			broken_worn.has_value() && broken_worn->item->guid == strike_guid &&
-			!sim.item_may_wear_ability(wearer, plate, plate_guid, game::equip_position::body, plate.item_sub_type);
+			broken_worn.has_value() && broken_worn->item->id == strike_row_id &&
+			!sim.item_may_wear_ability(wearer, plate, plate_row_id, game::equip_position::body, plate.item_sub_type);
 		mark = mark_of(wearer);
 		sim.handle_special_ability_request(wearer, net::special_ability_request{}, at);
 		const std::vector<net::action_notice> broken_refused = notices_since(wearer, mark);
@@ -722,12 +722,12 @@ namespace hb::server
 		          wearer.ability_active_until == 0.0,
 		      "special items HB-0867: a broken worn ability item counts for E.2 in both readers but is refused with "
 		      "notice 7, never switched on");
-		held(wearer, strike_guid).current_durability = held(wearer, strike_guid).max_durability;
+		held(wearer, strike_row_id).current_durability = held(wearer, strike_row_id).max_durability;
 
 		// Removal clears the item (cause removed, phase none); a request then is notice 80
 		at += 2.0;
 		mark = mark_of(wearer);
-		sim.unequip_item(wearer, held(wearer, strike_guid), unequip_cause::requested);
+		sim.unequip_item(wearer, held(wearer, strike_row_id), unequip_cause::requested);
 		sim.settle_special_items(wearer, at);
 		const std::vector<net::special_ability_state> removed = states_since(wearer, mark);
 		mark = mark_of(wearer);
@@ -737,27 +737,27 @@ namespace hb::server
 		          removed[0].phase == net::special_ability_phase::none && removed[0].effect_id == 0 &&
 		          no_item.size() == 1 && no_item[0].code == static_cast<std::uint16_t>(net::notice_code::special_ability_none),
 		      "special items E.1: the item coming off clears the ability; a request then is notice 80");
-		held(wearer, strike_guid).location = location_equipped;
-		held(wearer, strike_guid).worn_slot = static_cast<std::uint8_t>(strike.equip_position);
+		held(wearer, strike_row_id).location = location_equipped;
+		held(wearer, strike_row_id).worn_slot = static_cast<std::uint8_t>(strike.equip_position);
 		wearer.special_items_stale = true;
 		sim.settle_special_items(wearer, at + 2.0);
 
 		// --- E.2: one ability item worn at a time ---
-		give(wearer, plate_guid, plate, location_inventory);
+		give(wearer, plate_row_id, plate, location_inventory);
 		mark = mark_of(wearer);
-		sim.handle_equip(wearer, net::equip_request{.guid = plate_guid});
+		sim.handle_equip(wearer, net::equip_request{.row_id = plate_row_id});
 		const std::vector<net::action_notice> refused = notices_since(wearer, mark);
 		check(refused.size() == 1 &&
 		          refused[0].code == static_cast<std::uint16_t>(net::notice_code::special_item_equip_limit) &&
-		          refused[0].subject_item_id == strike_item_id && held(wearer, plate_guid).location == location_inventory,
+		          refused[0].subject_item_id == strike_item_id && held(wearer, plate_row_id).location == location_inventory,
 		      "special items E.2: a second ability item is refused with notice 83 naming the worn one");
-		give(wearer, second_strike_guid, second_strike, location_inventory);
-		check(sim.item_may_wear_ability(wearer, second_strike, second_strike_guid, game::equip_position::two_hand,
+		give(wearer, second_strike_row_id, second_strike, location_inventory);
+		check(sim.item_may_wear_ability(wearer, second_strike, second_strike_row_id, game::equip_position::two_hand,
 		                                second_strike.item_sub_type) &&
-		          sim.item_may_wear_ability(wearer, sword, sword_guid, game::equip_position::two_hand, 0),
+		          sim.item_may_wear_ability(wearer, sword, sword_row_id, game::equip_position::two_hand, 0),
 		      "special items E.2: a same-slot swap of ability weapons is allowed, and so is any plain item");
-		held(wearer, plate_guid).location = location_equipped; // as a row written outside the game would load
-		held(wearer, plate_guid).worn_slot = static_cast<std::uint8_t>(plate.equip_position);
+		held(wearer, plate_row_id).location = location_equipped; // as a row written outside the game would load
+		held(wearer, plate_row_id).worn_slot = static_cast<std::uint8_t>(plate.equip_position);
 		const int saved_bag_limit = sim.m_ground.inventory_max;
 		sim.m_ground.inventory_max = 0; // an over-limit bag still takes it: the worn row already counted
 		write_unit shed_unit = atomic_unit(unit_equip);
@@ -766,8 +766,8 @@ namespace hb::server
 		mark = mark_of(wearer);
 		sim.settle_special_items(wearer, at + 3.0);
 		const std::vector<net::action_notice> shed_notices = notices_since(wearer, mark);
-		check(shed == 1 && held(wearer, strike_guid).location == location_inventory &&
-		          held(wearer, plate_guid).location == location_equipped && shed_unit.ops.size() == 1 &&
+		check(shed == 1 && held(wearer, strike_row_id).location == location_inventory &&
+		          held(wearer, plate_row_id).location == location_equipped && shed_unit.ops.size() == 1 &&
 		          shed_notices.size() == 1 &&
 		          shed_notices[0].code == static_cast<std::uint16_t>(net::notice_code::special_item_unequipped) &&
 		          shed_notices[0].subject_item_id == strike_item_id && wearer.ability_effect_id == break_effect_id,
@@ -888,14 +888,14 @@ namespace hb::server
 		switch_off(foe);
 
 		// --- E.5: the break ability breaks the striker's weapon; an indestructible one is untouched ---
-		give(foe, sword_guid, sword, location_equipped);
+		give(foe, sword_row_id, sword, location_equipped);
 		switch_on(wearer, break_effect_id, game::item_effect::ability_break_attacker_weapon, at);
 		sim.apply_ability_weapon_break(foe, wearer, at);
-		const net::inventory_item& broken = held(foe, sword_guid);
+		const net::inventory_item& broken = held(foe, sword_row_id);
 		const bool sword_broke = broken.current_durability == 0 && broken.location == location_inventory;
-		give(foe, durable_guid, durable, location_equipped);
+		give(foe, durable_row_id, durable, location_equipped);
 		sim.apply_ability_weapon_break(foe, wearer, at);
-		const bool durable_kept = held(foe, durable_guid).location == location_equipped;
+		const bool durable_kept = held(foe, durable_row_id).location == location_equipped;
 		// HB-0869: the aura follows the live window - protect (2) on a protect ability, attack (1) on a strike, 0 off
 		constexpr auto aura_attack = static_cast<std::uint8_t>(net::special_ability_aura::attack);
 		constexpr auto aura_protect = static_cast<std::uint8_t>(net::special_ability_aura::protect);
@@ -941,16 +941,16 @@ namespace hb::server
 
 		// --- E.7: the Blood cut ---
 		client_session& bleeder = foe;
-		held(bleeder, durable_guid).location = location_inventory;
+		held(bleeder, durable_row_id).location = location_inventory;
 		sim.recompute_max_pools(bleeder);
 		const int base_max = bleeder.max_hp;
 		bleeder.current_hp = base_max;
-		give(bleeder, blood_guid, blood, location_equipped);
+		give(bleeder, blood_row_id, blood, location_equipped);
 		bleeder.special_items_stale = true;
 		sim.settle_special_items(bleeder, at);
 		const int cut_max = bleeder.max_hp;
 		const int cut_current = bleeder.current_hp;
-		sim.unequip_item(bleeder, held(bleeder, blood_guid), unequip_cause::requested);
+		sim.unequip_item(bleeder, held(bleeder, blood_row_id), unequip_cause::requested);
 		sim.settle_special_items(bleeder, at);
 		const double base_tick = regen_tick_points(base_max, regen_share, 0.0);
 		const double cut_tick = regen_tick_points(cut_max, regen_share, 0.0);
@@ -962,8 +962,8 @@ namespace hb::server
 		                  base_max, cut_max, base_tick, cut_tick));
 
 		// --- E.8 / E.9 / E.10: the weapon's own bonuses ---
-		held(wearer, plate_guid).location = location_inventory;
-		give(wearer, storm_guid, storm, location_equipped);
+		held(wearer, plate_row_id).location = location_inventory;
+		give(wearer, storm_row_id, storm, location_equipped);
 		const session_combat_profile storm_profile = sim.combat_profile_of(wearer);
 		rig.sky.set_time01(noon);
 		const int by_day = sim.day_night_damage_bonus(storm_profile);
@@ -1005,8 +1005,8 @@ namespace hb::server
 		};
 		const bool storm_at_reach = swings_at(reach_tiles);
 		const bool storm_past_reach = swings_at(reach_tiles + 1);
-		held(wearer, storm_guid).location = location_inventory;
-		give(wearer, sword_guid + 1, sword, location_equipped);
+		held(wearer, storm_row_id).location = location_inventory;
+		give(wearer, sword_row_id + 1, sword, location_equipped);
 		const bool sword_at_two = swings_at(2);
 		check(storm_profile.melee_reach_tiles == reach_tiles && storm_at_reach && !storm_past_reach && !sword_at_two,
 		      "special items E.10: a 4-tile weapon swings at 4, not 5; a plain sword not at 2");
@@ -1019,7 +1019,7 @@ namespace hb::server
 		{
 			client_session& armoured = foe;
 			armoured.inventory.clear();
-			give(armoured, plate_guid + 1, seeded->second, location_equipped);
+			give(armoured, plate_row_id + 1, seeded->second, location_equipped);
 			const session_combat_profile armoured_profile = sim.combat_profile_of(armoured);
 			constexpr int merien_body_absorb = 45;
 			plate_absorbs =

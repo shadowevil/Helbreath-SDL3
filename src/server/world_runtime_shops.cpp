@@ -97,7 +97,7 @@ namespace hb::server
 			if (session.talk_npc_guid != npc_guid)
 			{
 				// The client still shows a shop the server closed: end it there. A different open partner is left
-				// alone, since the client closes only the window of the guid named.
+				// alone, since the client closes only the window of the row id named.
 				hb::shared::net::npc_interact_end end;
 				end.npc_guid = npc_guid;
 				session.conn.queue_message(end.serialize());
@@ -249,7 +249,7 @@ namespace hb::server
 				continue;
 			}
 			hb::shared::net::shop_sell_offer_row row;
-			row.guid = item.guid;
+			row.row_id = item.id;
 			const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
 			if (shop->can_sell && def != nullptr)
 			{
@@ -406,7 +406,7 @@ namespace hb::server
 			for (auto row = session.buyback_pool.begin(); row != session.buyback_pool.end(); ++row)
 			{
 				// HB-0885: a copy the verdict holds is never evicted; the pool may stand over its cap meanwhile
-				if (!of_shop(*row) || (row->item_uid.has_value() && item_frozen(*row->item_uid)))
+				if (!of_shop(*row) || item_frozen(row->uiid))
 				{
 					continue;
 				}
@@ -421,15 +421,15 @@ namespace hb::server
 				break; // every row over the cap is frozen
 			}
 			unit.ops.push_back(buyback_row_remove(oldest->id));
-			if (!oldest->item_uid.has_value() && !oldest->affix.has_value())
+			if (oldest->uiid == item_uiid::none && !oldest->affix.has_value())
 			{
 				ledger_burn(unit, buyback_of(oldest->id), oldest->item_id, oldest->quantity, ledger_sink::buyback_trim);
 			}
 			const item_definition* def = m_items.definition_of(oldest->item_id);
-			if (oldest->item_uid.has_value() && def != nullptr)
+			if (oldest->uiid != item_uiid::none && def != nullptr)
 			{
 				// HB-0885: evicted from the pool is gone for good; the row goes first (its key points at provenance)
-				queue_whole_item_destroyed(unit, *oldest->item_uid, *def, oldest->affix.has_value(), item_holder::buyback_history);
+				queue_whole_item_destroyed(unit, oldest->uiid, *def, oldest->affix.has_value(), item_holder::buyback_history);
 			}
 			session.buyback_pool.erase(oldest);
 			++dropped;
@@ -478,6 +478,7 @@ namespace hb::server
 			{
 				wire.affix = affix_copy_of(*def, *row.affix).block;
 			}
+			wire.uiid = static_cast<std::uint32_t>(row.uiid); // HB-0898: 0 for a stack
 			sold.push_back(wire);
 		}
 		return sold;
@@ -690,7 +691,7 @@ namespace hb::server
 		item_identity identity; // HB-0885: bought at this shop by this character
 		identity.creation = {.kind = item_origin_kind::shop_buy, .ref = static_cast<std::int64_t>(shop->id),
 		                     .maker = session.character_id};
-		const int granted = grant_item(session, *def, quantity, def->max_durability, m_item_guids, now, unit,
+		const int granted = grant_item(session, *def, quantity, def->max_durability, m_item_ids, now, unit,
 		                               item_origin::bought, false, 0, std::nullopt, identity);
 		const std::optional<hb::shared::game::faction> town = town_of_map(session.map_id);
 		const std::int64_t tax = credit_city_tax(town, cost, unit);
@@ -733,7 +734,7 @@ namespace hb::server
 			refuse_shop_sell(session, request, hb::shared::net::notice_code::not_sellable, "this shop does not buy");
 			return;
 		}
-		const auto found = find_inventory_item(session, request.guid);
+		const auto found = find_inventory_item(session, request.row_id);
 		if (found == session.inventory.end() || found->location != location_inventory)
 		{
 			// not owned / not a bag item (the Sell tab only accepts bag drags)
@@ -781,11 +782,11 @@ namespace hb::server
 		const bool sold_bound = found->is_soulbound != 0; // HB-0502: the buy-back copy keeps it
 		const std::uint16_t sold_colour = found->color_id; // HB-0603: and its dye
 		// HB-0840; F.8: never a deleted affix's id
-		const std::optional<hb::shared::game::item_affix_roll> sold_affix = live_affix(item_affix_of(session, found->guid));
-		// HB-0885: a whole copy keeps its id into the pool; a frozen one is not sold
-		const bool whole = is_whole(*def, session.item_affixes.contains(found->guid));
-		const auto sold_uid = static_cast<std::int64_t>(found->guid);
-		if (whole && item_frozen(sold_uid))
+		const std::optional<hb::shared::game::item_affix_roll> sold_affix = live_affix(item_affix_of(session, found->id));
+		// HB-0885: a whole copy keeps its uiid into the pool; a frozen one is not sold
+		const bool whole = is_whole(*def, session.item_affixes.contains(found->id));
+		const item_uiid sold_uiid = uiid_of(*found);
+		if (whole && (item_frozen(sold_uiid) || sold_uiid == item_uiid::none))
 		{
 			send_inventory_snapshot(session);
 			return;
@@ -793,7 +794,7 @@ namespace hb::server
 		int quantity = static_cast<int>(request.quantity);
 		if (quantity <= 0 || quantity > stack || whole)
 		{
-			quantity = stack; // HB-0885: a whole row (its guid is its id) is sold whole, never split across two holders
+			quantity = stack; // HB-0885: a whole row is sold whole, never split across two holders of one uiid
 		}
 		const bool sell_all = quantity >= stack;
 		// HB-0564/0588: the player is paid exactly the pushed offer - the after-tax unit price x quantity - since the
@@ -851,16 +852,14 @@ namespace hb::server
 			row.is_soulbound = sold_bound;
 			row.color_id = sold_colour;
 			row.affix = sold_affix;
-			hb::shared::db::fields buyback_values = buyback_row_fields(session, row);
 			if (whole)
 			{
 				// HB-0885: the pool row is the item sold, its provenance moved there in the same unit
-				row.item_uid = sold_uid;
-				buyback_values[std::string(item_uid_column)] = sold_uid;
-				unit.ops.push_back(provenance_handoff(sold_uid, item_holder::player_items, item_holder::buyback_history,
+				row.uiid = sold_uiid;
+				unit.ops.push_back(provenance_handoff(sold_uiid, item_holder::player_items, item_holder::buyback_history,
 				                                      session.character_id, unix_time::to_db(now)));
 			}
-			unit.ops.push_back(buyback_row_insert(row.id, std::move(buyback_values)));
+			unit.ops.push_back(buyback_row_insert(row.id, buyback_row_fields(session, row)));
 			m_ledger.mark_loaded(buyback_of(row.id)); // HB-0887: a new holder, empty until the posting below
 			if (!whole)
 			{
@@ -872,7 +871,7 @@ namespace hb::server
 		else if (whole)
 		{
 			// sold to nowhere: gone for good
-			queue_whole_item_destroyed(unit, sold_uid, *def, sold_affix.has_value(), item_holder::player_items);
+			queue_whole_item_destroyed(unit, sold_uiid, *def, sold_affix.has_value(), item_holder::player_items);
 		}
 		else
 		{
@@ -896,11 +895,11 @@ namespace hb::server
 			m_sale_escrow[session.character_id] += credited;
 		}
 		const std::uint64_t escrow_token = undo.escrow_token;
-		for (const auto& [guid, held] : row_quantities(session.inventory, m_items.gold_item_id()))
+		for (const auto& [row_id, held] : row_quantities(session.inventory, m_items.gold_item_id()))
 		{
-			if (!gold_before.contains(guid))
+			if (!gold_before.contains(row_id))
 			{
-				undo.unlanded_gold_guid = guid; // minted by this sale: its row lands with it or not at all
+				undo.unlanded_gold_row_id = row_id; // minted by this sale: its row lands with it or not at all
 			}
 		}
 		undo.town = town_of_map(session.map_id);
@@ -913,10 +912,19 @@ namespace hb::server
 		}
 		undo.town_gold = undo.town.has_value() ? m_town_treasuries[*undo.town].gold - town_before : 0;
 		world_runtime* const runtime = this;
-		unit.on_refused = [runtime, undo = std::move(undo)]() { runtime->revert_shop_sale(undo); };
+		// the undo first, then any verdict a destruction in the unit asked for (queue_whole_item_destroyed)
+		persistence_completion verdicts = std::move(unit.on_refused);
+		unit.on_refused = [runtime, undo = std::move(undo), verdicts]()
+		{
+			runtime->revert_shop_sale(undo);
+			if (verdicts)
+			{
+				verdicts();
+			}
+		};
 		if (whole && tracked)
 		{
-			watch_handoff(unit, sold_uid); // after the undo: it runs first, then the verdict reads
+			watch_handoff(unit, sold_uiid); // after the undo: it runs first, then the verdict reads
 		}
 		enqueue_player_unit(session.character_id, std::move(unit));
 		if (escrow_token != 0)
@@ -928,8 +936,8 @@ namespace hb::server
 		}
 		send_inventory_snapshot(session);
 		send_shop_state(session);
-		log::info("shop audit: '{}' (character {}) SOLD {}x '{}' (guid {}) for {} gold at shop {}{}",
-		          session.name, session.character_id, quantity, def->item_name, request.guid, credit, shop->id,
+		log::info("shop audit: '{}' (character {}) SOLD {}x '{}' (row {}) for {} gold at shop {}{}",
+		          session.name, session.character_id, quantity, def->item_name, request.row_id, credit, shop->id,
 		          tracked ? "" : " [buy-back off - not tracked]");
 	}
 
@@ -949,16 +957,17 @@ namespace hb::server
 		                                 {"current_durability", nullable_cell(durability)},
 		                                 {"sold_at", row.sold_at},
 		                                 {"is_soulbound", std::int64_t{row.is_soulbound ? 1 : 0}},
-		                                 {"color_id", static_cast<std::int64_t>(row.color_id)}};
+		                                 {"color_id", static_cast<std::int64_t>(row.color_id)},
+		                                 {std::string(item_provenance_link), link_cell(row.uiid)}}; // HB-0898
 		add_affix_fields(values, row.affix); // HB-0840: a bought-back copy is the copy sold
 		return values;
 	}
 
 	void world_runtime::revert_shop_sale(const shop_sale_undo& undo)
 	{
-		log::warning("shop: the database refused a sale of character {} (guid {}) - the bag, the pool and the gold are "
+		log::warning("shop: the database refused a sale of character {} (row {}) - the bag, the pool and the gold are "
 		             "put back",
-		             undo.character_id, undo.sold.item.guid);
+		             undo.character_id, undo.sold.item.id);
 		write_unit fix = atomic_unit(unit_shop_sell);
 		static_cast<void>(release_sale_credit(undo.escrow_token)); // the credit comes out below, escrow and all
 		if (undo.town.has_value() && undo.town_gold > 0)
@@ -971,7 +980,7 @@ namespace hb::server
 		const item_definition* gold = m_items.definition_of(m_items.gold_item_id());
 		const std::int64_t unrecovered =
 			gold != nullptr ? withdraw_bag_units(undo.character_id, undo.account_id, *gold, undo.credited,
-			                                     undo.unlanded_gold_guid, fix)
+			                                     undo.unlanded_gold_row_id, fix)
 			                : undo.credited;
 		if (unrecovered > 0)
 		{
@@ -1003,11 +1012,11 @@ namespace hb::server
 		write_unit fix = atomic_unit(unit_shop_buyback);
 		client_session* buyer = find_session_by_character(undo.character_id);
 		// A stack the charge emptied still stands in the table: it goes, and the refund lands on today's stack.
-		for (const std::uint64_t guid : undo.spent_gold_guids)
+		for (const std::uint64_t row_id : undo.spent_gold_row_ids)
 		{
-			if (buyer == nullptr || find_inventory_item(*buyer, guid) == buyer->inventory.end())
+			if (buyer == nullptr || find_inventory_item(*buyer, row_id) == buyer->inventory.end())
 			{
-				fix.ops.push_back(item_row_remove(guid));
+				fix.ops.push_back(item_row_remove(row_id));
 			}
 		}
 		const item_definition* gold = m_items.definition_of(m_items.gold_item_id());
@@ -1043,8 +1052,8 @@ namespace hb::server
 	                                     hb::shared::net::notice_code notice, std::string_view reason)
 	{
 		send_action_notice(session, notice);
-		log::info("shop audit: '{}' (character {}) sell of guid {} REFUSED at shop {} - {}", session.name,
-		          session.character_id, request.guid, session.shop_id, reason);
+		log::info("shop audit: '{}' (character {}) sell of row {} REFUSED at shop {} - {}", session.name,
+		          session.character_id, request.row_id, session.shop_id, reason);
 	}
 
 	void world_runtime::handle_shop_buyback(client_session& session,
@@ -1071,8 +1080,9 @@ namespace hb::server
 			return;
 		}
 		const std::int64_t buyback_id = pooled->id;
-		const std::optional<std::int64_t> pooled_uid = pooled->item_uid; // HB-0885: a whole copy's own id
-		if (pooled_uid.has_value() && item_frozen(*pooled_uid))
+		const item_uiid pooled_uiid = pooled->uiid; // HB-0885: a whole copy's own uiid
+		const bool pooled_whole = pooled_uiid != item_uiid::none;
+		if (item_frozen(pooled_uiid))
 		{
 			send_shop_state(session);
 			return;
@@ -1147,7 +1157,7 @@ namespace hb::server
 		{
 			if (step.left <= 0)
 			{
-				undo.spent_gold_guids.push_back(step.guid);
+				undo.spent_gold_row_ids.push_back(step.row_id);
 			}
 		}
 		queue_gold_debit(*charge, unix_time::now_unix_seconds(), unit);
@@ -1156,10 +1166,10 @@ namespace hb::server
 		m_statistics.add(session.character_id, statistic::gold_spent_buying,
 		             static_cast<std::uint64_t>(std::max<std::int64_t>(0, price))); // HB-0794
 		ledger_burn(unit, bag, m_items.gold_item_id(), price, ledger_sink::shop_charge); // HB-0887: untaxed (HB-0564)
-		const bool stack_row = !pooled_uid.has_value() && !returned_affix.has_value();
+		const bool stack_row = !pooled_whole && !returned_affix.has_value();
 		item_identity identity;
-		identity.uid = pooled_uid;
-		const int granted = grant_item(session, *def, taken, restore_durability, m_item_guids,
+		identity.uiid = pooled_uiid; // HB-0898: a fresh bag row, the same link
+		const int granted = grant_item(session, *def, taken, restore_durability, m_item_ids,
 		                               unix_time::now_unix_seconds(), unit, item_origin::bought_back,
 		                               pooled->is_soulbound, pooled->color_id, returned_affix, identity);
 		if (taken < quantity)
@@ -1168,21 +1178,21 @@ namespace hb::server
 			pooled->sale_value = sale_value - taken_sale_value;
 			hb::shared::db::fields smaller{{"quantity", static_cast<std::int64_t>(pooled->quantity)},
 			                               {"sale_value", static_cast<std::int64_t>(pooled->sale_value)}};
-			if (pooled_uid.has_value())
+			if (pooled_whole)
 			{
-				// HB-0885: the id went into the bag; the units left in the pool take a fresh one, its provenance first
-				const std::int64_t fresh = m_item_guids.take();
-				unit.ops.push_back(provenance_row_insert(fresh, item_id, {}, item_holder::buyback_history,
-				                                         unix_time::to_db(unix_time::now_unix_seconds())));
-				smaller[std::string(item_uid_column)] = fresh;
-				pooled->item_uid = fresh;
+				// HB-0885: the uiid went into the bag; the units left in the pool take a fresh one, its provenance first
+				const std::optional<item_uiid> fresh = mint_whole_identity(
+					unit, item_id, {}, item_holder::buyback_history, unix_time::to_db(unix_time::now_unix_seconds()));
+				// no uiid left: the remainder stays unlinked, which the next entry adopts
+				pooled->uiid = fresh.value_or(item_uiid::none);
+				smaller[std::string(item_provenance_link)] = link_cell(pooled->uiid);
 			}
 			unit.ops.push_back(buyback_row_update(buyback_id, std::move(smaller)));
 		}
 		else
 		{
 			write_op removal = buyback_row_remove(buyback_id);
-			removal.must_match = pooled_uid.has_value(); // HB-0885: a whole copy must still be in the pool
+			removal.must_match = pooled_whole; // HB-0885: a whole copy must still be in the pool
 			unit.ops.push_back(std::move(removal));
 			session.buyback_pool.erase(pooled);
 		}
@@ -1190,16 +1200,16 @@ namespace hb::server
 		{
 			ledger_move(unit, buyback_of(buyback_id), bag, item_id, taken, ledger_move_kind::buy_back); // HB-0887
 		}
-		if (pooled_uid.has_value() && granted > 0)
+		if (pooled_whole && granted > 0)
 		{
-			unit.ops.push_back(provenance_handoff(*pooled_uid, item_holder::buyback_history, item_holder::player_items,
+			unit.ops.push_back(provenance_handoff(pooled_uiid, item_holder::buyback_history, item_holder::player_items,
 			                                      session.character_id, unix_time::to_db(unix_time::now_unix_seconds())));
 		}
 		world_runtime* const runtime = this;
 		unit.on_refused = [runtime, undo = std::move(undo)]() { runtime->revert_shop_buyback(undo); };
-		if (pooled_uid.has_value() && granted > 0)
+		if (pooled_whole && granted > 0)
 		{
-			watch_handoff(unit, *pooled_uid); // after the undo: it runs first, then the verdict reads
+			watch_handoff(unit, pooled_uiid); // after the undo: it runs first, then the verdict reads
 		}
 		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session);
@@ -1226,10 +1236,10 @@ namespace hb::server
 		const auto restore = [&](hb::shared::net::inventory_item& item)
 		{
 			item.current_durability = item.max_durability;
-			session.worn_item_guids.erase(item.guid); // the restore writes the absolute value itself
-			session.durability_unsent.erase(item.guid); // the repair's snapshot carries the value
+			session.worn_item_row_ids.erase(item.id); // the restore writes the absolute value itself
+			session.durability_unsent.erase(item.id); // the repair's snapshot carries the value
 			unit.ops.push_back(item_row_update(
-				item.guid, {{"current_durability", static_cast<std::int64_t>(item.max_durability)},
+				item.id, {{"current_durability", static_cast<std::int64_t>(item.max_durability)},
 				            {"last_updated", now}}));
 		};
 		// the shared client/server cost of repairing one owned item (0 = whole/indestructible/worthless)
@@ -1289,7 +1299,7 @@ namespace hb::server
 			return;
 		}
 
-		const auto found = find_inventory_item(session, request.guid);
+		const auto found = find_inventory_item(session, request.row_id);
 		if (found == session.inventory.end())
 		{
 			return;
@@ -1313,8 +1323,8 @@ namespace hb::server
 		}
 		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session);
-		log::info("shop audit: '{}' (character {}) REPAIRED item guid {} for {} gold at shop {}", session.name,
-		          session.character_id, request.guid, cost, shop->id);
+		log::info("shop audit: '{}' (character {}) REPAIRED item row {} for {} gold at shop {}", session.name,
+		          session.character_id, request.row_id, cost, shop->id);
 	}
 
 	// --- gold + inventory mutation helpers (shared by the shop handlers) ---
@@ -1455,7 +1465,7 @@ namespace hb::server
 			}
 			const std::int64_t take = std::min<std::int64_t>(remaining, static_cast<std::int64_t>(item.quantity));
 			remaining -= take;
-			plan.push_back(gold_debit_step{.guid = item.guid, .left = static_cast<std::int64_t>(item.quantity) - take});
+			plan.push_back(gold_debit_step{.row_id = item.id, .left = static_cast<std::int64_t>(item.quantity) - take});
 		}
 		return plan; // remaining is always 0 here, after the funds pre-check above
 	}
@@ -1467,9 +1477,9 @@ namespace hb::server
 		{
 			// What is LEFT, never a subtraction (risk R4): a replayed debit charges once.
 			unit.ops.push_back(step.left > 0
-			                       ? item_row_update(step.guid, {{"quantity", step.left},
+			                       ? item_row_update(step.row_id, {{"quantity", step.left},
 			                                                     {"last_updated", unix_time::to_db(now)}})
-			                       : item_row_remove(step.guid));
+			                       : item_row_remove(step.row_id));
 		}
 	}
 
@@ -1479,14 +1489,14 @@ namespace hb::server
 		{
 			if (step.left > 0)
 			{
-				const auto found = find_inventory_item(session, step.guid);
+				const auto found = find_inventory_item(session, step.row_id);
 				if (found != session.inventory.end())
 				{
 					found->quantity = static_cast<std::uint32_t>(step.left);
 				}
 				continue;
 			}
-			erase_inventory_item(session, step.guid, item_departure::spent);
+			erase_inventory_item(session, step.row_id, item_departure::spent);
 		}
 	}
 
@@ -1528,7 +1538,7 @@ namespace hb::server
 		{
 			origin = item_origin::granted;
 		}
-		const int granted = grant_item(session, *def, static_cast<int>(gained), 0, m_item_guids,
+		const int granted = grant_item(session, *def, static_cast<int>(gained), 0, m_item_ids,
 		                               unix_time::now_unix_seconds(), unit, origin);
 		if (granted < gained)
 		{

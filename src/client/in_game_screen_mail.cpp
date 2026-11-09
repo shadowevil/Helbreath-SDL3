@@ -47,7 +47,7 @@ namespace hb::client
 				m_connection.queue(request.serialize());
 			}
 		};
-		m_mail.m_on_take = [this](std::uint64_t letter_id, std::uint64_t item_guid)
+		m_mail.m_on_take = [this](std::uint64_t letter_id, std::uint64_t item_row_id)
 		{
 			if (!m_networked)
 			{
@@ -55,7 +55,7 @@ namespace hb::client
 			}
 			net::mail_take_request request;
 			request.letter_id = letter_id;
-			request.item_guid = item_guid;
+			request.item_row_id = item_row_id;
 			m_connection.queue(request.serialize());
 			return true;
 		};
@@ -80,7 +80,7 @@ namespace hb::client
 			request.subject = draft.subject;
 			request.body = draft.body;
 			request.gold = draft.gold;
-			request.item_guids = draft.item_guids;
+			request.item_row_ids = draft.item_row_ids;
 			request.as_gm = draft.as_gm && m_self_gm_mode ? 1 : 0;
 			m_connection.queue(request.serialize());
 			return true;
@@ -89,10 +89,10 @@ namespace hb::client
 		m_mail.m_viewer_gold = [this]() { return bag_gold(); };
 		m_mail.m_viewer_traveler = [this]()
 		{ return m_context.wearer_faction == static_cast<int>(game::faction::traveler); };
-		m_mail.m_find_bag_item = [this](std::uint64_t guid) -> const panel_item*
+		m_mail.m_find_bag_item = [this](std::uint64_t row_id) -> const panel_item*
 		{
 			// a bag item only: a worn piece is taken off before it can be sent
-			const auto found = std::ranges::find(m_owned_items, guid, &panel_item::guid);
+			const auto found = std::ranges::find(m_owned_items, row_id, &panel_item::row_id);
 			return found == m_owned_items.end() ? nullptr : &*found;
 		};
 		m_mail.m_gold_item = [this](std::int64_t amount) -> std::optional<panel_item>
@@ -131,7 +131,8 @@ namespace hb::client
 	{
 		// the same per-instance state a bag row carries; the definition resolves from the items cache
 		panel_item entry;
-		entry.guid = owned.guid;
+		entry.row_id = owned.id;
+		entry.uiid = owned.uiid;
 		entry.item_id = static_cast<int>(owned.item_id);
 		entry.location = owned.location;
 		entry.quantity = static_cast<int>(owned.quantity);

@@ -251,18 +251,18 @@ namespace hb::server
 			return true;
 		}
 
-		// The buy-back stack rows of `types` (no affix, no id): row -> units.
+		// The buy-back stack rows of `types` (no affix): row -> units. HB-0898: a joining type's linked row counts, since
+		// the same boot unit folds it into a stack (fold_joining_rows).
 		[[nodiscard]] bool read_pool_stacks(row_source& source, const std::optional<hb::shared::db::one_of>& types,
 		                                    std::map<ledger_key, std::int64_t>& into)
 		{
 			return each_row(source, schema_kind::gamedata, buyback_history_table,
 			                {std::string(buyback_history_key), std::string(item_id_name), std::string(quantity_name),
-			                 std::string(affix_id_column), std::string(item_uid_column)},
+			                 std::string(affix_id_column)},
 			                types,
 			                [&into](const strict_row& row)
 			                {
-				                if (row.nullable_integer(affix_id_column).has_value() ||
-				                    row.nullable_integer(item_uid_column).has_value())
+				                if (row.nullable_integer(affix_id_column).has_value())
 				                {
 					                return;
 				                }
@@ -361,6 +361,47 @@ namespace hb::server
 		}
 	}
 
+	std::optional<joining_links> read_joining_links(row_source& source, const std::set<std::int64_t>& types)
+	{
+		joining_links found;
+		if (types.empty())
+		{
+			return found;
+		}
+		const auto linked_plain = [](std::vector<joining_link>& into, std::string_view key)
+		{
+			return [&into, key](const strict_row& row)
+			{
+				const std::optional<std::int64_t> link = row.nullable_integer(item_provenance_link);
+				if (link.has_value() && !row.nullable_integer(affix_id_column).has_value())
+				{
+					into.push_back({.row_id = row.integer(key), .uiid = uiid_of_link(link)});
+				}
+			};
+		};
+		try
+		{
+			const bool bag = each_row(source, schema_kind::player, player_items_table,
+			                          {std::string(player_items_key), std::string(affix_id_column),
+			                           std::string(item_provenance_link)},
+			                          list_of(item_id_name, types), linked_plain(found.bag_rows, player_items_key));
+			const bool pool = each_row(source, schema_kind::gamedata, buyback_history_table,
+			                           {std::string(buyback_history_key), std::string(affix_id_column),
+			                            std::string(item_provenance_link)},
+			                           list_of(item_id_name, types), linked_plain(found.pool_rows, buyback_history_key));
+			if (!bag || !pool)
+			{
+				return std::nullopt;
+			}
+			return found;
+		}
+		catch (const std::exception& error)
+		{
+			log::error("ledger: the joining types' provenance links could not be read: {}", error.what());
+			return std::nullopt;
+		}
+	}
+
 	std::optional<turned_whole_read> read_turned_whole_rows(row_source& source, const std::set<std::int64_t>& types)
 	{
 		turned_whole_read found;
@@ -375,7 +416,7 @@ namespace hb::server
 				{std::string(player_items_key), "account_id", "character_id", std::string(item_id_name),
 			     std::string(quantity_name), "location", "worn_slot", std::string(mail_letter_id_column), "pos_x",
 			     "pos_y", "pos_z", "current_durability", "usage_count", "is_soulbound", "color_id", "obtained_when",
-			     std::string(affix_id_column)},
+			     std::string(affix_id_column), std::string(item_provenance_link)},
 				list_of(item_id_name, types),
 				[&found](const strict_row& row)
 				{
@@ -384,7 +425,8 @@ namespace hb::server
 						return; // an affixed copy was whole all along: its provenance was written with it
 					}
 					found.rows.push_back(turned_whole_row{
-						.guid = row.integer(player_items_key),
+						.row_id = row.integer(player_items_key),
+						.uiid = uiid_of_link(row.nullable_integer(item_provenance_link)),
 						.account_id = row.integer("account_id"),
 						.character_id = row.nullable_integer("character_id"),
 						.item_id = row.integer(item_id_name),
@@ -402,12 +444,7 @@ namespace hb::server
 						.obtained_when = row.integer("obtained_when"),
 					});
 				});
-			std::set<std::int64_t> recorded;
-			const bool provenance =
-				each_row(source, schema_kind::player, item_provenance_table, {std::string(item_uid_column)},
-				         list_of(item_id_name, types),
-				         [&recorded](const strict_row& row) { recorded.insert(row.integer(item_uid_column)); });
-			if (!rows || !provenance)
+			if (!rows)
 			{
 				return std::nullopt;
 			}
@@ -415,7 +452,6 @@ namespace hb::server
 			std::set<std::int64_t> letters;
 			for (turned_whole_row& stored : found.rows)
 			{
-				stored.recorded = recorded.contains(stored.guid);
 				if (stored.character_id.has_value())
 				{
 					characters.insert(*stored.character_id);

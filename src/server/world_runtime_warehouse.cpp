@@ -51,18 +51,18 @@ namespace hb::server
 		}
 
 		// An update of one storage row of the account, refused (and its unit with it) unless the row still stands there.
-		[[nodiscard]] write_op storage_row_update(std::uint64_t guid, std::int64_t account_id, hb::shared::db::fields values)
+		[[nodiscard]] write_op storage_row_update(std::uint64_t row_id, std::int64_t account_id, hb::shared::db::fields values)
 		{
-			write_op op = item_row_update(guid, std::move(values));
+			write_op op = item_row_update(row_id, std::move(values));
 			op.condition["account_id"] = account_id;
 			op.condition["location"] = static_cast<std::int64_t>(location_storage);
 			op.must_match = true;
 			return op;
 		}
 
-		[[nodiscard]] write_op storage_row_remove(std::uint64_t guid, std::int64_t account_id)
+		[[nodiscard]] write_op storage_row_remove(std::uint64_t row_id, std::int64_t account_id)
 		{
-			write_op op = item_row_remove(guid);
+			write_op op = item_row_remove(row_id);
 			op.condition["account_id"] = account_id;
 			op.condition["location"] = static_cast<std::int64_t>(location_storage);
 			op.must_match = true;
@@ -169,10 +169,10 @@ namespace hb::server
 
 	// --- the units in flight ---
 
-	bool world_runtime::warehouse_guid_in_flight(std::uint64_t guid) const
+	bool world_runtime::warehouse_row_id_in_flight(std::uint64_t row_id) const
 	{
-		return std::ranges::any_of(m_warehouse_in_flight, [guid](const auto& entry)
-		                           { return std::ranges::find(entry.second.guids, guid) != entry.second.guids.end(); });
+		return std::ranges::any_of(m_warehouse_in_flight, [row_id](const auto& entry)
+		                           { return std::ranges::find(entry.second.row_ids, row_id) != entry.second.row_ids.end(); });
 	}
 
 	bool world_runtime::warehouse_item_in_flight(std::int64_t character_id, int item_id) const
@@ -186,7 +186,7 @@ namespace hb::server
 
 	void world_runtime::hold_warehouse_unit(std::uint64_t token, warehouse_flight flight)
 	{
-		std::erase(flight.guids, std::uint64_t{0});
+		std::erase(flight.row_ids, std::uint64_t{0});
 		m_warehouse_in_flight.emplace(token, std::move(flight));
 		world_runtime* const runtime = this;
 		// Queued behind the unit: its completion runs once the unit has landed or (after on_refused) been dropped.
@@ -212,7 +212,7 @@ namespace hb::server
 		// A whole item taken: its row is in the bag in the table now. Offline, the next entry reads it there.
 		client_session* session = find_session_by_character(flight.character_id);
 		hb::shared::net::inventory_item item = flight.arriving->item;
-		if (session == nullptr || find_inventory_item(*session, item.guid) != session->inventory.end())
+		if (session == nullptr || find_inventory_item(*session, item.id) != session->inventory.end())
 		{
 			return; // gone, or back already with the row read from the table
 		}
@@ -230,27 +230,27 @@ namespace hb::server
 			item.pos_y = static_cast<std::int16_t>(slot.y);
 			item.pos_z = static_cast<std::uint16_t>(slot.z);
 			write_unit moved = atomic_unit(unit_warehouse_arrival);
-			moved.ops.push_back(item_row_update(item.guid, {{"pos_x", static_cast<std::int64_t>(slot.x)},
+			moved.ops.push_back(item_row_update(item.id, {{"pos_x", static_cast<std::int64_t>(slot.x)},
 			                                                {"pos_y", static_cast<std::int64_t>(slot.y)},
 			                                                {"pos_z", static_cast<std::int64_t>(slot.z)},
 			                                                {"last_updated", unix_time::to_db(unix_time::now_unix_seconds())}}));
 			const std::int64_t character_id = flight.character_id;
-			const std::uint64_t guid = item.guid;
+			const std::uint64_t row_id = item.id;
 			// only a position: refused, the row keeps the overlapping spot it was given, and nothing is lost
-			moved.on_refused = [character_id, guid]()
+			moved.on_refused = [character_id, row_id]()
 			{
 				log::warning("warehouse: character {} item {} kept its overlapping bag spot (the move was refused)",
-				             character_id, guid);
+				             character_id, row_id);
 			};
 			enqueue_player_unit(flight.character_id, std::move(moved));
 		}
 		if (flight.arriving->usage_count != 0)
 		{
-			session->item_usage_counts[item.guid] = flight.arriving->usage_count;
+			session->item_usage_counts[item.id] = flight.arriving->usage_count;
 		}
 		if (flight.arriving->affix.has_value())
 		{
-			session->item_affixes[item.guid] = *flight.arriving->affix; // HB-0840: the affix travels with the row
+			session->item_affixes[item.id] = *flight.arriving->affix; // HB-0840: the affix travels with the row
 		}
 		enlist_inventory_item(*session, item, item_origin::withdrawn);
 		if (flight.arriving->affix.has_value())
@@ -511,7 +511,8 @@ namespace hb::server
 			return std::nullopt; // kept in the database, not served (the cross-db reference contract)
 		}
 		warehouse_row row;
-		row.item.guid = static_cast<std::uint64_t>(stored.item.guid);
+		row.item.id = static_cast<std::uint64_t>(stored.item.row_id);
+		row.item.uiid = static_cast<std::uint32_t>(stored.item.uiid); // HB-0898: 0 for a stack
 		row.item.item_id = static_cast<std::uint32_t>(def->id);
 		row.item.quantity = static_cast<std::uint32_t>(std::max<std::int64_t>(0, stored.item.quantity));
 		row.item.location = location_storage;
@@ -531,8 +532,8 @@ namespace hb::server
 		// std::optional orders NULL first, as the load does
 		const auto after = std::ranges::find_if(rows, [&row](const warehouse_row& kept)
 		                                        {
-			                                        return std::tie(kept.stored_at, kept.item.guid) >
-			                                               std::tie(row.stored_at, row.item.guid);
+			                                        return std::tie(kept.stored_at, kept.item.id) >
+			                                               std::tie(row.stored_at, row.item.id);
 		                                        });
 		rows.insert(after, std::move(row));
 	}
@@ -614,7 +615,7 @@ namespace hb::server
 			             account_id, unserved);
 		}
 		write_unit fixups = atomic_unit(unit_warehouse_open);
-		check_warehouse_items(held, loaded.presence, fixups);
+		check_warehouse_items(account_id, held, loaded.presence, fixups);
 		enqueue_characters_unit(std::move(fixups), {});
 		// HB-0887: the storage holder against its balances; a mirror still loaded (a forget pending) is ahead of them
 		const ledger_account storage = storage_of(account_id);
@@ -690,19 +691,20 @@ namespace hb::server
 		}
 	}
 
-	void world_runtime::check_warehouse_items(const account_warehouse& held, const item_presence& presence,
-	                                          write_unit& fixups)
+	void world_runtime::check_warehouse_items(std::int64_t account_id, account_warehouse& held,
+	                                          const item_presence& presence, write_unit& fixups)
 	{
 		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds());
-		const auto count_of = [](const std::map<std::int64_t, int>& counts, std::int64_t uid)
+		const auto count_of = [](const std::map<item_uiid, int>& counts, item_uiid uiid)
 		{
-			const auto found = counts.find(uid);
+			const auto found = counts.find(uiid);
 			return found == counts.end() ? 0 : found->second;
 		};
-		std::vector<std::int64_t> contested;
-		held.for_each_list([&](const std::vector<warehouse_row>& rows, std::optional<std::int64_t>)
+		std::vector<item_uiid> contested;
+		held.for_each_list([&](std::vector<warehouse_row>& rows, std::optional<std::int64_t> character)
 		{
-			for (const warehouse_row& row : rows)
+			std::set<std::uint64_t> forged; // rows quarantined below, taken out of the tab after the walk
+			for (warehouse_row& row : rows)
 			{
 				const item_definition* def = m_items.definition_of(static_cast<int>(row.item.item_id));
 				if (def == nullptr || !is_whole(*def, row.affix.has_value()))
@@ -710,25 +712,59 @@ namespace hb::server
 					continue;
 				}
 				// the same reading check_entry_items gives a bag row
-				const auto uid = static_cast<std::int64_t>(row.item.guid);
-				const auto provenance = presence.provenance.find(uid);
-				const int live = 1 + count_of(presence.ground_rows, uid) + count_of(presence.buyback_rows, uid);
-				const bool unrecorded = provenance == presence.provenance.end();
-				if (live >= 2 || m_ground_item_uids.contains(uid) ||
-				    (!unrecorded && provenance->second != item_holder::player_items) ||
-				    (unrecorded && !whole_adoptable(def->id)))
+				const item_uiid uiid = uiid_of(row.item);
+				if (uiid == item_uiid::none)
 				{
-					contested.push_back(uid);
+					if (!whole_adoptable(def->id))
+					{
+						// HB-0892 / HB-0898: no path made it - quarantined whole, the holder flagged
+						hb::shared::db::fields copy{
+							{"source_kind", static_cast<std::int64_t>(item_holder::player_items)},
+							{"source_row_id", static_cast<std::int64_t>(row.item.id)},
+							{"color_id", static_cast<std::int64_t>(row.item.color_id)},
+							{"quantity", static_cast<std::int64_t>(row.item.quantity)},
+							{"current_durability", static_cast<std::int64_t>(row.item.current_durability)},
+							{"is_soulbound", static_cast<std::int64_t>(row.item.is_soulbound)},
+							{"location", static_cast<std::int64_t>(row.item.location)},
+							{"worn_slot", std::int64_t{0}},
+							{"obtained_when", now}};
+						add_affix_fields(copy, row.affix);
+						if (quarantine_extra_units(fixups, std::move(copy), def->id, account_id, character))
+						{
+							write_op removal = item_row_remove(row.item.id);
+							removal.must_match = true;
+							fixups.ops.push_back(std::move(removal));
+							forged.insert(row.item.id);
+							log::warning("item provenance: account {} warehouse row {} (item {}) has no provenance - no "
+							             "path made it; quarantined, the holder flagged",
+							             account_id, row.item.id, def->id);
+						}
+						continue;
+					}
+					// D5, only while a refused boot left the type unrecorded: origin unknown, linked now
+					const std::optional<item_uiid> minted =
+						mint_whole_identity(fixups, def->id, {}, item_holder::player_items, now);
+					if (minted.has_value())
+					{
+						static_cast<void>(queue_item_row_link(fixups, *def, row.affix.has_value(), row.item.id, *minted));
+						row.item.uiid = static_cast<std::uint32_t>(*minted);
+					}
+					continue;
 				}
-				else if (unrecorded)
+				const auto provenance = presence.provenance.find(uiid);
+				const int live = count_of(presence.bag_rows, uiid) + count_of(presence.ground_rows, uiid) +
+				                 count_of(presence.buyback_rows, uiid);
+				if (live >= 2 || m_ground_item_uiids.contains(uiid) || provenance == presence.provenance.end() ||
+				    provenance->second != item_holder::player_items)
 				{
-					fixups.ops.push_back(provenance_row_insert(uid, def->id, {}, item_holder::player_items, now));
+					contested.push_back(uiid);
 				}
 			}
+			std::erase_if(rows, [&forged](const warehouse_row& row) { return forged.contains(row.item.id); });
 		});
-		for (const std::int64_t uid : contested)
+		for (const item_uiid uiid : contested)
 		{
-			begin_item_verdict(uid, "a warehouse load");
+			begin_item_verdict(uiid, "a warehouse load");
 		}
 	}
 
@@ -747,8 +783,8 @@ namespace hb::server
 		const auto refuse = [this, &session, &request](notice_code code, std::string_view why)
 		{
 			send_action_notice(session, code);
-			log::info("warehouse audit: '{}' (character {}) store of guid {} into the {} tab REFUSED - {}", session.name,
-			          session.character_id, request.guid, tab_name(request.tab), why);
+			log::info("warehouse audit: '{}' (character {}) store of row {} into the {} tab REFUSED - {}", session.name,
+			          session.character_id, request.row_id, tab_name(request.tab), why);
 		};
 		if (request.tab == net::warehouse_tab::shared && !claim_shared_tab(*held, session))
 		{
@@ -760,17 +796,17 @@ namespace hb::server
 			send_inventory_snapshot(session); // HB-0629: only while a starter grant is written; the item stays
 			return;
 		}
-		const auto found = find_inventory_item(session, request.guid);
+		const auto found = find_inventory_item(session, request.row_id);
 		if (found == session.inventory.end() || found->location != location_inventory)
 		{
 			refuse(notice_code::item_gone, "not a bag item (worn items are taken off first)");
 			return;
 		}
-		if (warehouse_guid_in_flight(found->guid))
+		if (warehouse_row_id_in_flight(found->id))
 		{
 			// its last store or take has not landed: the undo of that one must not meet a newer move
-			log::info("warehouse: '{}' (character {}) store of guid {} waits - a move of it is still in flight",
-			          session.name, session.character_id, found->guid);
+			log::info("warehouse: '{}' (character {}) store of row {} waits - a move of it is still in flight",
+			          session.name, session.character_id, found->id);
 			send_inventory_snapshot(session);
 			return;
 		}
@@ -786,9 +822,9 @@ namespace hb::server
 			refuse(notice_code::item_bound, "bound to its character, so never into the account's tab");
 			return;
 		}
-		const bool whole = is_whole(*def, session.item_affixes.contains(found->guid));
-		const auto uid = static_cast<std::int64_t>(found->guid);
-		if (whole && item_frozen(uid))
+		const bool whole = is_whole(*def, session.item_affixes.contains(found->id));
+		const item_uiid uiid = uiid_of(*found);
+		if (whole && (item_frozen(uiid) || uiid == item_uiid::none))
 		{
 			send_inventory_snapshot(session); // HB-0885: held for a verdict
 			return;
@@ -820,7 +856,7 @@ namespace hb::server
 				                                     row.item.color_id == found->color_id &&
 				                                     row.item.is_soulbound == found->is_soulbound &&
 				                                     static_cast<int>(row.item.quantity) < cap &&
-				                                     !warehouse_guid_in_flight(row.item.guid); // never top up a moving row
+				                                     !warehouse_row_id_in_flight(row.item.id); // never top up a moving row
 			                              });
 		}
 		const int merged = target != rows.end() ? std::min(quantity, cap - static_cast<int>(target->item.quantity)) : 0;
@@ -851,14 +887,14 @@ namespace hb::server
 		undo.source = bag_copy_of(session, *found);
 		undo.source_left_bag = (merged == 0 && remainder == stack) || stack - quantity <= 0;
 		undo.stored_units = quantity;
-		std::optional<std::int64_t> watched_uid;
+		item_uiid watched_uiid = item_uiid::none;
 		if (merged > 0)
 		{
-			undo.merged_guid = target->item.guid;
+			undo.merged_row_id = target->item.id;
 			undo.merged_units = static_cast<std::uint32_t>(merged);
 			undo.merged_stored_at = target->stored_at;
 			target->item.quantity += static_cast<std::uint32_t>(merged);
-			unit.ops.push_back(storage_row_update(target->item.guid, session.account_id,
+			unit.ops.push_back(storage_row_update(target->item.id, session.account_id,
 			                                      {{"quantity", static_cast<std::int64_t>(target->item.quantity)},
 			                                       {std::string(stored_at_column), now},
 			                                       {"last_updated", now}}));
@@ -870,7 +906,7 @@ namespace hb::server
 		}
 		if (merged == 0 && remainder == stack)
 		{
-			// The bag row itself moves: its guid, wear, dye, bind, affix and use count travel with it.
+			// The bag row itself moves: its row id, wear, dye, bind, affix and use count travel with it.
 			warehouse_row moved;
 			moved.item = *found;
 			moved.item.location = location_storage;
@@ -878,9 +914,9 @@ namespace hb::server
 			moved.item.pos_x = 0;
 			moved.item.pos_y = 0;
 			moved.item.pos_z = 0;
-			moved.affix = item_affix_of(session, found->guid);
+			moved.affix = item_affix_of(session, found->id);
 			moved.usage_count = undo.source.usage_count;
-			write_op move = item_row_update(found->guid, {{"character_id", cell_of(owner)},
+			write_op move = item_row_update(found->id, {{"character_id", cell_of(owner)},
 			                                              {"location", static_cast<std::int64_t>(location_storage)},
 			                                              {"worn_slot", std::int64_t{0}},
 			                                              {"pos_x", storage_position},
@@ -896,15 +932,15 @@ namespace hb::server
 			if (whole)
 			{
 				// HB-0885: the same row, still held in player_items, last touched by the character storing it
-				unit.ops.push_back(provenance_handoff(uid, item_holder::player_items, item_holder::player_items,
+				unit.ops.push_back(provenance_handoff(uiid, item_holder::player_items, item_holder::player_items,
 				                                      session.character_id, now));
-				watched_uid = uid;
+				watched_uiid = uiid;
 			}
-			undo.added_guid = found->guid;
-			session.item_usage_counts.erase(found->guid);
-			session.worn_item_guids.erase(found->guid); // its wear is written absolutely above
-			session.durability_unsent.erase(found->guid);
-			erase_inventory_item(session, found->guid, item_departure::stored);
+			undo.added_row_id = found->id;
+			session.item_usage_counts.erase(found->id);
+			session.worn_item_row_ids.erase(found->id); // its wear is written absolutely above
+			session.durability_unsent.erase(found->id);
+			erase_inventory_item(session, found->id, item_departure::stored);
 			moved.stored_at = now;
 			place_in_stored_order(rows, std::move(moved));
 		}
@@ -915,15 +951,15 @@ namespace hb::server
 				// Part of a stack into a fresh row of the tab (a stackable only: no provenance)
 				warehouse_row split;
 				split.item = *found;
-				split.item.guid = static_cast<std::uint64_t>(m_item_guids.take());
+				split.item.id = static_cast<std::uint64_t>(m_item_ids.row_ids.take());
 				split.item.quantity = static_cast<std::uint32_t>(remainder);
 				split.item.location = location_storage;
 				split.item.worn_slot = 0;
 				split.item.pos_x = 0;
 				split.item.pos_y = 0;
 				split.item.pos_z = 0;
-				unit.ops.push_back(item_row_insert(
-					static_cast<std::int64_t>(split.item.guid),
+				static_cast<void>(queue_item_row_insert(
+					unit, *def, false, static_cast<std::int64_t>(split.item.id), item_uiid::none,
 					{{"account_id", session.account_id},
 					 {"character_id", cell_of(owner)},
 					 {"item_id", static_cast<std::int64_t>(def->id)},
@@ -938,7 +974,7 @@ namespace hb::server
 					 {"obtained_when", now},
 					 {std::string(stored_at_column), now},
 					 {"last_updated", now}}));
-				undo.added_guid = split.item.guid;
+				undo.added_row_id = split.item.id;
 				split.stored_at = now;
 				place_in_stored_order(rows, std::move(split));
 			}
@@ -951,28 +987,28 @@ namespace hb::server
 		}
 		// The bag row, the topped-up row and the added row stay still until this unit lands or is put back.
 		warehouse_flight flight{.character_id = session.character_id,
-		                        .guids = {undo.source.item.guid, undo.merged_guid, undo.added_guid},
+		                        .row_ids = {undo.source.item.id, undo.merged_row_id, undo.added_row_id},
 		                        .item_ids = {def->id}};
 		world_runtime* const runtime = this;
 		unit.on_refused = [runtime, undo = std::move(undo)]() { runtime->revert_warehouse_store(undo); };
-		if (watched_uid.has_value())
+		if (watched_uiid != item_uiid::none)
 		{
-			watch_handoff(unit, *watched_uid); // after the undo: it runs first, then the verdict reads
+			watch_handoff(unit, watched_uiid); // after the undo: it runs first, then the verdict reads
 		}
 		enqueue_player_unit(session.character_id, std::move(unit));
 		hold_warehouse_unit(++m_warehouse_unit_ids, std::move(flight));
 		send_warehouse_tab(session, *held, request.tab, 0);
 		send_inventory_snapshot(session);
-		log::info("warehouse audit: '{}' (character {}) STORED {}x '{}' (guid {}) into the {} tab ({} merged)",
-		          session.name, session.character_id, quantity, def->item_name, request.guid, tab_name(request.tab),
+		log::info("warehouse audit: '{}' (character {}) STORED {}x '{}' (row {}) into the {} tab ({} merged)",
+		          session.name, session.character_id, quantity, def->item_name, request.row_id, tab_name(request.tab),
 		          merged);
 	}
 
 	void world_runtime::revert_warehouse_store(const warehouse_store_undo& undo)
 	{
-		log::warning("warehouse: the database refused a store of character {} (guid {}) - the bag and the tab are put "
+		log::warning("warehouse: the database refused a store of character {} (row {}) - the bag and the tab are put "
 		             "back",
-		             undo.character_id, undo.source.item.guid);
+		             undo.character_id, undo.source.item.id);
 		write_unit fix = atomic_unit(unit_warehouse_revert);
 		client_session* session = find_session_by_character(undo.character_id);
 		const auto held = m_warehouses.find(undo.account_id);
@@ -981,10 +1017,10 @@ namespace hb::server
 			std::vector<warehouse_row>& rows = undo.tab == hb::shared::net::warehouse_tab::shared
 			                                       ? held->second.shared
 			                                       : held->second.characters[undo.character_id];
-			if (undo.merged_guid != 0)
+			if (undo.merged_row_id != 0)
 			{
 				const auto merged = std::ranges::find_if(rows, [&undo](const warehouse_row& row)
-				                                         { return row.item.guid == undo.merged_guid; });
+				                                         { return row.item.id == undo.merged_row_id; });
 				if (merged != rows.end())
 				{
 					// the top-up never landed: taken back as a delta (the row is held, so nothing else moved it), and
@@ -996,9 +1032,9 @@ namespace hb::server
 					place_in_stored_order(rows, std::move(kept));
 				}
 			}
-			if (undo.added_guid != 0)
+			if (undo.added_row_id != 0)
 			{
-				std::erase_if(rows, [&undo](const warehouse_row& row) { return row.item.guid == undo.added_guid; });
+				std::erase_if(rows, [&undo](const warehouse_row& row) { return row.item.id == undo.added_row_id; });
 			}
 			if (session != nullptr && session->warehouse_offering_id != 0)
 			{
@@ -1037,15 +1073,15 @@ namespace hb::server
 		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds());
 		warehouse_row overflow;
 		overflow.item = undo.source.item;
-		overflow.item.guid = static_cast<std::uint64_t>(m_item_guids.take());
+		overflow.item.id = static_cast<std::uint64_t>(m_item_ids.row_ids.take());
 		overflow.item.quantity = static_cast<std::uint32_t>(units);
 		overflow.item.location = location_storage;
 		overflow.item.worn_slot = 0;
 		overflow.item.pos_x = 0;
 		overflow.item.pos_y = 0;
 		overflow.item.pos_z = 0;
-		fix.ops.push_back(item_row_insert(
-			static_cast<std::int64_t>(overflow.item.guid),
+		static_cast<void>(queue_item_row_insert(
+			fix, def, false, static_cast<std::int64_t>(overflow.item.id), item_uiid::none,
 			{{"account_id", undo.account_id},
 			 {"character_id", cell_of(owner_of(undo.character_id, undo.tab))},
 			 {"item_id", static_cast<std::int64_t>(def.id)},
@@ -1093,8 +1129,8 @@ namespace hb::server
 		const auto refuse = [this, &session, &request](notice_code code, std::string_view why)
 		{
 			send_action_notice(session, code);
-			log::info("warehouse audit: '{}' (character {}) take of guid {} from the {} tab REFUSED - {}", session.name,
-			          session.character_id, request.guid, tab_name(request.tab), why);
+			log::info("warehouse audit: '{}' (character {}) take of row {} from the {} tab REFUSED - {}", session.name,
+			          session.character_id, request.row_id, tab_name(request.tab), why);
 		};
 		if (request.tab == net::warehouse_tab::shared && !claim_shared_tab(*held, session))
 		{
@@ -1102,7 +1138,7 @@ namespace hb::server
 			return;
 		}
 		std::vector<warehouse_row>& rows = warehouse_rows_of(*held, session, request.tab);
-		const auto found = std::ranges::find_if(rows, [&request](const warehouse_row& row) { return row.item.guid == request.guid; });
+		const auto found = std::ranges::find_if(rows, [&request](const warehouse_row& row) { return row.item.id == request.row_id; });
 		const item_definition* def =
 			found != rows.end() ? m_items.definition_of(static_cast<int>(found->item.item_id)) : nullptr;
 		if (def == nullptr)
@@ -1113,8 +1149,8 @@ namespace hb::server
 		}
 		const bool affixed = found->affix.has_value();
 		const bool whole = is_whole(*def, affixed);
-		const auto uid = static_cast<std::int64_t>(found->item.guid);
-		if (whole && item_frozen(uid))
+		const item_uiid uiid = uiid_of(found->item);
+		if (whole && (item_frozen(uiid) || uiid == item_uiid::none))
 		{
 			send_warehouse_tab(session, *held, request.tab, 0); // HB-0885: held for a verdict
 			return;
@@ -1126,12 +1162,12 @@ namespace hb::server
 			                                                    return entry.second.character_id == session.character_id &&
 			                                                           entry.second.arriving.has_value();
 		                                                    });
-		if (one_arriving || warehouse_guid_in_flight(found->item.guid) ||
-		    (bag_stack != nullptr && warehouse_guid_in_flight(bag_stack->guid)))
+		if (one_arriving || warehouse_row_id_in_flight(found->item.id) ||
+		    (bag_stack != nullptr && warehouse_row_id_in_flight(bag_stack->id)))
 		{
 			// the row (or the bag stack it would top up) has a move still in flight: its undo must not meet this one
-			log::info("warehouse: '{}' (character {}) take of guid {} waits - a move of it is still in flight", session.name,
-			          session.character_id, request.guid);
+			log::info("warehouse: '{}' (character {}) take of row {} waits - a move of it is still in flight", session.name,
+			          session.character_id, request.row_id);
 			send_warehouse_tab(session, *held, request.tab, 0);
 			return;
 		}
@@ -1171,12 +1207,12 @@ namespace hb::server
 		undo.tab = request.tab;
 		undo.row = *found;
 		undo.whole = whole;
-		warehouse_flight flight{.character_id = session.character_id, .guids = {found->item.guid}, .item_ids = {def->id}};
-		std::optional<std::int64_t> watched_uid;
+		warehouse_flight flight{.character_id = session.character_id, .row_ids = {found->item.id}, .item_ids = {def->id}};
+		item_uiid watched_uiid = item_uiid::none;
 		int taken = 0;
 		if (whole)
 		{
-			// The row itself comes to the bag - its guid, wear, dye, bind, affix and use count with it - once the unit
+			// The row itself comes to the bag - its row id, wear, dye, bind, affix and use count with it - once the unit
 			// has landed: until then nothing in the bag can act on a row the table may still hold in the warehouse.
 			warehouse_row arriving = *found;
 			const bag_slot slot = next_bag_slot(session);
@@ -1185,7 +1221,7 @@ namespace hb::server
 			arriving.item.pos_x = static_cast<std::int16_t>(slot.x);
 			arriving.item.pos_y = static_cast<std::int16_t>(slot.y);
 			arriving.item.pos_z = static_cast<std::uint16_t>(slot.z);
-			unit.ops.push_back(storage_row_update(arriving.item.guid, session.account_id,
+			unit.ops.push_back(storage_row_update(arriving.item.id, session.account_id,
 			                                      {{"character_id", session.character_id},
 			                                       {"location", static_cast<std::int64_t>(location_inventory)},
 			                                       {std::string(stored_at_column), nullptr}, // out of location 2
@@ -1194,56 +1230,56 @@ namespace hb::server
 			                                       {"pos_y", static_cast<std::int64_t>(slot.y)},
 			                                       {"pos_z", static_cast<std::int64_t>(slot.z)},
 			                                       {"last_updated", now}}));
-			unit.ops.push_back(provenance_handoff(uid, item_holder::player_items, item_holder::player_items,
+			unit.ops.push_back(provenance_handoff(uiid, item_holder::player_items, item_holder::player_items,
 			                                      session.character_id, now));
-			watched_uid = uid;
+			watched_uiid = uiid;
 			rows.erase(found);
 			flight.arriving = std::move(arriving);
 			taken = row_quantity;
 		}
 		else
 		{
-			// Stack units into the bag's stack, or a freshly minted row - never the tab row's guid, so a bag row and a
+			// Stack units into the bag's stack, or a freshly minted row - never the tab row's row id, so a bag row and a
 			// storage row never share one and a later move of either composes with this one's undo.
-			const std::uint64_t topped_guid = held_stack != nullptr ? held_stack->guid : 0;
-			taken = grant_item(session, *def, quantity, found->item.current_durability, m_item_guids, stamp, unit,
+			const std::uint64_t topped_row_id = held_stack != nullptr ? held_stack->id : 0;
+			taken = grant_item(session, *def, quantity, found->item.current_durability, m_item_ids, stamp, unit,
 			                   item_origin::withdrawn, found->item.is_soulbound != 0, found->item.color_id);
 			undo.taken_units = taken;
-			undo.minted_guid = topped_guid == 0 && taken > 0 ? session.inventory.back().guid : 0;
+			undo.minted_row_id = topped_row_id == 0 && taken > 0 ? session.inventory.back().id : 0;
 			const int left = row_quantity - taken;
 			if (left > 0)
 			{
 				found->item.quantity = static_cast<std::uint32_t>(left);
-				unit.ops.push_back(storage_row_update(found->item.guid, session.account_id,
+				unit.ops.push_back(storage_row_update(found->item.id, session.account_id,
 				                                      {{"quantity", static_cast<std::int64_t>(left)}, {"last_updated", now}}));
 			}
 			else
 			{
-				unit.ops.push_back(storage_row_remove(found->item.guid, session.account_id));
+				unit.ops.push_back(storage_row_remove(found->item.id, session.account_id));
 				rows.erase(found);
 			}
 			ledger_move(unit, storage, bag_of(session.character_id), def->id, taken, ledger_move_kind::take); // HB-0887
-			flight.guids.push_back(topped_guid != 0 ? topped_guid : undo.minted_guid);
+			flight.row_ids.push_back(topped_row_id != 0 ? topped_row_id : undo.minted_row_id);
 		}
 		world_runtime* const runtime = this;
 		unit.on_refused = [runtime, undo = std::move(undo)]() { runtime->revert_warehouse_take(undo); };
-		if (watched_uid.has_value())
+		if (watched_uiid != item_uiid::none)
 		{
-			watch_handoff(unit, *watched_uid); // after the undo: it runs first, then the verdict reads
+			watch_handoff(unit, watched_uiid); // after the undo: it runs first, then the verdict reads
 		}
 		enqueue_player_unit(session.character_id, std::move(unit));
 		hold_warehouse_unit(token, std::move(flight));
 		send_warehouse_tab(session, *held, request.tab, 0);
 		send_inventory_snapshot(session);
-		log::info("warehouse audit: '{}' (character {}) TOOK {}x '{}' (guid {}) from the {} tab", session.name,
-		          session.character_id, taken, def->item_name, request.guid, tab_name(request.tab));
+		log::info("warehouse audit: '{}' (character {}) TOOK {}x '{}' (row {}) from the {} tab", session.name,
+		          session.character_id, taken, def->item_name, request.row_id, tab_name(request.tab));
 	}
 
 	void world_runtime::revert_warehouse_take(const warehouse_take_undo& undo)
 	{
-		log::warning("warehouse: the database refused a take of character {} (guid {}) - the tab and the bag are put "
+		log::warning("warehouse: the database refused a take of character {} (row {}) - the tab and the bag are put "
 		             "back",
-		             undo.character_id, undo.row.item.guid);
+		             undo.character_id, undo.row.item.id);
 		write_unit fix = atomic_unit(unit_warehouse_revert);
 		warehouse_row restored = undo.row;
 		if (undo.whole)
@@ -1258,7 +1294,7 @@ namespace hb::server
 		{
 			// The bag gives back exactly what the take added, as a delta over whatever it did with the stack since.
 			const std::int64_t missing = withdraw_bag_units(undo.character_id, undo.account_id, *def, undo.taken_units,
-			                                                undo.minted_guid, fix, item_departure::stored);
+			                                                undo.minted_row_id, fix, item_departure::stored);
 			if (missing > 0)
 			{
 				// Spent before the refusal came back: the warehouse row keeps that much less, so nothing is minted.
@@ -1267,11 +1303,11 @@ namespace hb::server
 				           undo.character_id, missing, def->id);
 				const std::int64_t left = std::max<std::int64_t>(0, static_cast<std::int64_t>(undo.row.item.quantity) - missing);
 				restored.item.quantity = static_cast<std::uint32_t>(left);
-				write_op shortened = left > 0 ? storage_row_update(undo.row.item.guid, undo.account_id,
+				write_op shortened = left > 0 ? storage_row_update(undo.row.item.id, undo.account_id,
 				                                                   {{"quantity", left},
 				                                                    {"last_updated",
 				                                                     unix_time::to_db(unix_time::now_unix_seconds())}})
-				                              : storage_row_remove(undo.row.item.guid, undo.account_id);
+				                              : storage_row_remove(undo.row.item.id, undo.account_id);
 				shortened.must_match = false; // a correction never refuses itself
 				fix.ops.push_back(std::move(shortened));
 				// The bag balance is right already: the refusal's undo clamped it at what the bag holds. The storage
@@ -1287,7 +1323,7 @@ namespace hb::server
 			                                       : held->second.characters[undo.character_id];
 			// in its place when a remainder stayed, else back in stored order (the row is held, so nothing else changed it meanwhile)
 			const auto standing = std::ranges::find_if(rows, [&undo](const warehouse_row& row)
-			                                           { return row.item.guid == undo.row.item.guid; });
+			                                           { return row.item.id == undo.row.item.id; });
 			if (standing != rows.end() && restored.item.quantity > 0)
 			{
 				*standing = std::move(restored);
@@ -1371,11 +1407,11 @@ namespace hb::server
 		{
 			for (const hb::shared::net::inventory_item& row : session.inventory)
 			{
-				if (row.location == location_inventory && row.item_id == cost_id && !session.item_affixes.contains(row.guid) &&
-				    !item_frozen(static_cast<std::int64_t>(row.guid)) &&
+				if (row.location == location_inventory && row.item_id == cost_id && !session.item_affixes.contains(row.id) &&
+				    !item_frozen(uiid_of(row)) &&
 				    static_cast<std::int64_t>(whole_payers.size()) < cost)
 				{
-					whole_payers.push_back(row.guid);
+					whole_payers.push_back(row.id);
 				}
 			}
 		}
@@ -1400,17 +1436,17 @@ namespace hb::server
 		undo.cost_quantity = cost;
 		if (whole_cost)
 		{
-			for (const std::uint64_t guid : whole_payers)
+			for (const std::uint64_t row_id : whole_payers)
 			{
-				const auto row = find_inventory_item(session, guid);
+				const auto row = find_inventory_item(session, row_id);
 				undo.whole_rows.push_back(bag_copy_of(session, *row));
-				write_op removal = item_row_remove(guid);
+				write_op removal = item_row_remove(row_id);
 				removal.must_match = true;
 				unit.ops.push_back(std::move(removal));
 				// HB-0885: consumed for good; equipment keeps its provenance as destroyed, anything else loses it
-				queue_whole_item_destroyed(unit, static_cast<std::int64_t>(guid), *cost_def, false, item_holder::player_items);
-				session.item_usage_counts.erase(guid);
-				erase_inventory_item(session, guid, item_departure::spent);
+				queue_whole_item_destroyed(unit, uiid_of(*row), *cost_def, false, item_holder::player_items);
+				session.item_usage_counts.erase(row_id);
+				erase_inventory_item(session, row_id, item_departure::spent);
 			}
 		}
 		else
@@ -1424,7 +1460,7 @@ namespace hb::server
 			{
 				if (step.left <= 0)
 				{
-					undo.spent_guids.push_back(step.guid);
+					undo.spent_row_ids.push_back(step.row_id);
 				}
 			}
 			queue_gold_debit(*plan, unix_time::now_unix_seconds(), unit);
@@ -1449,7 +1485,16 @@ namespace hb::server
 			session.warehouse_stage = next;
 		}
 		world_runtime* const runtime = this;
-		unit.on_refused = [runtime, undo = std::move(undo)]() { runtime->revert_warehouse_expand(undo); };
+		// the undo first, then the verdict each whole payment's destruction asked for (queue_whole_item_destroyed)
+		persistence_completion verdicts = std::move(unit.on_refused);
+		unit.on_refused = [runtime, undo = std::move(undo), verdicts]()
+		{
+			runtime->revert_warehouse_expand(undo);
+			if (verdicts)
+			{
+				verdicts();
+			}
+		};
 		enqueue_player_unit(session.character_id, std::move(unit));
 		send_warehouse_tab(session, *held, request.tab, static_cast<std::uint8_t>(next));
 		send_inventory_snapshot(session);
@@ -1485,11 +1530,11 @@ namespace hb::server
 		const item_definition* def = m_items.definition_of(undo.cost_item_id);
 		if (undo.whole_rows.empty() && def != nullptr)
 		{
-			for (const std::uint64_t guid : undo.spent_guids)
+			for (const std::uint64_t row_id : undo.spent_row_ids)
 			{
-				if (session == nullptr || find_inventory_item(*session, guid) == session->inventory.end())
+				if (session == nullptr || find_inventory_item(*session, row_id) == session->inventory.end())
 				{
-					fix.ops.push_back(item_row_remove(guid));
+					fix.ops.push_back(item_row_remove(row_id));
 				}
 			}
 			const std::int64_t unpaid = deposit_bag_units(undo.character_id, undo.account_id, *def, undo.cost_quantity, fix);
@@ -1530,13 +1575,13 @@ namespace hb::server
 		const ledger_account storage = storage_of(session.account_id);
 		std::map<int, std::int64_t> covered; // stack units already picked, by type: the ledger must hold them all
 		std::vector<warehouse_row> leaving;
-		std::set<std::uint64_t> leaving_guids;
+		std::set<std::uint64_t> leaving_row_ids;
 		for (auto row = rows.begin() + std::max<std::int64_t>(0, capacity); row != rows.end(); ++row)
 		{
 			const item_definition* def = m_items.definition_of(static_cast<int>(row->item.item_id));
 			const bool whole = def != nullptr && is_whole(*def, row->affix.has_value());
-			if (def == nullptr || warehouse_guid_in_flight(row->item.guid) ||
-			    (whole && item_frozen(static_cast<std::int64_t>(row->item.guid))))
+			if (def == nullptr || warehouse_row_id_in_flight(row->item.id) ||
+			    (whole && item_frozen(uiid_of(row->item))))
 			{
 				continue; // moving, or held for a verdict: it stays for a later open
 			}
@@ -1546,21 +1591,21 @@ namespace hb::server
 				const std::int64_t wanted = covered[def->id] + static_cast<std::int64_t>(row->item.quantity);
 				if (!ledger_covers(storage, def->id, wanted, cause_of(ledger_move_kind::mail_send)))
 				{
-					log::warning("warehouse: account {} row guid {} ({}x item {}) is past capacity but the storage "
+					log::warning("warehouse: account {} row {} ({}x item {}) is past capacity but the storage "
 					             "ledger holds less - kept in the tab",
-					             session.account_id, row->item.guid, row->item.quantity, def->id);
+					             session.account_id, row->item.id, row->item.quantity, def->id);
 					continue;
 				}
 				covered[def->id] = wanted;
 			}
 			leaving.push_back(*row);
-			leaving_guids.insert(row->item.guid);
+			leaving_row_ids.insert(row->item.id);
 		}
 		if (leaving.empty())
 		{
 			return 0;
 		}
-		std::erase_if(rows, [&leaving_guids](const warehouse_row& row) { return leaving_guids.contains(row.item.guid); });
+		std::erase_if(rows, [&leaving_row_ids](const warehouse_row& row) { return leaving_row_ids.contains(row.item.id); });
 		log::warning("warehouse: '{}' (character {}) {} tab held {} row(s) of {} - the newest {} mailed back", session.name,
 		             session.character_id, tab_name(tab), stored, capacity, leaving.size());
 		// Letters as the system split fills them (HB-0893): a gold row is one of the attachments, one purse a letter.
@@ -1616,22 +1661,22 @@ namespace hb::server
 		unit.ops.push_back(mail_letter_insert(letter));
 		const ledger_account to = letter_of(letter.id);
 		m_ledger.mark_loaded(to); // HB-0887: a new holder
-		std::vector<std::int64_t> watched_uids;
+		std::vector<item_uiid> watched_uiids;
 		warehouse_flight flight{.character_id = session.character_id};
 		for (const warehouse_row& row : rows)
 		{
-			flight.guids.push_back(row.item.guid);
+			flight.row_ids.push_back(row.item.id);
 			const int item_id = static_cast<int>(row.item.item_id);
 			const auto quantity = static_cast<std::int64_t>(row.item.quantity);
 			if (is_gold(row))
 			{
 				// the letter's purse holds it: the storage row goes
-				unit.ops.push_back(storage_row_remove(row.item.guid, session.account_id));
+				unit.ops.push_back(storage_row_remove(row.item.id, session.account_id));
 				ledger_move(unit, storage, to, gold_id, quantity, ledger_move_kind::mail_send);
 				continue;
 			}
-			// The row itself travels: its guid, wear, dye, bind, affix and use count with it.
-			unit.ops.push_back(storage_row_update(row.item.guid, session.account_id,
+			// The row itself travels: its row id, wear, dye, bind, affix and use count with it.
+			unit.ops.push_back(storage_row_update(row.item.id, session.account_id,
 			                                      {{"character_id", session.character_id},
 			                                       {"location", mail},
 			                                       {std::string(stored_at_column), nullptr}, // out of location 2
@@ -1642,10 +1687,10 @@ namespace hb::server
 			if (whole)
 			{
 				// HB-0885: the same row, still held in player_items, last touched by the character it is mailed to
-				const auto uid = static_cast<std::int64_t>(row.item.guid);
-				unit.ops.push_back(provenance_handoff(uid, item_holder::player_items, item_holder::player_items,
+				const item_uiid uiid = uiid_of(row.item);
+				unit.ops.push_back(provenance_handoff(uiid, item_holder::player_items, item_holder::player_items,
 				                                      session.character_id, now));
-				watched_uids.push_back(uid);
+				watched_uiids.push_back(uiid);
 			}
 			else if (!row.affix.has_value())
 			{
@@ -1673,9 +1718,9 @@ namespace hb::server
 		undo.rows = std::move(rows);
 		world_runtime* const runtime = this;
 		unit.on_refused = [runtime, undo = std::move(undo)]() { runtime->revert_warehouse_overflow(undo); };
-		for (const std::int64_t uid : watched_uids)
+		for (const item_uiid uiid : watched_uiids)
 		{
-			watch_handoff(unit, uid); // after the undo: it runs first, then the verdict reads
+			watch_handoff(unit, uiid); // after the undo: it runs first, then the verdict reads
 		}
 		const std::int64_t letter_id = letter.id;
 		static_cast<void>(enqueue_mail_unit(std::move(unit), {session.character_id}, {session.character_id}, letter_id));
@@ -1711,7 +1756,7 @@ namespace hb::server
 		for (const warehouse_row& row : undo.rows)
 		{
 			const bool standing = std::ranges::any_of(rows, [&row](const warehouse_row& kept)
-			                                          { return kept.item.guid == row.item.guid; });
+			                                          { return kept.item.id == row.item.id; });
 			if (!standing)
 			{
 				place_in_stored_order(rows, row);

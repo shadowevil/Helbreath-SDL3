@@ -60,18 +60,18 @@ namespace hb::client
 		[[nodiscard]] int bought_stage(int page) const { return m_tabs[static_cast<std::size_t>(page)].view.bought_stage; }
 		// the next stage on sale in `page`, or nullptr when the last one is bought
 		[[nodiscard]] const warehouse_stage_view* next_stage(int page) const;
-		// the stored quantity of the row `guid` in `page` (0 = no such row)
-		[[nodiscard]] int row_quantity(int page, std::uint64_t guid) const;
+		// the stored quantity of the row `row_id` in `page` (0 = no such row)
+		[[nodiscard]] int row_quantity(int page, std::uint64_t row_id) const;
 		[[nodiscard]] int active_tab_page() const { return active_page(); }
-		// A whole-row take just sent for `guid` is remembered until the next snapshot (or a short lapse, should the
+		// A whole-row take just sent for `row_id` is remembered until the next snapshot (or a short lapse, should the
 		// server refuse it and send none), so a fast double-click never sends it twice.
-		[[nodiscard]] bool take_pending(std::uint64_t guid) const { return guid != 0 && guid == m_pending_take_guid; }
-		void note_take_sent(std::uint64_t guid);
+		[[nodiscard]] bool take_pending(std::uint64_t row_id) const { return row_id != 0 && row_id == m_pending_take_row_id; }
+		void note_take_sent(std::uint64_t row_id);
 
-		// What the owner needs to know: a bag item to store (guid, move the whole stack), a row to take (page, guid,
+		// What the owner needs to know: a bag item to store (row_id, move the whole stack), a row to take (page, row_id,
 		// whole), and the Expand press (page; the owner confirms before it sends).
-		void set_store_handler(std::function<void(std::uint64_t guid, bool whole)> handler) { m_on_store = std::move(handler); }
-		void set_take_handler(std::function<void(int page, std::uint64_t guid, bool whole)> handler)
+		void set_store_handler(std::function<void(std::uint64_t row_id, bool whole)> handler) { m_on_store = std::move(handler); }
+		void set_take_handler(std::function<void(int page, std::uint64_t row_id, bool whole)> handler)
 		{
 			m_on_take = std::move(handler);
 		}
@@ -80,7 +80,7 @@ namespace hb::client
 		void set_held_resolver(std::function<int(std::uint32_t item_id)> resolver) { m_held_of = std::move(resolver); }
 		// The amount prompt the owner opened holds a bag item (the store) or a stored row (the take): the bag item fades
 		// and takes no input, the row draws faded and takes none. 0 and 0 release both.
-		void set_prompt_hold(std::uint64_t bag_guid, std::uint64_t row_guid);
+		void set_prompt_hold(std::uint64_t bag_row_id, std::uint64_t warehouse_row_id);
 
 		void on_open(screen_context& ctx) override;
 		void update(double step_seconds) override;
@@ -107,7 +107,7 @@ namespace hb::client
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
-		[[nodiscard]] bool page_is_capturing() const override { return m_dragging || m_press_guid != 0; }
+		[[nodiscard]] bool page_is_capturing() const override { return m_dragging || m_press_row_id != 0; }
 		void render_cursor_overlay(renderer& target, screen_context& ctx, const tooltip_style::scope& tip) override;
 #ifdef DEF_CLAUDE_TESTING
 		void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
@@ -178,13 +178,13 @@ namespace hb::client
 		int m_button_h = fallback_button_h;
 
 		int m_hover_index = -1;           // list index under the cursor, -1 = none
-		std::uint64_t m_press_guid = 0;   // the row a left press landed on, until release
+		std::uint64_t m_press_row_id = 0;   // the row a left press landed on, until release
 		int m_press_x = 0;
 		int m_press_y = 0;
 		bool m_dragging = false;          // the pressed row became a drag
-		std::uint64_t m_held_row_guid = 0; // the row an amount prompt holds
-		std::uint64_t m_held_bag_guid = 0; // the bag item an amount prompt holds
-		std::uint64_t m_pending_take_guid = 0; // the row a whole take was sent for, until the next snapshot
+		std::uint64_t m_held_warehouse_row_id = 0; // the row an amount prompt holds
+		std::uint64_t m_held_bag_row_id = 0; // the bag item an amount prompt holds
+		std::uint64_t m_pending_take_row_id = 0; // the row a whole take was sent for, until the next snapshot
 		double m_pending_take_left = 0.0;
 	};
 

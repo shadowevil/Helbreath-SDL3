@@ -53,11 +53,11 @@ namespace hb::client
 		std::vector<std::uint32_t> reagent_item_ids; // ascending: what the star points take
 		std::uint64_t book_revision = 0;             // bumped by every known_recipes
 		int skill = 0;
-		std::uint64_t bowl_guid = 0; // the bowl the window brews in: held whole while the window is open (0 = none)
+		std::uint64_t bowl_row_id = 0; // the bowl the window brews in: held whole while the window is open (0 = none)
 		std::unordered_map<std::uint32_t, int> held; // item_id -> units in the bag, for the slots and the book
 		struct bag_stack
 		{
-			std::uint64_t guid = 0;
+			std::uint64_t row_id = 0;
 			std::uint32_t item_id = 0;
 			int units = 0; // the stack's units no OTHER window holds: what the points may take
 		};

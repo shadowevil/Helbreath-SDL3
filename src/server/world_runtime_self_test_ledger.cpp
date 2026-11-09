@@ -41,12 +41,12 @@ namespace hb::server
 		constexpr std::int64_t bob_character = 9872;
 		constexpr std::int64_t alice_account = 871;
 		constexpr std::int64_t bob_account = 872;
-		constexpr std::int64_t guid_floor = 887000;
+		constexpr std::int64_t row_id_floor = 887000;
 		constexpr std::int64_t correction_floor = 8870;
 		constexpr std::int64_t flag_floor = 8880;
 		constexpr std::int64_t opened_at = 1'000'000; // the S6 stamp every test type carries
-		constexpr std::uint64_t gold_guid = 887101;
-		constexpr std::uint64_t arrows_guid = 887102;
+		constexpr std::uint64_t gold_row_id = 887101;
+		constexpr std::uint64_t arrows_row_id = 887102;
 		constexpr std::int64_t gold_held = 1000;
 		constexpr std::int64_t gold_dropped = 300;
 		constexpr std::int64_t gold_slipped = 50; // units that appear with no posting
@@ -72,7 +72,7 @@ namespace hb::server
 
 		world_runtime& sim = *rig.sim;
 		const int gold_id = rig.items.gold_item_id();
-		check(sim.m_item_guids.seed(guid_floor) && sim.m_stack_correction_ids.seed(correction_floor) &&
+		check(sim.m_item_ids.self_test_seed(row_id_floor) && sim.m_stack_correction_ids.seed(correction_floor) &&
 		          sim.m_flag_event_ids.seed(flag_floor),
 		      "ledger: id sequences seeded");
 		// S6 as a boot leaves it: both types covered since `opened_at`, the globals read.
@@ -96,10 +96,10 @@ namespace hb::server
 		};
 		client_session& alice = enter(alice_character, alice_account, "Alice", 0);
 		client_session& bob = enter(bob_character, bob_account, "Bob", 1);
-		const auto hold = [](client_session& who, std::uint64_t guid, int item_id, std::int64_t quantity)
+		const auto hold = [](client_session& who, std::uint64_t row_id, int item_id, std::int64_t quantity)
 		{
 			net::inventory_item row;
-			row.guid = guid;
+			row.id = row_id;
 			row.item_id = static_cast<std::uint32_t>(item_id);
 			row.quantity = static_cast<std::uint32_t>(quantity);
 			row.location = location_inventory;
@@ -151,13 +151,13 @@ namespace hb::server
 		};
 
 		// The bag opened as a world entry leaves it: the database's balance equals the stack.
-		hold(alice, gold_guid, gold_id, gold_held);
+		hold(alice, gold_row_id, gold_id, gold_held);
 		sim.m_ledger.mark_loaded(alice_bag);
 		sim.m_ledger.mark_loaded(bob_bag);
 		sim.m_ledger.set_balance({.account = alice_bag, .item_id = gold_id}, gold_held);
 
 		// --- 1. a drop posts bag -> pile in the drop's own unit; the pile names its placer ---
-		sim.handle_drop(alice, net::drop_item_request{.guid = gold_guid, .quantity = static_cast<std::uint32_t>(gold_dropped)});
+		sim.handle_drop(alice, net::drop_item_request{.row_id = gold_row_id, .quantity = static_cast<std::uint32_t>(gold_dropped)});
 		const auto pile = std::ranges::find_if(sim.m_ground_items, [gold_id](const ground_item& item)
 		                                       { return item.item_id == gold_id; });
 		const std::vector<write_unit> drops = units_with(unit_drop);
@@ -181,7 +181,7 @@ namespace hb::server
 		      "ledger pickup: pile -> bag posted; the stack and its balance agree, nothing corrected");
 
 		// --- 3. grace: units that appear with no posting are recorded and the ledger adopts them, unflagged ---
-		const auto gold_row = sim.find_inventory_item(alice, gold_guid);
+		const auto gold_row = sim.find_inventory_item(alice, gold_row_id);
 		if (gold_row != alice.inventory.end())
 		{
 			gold_row->quantity = static_cast<std::uint32_t>(gold_row->quantity + gold_slipped);
@@ -203,7 +203,7 @@ namespace hb::server
 		// --- 4. the overdraft refusal: a drop past the ledger's balance is refused, recorded, and adopted ---
 		sim.m_ledger.set_balance({.account = alice_bag, .item_id = gold_id}, short_balance);
 		const std::size_t drops_before = units_with(unit_drop).size();
-		sim.handle_drop(alice, net::drop_item_request{.guid = gold_guid, .quantity = static_cast<std::uint32_t>(gold_dropped)});
+		sim.handle_drop(alice, net::drop_item_request{.row_id = gold_row_id, .quantity = static_cast<std::uint32_t>(gold_dropped)});
 		const std::optional<write_op> overdraft = last_correction();
 		check(units_with(unit_drop).size() == drops_before &&
 		          ledger_bag_units(alice, gold_id) == gold_held + gold_slipped && overdraft.has_value() &&
@@ -215,7 +215,7 @@ namespace hb::server
 
 		// --- 5. enforce: the stack is set silently to the ledger and the holder flagged ---
 		sim.m_ledger_enforce = true;
-		const auto enforced_row = sim.find_inventory_item(alice, gold_guid);
+		const auto enforced_row = sim.find_inventory_item(alice, gold_row_id);
 		if (enforced_row != alice.inventory.end())
 		{
 			enforced_row->quantity = static_cast<std::uint32_t>(enforced_row->quantity + gold_slipped);
@@ -233,10 +233,10 @@ namespace hb::server
 		sim.settle_ledger();
 
 		// --- 6. a refused unit: its postings leave the mirror, and those balances are re-written in their own unit ---
-		hold(bob, arrows_guid, arrows_id, arrows_held);
+		hold(bob, arrows_row_id, arrows_id, arrows_held);
 		sim.m_ledger.set_balance({.account = bob_bag, .item_id = arrows_id}, arrows_held);
 		const std::size_t drops_seen = units_with(unit_drop).size();
-		sim.handle_drop(bob, net::drop_item_request{.guid = arrows_guid, .quantity = 0});
+		sim.handle_drop(bob, net::drop_item_request{.row_id = arrows_row_id, .quantity = 0});
 		const std::vector<write_unit> bob_drops = units_with(unit_drop);
 		const bool bob_dropped = bob_drops.size() == drops_seen + 1;
 		const std::size_t settles_before = units_with(unit_ledger_settle).size();
@@ -272,8 +272,8 @@ namespace hb::server
 		const auto count_corrections = [](const write_unit& unit)
 		{ return std::ranges::count_if(unit.ops, [](const write_op& op) { return op.table == stack_corrections_table; }); };
 		alice.inventory.clear();
-		hold(alice, arrows_guid + 1, arrows_id, arrows_held); // a new row, last_updated backdated past the opening
-		hold(alice, gold_guid + 1, gold_id, gold_held);
+		hold(alice, arrows_row_id + 1, arrows_id, arrows_held); // a new row, last_updated backdated past the opening
+		hold(alice, gold_row_id + 1, gold_id, gold_held);
 		// a buy-back stack with no balance (sold before the ledger, or raised and its balance deleted offline)
 		constexpr std::int64_t unopened_pool_row = 88799;
 		constexpr int unopened_pool_units = 7;
@@ -298,7 +298,7 @@ namespace hb::server
 
 		// --- 8. HB-0893 a boot whose opening unit was refused: that run opens its joining types as holders load ---
 		alice.inventory.clear();
-		hold(alice, arrows_guid + 2, arrows_id, arrows_held);
+		hold(alice, arrows_row_id + 2, arrows_id, arrows_held);
 		sim.m_ledger_joined = {arrows_id};
 		write_unit refused_boot = atomic_unit(unit_ledger_open);
 		sim.arm_boot_fallback(refused_boot);
@@ -945,9 +945,9 @@ namespace hb::server
 		      "the burn forgets that entry unless the character was written again since");
 
 		// --- 22. HB-0890 R10 (c): a refused entry opening's put-back balances are never trusted by an enforcing settle ---
-		constexpr std::int64_t guid_floor = 98'900'000;
+		constexpr std::int64_t row_id_floor = 98'900'000;
 		constexpr std::int64_t flag_floor = 8896;
-		check(sim.m_item_guids.seed(guid_floor) && sim.m_flag_event_ids.seed(flag_floor),
+		check(sim.m_item_ids.self_test_seed(row_id_floor) && sim.m_flag_event_ids.seed(flag_floor),
 		      "ledger refused opening: the item and flag id sequences seeded");
 		sim.m_ledger_enforce = true;
 		const std::int64_t own_gold = sim.ledger_bag_units(reused, static_cast<int>(gold_id));
@@ -1132,16 +1132,16 @@ namespace hb::server
 		constexpr int turn_id = 990875;      // stackable at the first boot, whole at the third
 		constexpr int turn_stack = 20;
 		constexpr std::int64_t opened_before = 1'000'000;
-		constexpr std::int64_t guid_floor = 887500;
+		constexpr std::int64_t row_id_floor = 887500;
 		constexpr std::int64_t letter_floor = 88750;
 		constexpr std::int64_t roomy_character = 9875; // holds the bag stack and the letter
 		constexpr std::int64_t full_character = 9876;  // one row short of the bag bound
 		constexpr std::int64_t account = 875;
-		constexpr std::int64_t bag_guid = 887401;
-		constexpr std::int64_t storage_guid = 887402;
-		constexpr std::int64_t letter_guid = 887403;
-		constexpr std::int64_t full_guid = 887404;
-		constexpr std::int64_t filler_guid = 8'875'000; // and up: clear of the guids the boot mints from guid_floor
+		constexpr std::int64_t bag_row_id = 887401;
+		constexpr std::int64_t storage_row_id = 887402;
+		constexpr std::int64_t letter_row_id = 887403;
+		constexpr std::int64_t full_row_id = 887404;
+		constexpr std::int64_t filler_row_id = 8'875'000; // and up: clear of the row ids the boot mints from row_id_floor
 		constexpr std::int64_t letter_id = 88741;
 		constexpr std::int64_t pool_row = 88742;
 		constexpr std::int64_t bag_units = 5;
@@ -1166,7 +1166,7 @@ namespace hb::server
 		turning.item_type = static_cast<int>(game::item_type::resource);
 		turning.max_stack = turn_stack;
 		rig.items.self_test_define(turning);
-		check(sim.m_item_guids.seed(guid_floor) && sim.m_mail_letter_ids.seed(letter_floor), "ledger boot: ids seeded");
+		check(sim.m_item_ids.self_test_seed(row_id_floor) && sim.m_mail_letter_ids.seed(letter_floor), "ledger boot: ids seeded");
 
 		memory_row_store store;
 		const auto put = [&store](schema_kind schema, std::string_view table, hb::shared::db::fields values,
@@ -1184,36 +1184,36 @@ namespace hb::server
 				    {{"item_id", static_cast<std::int64_t>(item_id)}, {"opened_at", opened_before}}, "item_id");
 			}
 		}
-		const auto item_row = [&put](std::int64_t guid, std::optional<std::int64_t> character, std::int64_t item_id,
+		const auto item_row = [&put](std::int64_t row_id, std::optional<std::int64_t> character, std::int64_t item_id,
 		                             std::int64_t quantity, game::item_location location, std::optional<std::int64_t> letter)
 		{
 			put(schema_kind::player, player_items_table,
-			    {{"guid", guid}, {"account_id", account},
+			    {{"id", row_id}, {"account_id", account},
 			     {"character_id", character.has_value() ? value{*character} : value{nullptr}},
 			     {"item_id", item_id}, {"quantity", quantity}, {"location", static_cast<std::int64_t>(location)},
 			     {"worn_slot", std::int64_t{0}}, {"mail_letter_id", letter.has_value() ? value{*letter} : value{nullptr}},
 			     {"pos_x", std::int64_t{1}}, {"pos_y", std::int64_t{1}}, {"pos_z", std::int64_t{0}},
 			     {"current_durability", nullptr}, {"usage_count", std::int64_t{0}}, {"is_soulbound", std::int64_t{0}},
 			     {"color_id", std::int64_t{0}}, {"obtained_when", std::int64_t{1}}, {"affix_id", nullptr}},
-			    "guid");
+			    "id");
 		};
 		const auto pool = [&put](std::int64_t id, std::int64_t item_id, std::int64_t quantity)
 		{
 			put(schema_kind::gamedata, buyback_history_table,
-			    {{"id", id}, {"item_id", item_id}, {"quantity", quantity}, {"affix_id", nullptr}, {"item_uid", nullptr}},
+			    {{"id", id}, {"item_id", item_id}, {"quantity", quantity}, {"affix_id", nullptr}, {std::string(item_provenance_link), nullptr}},
 			    "id");
 		};
-		item_row(bag_guid, roomy_character, turn_id, bag_units, game::item_location::inventory, std::nullopt);
-		item_row(storage_guid, std::nullopt, turn_id, storage_units, game::item_location::storage, std::nullopt);
-		item_row(letter_guid, roomy_character, turn_id, letter_units, game::item_location::mail, letter_id);
+		item_row(bag_row_id, roomy_character, turn_id, bag_units, game::item_location::inventory, std::nullopt);
+		item_row(storage_row_id, std::nullopt, turn_id, storage_units, game::item_location::storage, std::nullopt);
+		item_row(letter_row_id, roomy_character, turn_id, letter_units, game::item_location::mail, letter_id);
 		put(schema_kind::player, mail_letters_table,
 		    {{"id", letter_id}, {"recipient_character_id", roomy_character}, {"gold", letter_gold}}, "id");
 		pool(pool_row, turn_id, pool_units);
-		item_row(full_guid, full_character, turn_id, full_units, game::item_location::inventory, std::nullopt);
+		item_row(full_row_id, full_character, turn_id, full_units, game::item_location::inventory, std::nullopt);
 		const auto bound = static_cast<std::int64_t>(net::max_inventory_items);
 		for (std::int64_t filler = 0; filler < bound - 2; ++filler)
 		{
-			item_row(filler_guid + filler, full_character, gold_id, 1, game::item_location::inventory, std::nullopt);
+			item_row(filler_row_id + filler, full_character, gold_id, 1, game::item_location::inventory, std::nullopt);
 		}
 
 		// Each boot's unit landed whole; the count of units, to see whether a boot wrote anything.
@@ -1252,8 +1252,9 @@ namespace hb::server
 		const auto rows_of = [&store](hb::shared::db::where condition)
 		{
 			condition["item_id"] = std::int64_t{turn_id};
-			return store.select(schema_kind::player, std::string(player_items_table), {"guid", "quantity"}, condition)
-			    .value_or(hb::shared::db::row_set({"guid", "quantity"}));
+			const std::vector<std::string> columns{"id", "quantity", std::string(item_provenance_link)};
+			return store.select(schema_kind::player, std::string(player_items_table), columns, condition)
+			    .value_or(hb::shared::db::row_set(columns));
 		};
 
 		// --- 1. the type joins (max_stack 1 -> 20): every offline holder opens with what it holds ---
@@ -1298,8 +1299,14 @@ namespace hb::server
 		{
 			for (const hb::shared::db::row_set::row_view row : rows_of({}))
 			{
-				const auto found = store.select(schema_kind::player, std::string(item_provenance_table), {"item_uid"},
-				                                {{"item_uid", row.int64(0)}});
+				// HB-0898: each row links its own provenance row
+				constexpr hb::shared::db::column_index link_at = 2;
+				if (row.is_null(link_at))
+				{
+					return false;
+				}
+				const auto found = store.select(schema_kind::player, std::string(item_provenance_table), {"id"},
+				                                {{std::string(item_provenance_key), row.int64(link_at)}});
 				if (!found.has_value() || found->empty())
 				{
 					return false;

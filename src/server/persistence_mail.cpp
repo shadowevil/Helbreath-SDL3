@@ -2,6 +2,7 @@
 
 #include "item_affix.h"
 #include "persistence_player.h"
+#include "persistence_provenance.h"
 #include "persistence_social.h"
 
 #include "shared/game/item.h"
@@ -46,7 +47,8 @@ namespace hb::server
 		{
 			stored_mail_attachment parsed;
 			parsed.letter_id = stored.integer(mail_letter_id_column);
-			parsed.item.guid = stored.integer("guid");
+			parsed.item.row_id = stored.integer(player_items_key);
+			parsed.item.uiid = uiid_of_link(stored.nullable_integer(item_provenance_link)); // HB-0898
 			parsed.item.item_id = stored.integer("item_id");
 			parsed.item.quantity = stored.integer("quantity");
 			parsed.item.location = stored.integer("location");
@@ -156,26 +158,26 @@ namespace hb::server
 
 	namespace
 	{
-		[[nodiscard]] hb::shared::db::where in_letter(std::uint64_t guid, std::int64_t letter_id)
+		[[nodiscard]] hb::shared::db::where in_letter(std::uint64_t row_id, std::int64_t letter_id)
 		{
-			return {{std::string(player_items_key), static_cast<std::int64_t>(guid)},
+			return {{std::string(player_items_key), static_cast<std::int64_t>(row_id)},
 			        {std::string(mail_letter_id_column), letter_id},
 			        {"location", static_cast<std::int64_t>(hb::shared::game::item_location::mail)}};
 		}
 	} // namespace
 
-	write_op mail_item_row_update(std::uint64_t guid, std::int64_t letter_id, hb::shared::db::fields values)
+	write_op mail_item_row_update(std::uint64_t row_id, std::int64_t letter_id, hb::shared::db::fields values)
 	{
 		write_op op{write_kind::update, hb::shared::db::schema_kind::player, std::string(player_items_table),
-		            std::move(values), in_letter(guid, letter_id)};
+		            std::move(values), in_letter(row_id, letter_id)};
 		op.must_match = true;
 		return op;
 	}
 
-	write_op mail_item_row_remove(std::uint64_t guid, std::int64_t letter_id)
+	write_op mail_item_row_remove(std::uint64_t row_id, std::int64_t letter_id)
 	{
 		write_op op{write_kind::remove, hb::shared::db::schema_kind::player, std::string(player_items_table), {},
-		            in_letter(guid, letter_id)};
+		            in_letter(row_id, letter_id)};
 		op.must_match = true;
 		return op;
 	}
@@ -191,8 +193,8 @@ namespace hb::server
 	const std::vector<std::string>& mail_attachment_columns()
 	{
 		static const std::vector<std::string> columns = with_affix_columns(
-			{"guid", "item_id", "quantity", "location", "current_durability", "usage_count", "is_soulbound", "color_id",
-			 std::string(mail_letter_id_column)});
+			{std::string(player_items_key), std::string(item_provenance_link), "item_id", "quantity", "location",
+			 "current_durability", "usage_count", "is_soulbound", "color_id", std::string(mail_letter_id_column)});
 		return columns;
 	}
 

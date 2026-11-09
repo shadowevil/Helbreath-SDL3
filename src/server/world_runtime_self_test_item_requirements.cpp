@@ -208,8 +208,8 @@ namespace hb::server
 		constexpr int sword_item_id = 990775;
 		constexpr int armor_item_id = 990776;
 		constexpr int bow_item_id = 990777;
-		constexpr std::uint64_t sword_guid = 0x7751;
-		constexpr std::uint64_t armor_guid = 0x7752;
+		constexpr std::uint64_t sword_row_id = 0x7751;
+		constexpr std::uint64_t armor_row_id = 0x7752;
 		constexpr int heavy_str = 104;
 		constexpr int heavy_min = 52;
 		constexpr int armor_str = 50;
@@ -256,25 +256,25 @@ namespace hb::server
 		sim.m_clients.reserve(1);
 		client_session& player =
 			sim.self_test_enter_player(player_id, player_character, field->identity, centre.x, centre.y);
-		const auto hold = [&player](std::uint64_t guid, int item_id)
+		const auto hold = [&player](std::uint64_t row_id, int item_id)
 		{
 			net::inventory_item item;
-			item.guid = guid;
+			item.id = row_id;
 			item.item_id = static_cast<std::uint32_t>(item_id);
 			item.quantity = 1;
 			item.location = location_inventory;
 			player.inventory.push_back(item);
 		};
-		hold(sword_guid, sword_item_id);
-		hold(armor_guid, armor_item_id);
-		const auto worn = [&player](std::uint64_t guid)
+		hold(sword_row_id, sword_item_id);
+		hold(armor_row_id, armor_item_id);
+		const auto worn = [&player](std::uint64_t row_id)
 		{
-			const auto row = std::ranges::find(player.inventory, guid, &net::inventory_item::guid);
+			const auto row = std::ranges::find(player.inventory, row_id, &net::inventory_item::id);
 			return row != player.inventory.end() && row->location == location_equipped;
 		};
-		const auto bagged = [&player](std::uint64_t guid)
+		const auto bagged = [&player](std::uint64_t row_id)
 		{
-			const auto row = std::ranges::find(player.inventory, guid, &net::inventory_item::guid);
+			const auto row = std::ranges::find(player.inventory, row_id, &net::inventory_item::id);
 			return row != player.inventory.end() && row->location == location_inventory;
 		};
 		const auto mark_now = [&player]()
@@ -305,22 +305,22 @@ namespace hb::server
 		// 1. A HARD REQUIREMENT REFUSES: armour needing 50 STR at 49, with the item and the value quoted.
 		set_strength(armor_str - 1);
 		std::size_t from = mark_now();
-		sim.handle_equip(player, net::equip_request{.guid = armor_guid});
+		sim.handle_equip(player, net::equip_request{.row_id = armor_row_id});
 		const std::optional<net::action_notice> armor_refused = notice_since(from, net::notice_code::equip_requires_str);
-		check(bagged(armor_guid) && armor_refused.has_value() && armor_refused->subject_item_id == armor_item_id &&
+		check(bagged(armor_row_id) && armor_refused.has_value() && armor_refused->subject_item_id == armor_item_id &&
 		          armor_refused->required_value == armor_str,
 		      "item requirements: armour needing 50 STR is refused at 49 with equip_requires_str, the item and 50");
 
 		// 2. THE MELEE GATE: refused one below half, worn at half.
 		set_strength(heavy_min - 1);
 		from = mark_now();
-		sim.handle_equip(player, net::equip_request{.guid = sword_guid});
+		sim.handle_equip(player, net::equip_request{.row_id = sword_row_id});
 		const std::optional<net::action_notice> sword_refused = notice_since(from, net::notice_code::equip_requires_str);
-		check(bagged(sword_guid) && sword_refused.has_value() && sword_refused->required_value == heavy_min,
+		check(bagged(sword_row_id) && sword_refused.has_value() && sword_refused->required_value == heavy_min,
 		      "item requirements: a 104-STR sword is refused at 51 STR, quoting 52");
 		set_strength(heavy_min);
-		sim.handle_equip(player, net::equip_request{.guid = sword_guid});
-		check(worn(sword_guid), "item requirements: the 104-STR sword is worn at 52 STR (half)");
+		sim.handle_equip(player, net::equip_request{.row_id = sword_row_id});
+		check(worn(sword_row_id), "item requirements: the 104-STR sword is worn at 52 STR (half)");
 
 		// 3. THE SWING AT HALF STR: +50% in all, the impact moved by the whole extra.
 		const int slow_pct = sim.swing_slow_pct_of(player);
@@ -349,13 +349,13 @@ namespace hb::server
 		from = mark_now();
 		set_strength(heavy_min - 1);
 		const std::optional<net::action_notice> shed = notice_since(from, net::notice_code::item_unequipped_requirements);
-		check(bagged(sword_guid) && shed.has_value() && shed->subject_item_id == sword_item_id &&
+		check(bagged(sword_row_id) && shed.has_value() && shed->subject_item_id == sword_item_id &&
 		          !player.requirements_stale,
 		      "item requirements: STR falling under half takes the sword to the bag with item_unequipped_requirements");
 
 		// 5. THE BAG FULL: worn rows count, so a bag over its limit has no room - the sword drops at the feet.
 		set_strength(heavy_min);
-		sim.handle_equip(player, net::equip_request{.guid = sword_guid});
+		sim.handle_equip(player, net::equip_request{.row_id = sword_row_id});
 		const int kept_limit = sim.m_ground.inventory_max;
 		sim.m_ground.inventory_max = 0;
 		from = mark_now();
@@ -367,7 +367,7 @@ namespace hb::server
 				return item.item_id == sword_item_id && item.map_id == player.map_id &&
 				       item.x == player.entity.tile_x() && item.y == player.entity.tile_y();
 			});
-		check(sim.find_inventory_item(player, sword_guid) == player.inventory.end() && on_ground &&
+		check(sim.find_inventory_item(player, sword_row_id) == player.inventory.end() && on_ground &&
 		          notice_since(from, net::notice_code::item_unequipped_requirements).has_value(),
 		      "item requirements: with the bag over its limit the unqualified sword drops at the player's feet");
 

@@ -110,7 +110,7 @@ namespace hb::client
 			return cursor_frame_default;
 		}
 		// HB-0597: an armed dye picks an item, so it shows 1999's item-select reticle everywhere
-		if (m_dye_tool_guid != 0)
+		if (m_dye_tool_row_id != 0)
 		{
 			return cursor_frame_select_item;
 		}

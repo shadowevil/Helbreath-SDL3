@@ -132,10 +132,11 @@ namespace hb::server::chat_commands
 		std::uint16_t last_affix_id = 0;
 		for (const world_runtime::item_row_change& row : rows)
 		{
-			result.created_items.push_back({.player_item_id = row.guid, .item_id = def->id, .quantity = row.quantity,
+			result.created_items.push_back({.player_item_id = row.row_id, .item_id = def->id, .quantity = row.quantity,
 			                                .color_id = def->color_id,
 			                                .direction = chat_command_item_direction::created,
-			                                .affix_id = row.affix_id});
+			                                .affix_id = row.affix_id,
+			                                .uiid = row.uiid});
 			if (row.affix_id != 0)
 			{
 				++affixed;

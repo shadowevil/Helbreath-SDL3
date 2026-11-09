@@ -57,7 +57,7 @@ namespace hb::shared::schema::models
 			{
 				// HB-0478: the audit trail of every chat command run at role level above 0, success or failure.
 				table_builder t("chat_command_log");
-				// Identity. Server-assigned (minted like an item guid, no AUTO_INCREMENT) so the row and its items go in one unit; also the replay key.
+				// Identity. Server-minted (no AUTO_INCREMENT) so the row and its items go in one unit; also the replay key.
 				t.integer("id").key();
 				// Unix seconds; the insert may leave it out (the default is the server clock, an expression default).
 				t.integer("logged_at").defaults("(UNIX_TIMESTAMP())");
@@ -86,8 +86,11 @@ namespace hb::shared::schema::models
 				// Identity.
 				t.integer("id").key().rowid();
 				t.integer("log_id");
-				// The created instance (player_items.guid), with no key: the entry outlives the item.
+				// The created instance (player_items.id), with no key: the entry outlives the item.
 				t.integer("player_item_id").null();
+				// HB-0898: the created item's uiid (item_provenance.uiid), a copy with no key so the trail survives a hand-off
+				// to a new row; NULL = a stack, which has none.
+				t.unsigned32("uiid").null();
 				// What. item_id is the world items.id definition, with no key: the entry outlives a retired item.
 				// direction: 0 created, 1 removed (HB-0593).
 				t.integer("direction").defaults("0").flag();
@@ -282,7 +285,7 @@ namespace hb::shared::schema::models
 				t.integer("account_id");
 				t.text("name").nocase().unique().max_length(character_name_max_length);
 				t.integer("sex");
-				// HB-0629: 1 once the world has granted the creation items (only the world mints player_items guids).
+				// HB-0629: 1 once the world has granted the creation items (only the world mints player_items ids).
 				t.integer("starter_items_granted").defaults("0").flag();
 				// appearance_colors ids, from 1 (HB-0442); 0 is never a colour here.
 				t.integer("skin").check("skin > 0");
@@ -373,13 +376,17 @@ namespace hb::shared::schema::models
 
 			{
 				table_builder t("player_items");
-				t.integer("guid").key().rowid();
+				// Identity. The row's own id, which changes when the item moves to another row (HB-0898: was guid).
+				t.integer("id").key().rowid().renamed_from("guid");
 				t.integer("account_id");
 				// NULL = account storage, held by no character. A NULL in a composite key's column switches
 				// the key off for that row (MATCH SIMPLE), which is exactly the meaning wanted.
 				t.integer("character_id").null();
 				// world items(id). NO ACTION: an item somebody owns cannot be deleted from the world (X1).
 				t.integer("item_id");
+				// HB-0898: a whole item's identity row, kept across every row it moves through; NULL = a stack. Not unique:
+				// two rows naming one provenance row are a dupe the server quarantines.
+				t.integer("item_provenance_id").null();
 				// appearance_colors id for the item's usage; 0 = default art, no tint (HB-0442).
 				t.integer("color_id").defaults("0").check("color_id >= 0");
 				// HB-0840: the copy's affix id (models.h).
@@ -404,7 +411,7 @@ namespace hb::shared::schema::models
 				// Unix seconds, all three.
 				t.integer("obtained_when");
 				// HB-0897: when the row entered storage (location 2) or its stack was last topped up there; NULL
-				// elsewhere. The warehouse loads ORDER BY stored_at, guid.
+				// elsewhere. The warehouse loads ORDER BY stored_at, id.
 				t.integer("stored_at").null();
 				t.integer("last_updated");
 				t.references_composite({"character_id", "account_id"}, "characters", {"id", "account_id"},
@@ -412,18 +419,24 @@ namespace hb::shared::schema::models
 				t.references("account_id", "accounts", "id", schemata::ReferentialAction::cascade);
 				t.references_in("item_id", "world", "items", "id", schemata::ReferentialAction::no_action);
 				t.references("mail_letter_id", "mail_letters", "id", schemata::ReferentialAction::cascade);
+				// HB-0898: NO ACTION, so a provenance row goes only after the rows naming it (checked per statement).
+				t.references("item_provenance_id", "item_provenance", "id", schemata::ReferentialAction::no_action);
 				t.table_check("ck_player_items_mail_letter_on_mail", "(location = 3) = (mail_letter_id IS NOT NULL)");
 				// HB-0897: only a stored row (location 2) carries a storage time.
 				t.table_check("ck_player_items_stored_at_in_storage", "stored_at IS NULL OR location = 2");
+				// HB-0898: an affixed copy is always whole. The max_stack half of the rule lives in hb_world: the server's.
+				t.table_check("ck_player_items_affixed_has_provenance", "affix_id IS NULL OR item_provenance_id IS NOT NULL");
 				// Both columns, in order: it backs the composite key above, and serves every read by character_id.
 				t.index("idx_player_items_character", {"character_id", "account_id"});
 				// HB-0897: the warehouse load, rows in order with no filesort. Both tabs read it: every location-2 row
-				// of the account, ORDER BY stored_at, guid, split into the Shared and Character tabs in memory.
-				t.index("idx_player_items_account_stored", {"account_id", "location", "stored_at", "guid"});
+				// of the account, ORDER BY stored_at, id, split into the Shared and Character tabs in memory.
+				t.index("idx_player_items_account_stored", {"account_id", "location", "stored_at", "id"});
 				t.index("idx_player_items_account_id", {"account_id"});
 				t.index("idx_player_items_item_id", {"item_id"});
 				// A letter's attachments, and its key.
 				t.index("idx_player_items_mail_letter_id", {"mail_letter_id"});
+				// The provenance key, and the presence read by identity.
+				t.index("idx_player_items_item_provenance_id", {"item_provenance_id"});
 				model.add_table(t.take());
 			}
 
@@ -431,9 +444,15 @@ namespace hb::shared::schema::models
 				// HB-0885: one row per whole item (max_stack 1, or affixed): where it came from, where its ONE live copy is, and who
 				// last handed it off. The world server is its only writer, in the same atomic unit as each move.
 				table_builder t("item_provenance");
-				// Identity. The item's stable id, server-minted with player_items.guid and equal to it while in a bag; no key out,
-				// so ground_items and buyback_history point in here.
-				t.integer("item_uid").key();
+				// Identity. The row's id, server-minted (no AUTO_INCREMENT) on its own sequence; every holder of the item
+				// (player_items, ground_items, buyback_history, item_quarantine) links here by it. HB-0898: was item_uid, and
+				// keeps its values, so every link holds through the rename.
+				t.integer("id").key().renamed_from("item_uid");
+				// The item's uiid, the identity a player and a GM see: minted once, never re-issued (item_uiid_watermark);
+				// 1..4294967295. Legacy rows carry their item_uid over (player data migration 0011).
+				// Step 1 of 2 (HB-0898): a plain index, since Schemata builds a new UNIQUE index before the after_columns
+				// backfill could set the rows apart; the next model change makes it UNIQUE.
+				t.unsigned32("uiid").check("uiid >= 1");
 				// What. world items.id with no key: the record outlives a retired item.
 				t.integer("item_id");
 				// Origin. NULL kind = unknown (backfill, adoption), and then every origin column is NULL. origin_ref is the id the
@@ -445,9 +464,10 @@ namespace hb::shared::schema::models
 				t.integer("created_map_id").null();
 				// Unix seconds; NULL = unknown.
 				t.integer("created_at").null();
-				// Standing. 1 player_items, 2 ground_items, 3 buyback_history, 4 quarantined, 5 destroyed (kept equipment): the
-				// hand-off's compare-and-swap.
-				t.integer("holder_kind").check("holder_kind BETWEEN 1 AND 5");
+				// Standing. 1 player_items, 2 ground_items, 3 buyback_history, 4 quarantined, 5 destroyed (kept equipment), 6 folded
+				// into a stack (its type became stackable; the uiid is retired, HB-0898): the hand-off's compare-and-swap.
+				t.integer("holder_kind").check("holder_kind BETWEEN 1 AND 6");
+				t.retire_check("holder_kind BETWEEN 1 AND 5");
 				// The last character to hand it off (no key), and when (Unix seconds); both NULL = never handed off.
 				t.integer("last_touched_by_character_id").null();
 				t.integer("last_touched_at").null();
@@ -459,18 +479,34 @@ namespace hb::shared::schema::models
 				// GM look-ups: what a character made, what it last handled.
 				t.index("idx_item_provenance_created_by", {"created_by_character_id"});
 				t.index("idx_item_provenance_last_touched_by", {"last_touched_by_character_id"});
+				// The look-up by uiid (GM tools, logs).
+				t.index("idx_item_provenance_uiid", {"uiid"});
 				model.add_table(t.take());
 			}
 
 			{
-				// HB-0885: one row per copy pulled out of play when two live copies shared an item_uid, held until a GM reviews it
+				// HB-0898: the high-water mark of item uiids, one row. The world reserves uiids in blocks above it and writes
+				// the block's end here before minting from it, so no uiid is re-issued across a restart, even one whose
+				// provenance row has since gone.
+				table_builder t{std::string(item_uiid_watermark_table)};
+				// Identity. One row, ever: key() and no rowid(), so the CHECK stands (ER 3818).
+				t.integer("id").key().check(std::format("id = {}", item_uiid_watermark_row_id));
+				// Every uiid at or below it may have been issued; the next block starts above it. 0 = none issued yet.
+				t.unsigned32("reserved_through");
+				// Unix seconds of the last reservation; NULL = as seeded by player data migration 0011, none since.
+				t.integer("reserved_at").null();
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0885: one row per copy pulled out of play when two live copies shared an identity, held until a GM reviews it
 				// (the review tool is a TODO design and adds its own columns). Each row is the copy's columns as it stood.
 				table_builder t("item_quarantine");
 				// Identity. Server-minted (no AUTO_INCREMENT), like chat_command_log, so flag_events can name it in the same unit.
 				t.integer("id").key();
-				// The contested id; its provenance (holder_kind 4) stays while a copy is held.
-				t.integer("item_uid");
-				// Where the copy was: 1 player_items, 2 ground_items, 3 buyback_history, and that row's key (guid,
+				// The contested item's provenance row; it (holder_kind 4) stays while a copy is held. HB-0898: was item_uid.
+				t.integer("item_provenance_id").renamed_from("item_uid");
+				// Where the copy was: 1 player_items, 2 ground_items, 3 buyback_history, and that row's key (player_items.id,
 				// ground_instance_id or buyback id).
 				t.integer("source_kind").check("source_kind BETWEEN 1 AND 3");
 				t.integer("source_row_id");
@@ -512,12 +548,12 @@ namespace hb::shared::schema::models
 				t.table_check("ck_item_quarantine_ground_y", "(map_id IS NULL) = (y IS NULL)");
 				t.table_check("ck_item_quarantine_buyback_copy", "(source_kind = 3) = (shop_id IS NOT NULL)");
 				t.table_check("ck_item_quarantine_buyback_value", "(shop_id IS NULL) = (sale_value IS NULL)");
-				t.references("item_uid", "item_provenance", "item_uid", schemata::ReferentialAction::no_action);
+				t.references("item_provenance_id", "item_provenance", "id", schemata::ReferentialAction::no_action);
 				// The redundant account_id is tied to the character's; a NULL character switches the key off (MATCH SIMPLE).
 				t.references_composite({"character_id", "account_id"}, "characters", {"id", "account_id"},
 				                       schemata::ReferentialAction::no_action);
 				t.references("account_id", "accounts", "id", schemata::ReferentialAction::no_action);
-				t.index("idx_item_quarantine_item_uid", {"item_uid"});
+				t.index("idx_item_quarantine_item_provenance_id", {"item_provenance_id"});
 				t.index("idx_item_quarantine_character", {"character_id", "account_id"});
 				t.index("idx_item_quarantine_account_id", {"account_id"});
 				model.add_table(t.take());
@@ -632,11 +668,12 @@ namespace hb::shared::schema::models
 				// HB-0886: the holder's session (connection_ledger row), for "I didn't do this" disputes; NULL when no
 				// session holds the item.
 				t.integer("connection_id").null();
-				// What: 1 = whole-item dupe quarantine, 2 = stack correction (HB-0887; 1 alone until then). The item (no key),
-				// the quarantined copy if any, and the stack correction (kind 2 only).
+				// What: 1 = whole-item dupe quarantine, 2 = stack correction (HB-0887; 1 alone until then). The item's uiid (a
+				// value, no key: the flag outlives a removed provenance row; HB-0898: was item_uid), the quarantined copy if any,
+				// and the stack correction (kind 2 only).
 				t.integer("flag_kind").check("flag_kind BETWEEN 1 AND 2");
 				t.retire_check("flag_kind = 1");
-				t.integer("item_uid").null();
+				t.unsigned32("uiid").null().renamed_from("item_uid");
 				t.integer("quarantine_id").null();
 				t.integer("stack_correction_id").null();
 				// Unix seconds.

@@ -123,7 +123,8 @@ namespace hb::server
 		[[nodiscard]] stored_item parse_item(const strict_row& stored)
 		{
 			stored_item parsed;
-			parsed.guid = stored.integer("guid");
+			parsed.row_id = stored.integer(player_items_key);
+			parsed.uiid = uiid_of_link(stored.nullable_integer(item_provenance_link)); // HB-0898
 			parsed.item_id = stored.integer("item_id");
 			parsed.quantity = stored.integer("quantity");
 			parsed.location = stored.integer("location");
@@ -156,29 +157,30 @@ namespace hb::server
 			parsed.is_soulbound = stored.integer("is_soulbound") != 0;
 			parsed.color_id = static_cast<std::uint16_t>(stored.integer("color_id")); // HB-0603
 			parsed.affix = read_affix_columns([&stored](std::string_view column) { return stored.nullable_integer(column); });
-			parsed.item_uid = stored.nullable_integer(item_uid_column); // HB-0885
+			parsed.uiid = uiid_of_link(stored.nullable_integer(item_provenance_link)); // HB-0885 / HB-0898
 			return parsed;
 		}
 
-		// HB-0885: every id the character holds (bag guids, the pool's uids), as the entry check reads them.
+		// HB-0885: every uiid the character holds (bag and worn rows, the pool's rows), as the entry check reads them.
 		[[nodiscard]] bool read_held_presence(row_source& source, stored_character& loaded)
 		{
-			std::vector<std::int64_t> uids;
-			std::vector<std::int64_t> buyback_uids;
-			uids.reserve(loaded.items.size() + loaded.buyback.size());
+			std::vector<item_uiid> uiids;
+			uiids.reserve(loaded.items.size() + loaded.buyback.size());
 			for (const stored_item& item : loaded.items)
 			{
-				uids.push_back(item.guid);
+				if (item.uiid != item_uiid::none)
+				{
+					uiids.push_back(item.uiid);
+				}
 			}
 			for (const buyback_pool_row& pooled : loaded.buyback)
 			{
-				if (pooled.item_uid.has_value())
+				if (pooled.uiid != item_uiid::none)
 				{
-					uids.push_back(*pooled.item_uid);
-					buyback_uids.push_back(*pooled.item_uid);
+					uiids.push_back(pooled.uiid);
 				}
 			}
-			return read_item_presence(source, uids, buyback_uids, loaded.presence);
+			return read_item_presence(source, uiids, loaded.presence);
 		}
 
 		// HB-0563: one list's rows, in their stored (key) order, each named by an inner join on characters: one
@@ -266,7 +268,8 @@ namespace hb::server
 			}
 
 			const auto items = source.select(schema_kind::player, std::string(player_items_table),
-			                                 with_affix_columns({"guid", "item_id", "quantity", "location", "worn_slot",
+			                                 with_affix_columns({std::string(player_items_key), std::string(item_provenance_link),
+			                                                     "item_id", "quantity", "location", "worn_slot",
 			                                                     "pos_x", "pos_y", "pos_z", "current_durability",
 			                                                     "usage_count", "is_soulbound", "color_id", "last_updated"}),
 			                                 by_character);
@@ -333,7 +336,7 @@ namespace hb::server
 			const auto buyback = source.select(
 				schema_kind::gamedata, std::string(buyback_history_table),
 				with_affix_columns({"id", "shop_id", "item_id", "quantity", "sale_value", "current_durability", "sold_at",
-				                    "is_soulbound", "color_id", std::string(item_uid_column)}),
+				                    "is_soulbound", "color_id", std::string(item_provenance_link)}),
 				{{"account_id", account_id}, {"character_id", character_id}});
 			if (!buyback.has_value())
 			{
@@ -612,13 +615,14 @@ namespace hb::server
 		// load_stored_warehouse's reads; false when one failed.
 		[[nodiscard]] bool read_warehouse(row_source& source, std::int64_t account_id, stored_warehouse& loaded)
 		{
-			// HB-0897: the stored order is when each row entered (or was last topped up), oldest first; the guid
-			// breaks a tie within a second. The overflow mail takes the tail.
-			const hb::shared::db::row_order warehouse_load_order = {{std::string(stored_at_column)}, {"guid"}};
+			// HB-0897: the stored order is when each row entered (or was last topped up), oldest first; the row
+			// id breaks a tie within a second. The overflow mail takes the tail.
+			const hb::shared::db::row_order warehouse_load_order = {{std::string(stored_at_column)}, {std::string(player_items_key)}};
 			constexpr auto storage = static_cast<std::int64_t>(hb::shared::game::item_location::storage);
 			const auto rows = source.select(
 				schema_kind::player, std::string(player_items_table),
-				with_affix_columns({"guid", "item_id", "quantity", "location", "worn_slot", "pos_x", "pos_y", "pos_z",
+				with_affix_columns({std::string(player_items_key), std::string(item_provenance_link), "item_id", "quantity",
+				                    "location", "worn_slot", "pos_x", "pos_y", "pos_z",
 				                    "current_durability", "usage_count", "is_soulbound", "color_id", "last_updated",
 				                    "character_id", std::string(stored_at_column)}),
 				{{"account_id", account_id}, {"location", storage}},
@@ -628,14 +632,17 @@ namespace hb::server
 				return false;
 			}
 			loaded.rows.reserve(rows->size());
-			std::vector<std::int64_t> guids;
-			guids.reserve(rows->size());
+			std::vector<item_uiid> uiids;
+			uiids.reserve(rows->size());
 			for (const row_set::row_view stored : *rows)
 			{
 				const strict_row row(*rows, stored);
 				loaded.rows.push_back(stored_storage_row{parse_item(row), row.nullable_integer("character_id"),
 				                                         row.nullable_integer(stored_at_column)});
-				guids.push_back(loaded.rows.back().item.guid);
+				if (loaded.rows.back().item.uiid != item_uiid::none)
+				{
+					uiids.push_back(loaded.rows.back().item.uiid);
+				}
 			}
 			const auto account = source.select(schema_kind::player, std::string(accounts_table),
 			                                   {std::string(warehouse_stage_column), std::string(holder_created_at_column)},
@@ -650,7 +657,7 @@ namespace hb::server
 				loaded.shared_stage = std::max<std::int64_t>(0, row.nullable_integer(warehouse_stage_column).value_or(0));
 				loaded.created_at = row.nullable_integer(holder_created_at_column);
 			}
-			return read_item_presence(source, guids, {}, loaded.presence) &&
+			return read_item_presence(source, uiids, loaded.presence) &&
 			       read_balances(source, ledger_holder::storage, {account_id}, loaded.ledger);
 		}
 	} // namespace

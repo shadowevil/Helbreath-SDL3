@@ -68,11 +68,11 @@ namespace hb::server
 		constexpr int defense_effect_id = 977'102;
 		constexpr int dodge_effect_id = 977'103;
 		constexpr int block_effect_id = 977'104;
-		constexpr std::uint64_t ring_guid = 977'201;
-		constexpr std::uint64_t bag_ring_guid = 977'202;
-		constexpr std::uint64_t helm_guid = 977'203;
-		constexpr std::uint64_t shield_guid = 977'204;
-		constexpr std::uint64_t chest_guid = 977'205;
+		constexpr std::uint64_t ring_row_id = 977'201;
+		constexpr std::uint64_t bag_ring_row_id = 977'202;
+		constexpr std::uint64_t helm_row_id = 977'203;
+		constexpr std::uint64_t shield_row_id = 977'204;
+		constexpr std::uint64_t chest_row_id = 977'205;
 		// the authored numbers and what the contract derives from them (sect. 2.1)
 		constexpr int ring_hit_bonus = 7;
 		constexpr int ring_defense_bonus = 4;
@@ -201,11 +201,11 @@ namespace hb::server
 		watcher.current_hp = sturdy_hp;
 		watcher.known_ids.push_back(player_id); // it streams both fighters, as a bystander would
 		watcher.known_ids.push_back(foe_id);
-		const auto give = [](client_session& holder, std::uint64_t guid, const item_definition& def,
+		const auto give = [](client_session& holder, std::uint64_t row_id, const item_definition& def,
 		                     std::uint8_t location)
 		{
 			net::inventory_item row;
-			row.guid = guid;
+			row.id = row_id;
 			row.item_id = static_cast<std::uint32_t>(def.id);
 			row.quantity = 1;
 			row.location = location;
@@ -213,8 +213,8 @@ namespace hb::server
 			row.current_durability = row.max_durability;
 			holder.inventory.push_back(row);
 		};
-		const auto worn_shield = [shield_guid](client_session& holder) -> net::inventory_item&
-		{ return *std::ranges::find(holder.inventory, shield_guid, &net::inventory_item::guid); };
+		const auto worn_shield = [shield_row_id](client_session& holder) -> net::inventory_item&
+		{ return *std::ranges::find(holder.inventory, shield_row_id, &net::inventory_item::id); };
 		const auto entry_of = [](const client_session& holder, int mastery_id)
 		{
 			const auto held = std::ranges::find(holder.masteries, static_cast<std::uint8_t>(mastery_id),
@@ -239,10 +239,10 @@ namespace hb::server
 		// 8. THE ATTACKER PROFILE: DEX 80 adds 30, the worn ring's hit bonus counts and its bag copy does not.
 		player.stats.dexterity = player_dexterity;
 		player.stats.agility = player_agility;
-		give(player, ring_guid, ring, location_equipped);
-		give(player, bag_ring_guid, ring, location_inventory);
-		give(player, helm_guid, helm, location_equipped);
-		give(player, shield_guid, shield, location_equipped);
+		give(player, ring_row_id, ring, location_equipped);
+		give(player, bag_ring_row_id, ring, location_inventory);
+		give(player, helm_row_id, helm, location_equipped);
+		give(player, shield_row_id, shield, location_equipped);
 		invalidate_combat_profile(player);
 		const session_combat_profile built = sim.combat_profile_of(player);
 		check(built.hit_ratio_base == expected_hit_ratio_base,
@@ -305,13 +305,13 @@ namespace hb::server
 		chest.is_equippable = true;
 		chest.max_durability = test_durability;
 		rig.items.self_test_define(chest);
-		give(player, chest_guid, chest, location_equipped);
-		std::ranges::find(player.inventory, chest_guid, &net::inventory_item::guid)->affix.affix_id =
+		give(player, chest_row_id, chest, location_equipped);
+		std::ranges::find(player.inventory, chest_row_id, &net::inventory_item::id)->affix.affix_id =
 			static_cast<std::uint16_t>(absorption_affix_id);
 		invalidate_combat_profile(player);
 		const location_values chest_absorb = sim.combat_profile_of(player).defender.absorb_location;
 		std::erase_if(player.inventory,
-		              [chest_guid](const net::inventory_item& row) { return row.guid == chest_guid; });
+		              [chest_row_id](const net::inventory_item& row) { return row.id == chest_row_id; });
 		invalidate_combat_profile(player);
 		const auto absorb_at = [&chest_absorb](game::hit_location where)
 		{ return chest_absorb[static_cast<std::size_t>(where)]; };
@@ -386,7 +386,7 @@ namespace hb::server
 		          first_flush.front().block_chance_pct == block_at_mastery_full && idle_flush.empty(),
 		      "combat stats: one message per pass, equal to the profile; an unchanged profile sends none");
 		mark = player.conn.queued_bytes().size();
-		std::ranges::find(player.inventory, helm_guid, &net::inventory_item::guid)->location = location_inventory;
+		std::ranges::find(player.inventory, helm_row_id, &net::inventory_item::id)->location = location_inventory;
 		invalidate_combat_profile(player);
 		sim.flush_combat_stats();
 		const std::vector<net::combat_stats> after_unequip =
@@ -500,7 +500,7 @@ namespace hb::server
 		sure_shield.item_name = "self_test_combat_sure_shield";
 		sure_shield.block_chance = full_block_column;
 		rig.items.self_test_define(sure_shield);
-		give(foe, shield_guid, sure_shield, location_equipped);
+		give(foe, shield_row_id, sure_shield, location_equipped);
 		sim.held_mastery(foe, shield_mastery_id).mastery = static_cast<std::uint8_t>(half_mastery);
 		invalidate_combat_profile(foe);
 		const net::character_mastery_entry foe_shield_before = entry_of(foe, shield_mastery_id);

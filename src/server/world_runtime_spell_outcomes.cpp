@@ -1086,7 +1086,7 @@ namespace hb::server
 		write_unit unit = atomic_unit(unit_item_grant);
 		item_identity identity;
 		identity.creation = spell_item_creation(pending); // HB-0885
-		const int granted = grant_item(*victim_player, *def, outcome.quantity, def->max_durability, m_item_guids,
+		const int granted = grant_item(*victim_player, *def, outcome.quantity, def->max_durability, m_item_ids,
 		                               unix_time::now_unix_seconds(), unit, item_origin::granted, false, 0, std::nullopt,
 		                               identity);
 		ledger_mint(unit, bag_of(victim_player->character_id), def->id, granted, ledger_source::spell); // HB-0887

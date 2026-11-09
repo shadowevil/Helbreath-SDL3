@@ -126,9 +126,9 @@ namespace hb::client::item_text
 		constexpr std::int32_t sharp_damage = 3;
 		constexpr std::int32_t mana_save_pct = 5;
 		constexpr std::int32_t unit_value = 777;
-		constexpr std::uint64_t copy_guid = 4242;
-		// the wire sizes the contract fixes (item_affixes_contracts.md F.4, W.6)
-		constexpr std::size_t contract_inventory_row_bytes = 37;
+		constexpr std::uint64_t copy_row_id = 4242;
+		// the wire sizes the contract fixes (item_affixes_contracts.md F.4, W.6; HB-0898 appends the 4-byte uiid)
+		constexpr std::size_t contract_inventory_row_bytes = 41;
 		constexpr std::size_t contract_effect_row_bytes = net::item_effect_cache_row_bytes; // 26 since HB-0857
 
 		void push(content_cache& cache, net::cache_resource resource, std::vector<std::uint8_t> bytes)
@@ -628,7 +628,7 @@ namespace hb::client::item_text
 			net::inventory_update empty;
 			net::inventory_update one;
 			net::inventory_item row;
-			row.guid = copy_guid;
+			row.id = copy_row_id;
 			row.item_id = sword_id;
 			row.color_id = dye_color;
 			row.affix.affix_id = poisonous_id;
@@ -636,7 +636,7 @@ namespace hb::client::item_text
 			one.items.push_back(row);
 			const net::message sent = one.serialize();
 			check(sent.payload.size() - empty.serialize().payload.size() == contract_inventory_row_bytes,
-			      "item affix: an inventory row is 37 bytes");
+			      "item affix: an inventory row is 41 bytes");
 			const std::optional<net::inventory_update> read = net::inventory_update::deserialize(sent);
 			check(read.has_value() && read->items.size() == 1 && read->items[0].affix.affix_id == poisonous_id &&
 			          read->items[0].unit_value == unit_value && read->items[0].color_id == dye_color,

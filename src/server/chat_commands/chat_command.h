@@ -64,12 +64,13 @@ namespace hb::server::chat_commands
 	// One item row a command created or removed, for the audit (hb_player chat_command_log_items).
 	struct chat_command_created_item
 	{
-		std::int64_t player_item_id = 0; // player_items.guid
+		std::int64_t player_item_id = 0; // player_items.id
 		std::int64_t item_id = 0;        // hb_world items id
 		std::int64_t quantity = 0;
 		std::int64_t color_id = 0;
 		chat_command_item_direction direction = chat_command_item_direction::created;
 		std::int64_t affix_id = 0; // HB-0840: the copy's affix (chat_command_log_items.affix_id); 0 = none
+		std::uint32_t uiid = 0;    // HB-0898: the copy's uiid (chat_command_log_items.uiid); 0 = a stack
 	};
 
 	// What a command answers: the wire code and its raw arguments (at most chat_command_result::max_arguments),

@@ -11,4 +11,7 @@
 - If a tab ever holds more than its room, the newest items beyond it are mailed to you when you open the warehouse.
 - Your bag opens beside the warehouse, never on top of it.
 
+**Changed**
+- Every item (not stacks) now has its own permanent number that stays with it through trades, drops, sales and storage, so a copied item is easier to catch.
+
 Summary: Howard now runs a warehouse with a tab for each character and one shared across your account, with more room bought in stages. (2026-11-08)

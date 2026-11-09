@@ -411,7 +411,7 @@ namespace hb::server
 		swing.attack_type = attack_type_basic;
 		swing.rolled_type = attack_type_basic;
 		swing.reach_tiles = game::resource_strike_range_tiles;
-		swing.weapon_guid = gates->tool->guid;
+		swing.weapon_row_id = gates->tool->id;
 		swing.resource_strike = true;
 		swing.resolve_at_seconds = now + impact_delay_seconds;
 		m_pending_swings.insert_or_assign(session.entity.id(), swing);
@@ -430,7 +430,7 @@ namespace hb::server
 		// Every gate again: the node may be gone, the player moved off, the tool swapped or broken.
 		const std::optional<resource_strike_gates> gates = pass_resource_strike_gates(session, swing.target_id, true);
 		const auto state = m_resource_nodes.find(swing.target_id);
-		if (!gates.has_value() || gates->tool->guid != swing.weapon_guid || state == m_resource_nodes.end())
+		if (!gates.has_value() || gates->tool->id != swing.weapon_row_id || state == m_resource_nodes.end())
 		{
 			broadcast_swing_without_harm(attacker_id, swing, net::swing_outcome::missed);
 			return;

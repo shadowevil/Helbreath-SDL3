@@ -411,7 +411,7 @@ namespace hb::server
 		check(last_token.has_value() && !dropped.has_value(),
 		      "value query: past the burst a query is dropped without an answer");
 
-		// removal: over-asking takes everything held, worn included, lowest guid first
+		// removal: over-asking takes everything held, worn included, lowest row id first
 		const chat_command_result removed = run(remove, remove_def, {"target", single_id, std::to_string(over_ask)});
 		check(removed.code == net::chat_command_notice::ok && removed.args.size() == 4 &&
 		          removed.args[0] == "chatcmd.item_remove.partial" &&
@@ -767,11 +767,11 @@ namespace hb::server
 		{
 			return check.ok();
 		}
-		const auto first_guid = static_cast<std::uint64_t>(keen_rows[0].guid);
-		const auto second_guid = static_cast<std::uint64_t>(keen_rows[1].guid);
+		const auto first_row_id = static_cast<std::uint64_t>(keen_rows[0].row_id);
+		const auto second_row_id = static_cast<std::uint64_t>(keen_rows[1].row_id);
 		wearer.critical_strikes = level_cap;
 		wearer.next_critical_strike_seconds = clock_at;
-		sim.handle_equip(wearer, net::equip_request{.guid = first_guid});
+		sim.handle_equip(wearer, net::equip_request{.row_id = first_row_id});
 		const bool equipped_quiet = sim.critical_strike_cap(wearer) == level_cap + keen_bonus &&
 		                            wearer.critical_strikes == level_cap &&
 		                            wearer.next_critical_strike_seconds == clock_at;
@@ -783,52 +783,52 @@ namespace hb::server
 		const bool filled = wearer.critical_strikes == level_cap + keen_bonus;
 		check(equipped_quiet && filled,
 		      "critical affix: equipping grants nothing and leaves the clock; the regen fills to the cap + N");
-		sim.handle_equip(wearer, net::equip_request{.guid = second_guid}); // displaces the first
+		sim.handle_equip(wearer, net::equip_request{.row_id = second_row_id}); // displaces the first
 		sim.settle_critical_strikes();
-		const auto worn = [&wearer](std::uint64_t guid)
+		const auto worn = [&wearer](std::uint64_t row_id)
 		{
-			const auto found = find_inventory_item(wearer, guid);
+			const auto found = find_inventory_item(wearer, row_id);
 			return found != wearer.inventory.end() && found->location == location_equipped;
 		};
-		check(worn(second_guid) && !worn(first_guid) && wearer.critical_strikes == level_cap + keen_bonus,
+		check(worn(second_row_id) && !worn(first_row_id) && wearer.critical_strikes == level_cap + keen_bonus,
 		      "critical affix: a swap between two Critical weapons keeps the count");
 		// F.3 / F.7: an items reload that edits the affix's effect row reaches the worn copy, the profile and the pool
 		constexpr int rebalanced_bonus = 1;
 		static_cast<void>(own_effect(keen_effect_id, game::item_effect::critical_strike_capacity, rebalanced_bonus));
 		sim.refresh_inventories();
-		const auto worn_row = find_inventory_item(wearer, second_guid);
+		const auto worn_row = find_inventory_item(wearer, second_row_id);
 		check(worn_row != wearer.inventory.end() && worn_row->affix.affix_id == keen_id &&
 		          sim.critical_strike_cap(wearer) == level_cap + rebalanced_bonus &&
 		          wearer.critical_strikes == level_cap + rebalanced_bonus,
 		      "critical affix: a reload lowering the effect's value reaches the worn copy and clamps the pool to the new "
 		      "cap");
-		sim.handle_unequip(wearer, net::unequip_request{.guid = second_guid});
+		sim.handle_unequip(wearer, net::unequip_request{.row_id = second_row_id});
 		const bool clamped_on_poll = wearer.critical_strikes_stale;
 		sim.settle_critical_strikes();
-		check(clamped_on_poll && !worn(second_guid) && wearer.critical_strikes == level_cap &&
+		check(clamped_on_poll && !worn(second_row_id) && wearer.critical_strikes == level_cap &&
 		          sim.critical_strike_cap(wearer) == level_cap && !wearer.critical_strikes_stale,
 		      "critical affix: taking it off clamps to the level cap on the same poll");
 
 		// F.8: the affix's row is deleted and a reload drops it: the worn copy becomes the base item, the pool clamps,
 		// and a later drop inserts its ground row with a NULL affix_id
-		sim.handle_equip(wearer, net::equip_request{.guid = first_guid});
+		sim.handle_equip(wearer, net::equip_request{.row_id = first_row_id});
 		for (int tick = 0; tick < rebalanced_bonus + 1; ++tick)
 		{
 			wearer.next_critical_strike_seconds = clock_at;
 			sim.regen_critical_strikes(wearer, clock_at);
 		}
-		const bool refilled = worn(first_guid) && wearer.critical_strikes == level_cap + rebalanced_bonus;
+		const bool refilled = worn(first_row_id) && wearer.critical_strikes == level_cap + rebalanced_bonus;
 		items.forget_affix(keen_id);
 		sim.drop_removed_affixes();
 		sim.refresh_inventories();
-		const auto base_row = find_inventory_item(wearer, first_guid);
+		const auto base_row = find_inventory_item(wearer, first_row_id);
 		check(refilled && base_row != wearer.inventory.end() && base_row->affix.affix_id == 0 &&
-		          base_row->unit_value == 0 && !wearer.item_affixes.contains(first_guid) &&
-		          !wearer.item_affixes.contains(second_guid) && sim.critical_strike_cap(wearer) == level_cap &&
+		          base_row->unit_value == 0 && !wearer.item_affixes.contains(first_row_id) &&
+		          !wearer.item_affixes.contains(second_row_id) && sim.critical_strike_cap(wearer) == level_cap &&
 		          wearer.critical_strikes == level_cap,
 		      "affix removal: a reload dropping a worn affix reverts the copy to the base item and clamps Critical");
-		sim.handle_unequip(wearer, net::unequip_request{.guid = first_guid});
-		sim.handle_drop(wearer, net::drop_item_request{.guid = first_guid, .quantity = 1});
+		sim.handle_unequip(wearer, net::unequip_request{.row_id = first_row_id});
+		sim.handle_drop(wearer, net::drop_item_request{.row_id = first_row_id, .quantity = 1});
 		const hb::shared::db::value keen_item{static_cast<std::int64_t>(keen_blade_id)};
 		bool null_affix_insert = false;
 		for (const write_unit& unit : rig.writer.self_test_outgoing_units())

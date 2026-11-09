@@ -143,14 +143,14 @@ namespace hb::server
 		return hits == scripts::spell_hits::everyone ? cast_target_rule::everyone : cast_target_rule::faction;
 	}
 
-	world_runtime::worn_guid_list world_runtime::worn_guids_of(const client_session& player)
+	world_runtime::worn_key_list world_runtime::worn_keys_of(const client_session& player)
 	{
-		worn_guid_list worn;
+		worn_key_list worn;
 		for (const hb::shared::net::inventory_item& item : player.inventory)
 		{
 			if (item.location == location_equipped && worn.count < worn.held.size())
 			{
-				worn.held[worn.count] = item.guid;
+				worn.held[worn.count] = script_key_of(item);
 				++worn.count;
 			}
 		}
@@ -164,12 +164,12 @@ namespace hb::server
 	{
 		if (session.item_scripts != nullptr)
 		{
-			session.item_scripts->build_item(item.guid, static_cast<int>(item.item_id));
+			session.item_scripts->build_item(script_key_of(item), static_cast<int>(item.item_id));
 		}
 #ifdef DEF_CLAUDE_TESTING
 		note_fire_point({.point = fire_point::item_arrived,
 		                 .cause = static_cast<int>(origin),
-		                 .subject = item.guid,
+		                 .subject = item.id,
 		                 .amount = static_cast<std::int64_t>(item.quantity),
 		                 .map_id = session.map_id});
 #endif
@@ -180,12 +180,12 @@ namespace hb::server
 	{
 		if (session.item_scripts != nullptr)
 		{
-			session.item_scripts->destroy_item(item.guid);
+			session.item_scripts->destroy_item(script_key_of(item));
 		}
 #ifdef DEF_CLAUDE_TESTING
 		note_fire_point({.point = fire_point::item_departing,
 		                 .cause = static_cast<int>(cause),
-		                 .subject = item.guid,
+		                 .subject = item.id,
 		                 .amount = static_cast<std::int64_t>(item.quantity),
 		                 .map_id = session.map_id});
 #endif
@@ -195,19 +195,19 @@ namespace hb::server
 	                                       unequip_cause cause)
 	{
 		static_cast<void>(fire_hook<scripts::hook_item_after_unequip>(
-			held_item{.holder = session, .guid = item.guid},
+			held_item{.holder = session, .key = script_key_of(item)},
 			[&](const scripts::hook_context& context)
 			{
 				return scripts::hook_item_after_unequip{.context = context,
 				                                        .player_id = session.entity.id(),
-				                                        .item_guid = item.guid,
+				                                        .item_key = script_key_of(item),
 				                                        .item_type_id = static_cast<int>(item.item_id),
 				                                        .reason = unequip_reason_of(cause)};
 			}));
 #ifdef DEF_CLAUDE_TESTING
 		note_fire_point({.point = fire_point::item_unequipped,
 		                 .cause = static_cast<int>(cause),
-		                 .subject = item.guid,
+		                 .subject = item.id,
 		                 .amount = static_cast<std::int64_t>(item.quantity),
 		                 .map_id = session.map_id});
 #endif
@@ -285,7 +285,7 @@ namespace hb::server
 			session.item_scripts = &m_scripts;
 			for (const hb::shared::net::inventory_item& item : session.inventory)
 			{
-				m_scripts.build_item(item.guid, static_cast<int>(item.item_id));
+				m_scripts.build_item(script_key_of(item), static_cast<int>(item.item_id));
 			}
 			// HB-0794: world entry starts the statistics session (a crash's leftover one is closed on the writer first).
 			session.statistics_session_id = m_statistics.begin(session.character_id, session.map_id, statistics_time::now());
@@ -411,7 +411,7 @@ namespace hb::server
 			}
 			for (const hb::shared::net::inventory_item& item : session.inventory)
 			{
-				held.push_back({.guid = item.guid, .item_id = static_cast<int>(item.item_id)});
+				held.push_back({.item_key = script_key_of(item), .item_id = static_cast<int>(item.item_id)});
 			}
 		}
 		static_cast<void>(m_scripts.relink_items(held));

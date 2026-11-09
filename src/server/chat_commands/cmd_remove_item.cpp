@@ -50,7 +50,7 @@ namespace hb::server::chat_commands
 		}
 		for (const world_runtime::item_row_change& row : rows)
 		{
-			result.created_items.push_back({.player_item_id = row.guid, .item_id = def->id, .quantity = row.quantity,
+			result.created_items.push_back({.player_item_id = row.row_id, .item_id = def->id, .quantity = row.quantity,
 			                                .color_id = def->color_id,
 			                                .direction = chat_command_item_direction::removed});
 		}

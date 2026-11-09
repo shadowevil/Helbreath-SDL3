@@ -48,9 +48,9 @@ namespace hb::client
 	{
 		auto warehouse = std::make_unique<warehouse_dialog>(dialog_id::warehouse);
 		warehouse->set_wearer_sex(m_player.look().sex);
-		warehouse->set_store_handler([this](std::uint64_t guid, bool whole) { request_warehouse_store(guid, whole); });
-		warehouse->set_take_handler([this](int page, std::uint64_t guid, bool whole)
-		                            { request_warehouse_take(page, guid, whole); });
+		warehouse->set_store_handler([this](std::uint64_t row_id, bool whole) { request_warehouse_store(row_id, whole); });
+		warehouse->set_take_handler([this](int page, std::uint64_t row_id, bool whole)
+		                            { request_warehouse_take(page, row_id, whole); });
 		warehouse->set_expand_handler([this](int page) { ask_warehouse_expand(page); });
 		warehouse->set_held_resolver([this](std::uint32_t item_id) { return bag_quantity_of(item_id); });
 		return warehouse;
@@ -151,14 +151,14 @@ namespace hb::client
 		m_dialogs.close_by_id(dialog_id::warehouse);
 	}
 
-	void in_game_screen::request_warehouse_store(std::uint64_t guid, bool whole)
+	void in_game_screen::request_warehouse_store(std::uint64_t row_id, bool whole)
 	{
 		auto* warehouse = m_dialogs.find_as<warehouse_dialog>(dialog_id::warehouse);
-		if (warehouse == nullptr || !m_networked || m_player_dead || refuse_held_item(guid))
+		if (warehouse == nullptr || !m_networked || m_player_dead || refuse_held_item(row_id))
 		{
 			return; // another window holds the item (HB-0834), or nothing to ask
 		}
-		const int free_units = item_free_quantity(guid);
+		const int free_units = item_free_quantity(row_id);
 		if (free_units <= 0)
 		{
 			return;
@@ -166,11 +166,11 @@ namespace hb::client
 		const int page = warehouse->active_tab_page();
 		if (whole || free_units <= 1)
 		{
-			send_warehouse_store(guid, static_cast<std::uint32_t>(free_units), page); // a whole item never prompts
+			send_warehouse_store(row_id, static_cast<std::uint32_t>(free_units), page); // a whole item never prompts
 			return;
 		}
 		// a stack asks how many first; the bag item is held (faded, no input) while the prompt is open
-		warehouse->set_prompt_hold(guid, 0);
+		warehouse->set_prompt_hold(row_id, 0);
 		m_dialogs.open(dialog_id::quantity);
 		auto* picker = m_dialogs.find_as<quantity_dialog>(dialog_id::quantity);
 		if (picker == nullptr)
@@ -180,7 +180,7 @@ namespace hb::client
 		}
 		m_warehouse_prompt_open = true;
 		picker->set_on_result(
-			[this, guid, page](bool confirmed, int quantity)
+			[this, row_id, page](bool confirmed, int quantity)
 			{
 				m_warehouse_prompt_open = false;
 				if (auto* open = m_dialogs.find_as<warehouse_dialog>(dialog_id::warehouse))
@@ -189,36 +189,36 @@ namespace hb::client
 				}
 				if (confirmed && quantity > 0)
 				{
-					send_warehouse_store(guid, static_cast<std::uint32_t>(quantity), page);
+					send_warehouse_store(row_id, static_cast<std::uint32_t>(quantity), page);
 				}
 			});
 		picker->configure(std::string(lang::get("warehouse.store_prompt")), free_units,
 		                  std::string(lang::get("warehouse.store_confirm")));
 	}
 
-	void in_game_screen::request_warehouse_take(int page, std::uint64_t guid, bool whole)
+	void in_game_screen::request_warehouse_take(int page, std::uint64_t row_id, bool whole)
 	{
 		auto* warehouse = m_dialogs.find_as<warehouse_dialog>(dialog_id::warehouse);
 		if (warehouse == nullptr || !m_networked || m_player_dead)
 		{
 			return;
 		}
-		const int stored = warehouse->row_quantity(page, guid);
+		const int stored = warehouse->row_quantity(page, row_id);
 		if (stored <= 0)
 		{
 			return;
 		}
 		if (whole || stored <= 1)
 		{
-			if (warehouse->take_pending(guid))
+			if (warehouse->take_pending(row_id))
 			{
 				return; // a fast double-click: this row's take is already on the wire
 			}
-			send_warehouse_take(guid, whole_row, page);
-			warehouse->note_take_sent(guid);
+			send_warehouse_take(row_id, whole_row, page);
+			warehouse->note_take_sent(row_id);
 			return;
 		}
-		warehouse->set_prompt_hold(0, guid); // the row fades and takes no input while its prompt is open
+		warehouse->set_prompt_hold(0, row_id); // the row fades and takes no input while its prompt is open
 		m_dialogs.open(dialog_id::quantity);
 		auto* picker = m_dialogs.find_as<quantity_dialog>(dialog_id::quantity);
 		if (picker == nullptr)
@@ -228,7 +228,7 @@ namespace hb::client
 		}
 		m_warehouse_prompt_open = true;
 		picker->set_on_result(
-			[this, guid, page](bool confirmed, int quantity)
+			[this, row_id, page](bool confirmed, int quantity)
 			{
 				m_warehouse_prompt_open = false;
 				if (auto* open = m_dialogs.find_as<warehouse_dialog>(dialog_id::warehouse))
@@ -237,34 +237,34 @@ namespace hb::client
 				}
 				if (confirmed && quantity > 0)
 				{
-					send_warehouse_take(guid, static_cast<std::uint32_t>(quantity), page);
+					send_warehouse_take(row_id, static_cast<std::uint32_t>(quantity), page);
 				}
 			});
 		picker->configure(std::string(lang::get("warehouse.take_prompt")), stored,
 		                  std::string(lang::get("warehouse.take_confirm")));
 	}
 
-	void in_game_screen::send_warehouse_store(std::uint64_t guid, std::uint32_t quantity, int page)
+	void in_game_screen::send_warehouse_store(std::uint64_t row_id, std::uint32_t quantity, int page)
 	{
 		if (!m_networked)
 		{
 			return;
 		}
 		net::warehouse_store_request request;
-		request.guid = guid;
+		request.row_id = row_id;
 		request.quantity = quantity;
 		request.tab = tab_of_page(page);
 		m_connection.queue(request.serialize());
 	}
 
-	void in_game_screen::send_warehouse_take(std::uint64_t guid, std::uint32_t quantity, int page)
+	void in_game_screen::send_warehouse_take(std::uint64_t row_id, std::uint32_t quantity, int page)
 	{
 		if (!m_networked)
 		{
 			return;
 		}
 		net::warehouse_take_request request;
-		request.guid = guid;
+		request.row_id = row_id;
 		request.quantity = quantity;
 		request.tab = tab_of_page(page);
 		m_connection.queue(request.serialize());

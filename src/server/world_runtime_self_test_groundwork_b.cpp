@@ -86,9 +86,19 @@ namespace hb::server
 		row.level = first_level;
 		row.starter_items_granted = true; // HB-0629: an existing character, so the entry grants no creation set
 		// HB-0892: every path records a whole row's provenance with it, so the scripted rows arrive recorded
-		for (const stored_item& item : items)
+		// HB-0898: a whole row arrives linked, as every path writes one; a stack never is
+		for (stored_item& item : items)
 		{
-			entry.character.presence.provenance[item.guid] = hb::shared::game::item_holder::player_items;
+			const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+			if (item.uiid == item_uiid::none && def != nullptr && is_whole(*def, item.affix.has_value()))
+			{
+				item.uiid = m_item_ids.uiids.seeded() ? m_item_ids.uiids.take().value_or(item_uiid::none)
+				                                      : static_cast<item_uiid>(item.row_id + item_id_sequences::self_test_uiid_offset);
+			}
+			if (item.uiid != item_uiid::none)
+			{
+				entry.character.presence.provenance[item.uiid] = hb::shared::game::item_holder::player_items;
+			}
 		}
 		entry.character.items = std::move(items);
 		hb::shared::net::world_enter_request request;
@@ -113,7 +123,7 @@ namespace hb::server
 		constexpr std::uint32_t object_id_floor = 395;
 		constexpr std::int64_t character_id = 3951;
 		constexpr std::uint32_t keeper_guid = creature_guid_base + 3951;
-		constexpr std::int64_t minted_guid_floor = 395'000;
+		constexpr std::int64_t minted_row_id_floor = 395'000;
 		constexpr std::int64_t buyback_id_floor = 395'000;
 		constexpr int armor_id = 990'001;
 		constexpr int potion_id = 990'002;
@@ -123,9 +133,9 @@ namespace hb::server
 		constexpr int armor_sell_price = 10;
 		constexpr int potion_stack = 10;
 		constexpr int armors_granted = 2;
-		// The loaded rows sit below minted_guid_floor, so no grant mints one of their guids again.
-		constexpr std::uint64_t broken_worn_guid = 394'001;
-		constexpr std::uint64_t potion_guid = 394'002;
+		// The loaded rows sit below minted_row_id_floor, so no grant mints one of their row ids again.
+		constexpr std::uint64_t broken_worn_row_id = 394'001;
+		constexpr std::uint64_t potion_row_id = 394'002;
 		constexpr std::int64_t gold_paid = 5000;
 		constexpr std::uint32_t whole_stack = 0; // a drop or sale of quantity 0 takes the whole stack
 		constexpr double now = 10.0;
@@ -199,19 +209,19 @@ namespace hb::server
 
 		sim.m_clients.reserve(sessions_reserved);
 		sim.m_next_object_id = std::max(sim.m_next_object_id, object_id_floor);
-		static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
+		static_cast<void>(sim.m_item_ids.self_test_seed(minted_row_id_floor));
 		static_cast<void>(sim.m_buyback_ids.seed(buyback_id_floor));
 		fire_point_recording recording;
 
 		// 1. LOGIN: each row arrives loaded; the broken worn one is then taken off through the funnel.
 		stored_item broken_worn;
-		broken_worn.guid = static_cast<std::int64_t>(broken_worn_guid);
+		broken_worn.row_id = static_cast<std::int64_t>(broken_worn_row_id);
 		broken_worn.item_id = armor_id;
 		broken_worn.quantity = 1;
 		broken_worn.location = static_cast<std::int64_t>(location_equipped);
 		broken_worn.current_durability = 0;
 		stored_item potion_row;
-		potion_row.guid = static_cast<std::int64_t>(potion_guid);
+		potion_row.row_id = static_cast<std::int64_t>(potion_row_id);
 		potion_row.item_id = potion_id;
 		potion_row.quantity = 1;
 		potion_row.location = static_cast<std::int64_t>(location_inventory);
@@ -232,40 +242,40 @@ namespace hb::server
 		};
 		check(recording.count(fire_point::item_arrived, cause(item_origin::loaded), 0) == 2 &&
 		          recording.count(fire_point::item_arrived, any, 0) == 2 &&
-		          recording.count(fire_point::item_unequipped, cause(unequip_cause::load_fixup), 0, broken_worn_guid) == 1 &&
-		          index_of(fire_point::item_arrived, broken_worn_guid) <
-		              index_of(fire_point::item_unequipped, broken_worn_guid),
+		          recording.count(fire_point::item_unequipped, cause(unequip_cause::load_fixup), 0, broken_worn_row_id) == 1 &&
+		          index_of(fire_point::item_arrived, broken_worn_row_id) <
+		              index_of(fire_point::item_unequipped, broken_worn_row_id),
 		      "item fire points: login loads each row once, and a broken worn row is unequipped as load_fixup after it "
 		      "arrives");
 
 		// 2. USE: the potion's one use spends it.
 		std::size_t from = notes.size();
-		sim.handle_use_item(player, net::use_item_request{.guid = potion_guid}, now);
-		check(recording.count(fire_point::item_departing, cause(item_departure::consumed), from, potion_guid) == 1 &&
-		          sim.find_inventory_item(player, potion_guid) == player.inventory.end(),
+		sim.handle_use_item(player, net::use_item_request{.row_id = potion_row_id}, now);
+		check(recording.count(fire_point::item_departing, cause(item_departure::consumed), from, potion_row_id) == 1 &&
+		          sim.find_inventory_item(player, potion_row_id) == player.inventory.end(),
 		      "item fire points: a potion's last use departs as consumed");
 
 		// 3. GRANT, then the unequip causes: displaced, requested, broken.
 		from = notes.size();
 		write_unit granted_unit = atomic_unit(unit_item_grant);
 		const int granted = grant_item(player, *rig.items.definition_of(armor_id), armors_granted, armor_durability,
-		                               sim.m_item_guids, hb::shared::util::now_unix_seconds(), granted_unit);
+		                               sim.m_item_ids, hb::shared::util::now_unix_seconds(), granted_unit);
 		check(granted == armors_granted &&
 		          recording.count(fire_point::item_arrived, cause(item_origin::granted), from) == armors_granted,
 		      "item fire points: each row a grant mints arrives as granted");
-		const std::uint64_t first_armor = player.inventory[player.inventory.size() - 2].guid;
-		const std::uint64_t second_armor = player.inventory.back().guid;
-		sim.handle_equip(player, net::equip_request{.guid = first_armor});
+		const std::uint64_t first_armor = player.inventory[player.inventory.size() - 2].id;
+		const std::uint64_t second_armor = player.inventory.back().id;
+		sim.handle_equip(player, net::equip_request{.row_id = first_armor});
 		from = notes.size();
-		sim.handle_equip(player, net::equip_request{.guid = second_armor});
+		sim.handle_equip(player, net::equip_request{.row_id = second_armor});
 		check(recording.count(fire_point::item_unequipped, cause(unequip_cause::displaced), from, first_armor) == 1 &&
 		          recording.count(fire_point::item_unequipped, any, from) == 1,
 		      "item fire points: an equip that takes a worn piece's slot unequips it as displaced, once");
 		from = notes.size();
-		sim.handle_unequip(player, net::unequip_request{.guid = second_armor});
+		sim.handle_unequip(player, net::unequip_request{.row_id = second_armor});
 		check(recording.count(fire_point::item_unequipped, cause(unequip_cause::requested), from, second_armor) == 1,
 		      "item fire points: taking a piece off passes the funnel as requested");
-		sim.handle_equip(player, net::equip_request{.guid = second_armor});
+		sim.handle_equip(player, net::equip_request{.row_id = second_armor});
 		from = notes.size();
 		sim.wear_item(player, *sim.find_inventory_item(player, second_armor), armor_durability);
 		check(recording.count(fire_point::item_unequipped, cause(unequip_cause::broken), from, second_armor) == 1,
@@ -285,7 +295,7 @@ namespace hb::server
 		player.shop_id = static_cast<std::uint32_t>(shop->id);
 		from = notes.size();
 		sim.handle_shop_sell(player,
-		                     net::shop_sell_request{.npc_guid = keeper_guid, .guid = first_armor, .quantity = whole_stack});
+		                     net::shop_sell_request{.npc_guid = keeper_guid, .row_id = first_armor, .quantity = whole_stack});
 		sim.self_test_land_shop_sales(); // HB-0885: the sale landed, so its credit is spendable
 		check(recording.count(fire_point::item_departing, cause(item_departure::sold), from, first_armor) == 1 &&
 		          recording.count(fire_point::gold_gaining, cause(gold_source::sale), from) == 1 &&
@@ -302,7 +312,7 @@ namespace hb::server
 		                                    .buyback_id = static_cast<std::uint64_t>(player.buyback_pool.back().id)});
 		check(recording.count(fire_point::item_arrived, cause(item_origin::bought_back), from) == 1,
 		      "item fire points: a buy-back arrives as bought_back");
-		const std::uint64_t bought_back = player.inventory.back().guid;
+		const std::uint64_t bought_back = player.inventory.back().id;
 		const std::size_t rows_before_buy = player.inventory.size();
 		from = notes.size();
 		sim.handle_shop_buy(player, net::shop_buy_request{.npc_guid = keeper_guid,
@@ -315,24 +325,24 @@ namespace hb::server
 
 		// 5. DROP and PICK UP: an item, gold, and a worn piece (taken off as it goes).
 		from = notes.size();
-		sim.handle_drop(player, net::drop_item_request{.guid = bought_back, .quantity = whole_stack});
+		sim.handle_drop(player, net::drop_item_request{.row_id = bought_back, .quantity = whole_stack});
 		check(recording.count(fire_point::item_departing, cause(item_departure::dropped), from, bought_back) == 1,
 		      "item fire points: a drop departs as dropped");
 		from = notes.size();
 		sim.handle_pickup(player, net::pickup_request{});
 		check(recording.count(fire_point::item_arrived, cause(item_origin::picked_up), from) == 1,
 		      "item fire points: a pickup arrives as picked_up");
-		const std::uint64_t picked = player.inventory.back().guid;
+		const std::uint64_t picked = player.inventory.back().id;
 		const auto purse = std::find_if(player.inventory.begin(), player.inventory.end(),
 		                                [&rig](const net::inventory_item& item)
 		                                { return static_cast<int>(item.item_id) == rig.items.gold_item_id(); });
-		const std::uint64_t purse_guid = purse != player.inventory.end() ? purse->guid : 0;
+		const std::uint64_t purse_row_id = purse != player.inventory.end() ? purse->id : 0;
 		const std::int64_t purse_held = purse != player.inventory.end() ? static_cast<std::int64_t>(purse->quantity) : 0;
 		from = notes.size();
-		sim.handle_drop(player, net::drop_item_request{.guid = purse_guid, .quantity = whole_stack});
+		sim.handle_drop(player, net::drop_item_request{.row_id = purse_row_id, .quantity = whole_stack});
 		sim.handle_pickup(player, net::pickup_request{});
-		check(purse_guid != 0 &&
-		          recording.count(fire_point::item_departing, cause(item_departure::dropped), from, purse_guid) == 1 &&
+		check(purse_row_id != 0 &&
+		          recording.count(fire_point::item_departing, cause(item_departure::dropped), from, purse_row_id) == 1 &&
 		          recording.count(fire_point::gold_gaining, cause(gold_source::pickup), from) == 1 &&
 		          std::any_of(notes.begin() + static_cast<std::ptrdiff_t>(from), notes.end(),
 		                      [purse_held](const fire_point_note& note)
@@ -340,9 +350,9 @@ namespace hb::server
 		          recording.count(fire_point::item_arrived, cause(item_origin::picked_up), from) == 1,
 		      "item fire points: picked-up gold passes grant_gold as a pickup for the whole pile, and its new stack "
 		      "arrives as picked_up");
-		sim.handle_equip(player, net::equip_request{.guid = picked});
+		sim.handle_equip(player, net::equip_request{.row_id = picked});
 		from = notes.size();
-		sim.handle_drop(player, net::drop_item_request{.guid = picked, .quantity = whole_stack});
+		sim.handle_drop(player, net::drop_item_request{.row_id = picked, .quantity = whole_stack});
 		check(recording.count(fire_point::item_unequipped, cause(unequip_cause::removed), from, picked) == 1 &&
 		          recording.count(fire_point::item_departing, cause(item_departure::dropped), from, picked) == 1 &&
 		          index_of(fire_point::item_unequipped, picked) < index_of(fire_point::item_departing, picked),
@@ -353,26 +363,26 @@ namespace hb::server
 		const auto new_purse = std::find_if(player.inventory.begin(), player.inventory.end(),
 		                                    [&rig](const net::inventory_item& item)
 		                                    { return static_cast<int>(item.item_id) == rig.items.gold_item_id(); });
-		const std::uint64_t new_purse_guid = new_purse != player.inventory.end() ? new_purse->guid : 0;
+		const std::uint64_t new_purse_row_id = new_purse != player.inventory.end() ? new_purse->id : 0;
 		write_unit spend_unit = atomic_unit(unit_shop_buy);
 		const bool spent = sim.spend_gold(player, sim.player_gold(player), spend_unit);
-		check(spent && new_purse_guid != 0 &&
-		          recording.count(fire_point::item_departing, cause(item_departure::spent), from, new_purse_guid) == 1,
+		check(spent && new_purse_row_id != 0 &&
+		          recording.count(fire_point::item_departing, cause(item_departure::spent), from, new_purse_row_id) == 1,
 		      "item fire points: gold paid out to the last coin departs its stack as spent");
 
 		// 7. LOGOUT: every row still held departs unloaded, once, after the map is left.
 		std::vector<std::uint64_t> held;
 		for (const net::inventory_item& item : player.inventory)
 		{
-			held.push_back(item.guid);
+			held.push_back(item.id);
 		}
 		from = notes.size();
 		sim.service_clients(monotonic_seconds());
 		bool each_once = !held.empty();
-		for (const std::uint64_t guid : held)
+		for (const std::uint64_t row_id : held)
 		{
 			each_once = each_once &&
-			            recording.count(fire_point::item_departing, cause(item_departure::unloaded), from, guid) == 1;
+			            recording.count(fire_point::item_departing, cause(item_departure::unloaded), from, row_id) == 1;
 		}
 		check(each_once && recording.count(fire_point::item_departing, any, from) == held.size() &&
 		          recording.count(fire_point::map_left, cause(map_change_reason::logout), from) == 1 &&

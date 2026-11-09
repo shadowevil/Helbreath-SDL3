@@ -26,14 +26,14 @@ namespace hb::client
 	using hb::shared::net::mail_reason;
 	using hb::shared::net::mail_sender_kind;
 
-	// The letter being written: the fields as typed, the gold and the bag items (by guid) it will carry.
+	// The letter being written: the fields as typed, the gold and the bag items (by row_id) it will carry.
 	struct mail_draft
 	{
 		std::string recipient;
 		std::string subject;
 		std::string body;
 		std::int64_t gold = 0;
-		std::vector<std::uint64_t> item_guids;
+		std::vector<std::uint64_t> item_row_ids;
 		bool as_gm = false;
 		// moves with every change made outside the dialog (a reply, a clear after a send), so the open fields reload
 		std::uint64_t revision = 0;
@@ -106,9 +106,9 @@ namespace hb::client
 		// a traveler sends no player mail; a GM in GM mode still sends GM mail
 		[[nodiscard]] bool viewer_traveler() const { return m_viewer_traveler && m_viewer_traveler(); }
 		[[nodiscard]] bool viewer_may_write() const { return !viewer_traveler() || viewer_gm_mode(); }
-		[[nodiscard]] const panel_item* bag_item(std::uint64_t guid) const
+		[[nodiscard]] const panel_item* bag_item(std::uint64_t row_id) const
 		{
-			return m_find_bag_item ? m_find_bag_item(guid) : nullptr;
+			return m_find_bag_item ? m_find_bag_item(row_id) : nullptr;
 		}
 		// the gold item, `amount` of it, drawn and tooltipped like any attachment (nullopt while the cache lacks it)
 		[[nodiscard]] std::optional<panel_item> gold_item(std::int64_t amount) const
@@ -120,7 +120,7 @@ namespace hb::client
 		// --- what the dialog asks for (the world screen sends them) ---
 		void request_inbox() const;
 		void request_open(std::uint64_t letter_id) const;
-		void request_take(std::uint64_t letter_id, std::uint64_t item_guid);
+		void request_take(std::uint64_t letter_id, std::uint64_t item_row_id);
 		// `returns`: the letter still carries attachments and goes back to `sender` (the dialog confirmed it)
 		void request_delete(std::uint64_t letter_id, bool returns, std::string sender);
 		// The draft as it stands. The server answers only once the letter is stored, so the draft stays whole and
@@ -132,13 +132,13 @@ namespace hb::client
 
 		std::function<void()> m_on_inbox;
 		std::function<void(std::uint64_t letter_id)> m_on_open;
-		std::function<bool(std::uint64_t letter_id, std::uint64_t item_guid)> m_on_take; // false = not sent
+		std::function<bool(std::uint64_t letter_id, std::uint64_t item_row_id)> m_on_take; // false = not sent
 		std::function<void(std::uint64_t letter_id)> m_on_delete;
 		std::function<bool(const mail_draft& draft)> m_on_send; // false = not sent (offline): nothing waits
 		std::function<bool()> m_viewer_gm_mode;
 		std::function<std::int64_t()> m_viewer_gold;
 		std::function<bool()> m_viewer_traveler;
-		std::function<const panel_item*(std::uint64_t guid)> m_find_bag_item;
+		std::function<const panel_item*(std::uint64_t row_id)> m_find_bag_item;
 		std::function<std::optional<panel_item>(std::int64_t amount)> m_gold_item;
 		std::function<int()> m_wearer_sex;
 
@@ -176,11 +176,11 @@ namespace hb::client
 		struct pending_take
 		{
 			std::uint64_t letter_id = 0;
-			std::uint64_t item_guid = 0; // mail_take_gold for the gold
+			std::uint64_t item_row_id = 0; // mail_take_gold for the gold
 		};
 		std::deque<pending_take> m_pending_takes;
 		std::optional<answer> m_held_take;
-		std::uint64_t m_held_guid = 0;
+		std::uint64_t m_held_row_id = 0;
 		void publish(answer said); // the answer the dialog and the status feed see
 		void release_held_take(const letter_view* resent);
 		std::uint64_t m_revision = 0;

@@ -476,7 +476,7 @@ namespace hb::shared::db
 		// What every counting call (insert, update, remove, count, max_of, ...) answers when it failed.
 		static constexpr std::int64_t failed_call = -1;
 
-		// The generated id of an insert that leaves an AUTO_INCREMENT key out (characters.id, player_items.guid); after
+		// The generated id of an insert that leaves an AUTO_INCREMENT key out (characters.id, player_items.id); after
 		// any other insert it is unspecified - test only for -1, which is failure.
 		std::int64_t insert(const std::string& table, const fields& values);
 

@@ -371,7 +371,8 @@ namespace hb::client
 	{
 		using resource = hb::shared::net::cache_resource;
 		tooltip_key key;
-		key.guid = item.guid;
+		key.row_id = item.row_id;
+		key.uiid = item.uiid;
 		key.item_id = item.item_id;
 		key.affix_id = item.affix_id;
 		key.color_id = item.color_id;
@@ -470,6 +471,15 @@ namespace hb::client
 			lang::inject(text, "{text}", rich_text::escape(description));
 			rows.push_back(row_spec{row_kind::description, std::move(text), {}, ui_colors::tooltip_faint});
 		}
+#ifdef _DEBUG
+		// HB-0898: a whole copy's identity, for testing; a stack (uiid 0) has none
+		if (item.uiid != 0)
+		{
+			std::string text = lang::localized("item.tooltip.uiid");
+			lang::inject(text, "{uiid}", std::to_string(item.uiid));
+			rows.push_back(row_spec{row_kind::line, std::move(text), {}, ui_colors::secondary_ink});
+		}
+#endif
 		return rows;
 	}
 
@@ -673,15 +683,15 @@ namespace hb::client
 	}
 
 	void inventory_panel::render_held_tooltip(renderer& target, screen_context& ctx, const tooltip_style::scope& tip,
-	                                          std::span<const panel_item> items, std::uint64_t held_guid)
+	                                          std::span<const panel_item> items, std::uint64_t held_row_id)
 	{
-		if (held_guid == 0)
+		if (held_row_id == 0)
 		{
 			return;
 		}
 		for (const panel_item& item : items)
 		{
-			if (item.guid == held_guid)
+			if (item.row_id == held_row_id)
 			{
 				render_item_tooltip(target, ctx, tip, item, true);
 				return;

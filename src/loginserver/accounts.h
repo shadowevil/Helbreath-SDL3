@@ -188,7 +188,7 @@ namespace hb::server::login
 		[[nodiscard]] std::vector<hb::shared::net::character_summary>
 		characters_of(std::int64_t account_id);
 		// HB-0885 (D9), inside delete_character's transaction: the character's whole items leave with it - equipment
-		// keeps its provenance as destroyed, the rest loses it (its buy-back rows go first, their key points there) -
+		// keeps its provenance as destroyed, the rest loses it (its buy-back and bag rows go first, their keys point there) -
 		// and its flags and quarantined copies keep their rows with the character unnamed. False on a failed call.
 		[[nodiscard]] bool settle_deleted_items(std::int64_t character_id);
 

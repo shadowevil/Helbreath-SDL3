@@ -892,8 +892,8 @@ namespace hb::server
 		constexpr int armor_id = 990'401;
 		constexpr int potion_id = 990'402;
 		constexpr int heal_effect_id = 990'411;
-		constexpr std::uint64_t armor_guid = 399'401;
-		constexpr std::uint64_t potion_guid = 399'402;
+		constexpr std::uint64_t armor_row_id = 399'401;
+		constexpr std::uint64_t potion_row_id = 399'402;
 		constexpr int heal_points = 5;
 		constexpr int armor_durability = 10;
 		constexpr int wear = 3;
@@ -974,10 +974,10 @@ namespace hb::server
 		player.stats.level = roomy_level(sim.m_levels); // no level-up moves the experience or the pools read below
 		player.experience = 0;
 		player.item_scripts = &sim.m_scripts; // as world entry sets it
-		const auto hold = [&player](std::uint64_t guid, int item_id, std::uint32_t quantity, bool worn)
+		const auto hold = [&player](std::uint64_t row_id, int item_id, std::uint32_t quantity, bool worn)
 		{
 			net::inventory_item item;
-			item.guid = guid;
+			item.id = row_id;
 			item.item_id = static_cast<std::uint32_t>(item_id);
 			item.quantity = quantity;
 			item.location = worn ? location_equipped : location_inventory;
@@ -1007,7 +1007,7 @@ namespace hb::server
 			sim.m_scripts.self_test_replace_registry(std::move(registry));
 			for (const net::inventory_item& item : player.inventory)
 			{
-				sim.m_scripts.build_item(item.guid, static_cast<int>(item.item_id));
+				sim.m_scripts.build_item(script_key_of(item), static_cast<int>(item.item_id));
 			}
 			journal.calls.clear();
 		};
@@ -1019,7 +1019,7 @@ namespace hb::server
 		};
 
 		// player_on_gain_experience through grant_experience: world, then map, then worn item, each edit carried.
-		hold(armor_guid, armor_id, 1, true);
+		hold(armor_row_id, armor_id, 1, true);
 		const sc::hook_id gaining = sc::hook_id::player_on_gain_experience;
 		install(with_add(gaining, world_add), with_add(gaining, map_add), with_add(gaining, item_add), armor_id);
 		const std::uint64_t before = player.experience;
@@ -1142,29 +1142,35 @@ namespace hb::server
 
 		// THE ITEM HOOKS, on the instance's own table.
 		player.inventory.clear();
-		hold(armor_guid, armor_id, 1, false);
-		hold(potion_guid, potion_id, 1, false);
+		hold(armor_row_id, armor_id, 1, false);
+		hold(potion_row_id, potion_id, 1, false);
+		// HB-0898: a probe names an item by its script key (a whole item's uiid, a stack's tagged row id)
+		const auto key_of = [&sim, &player](std::uint64_t row_id)
+		{
+			const auto found = sim.find_inventory_item(player, row_id);
+			return found != player.inventory.end() ? script_key_of(*found) : std::uint64_t{0};
+		};
 		// item_before_equip: cancel refuses the equip.
 		sc::probe_config refuse = probe_on(journal, sc::hook_bit(sc::hook_id::item_before_equip));
 		refuse.cancel_to = true;
 		install(std::nullopt, std::nullopt, refuse, armor_id);
-		sim.handle_equip(player, net::equip_request{.guid = armor_guid});
+		sim.handle_equip(player, net::equip_request{.row_id = armor_row_id});
 		const std::vector<sc::probe_call> equips = calls_of(journal, sc::hook_id::item_before_equip);
-		check(sim.find_inventory_item(player, armor_guid)->location == location_inventory && equips.size() == 1 &&
-		          equips.front().subject == armor_guid && equips.front().kind == armor_id,
+		check(sim.find_inventory_item(player, armor_row_id)->location == location_inventory && equips.size() == 1 &&
+		          equips.front().subject == key_of(armor_row_id) && equips.front().kind == armor_id,
 		      "hooks (items): item_before_equip fires on the item and its cancel refuses the equip");
 		// An end_chain with no cancel refuses nothing: the equip goes.
 		sc::probe_config ended = probe_on(journal, sc::hook_bit(sc::hook_id::item_before_equip));
 		ended.flow = sc::hook_flow::end_chain;
 		install(std::nullopt, std::nullopt, ended, armor_id);
-		sim.handle_equip(player, net::equip_request{.guid = armor_guid});
-		check(sim.find_inventory_item(player, armor_guid)->location == location_equipped,
+		sim.handle_equip(player, net::equip_request{.row_id = armor_row_id});
+		check(sim.find_inventory_item(player, armor_row_id)->location == location_equipped,
 		      "hooks (items): an end_chain on item_before_equip changes nothing: the equip goes");
-		sim.handle_unequip(player, net::unequip_request{.guid = armor_guid});
+		sim.handle_unequip(player, net::unequip_request{.row_id = armor_row_id});
 		// item_after_unequip through the funnel, with its reason.
 		install(std::nullopt, std::nullopt, probe_on(journal, sc::hook_bit(sc::hook_id::item_after_unequip)), armor_id);
-		sim.handle_equip(player, net::equip_request{.guid = armor_guid});
-		sim.handle_unequip(player, net::unequip_request{.guid = armor_guid});
+		sim.handle_equip(player, net::equip_request{.row_id = armor_row_id});
+		sim.handle_unequip(player, net::unequip_request{.row_id = armor_row_id});
 		const std::vector<sc::probe_call> offs = calls_of(journal, sc::hook_id::item_after_unequip);
 		check(offs.size() == 1 && offs.front().cause == static_cast<std::int64_t>(sc::unequip_reason::taken_off),
 		      "hooks (items): item_after_unequip fires through the one unequip funnel with its reason");
@@ -1172,23 +1178,23 @@ namespace hb::server
 		sc::probe_config light = probe_on(journal, sc::hook_bit(sc::hook_id::item_on_lose_durability));
 		light.amount_to = wear_edit;
 		install(std::nullopt, std::nullopt, light, armor_id);
-		sim.handle_equip(player, net::equip_request{.guid = armor_guid});
-		sim.wear_item(player, *sim.find_inventory_item(player, armor_guid), wear);
+		sim.handle_equip(player, net::equip_request{.row_id = armor_row_id});
+		sim.wear_item(player, *sim.find_inventory_item(player, armor_row_id), wear);
 		const std::vector<sc::probe_call> wears = calls_of(journal, sc::hook_id::item_on_lose_durability);
-		check(sim.find_inventory_item(player, armor_guid)->current_durability == armor_durability - wear_edit &&
+		check(sim.find_inventory_item(player, armor_row_id)->current_durability == armor_durability - wear_edit &&
 		          wears.size() == 1 && wears.front().base == wear,
 		      "hooks (items): item_on_lose_durability's wear is what wears");
 		sc::probe_config tough = probe_on(journal, sc::hook_bit(sc::hook_id::item_on_lose_durability));
 		tough.amount_to = 0;
 		install(std::nullopt, std::nullopt, tough, armor_id);
-		sim.wear_item(player, *sim.find_inventory_item(player, armor_guid), wear);
-		check(sim.find_inventory_item(player, armor_guid)->current_durability == armor_durability - wear_edit,
+		sim.wear_item(player, *sim.find_inventory_item(player, armor_row_id), wear);
+		check(sim.find_inventory_item(player, armor_row_id)->current_durability == armor_durability - wear_edit,
 		      "hooks (items): item_on_lose_durability at 0 wears nothing");
 		// item_broken as it reaches 0, before it is taken off as broken.
 		install(std::nullopt, std::nullopt,
 		        probe_on(journal, sc::hook_bit(sc::hook_id::item_after_break) | sc::hook_bit(sc::hook_id::item_after_unequip)),
 		        armor_id);
-		sim.wear_item(player, *sim.find_inventory_item(player, armor_guid), armor_durability);
+		sim.wear_item(player, *sim.find_inventory_item(player, armor_row_id), armor_durability);
 		check(journal.calls.size() == 2 && journal.calls[0].hook == sc::hook_id::item_after_break &&
 		          journal.calls[1].hook == sc::hook_id::item_after_unequip &&
 		          journal.calls[1].cause == static_cast<std::int64_t>(sc::unequip_reason::broken),
@@ -1200,11 +1206,11 @@ namespace hb::server
 		install(std::nullopt, std::nullopt, keep, potion_id);
 		player.max_hp = pool;
 		player.current_hp = wounded;
-		sim.handle_use_item(player, net::use_item_request{.guid = potion_guid}, now);
+		sim.handle_use_item(player, net::use_item_request{.row_id = potion_row_id}, now);
 		const std::vector<sc::probe_call> uses = calls_of(journal, sc::hook_id::item_before_use);
-		const bool kept = sim.find_inventory_item(player, potion_guid) != player.inventory.end();
+		const bool kept = sim.find_inventory_item(player, potion_row_id) != player.inventory.end();
 		check(player.current_hp == wounded + heal_points && kept && uses.size() == 1 && uses.front().flag &&
-		          uses.front().subject == potion_guid && uses.front().kind == potion_id,
+		          uses.front().subject == key_of(potion_row_id) && uses.front().kind == potion_id,
 		      std::format("hooks (items): item_before_use fires before the effect, and use_up false keeps the potion (hp {} "
 		                  "from {}, kept {}, {} calls)",
 		                  player.current_hp, wounded, kept, uses.size()));
@@ -1213,9 +1219,9 @@ namespace hb::server
 		skip.amount_to = 0;
 		install(std::nullopt, std::nullopt, skip, potion_id);
 		player.current_hp = wounded;
-		sim.handle_use_item(player, net::use_item_request{.guid = potion_guid}, now);
+		sim.handle_use_item(player, net::use_item_request{.row_id = potion_row_id}, now);
 		check(kept && calls_of(journal, sc::hook_id::item_before_use).size() == 1 && player.current_hp == wounded &&
-		          sim.find_inventory_item(player, potion_guid) == player.inventory.end(),
+		          sim.find_inventory_item(player, potion_row_id) == player.inventory.end(),
 		      "hooks (items): apply_effect false skips the effect, and the potion is spent as use_up stood");
 
 		// THE MAP HOOKS: world, then the map's, with the player, the map and the reason.
@@ -1266,7 +1272,7 @@ namespace hb::server
 		constexpr std::uint32_t lined_guid = creature_guid_base + 39'953;
 		constexpr std::uint32_t player_id = 3995;
 		constexpr std::int64_t player_character = 39'951;
-		constexpr std::uint64_t held_guid = 399'501;
+		constexpr std::uint64_t held_row_id = 399'501;
 		constexpr int pool = 1000;
 		constexpr int blow = 25;
 		constexpr int swing_low = 5; // a spread, so the seeded roll decides the swing
@@ -1417,16 +1423,17 @@ namespace hb::server
 		sim.m_scripts.self_test_replace_registry(std::move(items_registry));
 		player.item_scripts = &sim.m_scripts;
 		net::inventory_item held;
-		held.guid = held_guid;
+		held.id = held_row_id;
 		held.item_id = static_cast<std::uint32_t>(item_id);
 		held.quantity = 1;
 		player.inventory = {held};
-		const bool none_before = sim.m_scripts.item_table(held_guid) == nullptr;
+		const std::uint64_t held_key = script_key_of(held);
+		const bool none_before = sim.m_scripts.item_table(held_key) == nullptr;
 		sim.on_content_reloaded(content_group::items);
-		const bool built = sim.m_scripts.item_table(held_guid) != nullptr;
+		const bool built = sim.m_scripts.item_table(held_key) != nullptr;
 		sim.m_scripts.registry().find(sc::item_script_id::probe_first)->record_fault("dropped by the self-test");
 		sim.on_content_reloaded(content_group::items);
-		check(none_before && built && sim.m_scripts.item_table(held_guid) == nullptr,
+		check(none_before && built && sim.m_scripts.item_table(held_key) == nullptr,
 		      "hooks (gaps): an items reload builds a held item's script instance, and tears down a dropped one");
 
 		// 4. A SPELL A SCRIPT NAMES IS CHECKED AT BOOT: a wrong name or a missing id faults that script alone.

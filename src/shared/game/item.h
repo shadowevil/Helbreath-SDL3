@@ -298,6 +298,14 @@ namespace hb::shared::game
 		buyback_history = 3,
 		quarantined = 4,
 		destroyed = 5, // a destroyed piece of equipment, kept for the record
+		folded = 6,    // HB-0898: its type became stackable, so it folded into a stack; the uiid is retired
+	};
+
+	// HB-0898: a whole item's identity (hb_player item_provenance.uiid), minted once and never re-issued; 0 = none,
+	// a stack. A distinct type so it never mixes with a player_items row id.
+	enum class item_uiid : std::uint32_t
+	{
+		none = 0,
 	};
 
 	// WHEN a configured item effect fires (item_effects.trigger_type); none = never (an unused row).

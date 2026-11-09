@@ -252,7 +252,7 @@ namespace hb::client
 		auto inv = std::make_unique<inventory_dialog>();
 		inv->set_wearer_sex(m_player.look().sex);
 		// Drag moves and double-click equips; the move applies optimistically so the icon does not snap back.
-		inv->set_move_handler([this](std::uint64_t guid, int x, int y, int z)
+		inv->set_move_handler([this](std::uint64_t row_id, int x, int y, int z)
 		                      {
 			                      if (m_player_dead)
 			                      {
@@ -261,7 +261,7 @@ namespace hb::client
 			                      }
 			                      for (panel_item& owned : m_owned_items)
 			                      {
-				                      if (owned.guid == guid)
+				                      if (owned.row_id == row_id)
 				                      {
 					                      owned.pos_x = x;
 					                      owned.pos_y = y;
@@ -269,13 +269,13 @@ namespace hb::client
 					                      break;
 				                      }
 			                      }
-			                      send_inventory_move(guid, x, y, z);
+			                      send_inventory_move(row_id, x, y, z);
 		                      });
 		// a double-click names no slot: the server chooses
-		inv->set_equip_handler([this](std::uint64_t guid)
-		                       { send_equip(guid, static_cast<std::uint8_t>(hb::shared::game::equip_position::none)); });
+		inv->set_equip_handler([this](std::uint64_t row_id)
+		                       { send_equip(row_id, static_cast<std::uint8_t>(hb::shared::game::equip_position::none)); });
 		// double-clicking a consumable uses it (drink a potion -> heal); the server runs the effect + consumes it.
-		inv->set_use_handler([this](std::uint64_t guid) { send_use_item(guid); });
+		inv->set_use_handler([this](std::uint64_t row_id) { send_use_item(row_id); });
 		// with a shop open, a double-click sells (or fills the repair slot) exactly like dropping the item on the shop
 		// (same confirm/picker/refusals)
 		inv->set_double_click_handler([this](const drag_payload& payload)
@@ -293,14 +293,14 @@ namespace hb::client
 			                              return shop->accept_bag_double_click(payload, m_context);
 		                              });
 		// the bag is a drop target too: dropping a WORN item (dragged off the Character doll) here unequips it.
-		inv->set_unequip_handler([this](std::uint64_t guid) { send_unequip(guid); });
+		inv->set_unequip_handler([this](std::uint64_t row_id) { send_unequip(row_id); });
 		// a warehouse row dropped on the bag is a take (HB-0896); Shift moves the whole row with no prompt
 		inv->set_warehouse_take_handler(
-			[this](std::uint64_t guid, bool whole)
+			[this](std::uint64_t row_id, bool whole)
 			{
 				if (const auto* warehouse = m_dialogs.find_as<warehouse_dialog>(dialog_id::warehouse))
 				{
-					request_warehouse_take(warehouse->active_tab_page(), guid, whole);
+					request_warehouse_take(warehouse->active_tab_page(), row_id, whole);
 				}
 			});
 		return inv;
@@ -311,9 +311,9 @@ namespace hb::client
 		auto sheet = std::make_unique<character_sheet_dialog>();
 		// taking a worn item off (double-click a slot, or drag it to the bag) sends an unequip; dragging a bag
 		// item onto the window equips it; the live look / items / banner / stats are fed each frame from update().
-		sheet->set_unequip_handler([this](std::uint64_t guid) { send_unequip(guid); });
-		sheet->set_equip_handler([this](std::uint64_t guid, std::uint8_t target_slot)
-		                        { send_equip(guid, target_slot); });
+		sheet->set_unequip_handler([this](std::uint64_t row_id) { send_unequip(row_id); });
+		sheet->set_equip_handler([this](std::uint64_t row_id, std::uint8_t target_slot)
+		                        { send_equip(row_id, target_slot); });
 		// HB-0771: the Attributes tab's Apply submits the staged per-stat batch; the server validates + recomputes +
 		// re-sends the truth (stats_updated)
 		sheet->set_allocate_handler([this](const std::array<int, hb::shared::net::character_stat_count>& deltas)

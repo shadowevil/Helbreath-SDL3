@@ -266,7 +266,7 @@ namespace hb::client
 		{
 			// a stack with every unit held is passed over for the next one (HB-0834)
 			if (item.item_type != static_cast<int>(game::item_type::consumable)
-			    || m_dialogs.broker().reservations().disabled(item.guid, item.quantity))
+			    || m_dialogs.broker().reservations().disabled(item.row_id, item.quantity))
 			{
 				continue;
 			}
@@ -276,7 +276,7 @@ namespace hb::client
 					effect_id != game::no_item_effect ? m_context.content.item_effect_of(effect_id) : nullptr;
 				if (effect != nullptr && static_cast<game::item_effect>(effect->kind) == kind)
 				{
-					send_use_item(item.guid);
+					send_use_item(item.row_id);
 					return;
 				}
 			}

@@ -20,7 +20,7 @@ namespace hb::client
 	// and handed to the drop target that accepts it on release (or the world-drop seam).
 	struct drag_payload
 	{
-		std::uint64_t guid = 0; // durable item-instance id (all the unequip / move / drop senders need)
+		std::uint64_t row_id = 0; // durable item-instance id (all the unequip / move / drop senders need)
 		std::uint16_t display_id = 0; // catalog display id (kept for a future re-resolve of the icon)
 		int item_id = 0;              // gameplay definition id: the icon's tint (HB-0450)
 		std::uint16_t color_id = 0;   // HB-0597: this copy's dye (0 = the definition's tint)

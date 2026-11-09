@@ -543,3 +543,9 @@ no grouping; the typed `Query` has both but only over entity member pointers. Ra
 ~225-800 ms (plan-dependent) vs read-all ~258 ms. Ask: `aggregate_rows(...)` returning a `RowSet`, integer SUM as int64,
 the typed API's ONLY_FULL_GROUP_BY refusal. Our side meanwhile: the HB-0887 server-wide audit waits; the per-move
 ledger ships without it.
+
+## Added 2026-11-08, from HB-0898 (item uiid split)
+
+**R53 - hold back a UNIQUE index on a column the same run adds until after the after_columns migrations (medium). Not filed; the user forwards it.**
+
+Report: `schemata_reports/2026-11-08-hold-back-unique-on-new-column.md`. Our usage: runtime `add_table` models, qualified tables, SCH-0044 after_columns migrations, vendored rc.28. A new column's keys and CHECKs are held back, its UNIQUE index is not: raw MySQL gives 1062 Duplicate entry '0' before the backfill, and the index applies after it. Ask: hold the UNIQUE back like a CHECK. Our side meanwhile: `item_provenance.uiid` ships with a plain index; UNIQUE waits for the release.

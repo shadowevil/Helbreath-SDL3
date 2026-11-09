@@ -240,13 +240,13 @@ namespace hb::server::scripts
 		return table != nullptr && (table->subscribed() & hook_bit(id)) != 0 ? table : nullptr;
 	}
 
-	hook_table* script_host::item_hooks(std::uint64_t guid, hook_id id)
+	hook_table* script_host::item_hooks(std::uint64_t item_key, hook_id id)
 	{
 		if ((m_item_hooks & hook_bit(id)) == 0)
 		{
 			return nullptr;
 		}
-		hook_table* table = item_table(guid);
+		hook_table* table = item_table(item_key);
 		return table != nullptr && (table->subscribed() & hook_bit(id)) != 0 ? table : nullptr;
 	}
 
@@ -373,19 +373,19 @@ namespace hb::server::scripts
 
 	// --- items, maps and the world ---
 
-	void script_host::build_item(std::uint64_t guid, int item_id)
+	void script_host::build_item(std::uint64_t item_key, int item_id)
 	{
 		item_script_entry* entry = m_registry.item_script_of(item_id);
 		if (entry == nullptr)
 		{
 			return;
 		}
-		const instance_key key{.durable_id = guid, .persisted = true};
+		const instance_key key{.durable_id = item_key, .persisted = true};
 		hook_table table(m_cost);
 		if (table.add_instance(*entry, key, saved_state_of(*entry, key)))
 		{
 			m_item_hooks |= table.subscribed();
-			m_items.insert_or_assign(guid, std::move(table));
+			m_items.insert_or_assign(item_key, std::move(table));
 		}
 	}
 
@@ -397,7 +397,7 @@ namespace hb::server::scripts
 		{
 			item_script_entry* wanted = m_registry.item_script_of(item.item_id);
 			wanted = wanted != nullptr && !wanted->faulted() ? wanted : nullptr;
-			const hook_table* table = item_table(item.guid);
+			const hook_table* table = item_table(item.item_key);
 			const script_entry* built = table != nullptr && !table->instances().empty()
 			                                ? table->instances().front().entry
 			                                : nullptr;
@@ -405,28 +405,28 @@ namespace hb::server::scripts
 			{
 				continue;
 			}
-			destroy_item(item.guid);
-			build_item(item.guid, item.item_id);
+			destroy_item(item.item_key);
+			build_item(item.item_key, item.item_id);
 			++changed;
 		}
 		return changed;
 	}
 
-	void script_host::destroy_item(std::uint64_t guid)
+	void script_host::destroy_item(std::uint64_t item_key)
 	{
 		if (!m_items.empty())
 		{
-			m_items.erase(guid);
+			m_items.erase(item_key);
 		}
 	}
 
-	hook_table* script_host::item_table(std::uint64_t guid)
+	hook_table* script_host::item_table(std::uint64_t item_key)
 	{
 		if (m_items.empty())
 		{
 			return nullptr;
 		}
-		const auto found = m_items.find(guid);
+		const auto found = m_items.find(item_key);
 		return found != m_items.end() ? &found->second : nullptr;
 	}
 
@@ -454,7 +454,7 @@ namespace hb::server::scripts
 		{
 			visit(table);
 		}
-		for (const auto& [guid, table] : m_items)
+		for (const auto& [item_key, table] : m_items)
 		{
 			visit(table);
 		}

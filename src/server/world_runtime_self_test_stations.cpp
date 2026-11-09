@@ -31,12 +31,12 @@ namespace hb::server
 		constexpr std::int64_t station_type_id = 990'660;  // outside every seeded gameobjects id
 		constexpr int kit_item_id = 990'660;                // outside every seeded item id
 		constexpr int kit_effect_id = 990'660;              // outside every seeded item_effects id
-		constexpr std::uint64_t kit_guid = 990'660;
+		constexpr std::uint64_t kit_row_id = 990'660;
 		constexpr std::uint64_t plain_guid = 990'661;       // an item that places nothing
 		constexpr int plain_item_id = 990'661;
-		// HB-0670 fixture ids, grepped unused across src/server and src/shared on 2026-10-19: 990680 (item, guid), 60680.
+		// HB-0670 fixture ids, grepped unused across src/server and src/shared on 2026-10-19: 990680 (item, row id), 60680.
 		constexpr int gated_kit_item_id = 990'680;          // a kit whose use needs a profession (HB-0670)
-		constexpr std::uint64_t gated_kit_guid = 990'680;
+		constexpr std::uint64_t gated_kit_row_id = 990'680;
 		constexpr std::uint16_t gated_profession_id = 60'680;  // a u16 on the wire; outside every seeded professions id
 		constexpr int lifetime_seconds = 300;
 		constexpr double now = 1000.0;
@@ -49,7 +49,7 @@ namespace hb::server
 		constexpr std::int64_t player_character = 90'660;
 		constexpr std::int64_t other_character = 90'661;
 		constexpr std::int64_t minted_row_floor = 660'000;
-		constexpr std::int64_t minted_guid_floor = 661'000;
+		constexpr std::int64_t minted_row_id_floor = 661'000;
 		constexpr std::uint32_t full_remaining_ms = lifetime_seconds * 1000;
 		constexpr std::uint32_t tail_ms = 5000;
 
@@ -80,7 +80,7 @@ namespace hb::server
 			return check.ok();
 		}
 		world_runtime& sim = *rig.sim;
-		static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
+		static_cast<void>(sim.m_item_ids.self_test_seed(minted_row_id_floor));
 		static_cast<void>(sim.m_placed_object_ids.seed(minted_row_floor));
 		sim.m_now_seconds = now;
 		sim.m_clients.reserve(2); // held by reference below
@@ -117,17 +117,17 @@ namespace hb::server
 			sim.self_test_enter_player(player_id, player_character, field->identity, centre.x, centre.y);
 		client_session& other = sim.self_test_enter_player(other_id, other_character, field->identity, centre.x,
 		                                                   centre.y + 1);
-		const auto hold = [](client_session& holder, std::uint64_t guid, int item_id)
+		const auto hold = [](client_session& holder, std::uint64_t row_id, int item_id)
 		{
 			net::inventory_item item;
-			item.guid = guid;
+			item.id = row_id;
 			item.item_id = static_cast<std::uint32_t>(item_id);
 			item.location = location_inventory;
 			holder.inventory.push_back(item);
 		};
-		hold(player, kit_guid, kit_item_id);
+		hold(player, kit_row_id, kit_item_id);
 		hold(player, plain_guid, plain_item_id);
-		hold(player, gated_kit_guid, gated_kit_item_id);
+		hold(player, gated_kit_row_id, gated_kit_item_id);
 		const auto notice_sent = [](client_session& who, std::size_t mark, net::notice_code code)
 		{
 			for (const net::message& sent : self_test_queued_messages(who, mark))
@@ -152,48 +152,48 @@ namespace hb::server
 			}
 			return entries;
 		};
-		const auto place = [&sim, &player](std::uint64_t guid, int x, int y, double at)
+		const auto place = [&sim, &player](std::uint64_t row_id, int x, int y, double at)
 		{
 			sim.m_now_seconds = at; // the lifetimes bundle counts from the loop's clock
-			sim.handle_place_gameobject(player, net::place_gameobject_request{guid, static_cast<std::int16_t>(x),
+			sim.handle_place_gameobject(player, net::place_gameobject_request{row_id, static_cast<std::int16_t>(x),
 			                                                                  static_cast<std::int16_t>(y)}, at);
 		};
 		const game::map_data* tiles = maps.map_of(map_id);
 
 		// 1. THE REFUSALS, each with its notice and nothing placed.
 		std::size_t mark = player.conn.queued_bytes().size();
-		place(kit_guid, centre.x + 2, centre.y, now);
+		place(kit_row_id, centre.x + 2, centre.y, now);
 		check(notice_sent(player, mark, net::notice_code::placement_not_adjacent) && sim.m_placed_objects.empty(),
 		      "placed objects: a tile two away is refused as placement_not_adjacent");
 		mark = player.conn.queued_bytes().size();
-		place(kit_guid, centre.x, centre.y, now);
+		place(kit_row_id, centre.x, centre.y, now);
 		check(notice_sent(player, mark, net::notice_code::placement_not_adjacent) && sim.m_placed_objects.empty(),
 		      "placed objects: the player's own tile is no neighbour: placement_not_adjacent");
 		mark = player.conn.queued_bytes().size();
-		place(kit_guid, centre.x, centre.y + 1, now);
+		place(kit_row_id, centre.x, centre.y + 1, now);
 		check(notice_sent(player, mark, net::notice_code::placement_blocked) && sim.m_placed_objects.empty(),
 		      "placed objects: a tile another player stands on is refused as placement_blocked");
 		other.dead = true;
 		sim.sync_tile(other); // a corpse leaves the index, so only the corpse rule can refuse now
 		mark = player.conn.queued_bytes().size();
-		place(kit_guid, centre.x, centre.y + 1, now);
+		place(kit_row_id, centre.x, centre.y + 1, now);
 		check(notice_sent(player, mark, net::notice_code::placement_blocked) && sim.m_placed_objects.empty(),
 		      "placed objects: a tile with a corpse on it is refused as placement_blocked");
 		other.dead = false;
 		sim.self_test_place(other, centre.x - 1, centre.y - 1);
 		mark = player.conn.queued_bytes().size();
 		place(plain_guid, centre.x + 1, centre.y, now);
-		place(kit_guid + 100, centre.x + 1, centre.y, now); // a guid the player does not hold
+		place(kit_row_id + 100, centre.x + 1, centre.y, now); // a row id the player does not hold
 		check(player.conn.queued_bytes().size() == mark && sim.m_placed_objects.empty(),
-		      "placed objects: an item that places nothing and an unheld guid are dropped without a word");
+		      "placed objects: an item that places nothing and an unheld row are dropped without a word");
 		player.dead = true;
-		place(kit_guid, centre.x + 1, centre.y, now);
+		place(kit_row_id, centre.x + 1, centre.y, now);
 		player.dead = false;
 		check(sim.m_placed_objects.empty(), "placed objects: a dead player places nothing");
 
 		// 2. A VALID PLACEMENT: the object appears (blocking its tile), its lifetime follows, the kit is kept.
 		mark = player.conn.queued_bytes().size();
-		place(kit_guid, centre.x + 1, centre.y, now);
+		place(kit_row_id, centre.x + 1, centre.y, now);
 		check(sim.m_placed_objects.size() == 1, "placed objects: a free neighbour tile takes the object");
 		const std::uint32_t first_id = sim.m_placed_objects.empty() ? 0 : sim.m_placed_objects.begin()->first;
 		const std::vector<net::placed_object_lifetime_entry> first_lifetimes = lifetimes_sent(player, mark);
@@ -202,10 +202,10 @@ namespace hb::server
 		          first_lifetimes.size() == 1 && first_lifetimes[0].object_id == first_id &&
 		          first_lifetimes[0].remaining_ms == full_remaining_ms &&
 		          first_lifetimes[0].flags == net::placed_object_flag_yours &&
-		          find_inventory_item(player, kit_guid) != player.inventory.end(),
+		          find_inventory_item(player, kit_row_id) != player.inventory.end(),
 		      "placed objects: the object blocks its tile, streams with its lifetime flagged as the owner's, and the kit stays");
 		mark = player.conn.queued_bytes().size();
-		place(kit_guid, centre.x + 1, centre.y, now);
+		place(kit_row_id, centre.x + 1, centre.y, now);
 		check(notice_sent(player, mark, net::notice_code::placement_blocked) && sim.m_placed_objects.size() == 1,
 		      "placed objects: a tile an object already holds is refused as placement_blocked");
 
@@ -221,17 +221,17 @@ namespace hb::server
 		// 2b. THROTTLE and STATION LOCK (HB-0660 review): a second placement inside 1 s, or one at a station, is dropped.
 		constexpr double inside_throttle = 0.5;
 		mark = player.conn.queued_bytes().size();
-		place(kit_guid, centre.x - 1, centre.y, now + inside_throttle);
+		place(kit_row_id, centre.x - 1, centre.y, now + inside_throttle);
 		check(sim.m_placed_objects.size() == 1 && player.conn.queued_bytes().size() == mark,
 		      "placed objects: a placement inside the 1 s throttle is dropped without a word");
 		player.station_locked = true;
-		place(kit_guid, centre.x - 1, centre.y, now + 1.0);
+		place(kit_row_id, centre.x - 1, centre.y, now + 1.0);
 		player.station_locked = false;
 		check(sim.m_placed_objects.size() == 1, "placed objects: nothing is placed while at a station");
 
 		// 3. ONE PER OWNER: a second placement sends the first into the 5 s tail and tells every viewer.
 		mark = player.conn.queued_bytes().size();
-		place(kit_guid, centre.x - 1, centre.y, now + 1.0);
+		place(kit_row_id, centre.x - 1, centre.y, now + 1.0);
 		check(sim.m_placed_objects.size() == 2, "placed objects: a second placement stands beside the first");
 		std::uint32_t second_id = 0;
 		for (const auto& [object_id, state] : sim.m_placed_objects)
@@ -273,7 +273,7 @@ namespace hb::server
 		      "placed objects: the despawned object's tail ends; viewers have it vanish");
 
 		// 6. THE FULL LIFETIME: a fresh placement lasts its 300 s, then goes on the tick.
-		place(kit_guid, centre.x + 1, centre.y, now + 10.0);
+		place(kit_row_id, centre.x + 1, centre.y, now + 10.0);
 		sim.tick_placed_objects(now + 10.0 + lifetime_seconds - 2.0);
 		check(sim.m_placed_objects.size() == 1, "placed objects: an object outlives 298 of its 300 s");
 		sim.tick_placed_objects(now + 10.0 + lifetime_seconds + 1.0);
@@ -287,13 +287,13 @@ namespace hb::server
 		player.gm_available = true;
 		player.role_level = hb::shared::game::gm_role_level;
 		constexpr std::uint16_t gated_durability = 3;
-		const auto gated_held = find_inventory_item(player, gated_kit_guid);
+		const auto gated_held = find_inventory_item(player, gated_kit_row_id);
 		gated_held->max_durability = gated_durability;
 		gated_held->current_durability = gated_durability;
 		const std::size_t bag_before = player.inventory.size();
 		mark = player.conn.queued_bytes().size();
-		place(gated_kit_guid, centre.x + 1, centre.y, gated_at);
-		sim.handle_use_item(player, net::use_item_request{.guid = gated_kit_guid}, gated_at);
+		place(gated_kit_row_id, centre.x + 1, centre.y, gated_at);
+		sim.handle_use_item(player, net::use_item_request{.row_id = gated_kit_row_id}, gated_at);
 		std::size_t gated_notices = 0;
 		bool gated_names_profession = true;
 		for (const net::message& sent : self_test_queued_messages(player, mark))
@@ -305,14 +305,14 @@ namespace hb::server
 				gated_names_profession = gated_names_profession && notice->subject_item_id == gated_profession_id;
 			}
 		}
-		const auto gated_after = find_inventory_item(player, gated_kit_guid);
+		const auto gated_after = find_inventory_item(player, gated_kit_row_id);
 		check(gated_after != player.inventory.end() && player.inventory.size() == bag_before &&
 		          gated_after->quantity == 1 && gated_after->current_durability == gated_durability,
 		      "placed objects: a refused gated kit stays in the bag with its quantity and durability untouched");
 		check(sim.m_placed_objects.empty() && gated_notices == 2 && gated_names_profession,
 		      "placed objects: an unlearned profession refuses the placement and the plain use (GM too), naming the profession");
 		player.professions.push_back(net::profession_skill_entry{.profession_id = gated_profession_id});
-		place(gated_kit_guid, centre.x + 1, centre.y, gated_at + 2.0);
+		place(gated_kit_row_id, centre.x + 1, centre.y, gated_at + 2.0);
 		check(sim.m_placed_objects.size() == 1, "placed objects: once the profession is learned the same kit places");
 		player.professions.clear();
 		sim.tick_placed_objects(gated_at + 2.0 + lifetime_seconds + 1.0); // expire it: the map object must go too
@@ -324,7 +324,7 @@ namespace hb::server
 		sim.m_placed_objects.clear();
 		static_cast<void>(maps.replace_gameobjects(served));
 		mark = player.conn.queued_bytes().size();
-		place(kit_guid, centre.x + 1, centre.y, now + 400.0);
+		place(kit_row_id, centre.x + 1, centre.y, now + 400.0);
 		check(sim.m_placed_objects.empty(), "placed objects: a kit whose type the catalog lacks places nothing");
 		return check.ok();
 	}
@@ -409,7 +409,7 @@ namespace hb::server
 			return check.ok();
 		}
 		world_runtime& sim = *rig.sim;
-		static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
+		static_cast<void>(sim.m_item_ids.self_test_seed(minted_row_id_floor));
 		static_cast<void>(sim.m_placed_object_ids.seed(minted_row_floor));
 		sim.m_now_seconds = now;
 		sim.m_clients.reserve(1);
@@ -480,10 +480,10 @@ namespace hb::server
 		constexpr int test_hp = 100; // the default session holds 1 hp, which the hit checks below would kill
 		player.max_hp = test_hp;
 		player.current_hp = test_hp;
-		const auto hold = [&player](std::uint64_t guid, int item_id, std::uint32_t quantity)
+		const auto hold = [&player](std::uint64_t row_id, int item_id, std::uint32_t quantity)
 		{
 			net::inventory_item item;
-			item.guid = guid;
+			item.id = row_id;
 			item.item_id = static_cast<std::uint32_t>(item_id);
 			item.quantity = quantity;
 			item.location = location_inventory;

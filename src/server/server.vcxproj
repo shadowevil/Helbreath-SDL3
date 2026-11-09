@@ -83,6 +83,7 @@
     <ClCompile Include="stack_ledger.cpp" />
     <ClCompile Include="world_runtime_provenance.cpp" />
     <ClCompile Include="world_runtime_self_test_provenance.cpp" />
+    <ClCompile Include="world_runtime_self_test_item_uiid.cpp" />
     <ClCompile Include="world_runtime_ledger.cpp" />
     <ClCompile Include="world_runtime_ledger_open.cpp" />
     <ClCompile Include="world_runtime_ledger_audit.cpp" />

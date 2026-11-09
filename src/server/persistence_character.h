@@ -200,7 +200,8 @@ namespace hb::server
 	// One hb_player.player_items row.
 	struct stored_item
 	{
-		std::int64_t guid = 0;
+		std::int64_t row_id = 0;          // player_items.id
+		item_uiid uiid = item_uiid::none; // HB-0898: its provenance link (a whole copy); none = a stack
 		std::int64_t item_id = 0;
 		std::int64_t quantity = 0;
 		std::int64_t location = 0;
@@ -253,7 +254,7 @@ namespace hb::server
 		std::int64_t sold_at = 0;
 		std::uint16_t color_id = 0; // HB-0603: the sold copy's dye, kept by the buy-back copy; 0 = the type's own
 		std::optional<hb::shared::game::item_affix_roll> affix; // HB-0840: the sold copy's affix, kept by the buy-back
-		std::optional<std::int64_t> item_uid; // HB-0885: a whole copy's stable id; nullopt = a stackable (or unadopted)
+		item_uiid uiid = item_uiid::none; // HB-0885/0898: a whole copy's uiid (its link); none = a stack (or unadopted)
 	};
 
 	// One hb_player character_friends or character_ignores row, with the listed character's name (HB-0563).
@@ -275,7 +276,7 @@ namespace hb::server
 		std::vector<stored_mastery> masteries;
 		std::vector<stored_profession> professions; // HB-0645
 		std::vector<std::int64_t> known_recipe_ids; // HB-0834: hb_player character_recipes, the private book
-		item_presence presence; // HB-0885: the bag's and the pool's ids as provenance, ground and buy-back hold them
+		item_presence presence; // HB-0885: the bag's and the pool's uiids, as provenance and every holder link them
 		std::vector<stored_balance> ledger; // HB-0887: the bag's (kind 1) and the pool rows' (kind 5) balances
 		std::vector<buyback_pool_row> buyback;
 		// HB-0478: the stored role and the account's gate, both as stored; the enter validates the level against
@@ -314,7 +315,7 @@ namespace hb::server
 		std::vector<stored_storage_row> rows;  // in the order the read returned them
 		std::int64_t shared_stage = 0;         // accounts.warehouse_stage
 		std::optional<std::int64_t> created_at; // accounts.created_at (HB-0889); nullopt where a scripted store lacks it
-		item_presence presence;                // the rows' guids against provenance, ground and buy-back
+		item_presence presence;                // the rows' uiids against provenance and every holder
 		std::vector<stored_balance> ledger;    // the account's storage balances (ledger kind 2)
 	};
 	// Never throws: any failure, a malformed cell included, is loaded = false.

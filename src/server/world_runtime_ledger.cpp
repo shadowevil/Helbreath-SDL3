@@ -439,7 +439,7 @@ namespace hb::server
 		for (const hb::shared::net::inventory_item& item : session.inventory)
 		{
 			const bool carried = item.location == location_inventory || item.location == location_equipped;
-			if (carried && static_cast<int>(item.item_id) == item_id && !session.item_affixes.contains(item.guid))
+			if (carried && static_cast<int>(item.item_id) == item_id && !session.item_affixes.contains(item.id))
 			{
 				held += static_cast<std::int64_t>(item.quantity);
 			}
@@ -499,7 +499,7 @@ namespace hb::server
 			{
 				continue;
 			}
-			const bool stack = pooled->item_id == item_id && !pooled->affix.has_value() && !pooled->item_uid.has_value();
+			const bool stack = pooled->item_id == item_id && !pooled->affix.has_value() && pooled->uiid == item_uiid::none;
 			return stack ? pooled->quantity : 0;
 		}
 		return std::nullopt; // its seller is not here (or the row was bought back whole)
@@ -669,7 +669,7 @@ namespace hb::server
 				                                        const bool carried = held.location == location_inventory ||
 				                                                             held.location == location_equipped;
 				                                        return carried && static_cast<int>(held.item_id) == item_id &&
-				                                               !session->item_affixes.contains(held.guid);
+				                                               !session->item_affixes.contains(held.id);
 			                                        });
 			if (stack == session->inventory.end())
 			{
@@ -682,7 +682,7 @@ namespace hb::server
 		}
 		if (change > 0)
 		{
-			static_cast<void>(grant_item(*session, *def, static_cast<int>(change), def->max_durability, m_item_guids,
+			static_cast<void>(grant_item(*session, *def, static_cast<int>(change), def->max_durability, m_item_ids,
 			                             stamp, unit, item_origin::granted));
 		}
 		send_inventory_snapshot(*session); // silent: the bag simply shows what it holds
@@ -837,7 +837,7 @@ namespace hb::server
 		for (const hb::shared::net::inventory_item& held : session.inventory)
 		{
 			const bool carried = held.location == location_inventory || held.location == location_equipped;
-			if (!carried || session.item_affixes.contains(held.guid))
+			if (!carried || session.item_affixes.contains(held.id))
 			{
 				continue;
 			}
@@ -849,7 +849,7 @@ namespace hb::server
 			const ledger_account row = buyback_of(pooled.id);
 			m_ledger.mark_loaded(row);
 			std::map<std::int64_t, std::int64_t> pooled_actual;
-			if (!pooled.affix.has_value() && !pooled.item_uid.has_value())
+			if (!pooled.affix.has_value() && pooled.uiid == item_uiid::none)
 			{
 				pooled_actual[pooled.item_id] = pooled.quantity;
 			}

@@ -1983,7 +1983,7 @@ namespace hb::client
 	{
 		nlohmann::json fishing;
 		fishing["armed"] = m_item_use_state == item_use_state::fishing;
-		fishing["rod_guid"] = m_fishing_rod_guid;
+		fishing["rod_row_id"] = m_fishing_rod_row_id;
 		fishing["seq"] = m_fishing_seq;
 		fishing["struck"] = m_fishing_struck;
 		// the line as the bobber shows it: none, floating (a nibble included) or under (the pull window)

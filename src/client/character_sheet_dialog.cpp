@@ -382,7 +382,7 @@ namespace hb::client
 			if (const int order = equip_layer_order(item.worn_slot); order >= best_order)
 			{
 				best_order = order;
-				hit = item.guid;
+				hit = item.row_id;
 			}
 		}
 		return hit;
@@ -396,19 +396,19 @@ namespace hb::client
 			if (s.area.contains(local_x, local_y))
 			{
 				const panel_item* worn = equipped_in(s.equip_position);
-				return worn != nullptr ? worn->guid : 0;
+				return worn != nullptr ? worn->row_id : 0;
 			}
 		}
 		return doll_item_at(local_x, local_y, ctx);
 	}
 
 	// (see .claude/design/decisions/character-window-and-equip.md)
-	void character_sheet_dialog::begin_equip_drag(std::uint64_t guid, screen_context& ctx)
+	void character_sheet_dialog::begin_equip_drag(std::uint64_t row_id, screen_context& ctx)
 	{
 		const panel_item* worn = nullptr;
 		for (const panel_item& item : m_items)
 		{
-			if (item.guid == guid)
+			if (item.row_id == row_id)
 			{
 				worn = &item;
 				break;
@@ -420,11 +420,11 @@ namespace hb::client
 			worn != nullptr ? item_catalog::frame_for(worn->display_id, sex, false) : item_catalog::no_frame;
 		if (worn == nullptr || inventory_frame == item_catalog::no_frame)
 		{
-			m_armed_guid = 0;
+			m_armed_row_id = 0;
 			return;
 		}
 		drag_payload payload;
-		payload.guid = worn->guid;
+		payload.row_id = worn->row_id;
 		payload.display_id = worn->display_id;
 		payload.item_id = worn->item_id;
 		payload.color_id = worn->color_id;
@@ -438,15 +438,15 @@ namespace hb::client
 		const hb::shared::sprite_sheet::sprite_frame f =
 			ctx.item_atlases[item_catalog::inventory_atlas_sprite].get_frame(static_cast<std::size_t>(inventory_frame));
 		begin_item_drag(payload, f.logical_width() / 2 + f.pivot_x, f.logical_height() / 2 + f.pivot_y);
-		m_drag_guid = guid;
-		m_armed_guid = 0;
+		m_drag_row_id = row_id;
+		m_armed_row_id = 0;
 		m_hover_slot = -1; // no stale hover wash while the item is in flight
 	}
 
 	void character_sheet_dialog::cancel_drag()
 	{
-		m_drag_guid = 0;
-		m_armed_guid = 0;
+		m_drag_row_id = 0;
+		m_armed_row_id = 0;
 	}
 
 	bool character_sheet_dialog::can_accept_drop(const drag_payload& payload, int local_x, int local_y) const
@@ -482,7 +482,7 @@ namespace hb::client
 		{
 			target_slot = static_cast<std::uint8_t>(cell_at(local_x, local_y));
 		}
-		m_on_equip(payload.guid, target_slot);
+		m_on_equip(payload.row_id, target_slot);
 		return true;
 	}
 
@@ -502,7 +502,7 @@ namespace hb::client
 		std::vector<doll_overlay> overlays;
 		for (const panel_item& item : m_items)
 		{
-			if (item.guid == m_drag_guid)
+			if (item.row_id == m_drag_row_id)
 			{
 				continue; // the item being dragged off lifts off the doll - only its floating icon shows
 			}
@@ -513,7 +513,7 @@ namespace hb::client
 			{
 				continue;
 			}
-			overlays.push_back({frame, draw_x, draw_y, equip_layer_order(item.worn_slot), item.guid, item.display_id,
+			overlays.push_back({frame, draw_x, draw_y, equip_layer_order(item.worn_slot), item.row_id, item.display_id,
 			                    item_art::color_of_copy(ctx.content, item.item_id, item.color_id, item.affix_id)});
 		}
 		std::stable_sort(overlays.begin(), overlays.end(),
@@ -524,7 +524,7 @@ namespace hb::client
 				item_art::resolve(target, ctx.item_atlases, item_catalog::equip_atlas_sprite, o.display_id, o.frame,
 				                  o.color);
 			art.art->draw(target, art.frame, o.draw_x, o.draw_y);
-			if (o.guid == m_hover_worn_guid)
+			if (o.row_id == m_hover_worn_row_id)
 			{
 				art.art->draw_tinted_additive(target, art.frame, o.draw_x, o.draw_y,
 				                           ui_colors::item_hover_highlight);
@@ -629,7 +629,7 @@ namespace hb::client
 			return;
 		}
 		const panel_item* worn = equipped_in(equip_position);
-		if (worn == nullptr || worn->guid == m_drag_guid)
+		if (worn == nullptr || worn->row_id == m_drag_row_id)
 		{
 			return; // empty, or the item lifted off this slot for a drag (only its floating icon shows)
 		}
@@ -655,7 +655,7 @@ namespace hb::client
 			const int icon_x = cx - icon_w / 2 - f.pivot_x;
 			const int icon_y = cy - icon_h / 2 - f.pivot_y;
 			icons.draw(target, art.frame, icon_x, icon_y);
-			if (worn->guid == m_hover_worn_guid)
+			if (worn->row_id == m_hover_worn_row_id)
 			{
 				icons.draw_tinted_additive(target, art.frame, icon_x, icon_y,
 				                           ui_colors::item_hover_highlight);
@@ -902,9 +902,9 @@ namespace hb::client
 	                                                   const tooltip_style::scope& tip)
 	{
 		// mid-drag, the held item's tooltip (as the bag does); the manager scales this pass about the cursor
-		if (m_drag_guid != 0)
+		if (m_drag_row_id != 0)
 		{
-			inventory_panel::render_held_tooltip(target, ctx, tip, m_items, m_drag_guid);
+			inventory_panel::render_held_tooltip(target, ctx, tip, m_items, m_drag_row_id);
 			return;
 		}
 		if (active_page() == professions_page)
@@ -939,12 +939,12 @@ namespace hb::client
 			return;
 		}
 		// ...and if the cursor is instead over a piece drawn on the doll FIGURE (not a slot), show that item's
-		// tooltip too, the same way a hovered bag item does (m_hover_worn_guid is set for both slot + doll hover).
-		if (m_hover_worn_guid != 0)
+		// tooltip too, the same way a hovered bag item does (m_hover_worn_row_id is set for both slot + doll hover).
+		if (m_hover_worn_row_id != 0)
 		{
 			for (const panel_item& item : m_items)
 			{
-				if (item.guid == m_hover_worn_guid)
+				if (item.row_id == m_hover_worn_row_id)
 				{
 					inventory_panel::render_item_tooltip(target, ctx, tip, item);
 					return;
@@ -1016,30 +1016,30 @@ namespace hb::client
 		if (page == attributes_page)
 		{
 			m_hover_slot = -1; // the Character tab's hover never carries over
-			m_hover_worn_guid = 0;
+			m_hover_worn_row_id = 0;
 			return m_attributes_page.handle_event(incoming, ctx);
 		}
 		if (page == professions_page)
 		{
 			m_hover_slot = -1; // the Character tab's hover never carries over
-			m_hover_worn_guid = 0;
+			m_hover_worn_row_id = 0;
 			return m_professions.handle_event(incoming, ctx);
 		}
 		if (page == statistics_page)
 		{
 			m_hover_slot = -1;
-			m_hover_worn_guid = 0;
+			m_hover_worn_row_id = 0;
 			return m_statistics.handle_event(incoming, ctx);
 		}
 		// a live drag keeps move/release here; the release resolves the drop (the bag unequips, nothing else
 		// changes), and since m_items is never mutated there is no snap-back
-		if (m_drag_guid != 0 && is_mouse_event(incoming))
+		if (m_drag_row_id != 0 && is_mouse_event(incoming))
 		{
 			if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::left)
 			{
 				static_cast<void>(end_item_drag(ctx));
-				m_drag_guid = 0;
-				m_armed_guid = 0;
+				m_drag_row_id = 0;
+				m_armed_row_id = 0;
 			}
 			return true; // swallow everything else mid-drag
 		}
@@ -1050,7 +1050,7 @@ namespace hb::client
 		if (is_mouse_event(incoming) && incoming.type != event_type::mouse_wheel)
 		{
 			m_hover_slot = -1;
-			m_hover_worn_guid = 0;
+			m_hover_worn_row_id = 0;
 			m_hover_defense = false;
 			if (!page_has_open_popup(character_page))
 			{
@@ -1069,23 +1069,23 @@ namespace hb::client
 				}
 				// the worn item under the cursor (a filled slot OR the doll figure) lights up on BOTH the slot and
 				// the doll, the same way an inventory item highlights on hover.
-				m_hover_worn_guid = worn_item_at(incoming.x, incoming.y, ctx);
+				m_hover_worn_row_id = worn_item_at(incoming.x, incoming.y, ctx);
 			}
 		}
 		// an armed press becomes a drag past the threshold, so a stationary press can still double-click-unequip
-		if (m_armed_guid != 0 && incoming.type == event_type::mouse_move)
+		if (m_armed_row_id != 0 && incoming.type == event_type::mouse_move)
 		{
 			if (std::abs(incoming.x - m_drag_press_x) > drag_start_threshold ||
 			    std::abs(incoming.y - m_drag_press_y) > drag_start_threshold)
 			{
-				begin_equip_drag(m_armed_guid, ctx);
+				begin_equip_drag(m_armed_row_id, ctx);
 				return true;
 			}
 		}
 		// an armed press released without dragging is a click: drop the arm (the double-click latch has it)
-		if (m_armed_guid != 0 && incoming.type == event_type::mouse_button_up)
+		if (m_armed_row_id != 0 && incoming.type == event_type::mouse_button_up)
 		{
-			m_armed_guid = 0;
+			m_armed_row_id = 0;
 			return true;
 		}
 
@@ -1154,10 +1154,10 @@ namespace hb::client
 		{
 			// a single press on a worn item (resolved by the hover update above) ARMS a drag; empty space falls
 			// through so the base drags the whole window
-			const std::uint64_t worn_guid = m_hover_worn_guid;
-			if (worn_guid != 0)
+			const std::uint64_t worn_row_id = m_hover_worn_row_id;
+			if (worn_row_id != 0)
 			{
-				m_armed_guid = worn_guid; // armed = a worn item is held but the cursor has not moved past the threshold
+				m_armed_row_id = worn_row_id; // armed = a worn item is held but the cursor has not moved past the threshold
 				m_drag_press_x = incoming.x;
 				m_drag_press_y = incoming.y;
 				return true;
@@ -1166,11 +1166,11 @@ namespace hb::client
 		}
 
 		// double-click a worn piece (its slot or the doll figure) to take it off - the same hit test a press arms by
-		if (const std::uint64_t worn_guid = worn_item_at(incoming.x, incoming.y, ctx); worn_guid != 0)
+		if (const std::uint64_t worn_row_id = worn_item_at(incoming.x, incoming.y, ctx); worn_row_id != 0)
 		{
 			if (m_on_unequip)
 			{
-				m_on_unequip(worn_guid);
+				m_on_unequip(worn_row_id);
 			}
 			return true;
 		}
@@ -1243,7 +1243,7 @@ namespace hb::client
 	void character_sheet_dialog::cancel_page_press()
 	{
 		m_attributes_page.cancel_press();
-		m_armed_guid = 0; // no equip drag may begin from a press the modal took
+		m_armed_row_id = 0; // no equip drag may begin from a press the modal took
 		m_stat_panes.cancel_press();
 		m_professions.cancel_press();
 		m_statistics.cancel_press();

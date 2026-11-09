@@ -33,7 +33,7 @@ namespace hb::server
 		constexpr double now = 1000.0;
 		constexpr std::uint32_t player_id = 0x7F000834;
 		constexpr std::int64_t player_character = 90'834;
-		constexpr std::int64_t minted_guid_floor = 834'000;
+		constexpr std::int64_t minted_row_id_floor = 834'000;
 		// Fixture ids, outside every seeded row (990834..990849 grepped unused in src/ on 2026-11-02).
 		constexpr int bowl_item_id = 990'834;
 		constexpr int bowl_effect_id = 990'834;
@@ -47,13 +47,13 @@ namespace hb::server
 		constexpr std::int64_t discover_recipe_id = 990'841; // A x2, discover, skill 1
 		constexpr std::int64_t note_recipe_id = 990'842;     // B, note only, skill 300
 		constexpr std::int64_t hard_recipe_id = 990'843;     // C, discover, skill 300
-		constexpr std::uint64_t bowl_guid = 990'834;
-		constexpr std::uint64_t herb_a_guid = 990'835;
-		constexpr std::uint64_t herb_b_guid = 990'836;
-		constexpr std::uint64_t herb_c_guid = 990'837;
-		constexpr std::uint64_t note_guid = 990'839;
-		constexpr std::uint64_t second_note_guid = 990'844;
-		constexpr std::uint64_t far_guid = 990'845; // an item id the bag does not hold
+		constexpr std::uint64_t bowl_row_id = 990'834;
+		constexpr std::uint64_t herb_a_row_id = 990'835;
+		constexpr std::uint64_t herb_b_row_id = 990'836;
+		constexpr std::uint64_t herb_c_row_id = 990'837;
+		constexpr std::uint64_t note_row_id = 990'839;
+		constexpr std::uint64_t second_note_row_id = 990'844;
+		constexpr std::uint64_t far_row_id = 990'845; // an item id the bag does not hold
 		constexpr int hard_skill = 300;
 		constexpr int alchemy_skill_max = 400;
 		constexpr int alchemy_top_cost = 2500;
@@ -78,10 +78,10 @@ namespace hb::server
 		constexpr int unfreeze_effect_id = 990'853;
 		constexpr int ward_item_id = 990'854;
 		constexpr int ward_effect_id = 990'854;
-		constexpr std::uint64_t rejuvenate_guid = 990'852;
-		constexpr std::uint64_t unfreeze_guid = 990'853;
-		constexpr std::uint64_t ward_guid = 990'854;
-		constexpr std::uint64_t filler_guid_floor = 990'855'000; // the bag-filling stacks of the full-bag test
+		constexpr std::uint64_t rejuvenate_row_id = 990'852;
+		constexpr std::uint64_t unfreeze_row_id = 990'853;
+		constexpr std::uint64_t ward_row_id = 990'854;
+		constexpr std::uint64_t filler_row_id_floor = 990'855'000; // the bag-filling stacks of the full-bag test
 		constexpr int rejuvenate_percent = 15;
 		constexpr int pool_max = 200;
 		constexpr int hp_low = 10;
@@ -183,7 +183,7 @@ namespace hb::server
 			return check.ok();
 		}
 		world_runtime& sim = *rig.sim;
-		static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
+		static_cast<void>(sim.m_item_ids.self_test_seed(minted_row_id_floor));
 		sim.m_now_seconds = now;
 		sim.m_clients.reserve(1);
 		constexpr std::int64_t alchemy_id = game::profession_alchemy_id;
@@ -229,19 +229,19 @@ namespace hb::server
 		const game::tile_coord centre = field->centre;
 		client_session& player =
 			sim.self_test_enter_player(player_id, player_character, field->identity, centre.x, centre.y);
-		const auto hold = [&player](std::uint64_t guid, int item_id, std::uint32_t quantity)
+		const auto hold = [&player](std::uint64_t row_id, int item_id, std::uint32_t quantity)
 		{
 			net::inventory_item item;
-			item.guid = guid;
+			item.id = row_id;
 			item.item_id = static_cast<std::uint32_t>(item_id);
 			item.quantity = quantity;
 			item.location = location_inventory;
 			player.inventory.push_back(item);
 		};
-		hold(bowl_guid, bowl_item_id, 1);
-		hold(herb_a_guid, herb_a_id, herb_stock);
-		hold(herb_b_guid, herb_b_id, herb_stock);
-		hold(herb_c_guid, herb_c_id, herb_stock);
+		hold(bowl_row_id, bowl_item_id, 1);
+		hold(herb_a_row_id, herb_a_id, herb_stock);
+		hold(herb_b_row_id, herb_b_id, herb_stock);
+		hold(herb_c_row_id, herb_c_id, herb_stock);
 		const auto units = [&player](int item_id) { return bag_units_of(player, item_id); };
 		const auto notice_sent = [&player](std::size_t mark, net::notice_code code)
 		{
@@ -292,13 +292,13 @@ namespace hb::server
 				       recipe != op.values.end() && recipe->second == hb::shared::db::value{recipe_id};
 			});
 		};
-		const auto removes_item = [](const write_unit& unit, std::uint64_t guid)
+		const auto removes_item = [](const write_unit& unit, std::uint64_t row_id)
 		{
-			return std::ranges::any_of(unit.ops, [guid](const write_op& op)
+			return std::ranges::any_of(unit.ops, [row_id](const write_op& op)
 			{
 				const auto key = op.condition.find(std::string(player_items_key));
 				return op.kind == write_kind::remove && op.table == player_items_table && key != op.condition.end() &&
-				       key->second == hb::shared::db::value{static_cast<std::int64_t>(guid)};
+				       key->second == hb::shared::db::value{static_cast<std::int64_t>(row_id)};
 			});
 		};
 		// The one unit of `label` queued since `from`, or nullopt when none or more than one.
@@ -312,18 +312,18 @@ namespace hb::server
 			}
 			return *std::ranges::find_if(queued, labelled);
 		};
-		const auto use = [&sim, &player](std::uint64_t guid)
-		{ sim.handle_use_item(player, net::use_item_request{.guid = guid}, now); };
+		const auto use = [&sim, &player](std::uint64_t row_id)
+		{ sim.handle_use_item(player, net::use_item_request{.row_id = row_id}, now); };
 		const auto brew = [&sim, &player](std::vector<net::brew_slot> slots, std::uint16_t count, double at)
 		{
 			sim.handle_brew_request(
-				player, net::brew_request{.bowl_guid = bowl_guid, .count = count, .slots = std::move(slots)}, at);
+				player, net::brew_request{.bowl_row_id = bowl_row_id, .count = count, .slots = std::move(slots)}, at);
 		};
 		const std::vector<net::brew_slot> starter_slots{{.item_id = herb_b_id, .qty = 1}, {.item_id = herb_a_id, .qty = 1}};
 
 		// 4. OPENING (C.1): refused without Alchemy (55 naming it), opened with it; never consumed.
 		std::size_t mark = mark_now();
-		use(bowl_guid);
+		use(bowl_row_id);
 		check(notice_sent(mark, net::notice_code::placement_requires_profession) &&
 		          !first_of(self_test_queued_messages(player, mark), static_cast<net::alchemy_open*>(nullptr)).has_value(),
 		      "alchemy: the bowl without Alchemy answers notice 55 and opens nothing");
@@ -383,18 +383,18 @@ namespace hb::server
 		          net::known_recipes::deserialize(book.serialize()) == book,
 		      "alchemy book: known carries the starter's lines, the unknowns only their skills, the reagents every input");
 		mark = mark_now();
-		use(bowl_guid);
+		use(bowl_row_id);
 		const std::optional<net::alchemy_open> opened =
 			first_of(self_test_queued_messages(player, mark), static_cast<net::alchemy_open*>(nullptr));
-		check(opened.has_value() && opened->bowl_guid == bowl_guid && units(bowl_item_id) == 1,
-		      "alchemy: with Alchemy the bowl answers alchemy_open with its guid and is not consumed");
+		check(opened.has_value() && opened->bowl_row_id == bowl_row_id && units(bowl_item_id) == 1,
+		      "alchemy: with Alchemy the bowl answers alchemy_open with its row and is not consumed");
 
 		// 6. THE PROBE (C.3): types only, held items only; note-only answers nothing; one answer per 250 ms.
 		const auto probe = [&sim, &player, &first_of](std::uint8_t seq, std::vector<std::uint32_t> ids, double at)
 		{
 			const std::size_t from = player.conn.queued_bytes().size();
 			sim.handle_brew_probe(
-				player, net::brew_probe_request{.seq = seq, .bowl_guid = bowl_guid, .item_ids = std::move(ids)}, at);
+				player, net::brew_probe_request{.seq = seq, .bowl_row_id = bowl_row_id, .item_ids = std::move(ids)}, at);
 			return first_of(self_test_queued_messages(player, from), static_cast<net::brew_probe_result*>(nullptr));
 		};
 		double probe_at = now;
@@ -407,7 +407,7 @@ namespace hb::server
 		const auto maybe_answer = answer_of(2, {herb_a_id});
 		const auto note_answer = answer_of(3, {herb_b_id});
 		const auto hard_answer = answer_of(4, {herb_c_id});
-		const auto unheld_answer = answer_of(5, {static_cast<std::uint32_t>(far_guid)});
+		const auto unheld_answer = answer_of(5, {static_cast<std::uint32_t>(far_row_id)});
 		const auto unmatched_answer = answer_of(6, {herb_a_id, herb_c_id});
 		check(known_answer.has_value() && known_answer->answer == net::brew_probe_answer::known &&
 		          known_answer->recipe_id == starter_recipe_id && known_answer->seq == 1 && maybe_answer.has_value() &&
@@ -430,12 +430,12 @@ namespace hb::server
 		      "alchemy probe: probes inside 250 ms wait; the latest is answered when the interval ends");
 
 		// 7. THE NOTE (C.5): the profession, not the skill; consumed once; a second copy is refused 78 and kept.
-		hold(note_guid, note_item_id, 1);
-		hold(second_note_guid, note_item_id, 1);
+		hold(note_row_id, note_item_id, 1);
+		hold(second_note_row_id, note_item_id, 1);
 		mark = mark_now();
 		unit_from = unit_mark();
 		const hb::shared::util::unix_millis read_at = hb::shared::util::now_unix_millis();
-		use(note_guid);
+		use(note_row_id);
 		const std::optional<net::known_recipes> after_note =
 			first_of(self_test_queued_messages(player, mark), static_cast<net::known_recipes*>(nullptr));
 		const std::optional<write_unit> note_unit = only_unit(unit_from, unit_recipe_note);
@@ -443,7 +443,7 @@ namespace hb::server
 		          after_note->learned_how == net::recipe_learned_how::note && after_note->learned_recipe_id == note_recipe_id,
 		      "alchemy note: a note above the reader's skill records its recipe, is consumed and sends known_recipes(note)");
 		check(note_unit.has_value() && note_unit->atomic && note_unit->ops.size() == 2 &&
-		          inserts_recipe(*note_unit, note_recipe_id) && removes_item(*note_unit, note_guid) &&
+		          inserts_recipe(*note_unit, note_recipe_id) && removes_item(*note_unit, note_row_id) &&
 		          units_since(unit_from).size() == 1,
 		      "alchemy note: the recipe row and the spent note are ONE atomic unit, through the generic use path");
 		const auto note_cooldown = player.effect_cooldown_until_ms.find(static_cast<int>(game::item_effect::learn_recipe));
@@ -453,7 +453,7 @@ namespace hb::server
 		player.effect_cooldown_until_ms.clear(); // the next read is judged on its recipe, not the clock
 		mark = mark_now();
 		unit_from = unit_mark();
-		use(second_note_guid);
+		use(second_note_row_id);
 		check(notice_sent(mark, net::notice_code::recipe_already_known) && units(note_item_id) == 1 &&
 		          units_since(unit_from).empty(),
 		      "alchemy note: a note whose recipe is known is refused with 78, kept, and writes nothing");
@@ -473,7 +473,7 @@ namespace hb::server
 		      "alchemy gates: an unmatched mix answers 76, an above-skill recipe 77 (known or not); nothing is spent");
 		// Held before the match (PM ruling): an unheld mix answers 52 whether or not it names a recipe.
 		mark = mark_now();
-		brew({{.item_id = static_cast<std::uint32_t>(far_guid), .qty = 1}}, 1, now);
+		brew({{.item_id = static_cast<std::uint32_t>(far_row_id), .qty = 1}}, 1, now);
 		const bool unheld_unmatched = notice_sent(mark, net::notice_code::cook_missing_ingredients) &&
 		                              !notice_sent(mark, net::notice_code::brew_no_reaction);
 		mark = mark_now();
@@ -563,11 +563,11 @@ namespace hb::server
 		      "alchemy discovery: the recipe row lands in the brew's own atomic unit, with the inputs and the output");
 
 		// 12. THE BAG CHANGES UNDER A BREW (A.4 gates 1, 5, 6 at completion): refused, nothing consumed.
-		const auto take_out = [&player](std::uint64_t guid)
+		const auto take_out = [&player](std::uint64_t row_id)
 		{
-			const auto held = std::ranges::find(player.inventory, guid, &net::inventory_item::guid);
+			const auto held = std::ranges::find(player.inventory, row_id, &net::inventory_item::id);
 			const std::uint32_t quantity = held != player.inventory.end() ? held->quantity : 0;
-			std::erase_if(player.inventory, [guid](const net::inventory_item& item) { return item.guid == guid; });
+			std::erase_if(player.inventory, [row_id](const net::inventory_item& item) { return item.id == row_id; });
 			return quantity;
 		};
 		const auto refused_at_completion = [&](std::size_t from)
@@ -579,27 +579,27 @@ namespace hb::server
 		const int b_before = units(herb_b_id);
 		mark = mark_now();
 		brew(starter_slots, 1, at);
-		const std::uint32_t herb_a_held = take_out(herb_a_guid);
+		const std::uint32_t herb_a_held = take_out(herb_a_row_id);
 		at += after_brew;
 		sim.step_brewing(at);
 		check(refused_at_completion(mark) && notice_sent(mark, net::notice_code::cook_missing_ingredients) &&
 		          units(herb_b_id) == b_before,
 		      "alchemy job: an input gone from the bag at completion refuses the brew with 52, nothing consumed");
-		hold(herb_a_guid, herb_a_id, herb_a_held);
+		hold(herb_a_row_id, herb_a_id, herb_a_held);
 		const int a_before = units(herb_a_id);
 		mark = mark_now();
 		brew(starter_slots, 1, at);
-		static_cast<void>(take_out(bowl_guid));
+		static_cast<void>(take_out(bowl_row_id));
 		at += after_brew;
 		sim.step_brewing(at);
 		check(refused_at_completion(mark) && !notice_sent(mark, net::notice_code::cook_missing_ingredients) &&
 		          units(herb_a_id) == a_before && units(herb_b_id) == b_before,
 		      "alchemy job: the bowl gone from the bag at completion refuses the brew silently, nothing consumed");
-		hold(bowl_guid, bowl_item_id, 1);
+		hold(bowl_row_id, bowl_item_id, 1);
 		std::erase_if(player.inventory, [](const net::inventory_item& item) { return item.item_id == potion_id; });
 		mark = mark_now();
 		brew(starter_slots, 1, at);
-		std::uint64_t filler = filler_guid_floor;
+		std::uint64_t filler = filler_row_id_floor;
 		for (int slot = sim.bag_slots_used(player); slot < sim.m_ground.inventory_max; ++slot)
 		{
 			hold(filler++, herb_c_id, 1); // one slot each, so the potion has nowhere to go
@@ -609,7 +609,7 @@ namespace hb::server
 		check(refused_at_completion(mark) && notice_sent(mark, net::notice_code::cook_bag_full) &&
 		          units(herb_a_id) == a_before && units(herb_b_id) == b_before && units(potion_id) == 0,
 		      "alchemy job: a bag filled under the brew refuses it at completion with 53, nothing consumed");
-		std::erase_if(player.inventory, [](const net::inventory_item& item) { return item.guid >= filler_guid_floor; });
+		std::erase_if(player.inventory, [](const net::inventory_item& item) { return item.id >= filler_row_id_floor; });
 		mark = mark_now();
 		brew(starter_slots, 1, at);
 		const bool brewing_before_unlearn = player.brew.has_value();
@@ -664,12 +664,12 @@ namespace hb::server
 		define_item(rejuvenate_item_id, rejuvenate_effect_id);
 		define_item(unfreeze_item_id, unfreeze_effect_id);
 		define_item(ward_item_id, ward_effect_id);
-		hold(rejuvenate_guid, rejuvenate_item_id, 1);
+		hold(rejuvenate_row_id, rejuvenate_item_id, 1);
 		player.max_hp = pool_max;
 		player.current_hp = hp_low;
 		player.max_mp = pool_max;
 		player.current_mp = 0;
-		use(rejuvenate_guid);
+		use(rejuvenate_row_id);
 		constexpr int restored = pool_max * rejuvenate_percent / rejuvenate_percent_divisor;
 		check(player.current_hp == hp_low + restored && player.current_mp == restored && units(rejuvenate_item_id) == 0,
 		      "alchemy potions: rejuvenate 15 restores exactly 15% of max HP and of max MP, and is spent");
@@ -696,24 +696,24 @@ namespace hb::server
 		                             { return live.status_effect_id == status_id; }); };
 		player.statuses.push_back(fresh_active_status(chilled_status_id, 0, now + status_seconds,
 		                                              status_tick_seconds_of(untimed_tick_ms), status_source{}, now));
-		hold(unfreeze_guid, unfreeze_item_id, 1);
-		use(unfreeze_guid);
+		hold(unfreeze_row_id, unfreeze_item_id, 1);
+		use(unfreeze_row_id);
 		check(!holds_status(chilled_status_id) && units(unfreeze_item_id) == 0,
 		      "alchemy potions: unfreeze ends chilled and is spent");
 
 		player.statuses.clear();
 		player.statuses.push_back(fresh_active_status(defense_shield_status_id, 0, now + status_seconds,
 		                                              status_tick_seconds_of(untimed_tick_ms), status_source{}, now));
-		hold(ward_guid, ward_item_id, 1);
+		hold(ward_row_id, ward_item_id, 1);
 		mark = mark_now();
 		unit_from = unit_mark();
-		use(ward_guid);
+		use(ward_row_id);
 		check(notice_sent(mark, net::notice_code::already_protected) && units(ward_item_id) == 1 &&
 		          units_since(unit_from).empty() && holds_status(defense_shield_status_id),
 		      "alchemy potions: a ward potion under a live rival ward is refused with 19 and NOT spent");
 		player.statuses.clear();
 		mark = mark_now();
-		use(ward_guid);
+		use(ward_row_id);
 		check(units(ward_item_id) == 0 && !notice_sent(mark, net::notice_code::already_protected),
 		      "alchemy potions: with no rival ward the same potion casts and is spent");
 

@@ -371,8 +371,8 @@ namespace hb::server
 			constexpr std::uint32_t object_id_floor = 7940;
 			constexpr int potion_id = 990'794;
 			constexpr int heal_effect_id = 990'795;
-			constexpr std::uint64_t potion_guid = 794'001;
-			constexpr std::int64_t minted_guid_floor = 795'000;
+			constexpr std::uint64_t potion_row_id = 794'001;
+			constexpr std::int64_t minted_row_id_floor = 795'000;
 			constexpr int blow = 5;
 			constexpr double now = 10.0;
 
@@ -404,9 +404,9 @@ namespace hb::server
 			sim.m_statistics.open(root);
 			sim.m_clients.reserve(1);
 			sim.m_next_object_id = std::max(sim.m_next_object_id, object_id_floor);
-			static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
+			static_cast<void>(sim.m_item_ids.self_test_seed(minted_row_id_floor));
 			stored_item potion_row;
-			potion_row.guid = static_cast<std::int64_t>(potion_guid);
+			potion_row.row_id = static_cast<std::int64_t>(potion_row_id);
 			potion_row.item_id = potion_id;
 			potion_row.quantity = 1;
 			potion_row.location = static_cast<std::int64_t>(location_inventory);
@@ -477,7 +477,7 @@ namespace hb::server
 			const health_outcome summon_kill = sim.apply_health_delta(summon_victim, -last_hp, struck_by(player),
 			                                                          nullptr, now, damage_delivery::melee);
 			check(summon_kill.killed, "player statistics: a summoned creature dies to the blow (it counts as no kill)");
-			sim.handle_use_item(player, net::use_item_request{.guid = potion_guid}, now);
+			sim.handle_use_item(player, net::use_item_request{.row_id = potion_row_id}, now);
 			const int hp = player.current_hp;
 			// looked up again: the adds above may have moved the roster
 			const npc& killer_dummy = *sim.find_npc(dummy_guid);

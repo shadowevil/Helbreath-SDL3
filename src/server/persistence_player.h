@@ -3,6 +3,7 @@
 #include "persistence_unit.h"
 
 #include "shared/db/database.h"
+#include "shared/game/item.h"
 
 #include <cstdint>
 #include <string_view>
@@ -16,7 +17,7 @@ namespace hb::server
 
 	// The tables, named once for the builders below and the boot seed of their id sequences.
 	inline constexpr std::string_view player_items_table = "player_items";
-	inline constexpr std::string_view player_items_key = "guid";
+	inline constexpr std::string_view player_items_key = "id"; // HB-0898: the row's id, not the item's identity
 	inline constexpr std::string_view character_spells_table = "character_spells";
 	inline constexpr std::string_view character_masteries_table = "character_masteries";
 	inline constexpr std::string_view character_professions_table = "character_professions"; // HB-0645
@@ -70,11 +71,17 @@ namespace hb::server
 	// half-applied (sect. 3d).
 	[[nodiscard]] write_unit atomic_unit(std::string_view label);
 
-	// --- hb_player.player_items, keyed by guid ---
-	// `values` must not carry the guid; the builder adds it and keys the replay check on it.
-	[[nodiscard]] write_op item_row_insert(std::int64_t guid, hb::shared::db::fields values);
-	[[nodiscard]] write_op item_row_update(std::uint64_t guid, hb::shared::db::fields values);
-	[[nodiscard]] write_op item_row_remove(std::uint64_t guid);
+	// --- hb_player.player_items, keyed by id (the row id) ---
+	// `values` must carry neither the id nor the link; the builder adds both (the link NULL for item_uiid::none, a
+	// stack) and keys the replay check on the id. Call it through world_runtime::queue_item_row_insert, which holds
+	// the stack rule (check_link_rule).
+	[[nodiscard]] write_op item_row_insert(std::int64_t row_id, hb::shared::game::item_uiid link,
+	                                       hb::shared::db::fields values);
+	// An update never changes the link: a link entry in `values` is dropped and logged. item_row_link changes it.
+	[[nodiscard]] write_op item_row_update(std::uint64_t row_id, hb::shared::db::fields values);
+	// HB-0898: the row's item_provenance_id set (or, for item_uiid::none, cleared): the boot's S6 split only.
+	[[nodiscard]] write_op item_row_link(std::uint64_t row_id, hb::shared::game::item_uiid link);
+	[[nodiscard]] write_op item_row_remove(std::uint64_t row_id);
 
 	// --- hb_player.character_spells: the id is generated, so the replay check keys on the unique pair ---
 	[[nodiscard]] write_op spell_row_insert(std::int64_t account_id, std::int64_t character_id, int spell_id);

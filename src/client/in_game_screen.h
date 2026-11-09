@@ -1962,26 +1962,26 @@ namespace hb::client
 		bool drop_item_on_player_tile(const drag_payload& payload);
 		// The quantity a bag/equipped item holds (0 if not found) - drives the "is this a stack?" branch that opens
 		// the amount picker instead of the plain confirm.
-		[[nodiscard]] int item_bag_quantity(std::uint64_t guid) const;
+		[[nodiscard]] int item_bag_quantity(std::uint64_t row_id) const;
 		// the same minus the units windows hold (HB-0834): drop, sell and the pickers act on these
-		[[nodiscard]] int item_free_quantity(std::uint64_t guid);
+		[[nodiscard]] int item_free_quantity(std::uint64_t row_id);
 		// Queue the drop and update the bag optimistically; the server's inventory_update corrects a rejection.
-		void perform_drop(std::uint64_t guid, int quantity);
+		void perform_drop(std::uint64_t row_id, int quantity);
 		// The drop-confirm modal's result: apply "don't ask again" (turns the warn setting off + persists) and, if
 		// confirmed, drop the pending item.
 		void on_drop_confirm(bool confirmed, bool dont_ask_again);
 		// Open + configure the amount-picker for the pending item's stack (1..count).
-		void open_drop_quantity(std::uint64_t guid);
+		void open_drop_quantity(std::uint64_t row_id);
 		// The amount-picker modal's result: if confirmed, drop `quantity` of the pending item.
 		void on_drop_quantity(bool confirmed, int quantity);
 		// The confirmation prompt for an owned item ("Drop <name>?"), or a generic prompt when the name is unknown.
-		[[nodiscard]] rich_text::template_text drop_confirm_message(std::uint64_t guid) const;
-		std::uint64_t m_pending_drop_guid = 0; // the item awaiting the drop-confirm modal's decision (0 = none)
+		[[nodiscard]] rich_text::template_text drop_confirm_message(std::uint64_t row_id) const;
+		std::uint64_t m_pending_drop_row_id = 0; // the item awaiting the drop-confirm modal's decision (0 = none)
 		// Selling a stack reuses the same picker (its own callback): open it for the pending item, then on confirm
 		// send the sell request for `quantity`. A single item sells at once with no picker.
-		void open_sell_quantity(std::uint64_t guid);
+		void open_sell_quantity(std::uint64_t row_id);
 		void on_sell_quantity(bool confirmed, int quantity);
-		std::uint64_t m_pending_sell_guid = 0; // the stacked item awaiting the sell amount-picker's decision (0 = none)
+		std::uint64_t m_pending_sell_row_id = 0; // the stacked item awaiting the sell amount-picker's decision (0 = none)
 		// Draws the combat-feedback overlay (above the world): each creature's name label and the floating
 		// damage numbers. Drawn crisp in the UI layer, positioned from each creature's silhouette top.
 		void draw_entity_overlays(renderer& target, double extra_seconds);
@@ -3016,15 +3016,15 @@ namespace hb::client
 		[[nodiscard]] static std::int64_t bag_count_of(const std::vector<panel_item>& bag, std::uint32_t item_id);
 		// HB-0511: a sent drop, proven by the next snapshot holding less of it (the drop sound waits for that)
 		void report_drop();
-		std::uint64_t m_pending_drop_sound_guid = 0;  // the item a sent drop should remove (0 = none pending)
+		std::uint64_t m_pending_drop_sound_row_id = 0;  // the item a sent drop should remove (0 = none pending)
 		int m_pending_drop_quantity_before = 0;       // how many were held when the drop was sent
 		double m_pending_drop_seconds = 0.0;          // left in its report window
-		std::uint64_t m_last_use_guid = 0;            // the bag item last sent for use (0 = none)
+		std::uint64_t m_last_use_row_id = 0;            // the bag item last sent for use (0 = none)
 		double m_last_use_seconds = 0.0;              // left in its cooldown-report window
 		// A sent use that drinks: its gulp waits for a snapshot holding less of that item (or none); it expires unanswered
 		struct pending_use_gulp
 		{
-			std::uint64_t guid = 0;
+			std::uint64_t row_id = 0;
 			double seconds = 0.0;
 		};
 		std::vector<pending_use_gulp> m_pending_use_gulps;
@@ -3120,18 +3120,18 @@ namespace hb::client
 		void send_attack_request(std::uint32_t target_id, std::uint8_t attack_type, std::uint8_t stance);
 		// Persists a dragged inventory item's new panel position to the server (no-op when not networked - a
 		// local test keeps the move only in memory). The client already moved it; this just makes it durable.
-		void send_inventory_move(std::uint64_t guid, int pos_x, int pos_y, int pos_z);
+		void send_inventory_move(std::uint64_t row_id, int pos_x, int pos_y, int pos_z);
 		// Equip an owned bag item (server resolves the slot + conflicts) / take an equipped item off. No-ops when
 		// not networked. The server re-sends the full inventory snapshot, which rebuilds the bag + equipped views.
 		// target_slot: 0 = the server chooses; a ring may name right_finger (10) or left_finger (11)
-		void send_equip(std::uint64_t guid, std::uint8_t target_slot);
-		void send_unequip(std::uint64_t guid);
+		void send_equip(std::uint64_t row_id, std::uint8_t target_slot);
+		void send_unequip(std::uint64_t row_id);
 		// Use an owned consumable (double-clicked): the server runs its effect, consumes a unit, and re-sends the
 		// inventory (and streams any HP change). No-op when not networked.
-		void send_use_item(std::uint64_t guid);
+		void send_use_item(std::uint64_t row_id);
 		// HB-0834: true (with the feed line) when windows hold EVERY unit of this bag item, so no use, equip or dye reaches it
 		// any_unit: refuse at the first held unit (equip, dye) instead of only when none is free
-		[[nodiscard]] bool refuse_held_item(std::uint64_t guid, bool any_unit = false);
+		[[nodiscard]] bool refuse_held_item(std::uint64_t row_id, bool any_unit = false);
 		// The snapshot after uses: one gulp per pending use whose item lost quantity or left the bag (HB-0834)
 		void play_confirmed_use_gulps(const std::vector<panel_item>& bag_before);
 		// HB-0597 dyes: using a dye arms a pick; a left-click on a bag or paper-doll item sends
@@ -3146,13 +3146,13 @@ namespace hb::client
 		void cancel_dye_target(); // drops an armed pick with a "cancelled" line (death, warp, leaving the world)
 		bool handle_dye_target_event(const event& incoming);
 		[[nodiscard]] std::uint64_t item_under_cursor(int screen_x, int screen_y);
-		void pick_dye_target(std::uint64_t target_guid);
-		std::uint64_t m_dye_tool_guid = 0; // the armed dye (0 = no pick armed)
+		void pick_dye_target(std::uint64_t target_row_id);
+		std::uint64_t m_dye_tool_row_id = 0; // the armed dye (0 = no pick armed)
 
 		// --- HB-0660 placeable objects: using the cooking kit arms a ghost on the player's eight neighbours ---
 		// What the local player is doing with an item or an object; the station lock rides it too (HB-0661).
 		item_use_state m_item_use_state = item_use_state::none;
-		std::uint64_t m_placing_item_guid = 0;       // the armed placeable (0 = none)
+		std::uint64_t m_placing_item_row_id = 0;       // the armed placeable (0 = none)
 		std::uint16_t m_placing_display_id = 0;      // its object art (0 = the cache has no art: no ghost)
 		std::uint32_t m_placing_gameobject_id = 0;   // its catalog type: the footprint the ghost checks
 		void begin_placing_object(const panel_item& item, const hb::shared::net::item_effect_cache_row& effect);
@@ -3191,7 +3191,7 @@ namespace hb::client
 		// the bobber's hint label: this far above the art (world px, world-scaled)
 		static constexpr float fishing_label_gap_px = 3.0f;
 		fishing_bobber m_bobbers;
-		std::uint64_t m_fishing_rod_guid = 0;   // the armed rod (0 = not armed)
+		std::uint64_t m_fishing_rod_row_id = 0;   // the armed rod (0 = not armed)
 		std::uint16_t m_fishing_seq = 0;        // the newest fishing_state event_seq seen (the strike aims at it)
 		bool m_fishing_struck = false;          // one strike per line: the next answer ends it
 		double m_fishing_cancel_quiet = 0.0;    // seconds the next cancel stays silent (a recast, a death)
@@ -3320,7 +3320,7 @@ namespace hb::client
 		static constexpr double alchemy_probe_debounce_seconds = 0.15; // slot changes settle before the server is asked
 		alchemy_view m_alchemy;
 		std::vector<hb::shared::net::known_recipe_entry> m_alchemy_book; // the latest known_recipes, as sent
-		std::uint64_t m_alchemy_bowl_guid = 0;                          // the bowl the open window brews in (0 = none)
+		std::uint64_t m_alchemy_bowl_row_id = 0;                          // the bowl the open window brews in (0 = none)
 		std::uint8_t m_alchemy_probe_seq = 0;                           // the latest probe sent; older answers drop
 		std::vector<std::uint32_t> m_alchemy_probe_types;               // the probe waiting out its debounce
 		double m_alchemy_probe_wait = -1.0;                             // < 0 = nothing waiting
@@ -3742,8 +3742,8 @@ namespace hb::client
 		// Recomputes the gold-on-hand and the repair-all total from the current inventory view; called on each
 		// inventory snapshot (gold and wear only ever change through one).
 		void refresh_shop_wallet();
-		// The owned bag/equipped item with this guid, or nullptr - the sell/repair resolvers + the broken gate.
-		[[nodiscard]] const panel_item* find_owned_item_by_guid(std::uint64_t guid) const;
+		// The owned bag/equipped item with this row_id, or nullptr - the sell/repair resolvers + the broken gate.
+		[[nodiscard]] const panel_item* find_owned_item_by_row_id(std::uint64_t row_id) const;
 		// HB-0588: stores the open shop's exact sell offers (ignored when the npc is not the open shop)
 		void handle_shop_sell_offers(const hb::shared::net::message& incoming);
 		// HB-0588: stamps the open shop's offers onto the bag view (no shop = no offer on any item)
@@ -3753,14 +3753,14 @@ namespace hb::client
 		// wire senders (no-ops when not networked / no shop open, like every other send_*)
 		void send_shop_open_request(std::uint32_t npc_guid, std::uint32_t offering_id);
 		void send_shop_buy_request(std::uint32_t item_id, int quantity);
-		void send_shop_sell_request(std::uint64_t guid, int quantity); // quantity 0 = the whole stack
+		void send_shop_sell_request(std::uint64_t row_id, int quantity); // quantity 0 = the whole stack
 
 		void send_shop_buyback_request(std::uint64_t buyback_id);
-		void send_shop_repair_request(std::uint64_t guid, bool repair_all);
+		void send_shop_repair_request(std::uint64_t row_id, bool repair_all);
 		std::uint32_t m_shop_npc_guid = 0; // the NPC whose shop is open (0 = none); every request carries it
 		std::vector<hb::shared::net::shop_stock_row> m_shop_stock; // the open shop's wares (card index -> item_id)
 		std::vector<hb::shared::net::shop_sold_row> m_shop_sold;   // the buy-back pool (card index -> buyback_id)
-		// HB-0588: the open shop's exact unit offer per bag guid (0 = refused); a missing guid has no offer
+		// HB-0588: the open shop's exact unit offer per bag row_id (0 = refused); a missing row_id has no offer
 		std::unordered_map<std::uint64_t, int> m_shop_sell_offers;
 		int m_player_gold = 0;     // summed bag gold stacks (the shop wallet read-out + affordability tints)
 		int m_repair_all_cost = 0; // summed shared repair cost over every damaged owned + equipped item
@@ -3777,10 +3777,10 @@ namespace hb::client
 		void apply_warehouse_tab(warehouse_dialog& dialog, const hb::shared::net::warehouse_tab_state& state,
 		                         int stage_bought) const;
 		// a bag item stored into the open page (a stack asks the amount unless `whole`) and a row taken out of it
-		void request_warehouse_store(std::uint64_t guid, bool whole);
-		void request_warehouse_take(int page, std::uint64_t guid, bool whole);
-		void send_warehouse_store(std::uint64_t guid, std::uint32_t quantity, int page);
-		void send_warehouse_take(std::uint64_t guid, std::uint32_t quantity, int page);
+		void request_warehouse_store(std::uint64_t row_id, bool whole);
+		void request_warehouse_take(int page, std::uint64_t row_id, bool whole);
+		void send_warehouse_store(std::uint64_t row_id, std::uint32_t quantity, int page);
+		void send_warehouse_take(std::uint64_t row_id, std::uint32_t quantity, int page);
 		void ask_warehouse_expand(int page);
 		void on_warehouse_expand_confirm(bool confirmed);
 		std::uint32_t m_warehouse_npc_guid = 0;         // the keeper whose warehouse is open (0 = none)

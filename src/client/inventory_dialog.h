@@ -27,17 +27,17 @@ namespace hb::client
 
 		void set_items(std::span<const panel_item> items);
 		void set_wearer_sex(int sex) { m_wearer_sex = sex; }
-		// the owner persists a finished drag (guid + new pos/layer), equips a double-clicked bag item (guid), and
-		// unequips a worn item dropped here from the Character window (guid).
+		// the owner persists a finished drag (row_id + new pos/layer), equips a double-clicked bag item (row_id), and
+		// unequips a worn item dropped here from the Character window (row_id).
 		void set_move_handler(std::function<void(std::uint64_t, int, int, int)> handler) { m_on_move = std::move(handler); }
 		void set_equip_handler(std::function<void(std::uint64_t)> handler) { m_on_equip = std::move(handler); }
 		void set_unequip_handler(std::function<void(std::uint64_t)> handler) { m_on_unequip = std::move(handler); }
-		// a warehouse row dropped here (HB-0896): the row's guid and whether Shift asked for the whole row
+		// a warehouse row dropped here (HB-0896): the row's row_id and whether Shift asked for the whole row
 		void set_warehouse_take_handler(std::function<void(std::uint64_t, bool)> handler)
 		{
 			m_on_warehouse_take = std::move(handler);
 		}
-		// double-clicking a consumable uses it (guid); the owner sends the use_item_request
+		// double-clicking a consumable uses it (row_id); the owner sends the use_item_request
 		void set_use_handler(std::function<void(std::uint64_t)> handler) { m_on_use = std::move(handler); }
 		// a double-click is offered to the owner first (as the drag payload); returning true consumes it (a shop sale)
 		void set_double_click_handler(std::function<bool(const drag_payload&)> handler) { m_on_double_click = std::move(handler); }
@@ -55,13 +55,13 @@ namespace hb::client
 
 	protected:
 		[[nodiscard]] item_drop_target* as_drop_target() override { return this; }
-		void clear_hover() override { m_hover_guid = 0; } // occluded by a window in front: drop the item hover
+		void clear_hover() override { m_hover_row_id = 0; } // occluded by a window in front: drop the item hover
 		void cancel_drag() override; // a modal stole focus / the bag closed mid-drag: drop the grab, snap home
 		[[nodiscard]] bool draws_content_box_chrome() const override { return false; } // draws its own chest panel
 		[[nodiscard]] bool can_close() const override { return false; }                 // closed by right-click / the bar
 		[[nodiscard]] int page_content_height(int /*page*/) const override { return 0; } // never scrolls
 		[[nodiscard]] bool clips_page_contents() const override { return false; } // item art may overflow the bag
-		[[nodiscard]] bool page_is_capturing() const override { return m_drag_guid != 0; } // keep events mid-drag
+		[[nodiscard]] bool page_is_capturing() const override { return m_drag_row_id != 0; } // keep events mid-drag
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_background(renderer& target, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
@@ -86,12 +86,12 @@ namespace hb::client
 		bool handle_mouse_down(const event& incoming, screen_context& ctx);
 		bool handle_mouse_move(const event& incoming, screen_context& ctx);
 		bool handle_mouse_up(const event& incoming, screen_context& ctx);
-		void use_or_equip(std::uint64_t guid, screen_context& ctx); // a double-click: a usable item is used, an equippable equipped
+		void use_or_equip(std::uint64_t row_id, screen_context& ctx); // a double-click: a usable item is used, an equippable equipped
 		static bool has_use_effect(const panel_item& item, screen_context& ctx); // an on_item_use effect slot (HB-0666)
 		[[nodiscard]] drag_payload make_payload(const panel_item& item) const; // the drag payload for a bag item
-		bool offer_double_click(std::uint64_t guid); // true when the owner's override consumed the double-click
-		[[nodiscard]] bool item_disabled(std::uint64_t guid) const; // every unit held by a window (HB-0834)
-		void begin_grab(std::uint64_t guid, int local_x, int local_y); // raise the item and hand it to the broker
+		bool offer_double_click(std::uint64_t row_id); // true when the owner's override consumed the double-click
+		[[nodiscard]] bool item_disabled(std::uint64_t row_id) const; // every unit held by a window (HB-0834)
+		void begin_grab(std::uint64_t row_id, int local_x, int local_y); // raise the item and hand it to the broker
 		void refresh_hover(const event& incoming, screen_context& ctx);
 		// the item's art rect relative to its position (opaque content bounds, or the placeholder square)
 		void item_art_bounds(const panel_item& item, int& left, int& top, int& right, int& bottom) const;
@@ -116,10 +116,10 @@ namespace hb::client
 		// an item's art stays this fraction of the panel's width/height inside each edge (HB-0473)
 		static constexpr float item_margin_fraction = 0.03f;
 
-		// a clamp correction already sent for this guid at this position, so a refused move is not resent per frame
+		// a clamp correction already sent for this row_id at this position, so a refused move is not resent per frame
 		struct sent_correction
 		{
-			std::uint64_t guid = 0;
+			std::uint64_t row_id = 0;
 			int pos_x = 0;
 			int pos_y = 0;
 		};
@@ -139,8 +139,8 @@ namespace hb::client
 		std::function<void(std::uint64_t)> m_on_use;     // fired when a consumable is double-clicked (use it)
 		std::function<bool(const drag_payload&)> m_on_double_click; // owner override, tried before use/equip
 		item_hitmask m_item_masks;      // pixel-perfect inventory-icon hit masks, lazily loaded
-		std::uint64_t m_hover_guid = 0; // item under the cursor (highlight), refreshed on each move
-		std::uint64_t m_drag_guid = 0;  // item being dragged (0 = none); its tooltip shows while held
+		std::uint64_t m_hover_row_id = 0; // item under the cursor (highlight), refreshed on each move
+		std::uint64_t m_drag_row_id = 0;  // item being dragged (0 = none); its tooltip shows while held
 		int m_item_drag_dx = 0;         // grab offset of the cursor within the dragged item (logical)
 		int m_item_drag_dy = 0;
 		int m_drag_origin_x = 0; // the dragged item's position/layer at grab, to snap back if dropped off-panel
@@ -151,7 +151,7 @@ namespace hb::client
 
 		// double-click detection (no native event): a second press on the same item, soon + close, equips it
 		double m_double_click_timer = 0.0;
-		std::uint64_t m_double_click_guid = 0;
+		std::uint64_t m_double_click_row_id = 0;
 		int m_double_click_x = 0;
 		int m_double_click_y = 0;
 	};

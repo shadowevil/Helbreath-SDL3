@@ -27,8 +27,8 @@ namespace hb::client
 		}
 		const net::gameobject_interaction_cache_row* type =
 			m_context.content.gameobject_interaction_of(static_cast<std::uint32_t>(effect.value_min));
-		m_dye_tool_guid = 0; // one pick at a time
-		m_placing_item_guid = item.guid;
+		m_dye_tool_row_id = 0; // one pick at a time
+		m_placing_item_row_id = item.row_id;
 		m_placing_display_id = type != nullptr ? type->display_id : std::uint16_t{0};
 		m_placing_gameobject_id = static_cast<std::uint32_t>(effect.value_min);
 		m_item_use_state = item_use_state::placing_object;
@@ -43,7 +43,7 @@ namespace hb::client
 			return;
 		}
 		m_item_use_state = item_use_state::none;
-		m_placing_item_guid = 0;
+		m_placing_item_row_id = 0;
 		m_placing_display_id = 0;
 		m_placing_gameobject_id = 0;
 		if (announce)
@@ -128,7 +128,7 @@ namespace hb::client
 	void in_game_screen::send_place_gameobject_request(game::tile_coord tile)
 	{
 		net::place_gameobject_request request;
-		request.item_guid = m_placing_item_guid;
+		request.item_row_id = m_placing_item_row_id;
 		request.x = static_cast<std::int16_t>(tile.x);
 		request.y = static_cast<std::int16_t>(tile.y);
 		m_connection.queue(request.serialize());
@@ -160,7 +160,7 @@ namespace hb::client
 		}
 		send_place_gameobject_request(verdict.tile);
 		m_item_use_state = item_use_state::none;
-		m_placing_item_guid = 0;
+		m_placing_item_row_id = 0;
 		m_placing_display_id = 0;
 		m_placing_gameobject_id = 0;
 		return true;

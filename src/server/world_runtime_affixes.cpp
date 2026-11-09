@@ -56,7 +56,7 @@ namespace hb::server
 		item.affix = {};
 		item.unit_value = 0;
 		int max_durability = def->max_durability;
-		if (const auto found = session.item_affixes.find(item.guid); found != session.item_affixes.end())
+		if (const auto found = session.item_affixes.find(item.id); found != session.item_affixes.end())
 		{
 			const item_affix_copy copy = affix_copy_of(*def, found->second);
 			item.affix = copy.block;
@@ -68,9 +68,9 @@ namespace hb::server
 	}
 
 	std::optional<hb::shared::game::item_affix_roll> world_runtime::item_affix_of(const client_session& session,
-	                                                                              std::uint64_t guid)
+	                                                                              std::uint64_t row_id)
 	{
-		const auto found = session.item_affixes.find(guid);
+		const auto found = session.item_affixes.find(row_id);
 		if (found == session.item_affixes.end())
 		{
 			return std::nullopt;

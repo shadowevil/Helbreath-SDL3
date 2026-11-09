@@ -26,10 +26,12 @@ namespace hb::client
 	struct screen_context;
 
 	// One owned item from the inventory_update stream: its icon (display_id; magenta placeholder when unresolved),
-	// panel-relative position and layer, and what its tooltip shows. guid is the durable id a drag persists against.
+	// panel-relative position and layer, and what its tooltip shows. row_id is the durable id a drag persists against.
 	struct panel_item
 	{
-		std::uint64_t guid = 0;
+		std::uint64_t row_id = 0;
+		// HB-0898: a whole copy's identity (item_provenance.uiid), constant across every row it moves through; 0 = a stack
+		std::uint32_t uiid = 0;
 		std::uint16_t display_id = 0;
 		int location = 0;     // item_location enum: 0 inventory (bag), 1 equipped, 2 storage
 		int pos_x = 0;
@@ -124,9 +126,9 @@ namespace hb::client
 		static void render_item_tooltip(renderer& target, screen_context& ctx, const tooltip_style::scope& tip,
 		                                const panel_item& item, bool held = false, const rect* avoid = nullptr);
 
-		// the tooltip of the item with held_guid (what is on the cursor); nothing for 0 or a guid not in items
+		// the tooltip of the item with held_row_id (what is on the cursor); nothing for 0 or a row_id not in items
 		static void render_held_tooltip(renderer& target, screen_context& ctx, const tooltip_style::scope& tip,
-		                                std::span<const panel_item> items, std::uint64_t held_guid);
+		                                std::span<const panel_item> items, std::uint64_t held_row_id);
 
 	private:
 		// what one row of the tooltip is, which decides its faces, its spacing and how it is drawn
@@ -168,7 +170,8 @@ namespace hb::client
 		// everything a tooltip's rows are built from: while it holds, the rows and their layout are reused as-is
 		struct tooltip_key
 		{
-			std::uint64_t guid = 0;
+			std::uint64_t row_id = 0;
+			std::uint32_t uiid = 0;
 			int item_id = 0;
 			int affix_id = 0;          // HB-0840: the composed name, its line and the damage row
 			std::uint16_t color_id = 0; // the dye: the name's ink follows it

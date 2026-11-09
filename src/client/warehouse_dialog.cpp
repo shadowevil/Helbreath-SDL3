@@ -60,8 +60,8 @@ namespace hb::client
 		}
 		state.order_dirty = true;
 		state.expand_dirty = true;
-		m_pending_take_guid = 0; // the snapshot answers any take sent
-		m_press_guid = 0; // a press never completes on a list that has been replaced under it
+		m_pending_take_row_id = 0; // the snapshot answers any take sent
+		m_press_row_id = 0; // a press never completes on a list that has been replaced under it
 		m_hover_index = -1;
 	}
 
@@ -76,25 +76,25 @@ namespace hb::client
 		return next < state.view.stages.size() ? &state.view.stages[next] : nullptr;
 	}
 
-	int warehouse_dialog::row_quantity(int page, std::uint64_t guid) const
+	int warehouse_dialog::row_quantity(int page, std::uint64_t row_id) const
 	{
 		if (page < 0 || page >= page_count)
 		{
 			return 0;
 		}
-		const auto found = std::ranges::find(tab(page).view.rows, guid, &panel_item::guid);
+		const auto found = std::ranges::find(tab(page).view.rows, row_id, &panel_item::row_id);
 		return found != tab(page).view.rows.end() ? found->quantity : 0;
 	}
 
-	void warehouse_dialog::set_prompt_hold(std::uint64_t bag_guid, std::uint64_t row_guid)
+	void warehouse_dialog::set_prompt_hold(std::uint64_t bag_row_id, std::uint64_t warehouse_row_id)
 	{
-		m_held_bag_guid = bag_guid;
-		m_held_row_guid = row_guid;
+		m_held_bag_row_id = bag_row_id;
+		m_held_warehouse_row_id = warehouse_row_id;
 	}
 
-	void warehouse_dialog::note_take_sent(std::uint64_t guid)
+	void warehouse_dialog::note_take_sent(std::uint64_t row_id)
 	{
-		m_pending_take_guid = guid;
+		m_pending_take_row_id = row_id;
 		m_pending_take_left = pending_take_seconds;
 	}
 
@@ -107,12 +107,12 @@ namespace hb::client
 	void warehouse_dialog::update(double step_seconds)
 	{
 		closable_dialog::update(step_seconds);
-		if (m_pending_take_guid != 0)
+		if (m_pending_take_row_id != 0)
 		{
 			m_pending_take_left -= step_seconds;
 			if (m_pending_take_left <= 0.0)
 			{
-				m_pending_take_guid = 0; // no snapshot came: the server refused, the row is takeable again
+				m_pending_take_row_id = 0; // no snapshot came: the server refused, the row is takeable again
 			}
 		}
 		for (tab_state& state : m_tabs)
@@ -120,7 +120,7 @@ namespace hb::client
 			state.cells.update(step_seconds);
 		}
 		// the bag item an amount prompt is asking about fades and takes no input until the prompt is answered
-		const bag_hold prompting{m_held_bag_guid, bag_hold::whole_stack};
+		const bag_hold prompting{m_held_bag_row_id, bag_hold::whole_stack};
 		hold_bag_items(std::span<const bag_hold>(&prompting, 1));
 	}
 
@@ -243,14 +243,14 @@ namespace hb::client
 	{
 		m_sort.cancel_press();
 		m_expand.cancel_press();
-		m_press_guid = 0;
+		m_press_row_id = 0;
 		m_dragging = false;
 	}
 
 	void warehouse_dialog::cancel_drag()
 	{
 		m_dragging = false;
-		m_press_guid = 0;
+		m_press_row_id = 0;
 	}
 
 	void warehouse_dialog::clear_hover()
@@ -343,7 +343,7 @@ namespace hb::client
 		{
 			const panel_item& item = state.view.rows[state.order[static_cast<std::size_t>(i)]];
 			const rect card = state.rows.item_rect(i);
-			const bool held = item.guid == m_held_row_guid;
+			const bool held = item.row_id == m_held_warehouse_row_id;
 			// the count rides the card's right edge in the kit gold label ink; the name stops short of it
 			int name_right = item_row::inner_right(card, row_density);
 			std::string count_text;
@@ -383,7 +383,7 @@ namespace hb::client
 	drag_payload warehouse_dialog::make_row_payload(const panel_item& item) const
 	{
 		drag_payload payload;
-		payload.guid = item.guid;
+		payload.row_id = item.row_id;
 		payload.display_id = item.display_id;
 		payload.item_id = item.item_id;
 		payload.color_id = item.color_id;
@@ -402,11 +402,11 @@ namespace hb::client
 			return false; // empty list area: the window drags
 		}
 		const panel_item& item = state.view.rows[state.order[static_cast<std::size_t>(index)]];
-		if (item.guid == m_held_row_guid)
+		if (item.row_id == m_held_warehouse_row_id)
 		{
 			return true; // a held row takes no input at all; the press is swallowed
 		}
-		m_press_guid = item.guid;
+		m_press_row_id = item.row_id;
 		m_press_x = incoming.x;
 		m_press_y = incoming.y;
 		m_dragging = false;
@@ -415,7 +415,7 @@ namespace hb::client
 
 	bool warehouse_dialog::handle_drag_move(tab_state& state, const event& incoming)
 	{
-		if (m_press_guid == 0)
+		if (m_press_row_id == 0)
 		{
 			return false;
 		}
@@ -427,10 +427,10 @@ namespace hb::client
 		{
 			return true; // still a click-in-waiting
 		}
-		const auto found = std::ranges::find(state.view.rows, m_press_guid, &panel_item::guid);
+		const auto found = std::ranges::find(state.view.rows, m_press_row_id, &panel_item::row_id);
 		if (found == state.view.rows.end())
 		{
-			m_press_guid = 0;
+			m_press_row_id = 0;
 			return false;
 		}
 		begin_item_drag(make_row_payload(*found), 0, 0);
@@ -444,17 +444,17 @@ namespace hb::client
 		{
 			static_cast<void>(end_item_drag(ctx)); // the bag takes it (-> a take) or nothing does and it stays put
 			m_dragging = false;
-			m_press_guid = 0;
+			m_press_row_id = 0;
 			return true;
 		}
-		if (m_press_guid == 0)
+		if (m_press_row_id == 0)
 		{
 			return false;
 		}
-		const std::uint64_t pressed = m_press_guid;
-		m_press_guid = 0;
+		const std::uint64_t pressed = m_press_row_id;
+		m_press_row_id = 0;
 		const int index = row_at(state, incoming.x, incoming.y);
-		const bool same_row = index >= 0 && state.view.rows[state.order[static_cast<std::size_t>(index)]].guid == pressed;
+		const bool same_row = index >= 0 && state.view.rows[state.order[static_cast<std::size_t>(index)]].row_id == pressed;
 		if (same_row && m_on_take)
 		{
 			m_on_take(page, pressed, ctx.shift_down); // a click on a row takes it out (Shift: the whole stack, no prompt)
@@ -490,7 +490,7 @@ namespace hb::client
 		if (static_cast<std::size_t>(m_hover_index) < state.order.size())
 		{
 			const panel_item& hovered = state.view.rows[state.order[static_cast<std::size_t>(m_hover_index)]];
-			if (hovered.guid != m_held_row_guid) // a held row shows no tooltip: it takes no input
+			if (hovered.row_id != m_held_warehouse_row_id) // a held row shows no tooltip: it takes no input
 			{
 				inventory_panel::render_item_tooltip(target, ctx, tip, hovered);
 			}
@@ -506,7 +506,7 @@ namespace hb::client
 	{
 		if (m_on_store)
 		{
-			m_on_store(payload.guid, ctx.shift_down); // the owner asks the amount of a stack unless Shift is held
+			m_on_store(payload.row_id, ctx.shift_down); // the owner asks the amount of a stack unless Shift is held
 		}
 		return true;
 	}
@@ -538,7 +538,7 @@ namespace hb::client
 			const panel_item& item = state.view.rows[state.order[static_cast<std::size_t>(i)]];
 			add_widget(out, "row_" + std::to_string(i), widget_kind::slot,
 			           item_text::instance_name(ctx.content, item.name, item.affix_id), state.rows.item_rect(i),
-			           item.guid != m_held_row_guid);
+			           item.row_id != m_held_warehouse_row_id);
 		}
 	}
 #endif

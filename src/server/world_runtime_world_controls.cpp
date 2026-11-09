@@ -263,7 +263,7 @@ namespace hb::server
 		{
 			if (static_cast<int>(owned.item_id) == item_id)
 			{
-				quantities[owned.guid] = owned.quantity;
+				quantities[owned.id] = owned.quantity;
 			}
 		}
 		return quantities;
@@ -271,30 +271,52 @@ namespace hb::server
 
 	namespace
 	{
+		// The uiid of each held row of `item_id` (0 for a stack), read before a change so a row it removes keeps one.
+		std::unordered_map<std::uint64_t, std::uint32_t> row_uiids(
+			const std::vector<hb::shared::net::inventory_item>& inventory, int item_id)
+		{
+			std::unordered_map<std::uint64_t, std::uint32_t> uiids;
+			for (const hb::shared::net::inventory_item& owned : inventory)
+			{
+				if (static_cast<int>(owned.item_id) == item_id)
+				{
+					uiids[owned.id] = owned.uiid;
+				}
+			}
+			return uiids;
+		}
+
 		// Each row whose quantity moved between `before` and now, with the size of the move (a vanished row moved
-		// its whole quantity), lowest guid first.
+		// its whole quantity, under the uiid `before_uiids` read), lowest row id first.
 		void collect_row_changes(const std::unordered_map<std::uint64_t, std::int64_t>& before,
+		                         const std::unordered_map<std::uint64_t, std::uint32_t>& before_uiids,
 		                         const std::vector<hb::shared::net::inventory_item>& inventory, int item_id,
 		                         std::vector<world_runtime::item_row_change>& rows)
 		{
 			const std::unordered_map<std::uint64_t, std::int64_t> after = world_runtime::row_quantities(inventory, item_id);
-			for (const auto& [guid, quantity] : after)
+			for (const auto& [row_id, quantity] : after)
 			{
-				const auto was = before.find(guid);
+				const auto was = before.find(row_id);
 				const std::int64_t moved = quantity - (was != before.end() ? was->second : 0);
 				if (moved != 0)
 				{
-					rows.push_back({static_cast<std::int64_t>(guid), moved > 0 ? moved : -moved});
+					const auto held = std::ranges::find(inventory, row_id, &hb::shared::net::inventory_item::id);
+					rows.push_back({.row_id = static_cast<std::int64_t>(row_id),
+					                .quantity = moved > 0 ? moved : -moved,
+					                .uiid = held != inventory.end() ? held->uiid : 0});
 				}
 			}
-			for (const auto& [guid, quantity] : before)
+			for (const auto& [row_id, quantity] : before)
 			{
-				if (!after.contains(guid))
+				if (!after.contains(row_id))
 				{
-					rows.push_back({static_cast<std::int64_t>(guid), quantity});
+					const auto was = before_uiids.find(row_id);
+					rows.push_back({.row_id = static_cast<std::int64_t>(row_id),
+					                .quantity = quantity,
+					                .uiid = was != before_uiids.end() ? was->second : 0});
 				}
 			}
-			std::ranges::sort(rows, {}, &world_runtime::item_row_change::guid);
+			std::ranges::sort(rows, {}, &world_runtime::item_row_change::row_id);
 		}
 	} // namespace
 
@@ -350,6 +372,7 @@ namespace hb::server
 			return 0;
 		}
 		const std::unordered_map<std::uint64_t, std::int64_t> before = row_quantities(session->inventory, item_id);
+		const std::unordered_map<std::uint64_t, std::uint32_t> before_uiids = row_uiids(session->inventory, item_id);
 		int granted = 0;
 		if (item_id == m_items.gold_item_id())
 		{
@@ -366,17 +389,17 @@ namespace hb::server
 			const hb::shared::util::unix_seconds now = hb::shared::util::now_unix_seconds();
 			if (intake.topped_up > 0)
 			{
-				granted = grant_item(*session, *def, intake.topped_up, def->max_durability, m_item_guids, now, unit,
+				granted = grant_item(*session, *def, intake.topped_up, def->max_durability, m_item_ids, now, unit,
 				                     item_origin::granted, false, 0, std::nullopt, identity);
 			}
 			// minted directly, so a held (now full) stack never stops the new rows intake approved
-			granted += mint_item_rows(*session, *def, intake.minted, intake.new_rows, def->max_durability, m_item_guids,
+			granted += mint_item_rows(*session, *def, intake.minted, intake.new_rows, def->max_durability, m_item_ids,
 			                          now, unit, item_origin::granted, false, 0, std::nullopt, identity);
 			ledger_mint(unit, bag_of(character_id), item_id, granted, ledger_source::gm_command); // HB-0887
 			enqueue_player_unit(session->character_id, std::move(unit));
 			send_inventory_snapshot(*session);
 		}
-		collect_row_changes(before, session->inventory, item_id, rows);
+		collect_row_changes(before, before_uiids, session->inventory, item_id, rows);
 		return granted;
 	}
 
@@ -393,6 +416,7 @@ namespace hb::server
 			return 0;
 		}
 		const std::unordered_map<std::uint64_t, std::int64_t> before = row_quantities(session->inventory, item_id);
+		const std::unordered_map<std::uint64_t, std::uint32_t> before_uiids = row_uiids(session->inventory, item_id);
 		const command_intake intake = command_intake_of(*session, *def, quantity, overfill);
 		if (intake.minted <= 0)
 		{
@@ -411,7 +435,7 @@ namespace hb::server
 				                         : std::nullopt;
 			const std::optional<item_affix_copy> affix =
 				roll.has_value() ? std::optional<item_affix_copy>(affix_copy_of(*def, *roll)) : std::nullopt;
-			const int minted = mint_item_rows(*session, *def, one_copy, one_copy, fresh_durability(*def, roll), m_item_guids,
+			const int minted = mint_item_rows(*session, *def, one_copy, one_copy, fresh_durability(*def, roll), m_item_ids,
 			                                  now, unit, item_origin::granted, false, 0, affix, identity);
 			if (minted <= 0)
 			{
@@ -421,11 +445,11 @@ namespace hb::server
 		}
 		enqueue_player_unit(session->character_id, std::move(unit));
 		send_inventory_snapshot(*session);
-		collect_row_changes(before, session->inventory, item_id, rows);
+		collect_row_changes(before, before_uiids, session->inventory, item_id, rows);
 		for (item_row_change& row : rows)
 		{
 			const std::optional<hb::shared::game::item_affix_roll> held =
-				item_affix_of(*session, static_cast<std::uint64_t>(row.guid));
+				item_affix_of(*session, static_cast<std::uint64_t>(row.row_id));
 			row.affix_id = static_cast<std::uint16_t>(held.has_value() ? held->affix_id : hb::shared::game::no_affix);
 		}
 		return granted;
@@ -442,6 +466,7 @@ namespace hb::server
 			return 0;
 		}
 		const std::unordered_map<std::uint64_t, std::int64_t> before = row_quantities(session->inventory, item_id);
+		const std::unordered_map<std::uint64_t, std::uint32_t> before_uiids = row_uiids(session->inventory, item_id);
 		write_unit unit = atomic_unit(unit_item_remove);
 		std::int64_t removed = 0;
 		bool worn_left = false;
@@ -455,30 +480,31 @@ namespace hb::server
 		}
 		else
 		{
-			std::vector<std::uint64_t> guids;
+			std::vector<std::uint64_t> row_ids;
 			for (const hb::shared::net::inventory_item& owned : session->inventory)
 			{
 				// HB-0885: a whole copy the verdict holds is not taken; the verdict settles it
 				if (static_cast<int>(owned.item_id) == item_id &&
 				    (owned.location == location_inventory || owned.location == location_equipped) &&
-				    !item_frozen(static_cast<std::int64_t>(owned.guid)))
+				    !item_frozen(uiid_of(owned)))
 				{
-					guids.push_back(owned.guid);
+					row_ids.push_back(owned.id);
 				}
 			}
-			std::ranges::sort(guids);
+			std::ranges::sort(row_ids);
 			const hb::shared::util::unix_seconds now = hb::shared::util::now_unix_seconds();
-			for (const std::uint64_t guid : guids)
+			for (const std::uint64_t row_id : row_ids)
 			{
 				if (removed >= quantity)
 				{
 					break;
 				}
-				const auto found = find_inventory_item(*session, guid);
+				const auto found = find_inventory_item(*session, row_id);
 				const std::int64_t held = found->quantity;
 				const std::int64_t take = std::min<std::int64_t>(held, quantity - removed);
 				worn_left = worn_left || (take >= held && found->location == location_equipped);
-				const bool affixed = session->item_affixes.contains(guid);
+				const bool affixed = session->item_affixes.contains(row_id);
+				const item_uiid uiid = uiid_of(*found); // the removal below may erase the row
 				keep_or_remove_owned_stack(*session, found, static_cast<int>(held - take), now, unit,
 				                           item_departure::removed);
 				if (!affixed)
@@ -487,7 +513,7 @@ namespace hb::server
 				}
 				if (take >= held)
 				{
-					queue_whole_item_destroyed(unit, static_cast<std::int64_t>(guid), *def, affixed, item_holder::player_items); // HB-0885
+					queue_whole_item_destroyed(unit, uiid, *def, affixed, item_holder::player_items); // HB-0885
 				}
 				removed += take;
 			}
@@ -502,7 +528,7 @@ namespace hb::server
 		{
 			broadcast_equipment_change(*session); // observers drop the on-character overlay
 		}
-		collect_row_changes(before, session->inventory, item_id, rows);
+		collect_row_changes(before, before_uiids, session->inventory, item_id, rows);
 		log::info("world control: took {} of item {} ('{}') from character {}", removed, item_id, def->item_name,
 		          character_id);
 		return static_cast<int>(removed);

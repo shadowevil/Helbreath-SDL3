@@ -30,8 +30,8 @@ namespace hb::server
 	{
 		// Fixture ids, grepped unused across src/server and src/shared on 2026-10-22.
 		constexpr int rod_item_id = 990'715;
-		constexpr std::uint64_t rod_guid = 990'715;
-		constexpr std::uint64_t pole_guid = 990'716; // a rod of no profession: not a fishing rod
+		constexpr std::uint64_t rod_row_id = 990'715;
+		constexpr std::uint64_t pole_row_id = 990'716; // a rod of no profession: not a fishing rod
 		constexpr int pole_item_id = 990'716;
 		constexpr int cheap_fish_id = 990'717;
 		constexpr int middle_fish_id = 990'718;
@@ -43,7 +43,7 @@ namespace hb::server
 		// Seeded raw fish (migration 0128), both stacking to 25: the loop runs on real items.
 		constexpr int crucian_carp_item_id = 137;
 		constexpr int golden_carp_item_id = 141;
-		constexpr std::uint64_t golden_stack_guid = 990'720;
+		constexpr std::uint64_t golden_stack_row_id = 990'720;
 		constexpr int exploit_casts = 40; // both fish equally weighted: every one rolling golden is 2^-40
 		constexpr std::uint16_t seq_max = 0xFFFF;
 		constexpr std::uint32_t unknown_owner_id = 0x7F00071F; // a player the viewer does not know
@@ -62,7 +62,7 @@ namespace hb::server
 		constexpr std::uint32_t viewer_id = 0x7F000716;
 		constexpr std::int64_t player_character = 90'715;
 		constexpr std::int64_t viewer_character = 90'716;
-		constexpr std::int64_t minted_guid_floor = 715'000;
+		constexpr std::int64_t minted_row_id_floor = 715'000;
 		constexpr int fishing_skill_max = 100;
 		constexpr int fishing_top_cost = 10000;
 		constexpr int test_hp = 100;
@@ -189,7 +189,7 @@ namespace hb::server
 		      "fishing rules: a catch gains at difficulty >= mastery - 20; mastery is a percent of skill_max");
 
 		// 2. THE WIRE: ids, sizes, round trips, trailing bytes.
-		const net::message cast_wire = net::fishing_cast_request{.rod_guid = rod_guid, .x = -3, .y = 16000}.serialize();
+		const net::message cast_wire = net::fishing_cast_request{.rod_row_id = rod_row_id, .x = -3, .y = 16000}.serialize();
 		const std::optional<net::fishing_cast_request> cast_back = net::fishing_cast_request::deserialize(cast_wire);
 		const net::message strike_wire = net::fishing_strike_request{.event_seq = 0xBEEF}.serialize();
 		const std::optional<net::fishing_strike_request> strike_back = net::fishing_strike_request::deserialize(strike_wire);
@@ -223,7 +223,7 @@ namespace hb::server
 		          static_cast<int>(net::notice_code::fishing_bag_full) == 58,
 		      "fishing wire: ids 0x0230..0x0234 in every build, notices 56..58");
 		check(cast_wire.payload.size() == net::message_id_size + cast_bytes && cast_back.has_value() &&
-		          cast_back->rod_guid == rod_guid && cast_back->x == -3 && cast_back->y == 16000 &&
+		          cast_back->rod_row_id == rod_row_id && cast_back->x == -3 && cast_back->y == 16000 &&
 		          strike_wire.payload.size() == net::message_id_size + strike_bytes && strike_back.has_value() &&
 		          strike_back->event_seq == 0xBEEF && cancel_wire.payload.size() == net::message_id_size &&
 		          net::fishing_cancel_request::deserialize(cancel_wire).has_value(),
@@ -257,7 +257,7 @@ namespace hb::server
 			return check.ok();
 		}
 		world_runtime& sim = *rig.sim;
-		static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
+		static_cast<void>(sim.m_item_ids.self_test_seed(minted_row_id_floor));
 		sim.m_now_seconds = now;
 		sim.m_clients.reserve(2); // held by reference below
 		constexpr std::int64_t fishing_id = game::profession_fishing_id;
@@ -326,10 +326,10 @@ namespace hb::server
 		player.max_hp = test_hp;
 		player.current_hp = test_hp;
 		viewer.known_ids.push_back(player_id); // the viewer sees the fisher
-		const auto hold = [&player](std::uint64_t guid, int item_id, std::uint16_t durability)
+		const auto hold = [&player](std::uint64_t row_id, int item_id, std::uint16_t durability)
 		{
 			net::inventory_item item;
-			item.guid = guid;
+			item.id = row_id;
 			item.item_id = static_cast<std::uint32_t>(item_id);
 			item.location = location_inventory;
 			item.quantity = 1;
@@ -374,14 +374,14 @@ namespace hb::server
 			return seen;
 		};
 		double clock = now;
-		const auto cast_at = [&sim, &player, &clock](std::uint64_t guid, int tile_x, int tile_y)
+		const auto cast_at = [&sim, &player, &clock](std::uint64_t row_id, int tile_x, int tile_y)
 		{
 			clock += past_guard;
-			sim.handle_fishing_cast(player, net::fishing_cast_request{.rod_guid = guid, .x = pixel_of(tile_x),
+			sim.handle_fishing_cast(player, net::fishing_cast_request{.rod_row_id = row_id, .x = pixel_of(tile_x),
 			                                                          .y = pixel_of(tile_y)},
 			                        clock);
 		};
-		const auto cast = [&cast_at, &water]() { cast_at(rod_guid, water->water.x, water->water.y); };
+		const auto cast = [&cast_at, &water]() { cast_at(rod_row_id, water->water.x, water->water.y); };
 		// The next dip now: a certain pull, or a certain nibble; no chance tick moves it.
 		const auto dip = [&sim, &player, &clock](bool pull)
 		{
@@ -401,7 +401,7 @@ namespace hb::server
 		{ return !seen.empty() && seen.back().state == state && seen.back().reason == reason; };
 
 		// 4. THE REFUSALS: each answers its notice alone, never a fishing_state; nothing is cast.
-		hold(rod_guid, rod_item_id, rod_durability);
+		hold(rod_row_id, rod_item_id, rod_durability);
 		std::size_t mark = mark_of(player);
 		cast();
 		check(notice_since(player, mark) == net::notice_code::profession_not_learned && states_since(player, mark).empty() &&
@@ -409,26 +409,26 @@ namespace hb::server
 		      "fishing: a player who has not learned Fishing is refused with profession_not_learned alone");
 		constexpr int low_skill = 10;
 		sim.load_character_professions(player, {stored_profession{fishing_id, low_skill, 0}});
-		hold(pole_guid, pole_item_id, rod_durability);
+		hold(pole_row_id, pole_item_id, rod_durability);
 		mark = mark_of(player);
-		cast_at(pole_guid, water->water.x, water->water.y);
+		cast_at(pole_row_id, water->water.x, water->water.y);
 		const bool pole_refused = notice_since(player, mark) == net::notice_code::profession_tool_required;
 		mark = mark_of(player);
-		cast_at(rod_guid + 1000, water->water.x, water->water.y);
+		cast_at(rod_row_id + 1000, water->water.x, water->water.y);
 		check(pole_refused && notice_since(player, mark) == net::notice_code::profession_tool_required &&
 		          !player.fishing.has_value(),
-		      "fishing: an item of no profession, or a guid not held, is refused with profession_tool_required");
-		find_inventory_item(player, rod_guid)->current_durability = 0;
+		      "fishing: an item of no profession, or a row not held, is refused with profession_tool_required");
+		find_inventory_item(player, rod_row_id)->current_durability = 0;
 		mark = mark_of(player);
 		cast();
 		check(notice_since(player, mark) == net::notice_code::item_broken && !player.fishing.has_value(),
 		      "fishing: a broken rod is refused with item_broken");
-		find_inventory_item(player, rod_guid)->current_durability = rod_durability;
+		find_inventory_item(player, rod_row_id)->current_durability = rod_durability;
 		mark = mark_of(player);
-		cast_at(rod_guid, water->stand.x, water->stand.y);
+		cast_at(rod_row_id, water->stand.x, water->stand.y);
 		check(notice_since(player, mark) == net::notice_code::fishing_not_water && !player.fishing.has_value(),
 		      "fishing: a land tile is refused with fishing_not_water");
-		sim.handle_fishing_cast(player, net::fishing_cast_request{.rod_guid = rod_guid, .x = -1, .y = -1}, clock += past_guard);
+		sim.handle_fishing_cast(player, net::fishing_cast_request{.rod_row_id = rod_row_id, .x = -1, .y = -1}, clock += past_guard);
 		check(!player.fishing.has_value(), "fishing: a negative pixel is off the map, so never water");
 		sim.self_test_place(player, water->far.x, water->far.y);
 		mark = mark_of(player);
@@ -461,7 +461,7 @@ namespace hb::server
 		          floating[0].entries[0].state == net::fishing_bobber_state::floating,
 		      "fishing: a cast is accepted at the clicked pixel; the viewer gets one floating bobber, the owner none");
 		mark = mark_of(player);
-		sim.handle_fishing_cast(player, net::fishing_cast_request{.rod_guid = rod_guid, .x = pixel_of(water->water.x),
+		sim.handle_fishing_cast(player, net::fishing_cast_request{.rod_row_id = rod_row_id, .x = pixel_of(water->water.x),
 		                                                          .y = pixel_of(water->water.y)},
 		                        clock + fishing::cast_flood_guard_seconds / 2);
 		check(mark_of(player) == mark && player.fishing.has_value(),
@@ -478,7 +478,7 @@ namespace hb::server
 		          !player.fishing.has_value(),
 		      "fishing: a strike before any pull (before the first nibble) spooks the fish");
 		mark = mark_of(player);
-		cast_at(rod_guid, water->water.x, water->water.y); // a loss lifts the flood guard, but the helper waits anyway
+		cast_at(rod_row_id, water->water.x, water->water.y); // a loss lifts the flood guard, but the helper waits anyway
 		dip(false);
 		const std::uint16_t nibble_seq = player.fishing_event_seq;
 		dip(true);
@@ -540,7 +540,7 @@ namespace hb::server
 		          bag_units_of(player, crucian_carp_item_id) == 1 &&
 		          caught_index != 0 && inventory_index > caught_index,
 		      "fishing: a strike on the pull inside the allowance catches; caught comes before the inventory update");
-		check(find_inventory_item(player, rod_guid)->current_durability == rod_durability - game::profession_tool_wear,
+		check(find_inventory_item(player, rod_row_id)->current_durability == rod_durability - game::profession_tool_wear,
 		      "fishing: the rod wears one durability per catch");
 		check(after.skill > before.skill || after.progress > before.progress,
 		      "fishing: a catch of a fish no more than 20 below the mastery raises it");
@@ -569,7 +569,7 @@ namespace hb::server
 		      "fishing: a fish more than 20 below the mastery is caught but gains nothing");
 
 		// 8. A BAG THAT FILLED during the wait loses the fish: no wear, no gain.
-		const std::uint16_t worn_before = find_inventory_item(player, rod_guid)->current_durability;
+		const std::uint16_t worn_before = find_inventory_item(player, rod_row_id)->current_durability;
 		const auto drop_fish = [&player](int item_id)
 		{ std::erase_if(player.inventory, [item_id](const net::inventory_item& item) { return item.item_id == static_cast<std::uint32_t>(item_id); }); };
 		drop_fish(crucian_carp_item_id); // a held stack would top up
@@ -581,14 +581,14 @@ namespace hb::server
 		sim.m_ground.inventory_max = bag_limit;
 		check(ended_as(states_since(player, mark), net::fishing_line_state::lost, net::fishing_end_reason::bag_full) &&
 		          bag_units_of(player, crucian_carp_item_id) == 0 &&
-		          find_inventory_item(player, rod_guid)->current_durability == worn_before,
+		          find_inventory_item(player, rod_row_id)->current_durability == worn_before,
 		      "fishing: a bag that filled during the wait loses the catch as lost/bag_full, without wear");
 
 		// 8b. THE FISH-PICKING EXPLOIT is gone: with a full bag and one golden carp stack, every cast is accepted
 		//     whatever the hidden roll, and a crucian rolled under it is lost at the landing, never refused for free.
 		install_table({entry_of(crucian_carp_item_id), entry_of(golden_carp_item_id)});
 		net::inventory_item golden_stack;
-		golden_stack.guid = golden_stack_guid;
+		golden_stack.id = golden_stack_row_id;
 		golden_stack.item_id = static_cast<std::uint32_t>(golden_carp_item_id);
 		golden_stack.location = location_inventory;
 		golden_stack.quantity = 1;
@@ -726,14 +726,14 @@ namespace hb::server
 		// 8e. THE ROD GONE at the strike reels the line in, with no fish.
 		cast();
 		dip(true);
-		std::erase_if(player.inventory, [](const net::inventory_item& item) { return item.guid == rod_guid; });
+		std::erase_if(player.inventory, [](const net::inventory_item& item) { return item.id == rod_row_id; });
 		mark = mark_of(player);
 		strike(player.fishing_event_seq, clock);
 		check(ended_as(states_since(player, mark), net::fishing_line_state::cancelled,
 		               net::fishing_end_reason::interrupted) &&
 		          bag_units_of(player, crucian_carp_item_id) == 0,
 		      "fishing: a strike after the rod left the bag reels in as cancelled/interrupted, no fish");
-		hold(rod_guid, rod_item_id, rod_durability);
+		hold(rod_row_id, rod_item_id, rod_durability);
 
 		// 8f. BUSY: a station, object window or NPC conversation drops the cast; every attempt starts the guard.
 		player.station_locked = true;
@@ -747,9 +747,9 @@ namespace hb::server
 		player.talk_npc_guid = 0;
 		check(station_dropped && npc_dropped,
 		      "fishing: a cast with a station or an NPC conversation open is dropped without a word");
-		cast_at(rod_guid, water->stand.x, water->stand.y); // refused: land
+		cast_at(rod_row_id, water->stand.x, water->stand.y); // refused: land
 		mark = mark_of(player);
-		sim.handle_fishing_cast(player, net::fishing_cast_request{.rod_guid = rod_guid, .x = pixel_of(water->water.x),
+		sim.handle_fishing_cast(player, net::fishing_cast_request{.rod_row_id = rod_row_id, .x = pixel_of(water->water.x),
 		                                                          .y = pixel_of(water->water.y)},
 		                        clock + fishing::cast_flood_guard_seconds / 2);
 		check(mark_of(player) == mark && !player.fishing.has_value(),
@@ -840,13 +840,13 @@ namespace hb::server
 		      "fishing: an accepted step reels the line in as cancelled/interrupted");
 		sim.self_test_place(player, water->stand.x, water->stand.y);
 		cast();
-		std::erase_if(player.inventory, [](const net::inventory_item& item) { return item.guid == rod_guid; });
+		std::erase_if(player.inventory, [](const net::inventory_item& item) { return item.id == rod_row_id; });
 		mark = mark_of(player);
 		sim.step_fishing(clock);
 		check(ended_as(states_since(player, mark), net::fishing_line_state::cancelled,
 		               net::fishing_end_reason::interrupted),
 		      "fishing: the rod leaving the bag reels the line in on the next tick");
-		hold(rod_guid, rod_item_id, rod_durability);
+		hold(rod_row_id, rod_item_id, rod_durability);
 
 		// 10. A VIEWER ARRIVING sees a line already out; bundles split at the u8 cap, one message per 255 entries.
 		cast();
@@ -869,7 +869,7 @@ namespace hb::server
 		      "fishing: 300 pending entries go as two bundles (255 + 45), and the pending list empties");
 		sim.handle_fishing_cancel(player, net::fishing_cancel_request{});
 
-		// 11. CATCHES IN A ROW (the 2026-10-22 dev data-loss report): each non-stacking catch mints a fresh guid from
+		// 11. CATCHES IN A ROW (the 2026-10-22 dev data-loss report): each non-stacking catch mints a fresh row id from
 		//     the shared item allocator, and each queues one atomic unit holding its player_items insert.
 		constexpr int catches_in_a_row = 5;
 		install_table({entry_of(cheap_fish_id)}); // max_stack 1: every catch is a new row
@@ -892,18 +892,18 @@ namespace hb::server
 			dip(true);
 			strike(player.fishing_event_seq, clock);
 		}
-		std::vector<std::uint64_t> fish_guids;
+		std::vector<std::uint64_t> fish_row_ids;
 		for (const net::inventory_item& item : player.inventory)
 		{
 			if (item.item_id == static_cast<std::uint32_t>(cheap_fish_id))
 			{
-				fish_guids.push_back(item.guid);
+				fish_row_ids.push_back(item.id);
 			}
 		}
-		std::ranges::sort(fish_guids);
-		const bool guids_unique = std::ranges::adjacent_find(fish_guids) == fish_guids.end();
-		const bool guids_minted = std::ranges::all_of(
-			fish_guids, [](std::uint64_t guid) { return guid >= static_cast<std::uint64_t>(minted_guid_floor); });
+		std::ranges::sort(fish_row_ids);
+		const bool row_ids_unique = std::ranges::adjacent_find(fish_row_ids) == fish_row_ids.end();
+		const bool row_ids_minted = std::ranges::all_of(
+			fish_row_ids, [](std::uint64_t row_id) { return row_id >= static_cast<std::uint64_t>(minted_row_id_floor); });
 		const std::vector<write_unit> units = catch_units();
 		const bool one_insert_each =
 			units.size() == units_before + catches_in_a_row &&
@@ -917,11 +917,11 @@ namespace hb::server
 					                                                        op.table == player_items_table;
 				                                                 }) == 1;
 			                    });
-		check(fish_guids.size() == static_cast<std::size_t>(catches_in_a_row) && guids_unique && guids_minted &&
+		check(fish_row_ids.size() == static_cast<std::size_t>(catches_in_a_row) && row_ids_unique && row_ids_minted &&
 		          one_insert_each,
 		      std::format("fishing: {} catches in a row mint {} distinct guids from the shared allocator, each queued "
 		                  "as one atomic unit with its player_items insert",
-		                  catches_in_a_row, fish_guids.size()));
+		                  catches_in_a_row, fish_row_ids.size()));
 
 		static_cast<void>(maps.replace_gameobjects(served));
 		return check.ok();

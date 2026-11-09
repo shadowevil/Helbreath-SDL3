@@ -85,7 +85,7 @@ namespace hb::server
 		defender.has_locations = true;
 		worn_combat_effects worn;
 		const item_definition* shield = nullptr;
-		const std::uint64_t swung_guid = swung_weapon_guid(session);
+		const std::uint64_t swung_row_id = swung_weapon_row_id(session);
 		for (const hb::shared::net::inventory_item& item : session.inventory)
 		{
 			// A bag copy or a broken piece gives nothing (user, 2026-09-08: a broken piece protects nobody).
@@ -185,7 +185,7 @@ namespace hb::server
 					profile.night_damage_bonus = std::max(profile.night_damage_bonus, is_weapon ? value : 0);
 					break;
 				case game::item_effect::melee_reach_tiles:
-					profile.melee_reach_tiles = std::max(profile.melee_reach_tiles, item.guid == swung_guid ? value : 0);
+					profile.melee_reach_tiles = std::max(profile.melee_reach_tiles, item.id == swung_row_id ? value : 0);
 					break;
 				// HB-0846: Mana Converting and the three recovery affixes, summed over every worn piece
 				case game::item_effect::damage_to_mana:
@@ -215,7 +215,7 @@ namespace hb::server
 				apply_worn(effect->kind, effect->trigger, effect->value_min, at >= first_affix_effect);
 				// HB-0840: an on_attack poison of the swung weapon's own piece only, never another worn piece's
 				if (effect->kind == static_cast<int>(game::item_effect::poison_on_hit) &&
-				    effect->trigger == static_cast<int>(game::effect_trigger::on_attack) && item.guid == swung_guid)
+				    effect->trigger == static_cast<int>(game::effect_trigger::on_attack) && item.id == swung_row_id)
 				{
 					profile.poison = worn_poison_of(*effect);
 				}
@@ -1335,7 +1335,7 @@ namespace hb::server
 		const bool critical_shot = bow != nullptr && attack_type == attack_type_critical;
 		hb::shared::net::inventory_item* ammo =
 			bow != nullptr && !critical_shot ? find_ammo_stack(session, bow->ammo_sub_type) : nullptr;
-		if (ammo != nullptr && !session.item_affixes.contains(ammo->guid) &&
+		if (ammo != nullptr && !session.item_affixes.contains(ammo->id) &&
 		    !ledger_covers(bag_of(session.character_id), static_cast<int>(ammo->item_id), 1, cause_of(ledger_sink::ammo)))
 		{
 			ammo = nullptr; // HB-0887: an arrow the ledger does not hold is not shot
@@ -1402,7 +1402,7 @@ namespace hb::server
 		swing.reach_tiles = attack_type == attack_type_critical ? critical_reach
 		                    : attack_type == attack_type_dash  ? hand_melee_reach_tiles // E.10: a dash is unchanged
 		                                                       : basic_reach;
-		swing.weapon_guid = swung_weapon_guid(session);
+		swing.weapon_row_id = swung_weapon_row_id(session);
 		swing.output_scale = attacker_output_scale;
 		double impact_delay =
 			player_impact_delay_seconds(attack_gates.speed_scale, swing_floor_seconds, slow_pct, haste_pct);
@@ -1410,7 +1410,7 @@ namespace hb::server
 		if (bolt.has_value())
 		{
 			swing.bolt = pending_bolt{
-				.staff_guid = bolt->staff_guid, .spell_id = bolt->spell->id, .mana_cost = bolt->mana_cost};
+				.staff_row_id = bolt->staff_row_id, .spell_id = bolt->spell->id, .mana_cost = bolt->mana_cost};
 			// Fired at the end of the swing less its travel (user, 2026-10-18), never before the blow connects.
 			impact_delay = on_attack_bolt_delay_seconds(
 				*bolt->spell,
@@ -1474,7 +1474,7 @@ namespace hb::server
 		return std::clamp(stretched, 0.0, std::max(0.0, subject.next_attack_time - now));
 	}
 
-	std::uint64_t world_runtime::swung_weapon_guid(const client_session& session) const
+	std::uint64_t world_runtime::swung_weapon_row_id(const client_session& session) const
 	{
 		for (const hb::shared::net::inventory_item& worn : session.inventory)
 		{
@@ -1486,7 +1486,7 @@ namespace hb::server
 			if (def != nullptr &&
 			    hb::shared::game::is_melee_weapon_slot(static_cast<hb::shared::game::equip_position>(def->equip_position)))
 			{
-				return worn.guid;
+				return worn.id;
 			}
 		}
 		return 0;
@@ -1580,7 +1580,7 @@ namespace hb::server
 			return;
 		}
 		// Still swinging the weapon it swung (a swap or a break mid-swing misses).
-		const bool weapon_kept = swung_weapon_guid(session) == swing.weapon_guid;
+		const bool weapon_kept = swung_weapon_row_id(session) == swing.weapon_row_id;
 		// The target: alive, on the attacker's map, and not loading a map (HB-0151, as creature_attack refuses it).
 		const bool target_here =
 			target_npc != nullptr ? !target_npc->dead && target_npc->map_id == session.map_id
@@ -1974,7 +1974,7 @@ namespace hb::server
 				return std::nullopt;
 			}
 		}
-		return on_attack_bolt{.spell = spell, .mana_cost = mana_cost, .staff_guid = on_attack_staff_of(session)->guid};
+		return on_attack_bolt{.spell = spell, .mana_cost = mana_cost, .staff_row_id = on_attack_staff_of(session)->id};
 	}
 
 	double world_runtime::on_attack_bolt_delay_seconds(const spell_definition& spell, int reach_tiles,
@@ -2003,7 +2003,7 @@ namespace hb::server
 		// The wielder: alive, still swinging the same unbroken staff.
 		const hb::shared::net::inventory_item* staff = on_attack_staff_of(session);
 		const spell_definition* spell = m_spells.definition_of(bolt.spell_id);
-		if (!session.entered || session.dead || staff == nullptr || staff->guid != bolt.staff_guid ||
+		if (!session.entered || session.dead || staff == nullptr || staff->id != bolt.staff_row_id ||
 		    spell == nullptr || on_attack_spell_of(session) != spell)
 		{
 			return false;
@@ -2357,7 +2357,7 @@ namespace hb::server
 
 	hb::shared::net::inventory_item* world_runtime::find_ammo_stack(client_session& session, int weapon_ammo_sub_type)
 	{
-		// Any ammunition of the weapon's sub-type serves; of several stacks the lowest guid goes first (HB-0464), so
+		// Any ammunition of the weapon's sub-type serves; of several stacks the lowest row id goes first (HB-0464), so
 		// the choice never depends on the bag's in-memory order.
 		hb::shared::net::inventory_item* chosen = nullptr;
 		for (hb::shared::net::inventory_item& held : session.inventory)
@@ -2369,7 +2369,7 @@ namespace hb::server
 			const item_definition* def = m_items.definition_of(static_cast<int>(held.item_id));
 			if (def != nullptr &&
 			    hb::shared::game::is_ammunition_for(def->item_type, def->item_sub_type, weapon_ammo_sub_type) &&
-			    (chosen == nullptr || held.guid < chosen->guid))
+			    (chosen == nullptr || held.id < chosen->id))
 			{
 				chosen = &held;
 			}
@@ -2431,23 +2431,23 @@ namespace hb::server
 	void world_runtime::consume_ammo_unit(client_session& session, hb::shared::net::inventory_item& stack)
 	{
 		// One write per shot, queued write-behind (never on the tick), as a potion's use is.
-		const std::uint64_t guid = stack.guid; // copied first: the erase below invalidates `stack`
+		const std::uint64_t row_id = stack.id; // copied first: the erase below invalidates `stack`
 		const std::int64_t stamped = unix_time::to_db(unix_time::now_unix_seconds());
 		write_unit unit = atomic_unit(unit_ammo_spent);
-		if (!session.item_affixes.contains(guid))
+		if (!session.item_affixes.contains(row_id))
 		{
 			ledger_burn(unit, bag_of(session.character_id), static_cast<int>(stack.item_id), 1, ledger_sink::ammo); // HB-0887
 		}
 		if (stack.quantity > 1)
 		{
 			stack.quantity = static_cast<std::uint32_t>(stack.quantity - 1);
-			unit.ops.push_back(item_row_update(guid, {{"quantity", static_cast<std::int64_t>(stack.quantity)},
+			unit.ops.push_back(item_row_update(row_id, {{"quantity", static_cast<std::int64_t>(stack.quantity)},
 			                                          {"last_updated", stamped}}));
 		}
 		else
 		{
-			unit.ops.push_back(item_row_remove(guid));
-			erase_inventory_item(session, guid);
+			unit.ops.push_back(item_row_remove(row_id));
+			erase_inventory_item(session, row_id);
 		}
 		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session);

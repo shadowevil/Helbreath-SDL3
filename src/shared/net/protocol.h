@@ -76,7 +76,7 @@ namespace hb::shared::net
 		unequip_request = 0x00A6,        // client: take this equipped item off, back to the bag
 		entity_equipment_updated = 0x00A7, // server: a visible player's worn equipment changed (broadcast to observers)
 		drop_item_request = 0x00A8,      // client: drop this owned item onto my tile (server validates the per-tile cap)
-		item_durability_update = 0x00AB, // server: owned items whose durability changed this tick (guid + value, coalesced)
+		item_durability_update = 0x00AB, // server: owned items whose durability changed this tick (row_id + value, coalesced)
 		action_notice = 0x00A9,          // server: a brief action-rejection reason for the player (notice_code)
 		use_item_request = 0x00AA,       // client: use this owned consumable (server runs its effect, consumes a unit)
 		// clock sync: the client asks the world server for its time so the Settings System tab can show it
@@ -138,9 +138,9 @@ namespace hb::shared::net
 		shop_open_request = 0x00E7,    // client: I picked a Shop offering on this NPC - open its shop
 		shop_open = 0x00E8,            // server: the shop is open - capabilities + buyable stock + the buy-back pool
 		shop_buy_request = 0x00E9,     // client: buy N of this shop ware
-		shop_sell_request = 0x00EA,    // client: sell this owned bag item (guid)
+		shop_sell_request = 0x00EA,    // client: sell this owned bag item (row_id)
 		shop_buyback_request = 0x00EB, // client: buy this buy-back pool row back
-		shop_repair_request = 0x00EC,  // client: repair one owned item (guid), or everything damaged (a flag)
+		shop_repair_request = 0x00EC,  // client: repair one owned item (row_id), or everything damaged (a flag)
 		shop_state = 0x00ED,           // server: the buy-back pool changed (after a sell / buy-back) - the new list
 		chat_send_request = 0x00EE,    // client: I said this, on this channel
 		chat_message = 0x00EF,         // server: someone said this - to everyone entitled to hear it, sender included
@@ -370,18 +370,19 @@ namespace hb::shared::net
 		[[nodiscard]] bool operator==(const item_affix_block&) const = default;
 	};
 	inline constexpr std::size_t item_affix_block_wire_size = sizeof(std::uint16_t);
-	// inventory_update (HB-0282): u16 id + u16 slot_limit + u16 slots_used + u16 count, then 37 bytes per row: the 31
-	// before HB-0840, then the affix block and the i32 unit_value
+	// inventory_update (HB-0282): u16 id + u16 slot_limit + u16 slots_used + u16 count, then 41 bytes per row: the 31
+	// before HB-0840, then the affix block, the i32 unit_value and (HB-0898) the u32 uiid
 	inline constexpr std::size_t inventory_update_header_size = 8;
 	inline constexpr std::size_t inventory_item_pre_affix_wire_size = 31;
 	inline constexpr std::size_t inventory_item_wire_size =
-		inventory_item_pre_affix_wire_size + item_affix_block_wire_size + sizeof(std::int32_t);
+		inventory_item_pre_affix_wire_size + item_affix_block_wire_size + sizeof(std::int32_t) + sizeof(std::uint32_t);
+	static_assert(inventory_item_wire_size == 41, "inventory_item is 41 bytes on the wire (HB-0898)");
 	// The hard bound: the rows one frame carries. A larger snapshot is refused, never clamped.
 	inline constexpr std::size_t max_inventory_items =
 		(max_payload_size - inventory_update_header_size) / inventory_item_wire_size;
 	static_assert(inventory_update_header_size + max_inventory_items * inventory_item_wire_size <= max_payload_size,
 	              "an inventory snapshot at its bound must fit one frame");
-	// item_durability_update (HB-0335): u16 id + u16 count, then 10 bytes per entry (u64 guid, u16 current_durability)
+	// item_durability_update (HB-0335): u16 id + u16 count, then 10 bytes per entry (u64 row_id, u16 current_durability)
 	inline constexpr std::size_t item_durability_update_header_size = 4;
 	inline constexpr std::size_t item_durability_entry_wire_size = 10;
 	// The hard bound: the entries one frame carries. A larger count is refused, never clamped.
@@ -644,7 +645,7 @@ namespace hb::shared::net
 	// login and the character list
 	//============================================================================
 
-	// One worn equipment piece, enough to draw the overlay - VISUAL only (no guid, position or text). Rides on
+	// One worn equipment piece, enough to draw the overlay - VISUAL only (no row_id, position or text). Rides on
 	// entity_appeared / entity_equipment_updated and on character_summary.
 	struct worn_item
 	{
@@ -1474,7 +1475,12 @@ namespace hb::shared::net
 		std::uint32_t quantity = 1;
 		std::int32_t sale_value = 0;
 		item_affix_block affix{}; // APPENDED (HB-0840): the sold copy's affix, so a buy-back row names and tips it
+		std::uint32_t uiid = 0;   // APPENDED (HB-0898): the sold copy's item_provenance.uiid; 0 = a stack
 	};
+	// One shop_sold_row on the wire: u64 buyback_id, u32 item_id, u32 quantity, i32 sale_value, the affix block, u32 uiid.
+	inline constexpr std::size_t shop_sold_row_wire_size =
+		sizeof(std::uint64_t) + 3 * sizeof(std::uint32_t) + item_affix_block_wire_size + sizeof(std::uint32_t);
+	static_assert(shop_sold_row_wire_size == 26, "shop_sold_row is 26 bytes on the wire (HB-0898)");
 
 	// Client -> server: open the shop behind this NPC's Shop offering; separate from npc_offering_request so the
 	// talk path stays talk-only.
@@ -1527,7 +1533,7 @@ namespace hb::shared::net
 		static constexpr message_id id = message_id::shop_sell_request;
 
 		std::uint32_t npc_guid = 0;
-		std::uint64_t guid = 0;     // hb_player player_items.guid of the item to sell
+		std::uint64_t row_id = 0;     // hb_player player_items.id of the item to sell
 		std::uint32_t quantity = 0; // how many of the stack to sell; 0 (or over the stack) = the whole stack
 
 		[[nodiscard]] message serialize() const;
@@ -1546,14 +1552,14 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<shop_buyback_request> deserialize(const message& received);
 	};
 
-	// Client -> server: repair one owned item (guid), or - with repair_all set - every damaged item the
-	// character owns (guid ignored). Only a can_repair shop honours this.
+	// Client -> server: repair one owned item (row_id), or - with repair_all set - every damaged item the
+	// character owns (row_id ignored). Only a can_repair shop honours this.
 	struct shop_repair_request
 	{
 		static constexpr message_id id = message_id::shop_repair_request;
 
 		std::uint32_t npc_guid = 0;
-		std::uint64_t guid = 0;      // the item to repair (0 with repair_all)
+		std::uint64_t row_id = 0;      // the item to repair (0 with repair_all)
 		std::uint8_t repair_all = 0; // 1 = repair everything damaged, charge the summed cost
 
 		[[nodiscard]] message serialize() const;
@@ -1573,7 +1579,7 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<shop_state> deserialize(const message& received);
 	};
 
-	// shop_sell_offers (HB-0588): u16 id + u32 npc_guid + u16 count, then 13 bytes per row (u64 guid, i32 unit_offer,
+	// shop_sell_offers (HB-0588): u16 id + u32 npc_guid + u16 count, then 13 bytes per row (u64 row_id, i32 unit_offer,
 	// u8 sellable)
 	inline constexpr std::size_t shop_sell_offers_header_size = 8;
 	inline constexpr std::size_t shop_sell_offer_wire_size = 13;
@@ -1585,7 +1591,7 @@ namespace hb::shared::net
 	// One bag item's offer at the open shop: the exact gold paid PER UNIT after tax (a sale of N pays unit_offer x N).
 	struct shop_sell_offer_row
 	{
-		std::uint64_t guid = 0;
+		std::uint64_t row_id = 0;
 		std::int32_t unit_offer = 0; // 0 when not sellable
 		std::uint8_t sellable = 0;   // 0 = this shop will not buy it (currency, unsellable, broken, or worthless here)
 
@@ -1593,7 +1599,7 @@ namespace hb::shared::net
 	};
 
 	// Server -> owner ONLY (HB-0588): the open shop's offer for EVERY bag item, complete - sent after shop_open and
-	// after each inventory or durability update while the shop is open. A guid absent from the list has no offer.
+	// after each inventory or durability update while the shop is open. A row_id absent from the list has no offer.
 	// Deserialize refuses a count over max_shop_sell_offers (never clamped).
 	struct shop_sell_offers
 	{
@@ -3667,7 +3673,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::drop_item_request;
 
-		std::uint64_t guid = 0;      // hb_player player_items.guid of the item to drop
+		std::uint64_t row_id = 0;      // hb_player player_items.id of the item to drop
 		std::uint32_t quantity = 0;  // how many to drop (0 = the whole stack); clamped server-side to [1, stack]
 
 		[[nodiscard]] message serialize() const;
@@ -3828,11 +3834,11 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<action_notice> deserialize(const message& received);
 	};
 
-	// One owned item INSTANCE: the durable guid, its definition (item_id, resolved from the items cache), quantity,
+	// One owned item INSTANCE: its row id, its definition (item_id, resolved from the items cache), quantity,
 	// where it lives and its panel spot.
 	struct inventory_item
 	{
-		std::uint64_t guid = 0;    // hb_player player_items.guid (durable instance id)
+		std::uint64_t id = 0;      // hb_player player_items.id (the row; it changes on a move)
 		std::uint32_t item_id = 0; // hb_world items(id) - the definition the client resolves from the items cache
 		std::uint32_t quantity = 1; // stack size (u32 so gold reaches millions - the comma display expects it)
 		std::uint8_t location = 0; // item_location enum: 0 inventory, 1 equipped, 2 storage
@@ -3854,6 +3860,9 @@ namespace hb::shared::net
 		// APPENDED (HB-0840): this copy's after-tax unit value (the cache's sell_price with the affix's price rule);
 		// meaningful only with an affix, 0 otherwise (the client keeps the cache's sell_price)
 		std::int32_t unit_value = 0;
+		// APPENDED (HB-0898): a whole copy's item_provenance.uiid, constant across every row it moves through; 0 = a
+		// stack, which has none
+		std::uint32_t uiid = 0;
 	};
 
 	// Server -> client: the full snapshot of a character's owned items, sent at entry and on every change; the
@@ -3998,7 +4007,7 @@ namespace hb::shared::net
 
 	// Server -> the OWNER ONLY, after an ok open and after every ok take. Layout: u64 letter_id, u16-length body (<=
 	// mail_body_wire_size bytes), i64 gold, u8 item_count (<= max_mail_attachments), then per item the inventory_item
-	// row exactly as inventory_update carries it (inventory_item_wire_size bytes; location 3 = mail, the guid is the
+	// row exactly as inventory_update carries it (inventory_item_wire_size bytes; location 3 = mail, the row_id is the
 	// take handle). Deserialize refuses a count over the cap, a body over its byte cap or trailing bytes.
 	struct mail_letter
 	{
@@ -4013,17 +4022,17 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<mail_letter> deserialize(const message& received);
 	};
 
-	// The item_guid that takes a letter's gold.
+	// The item_row_id that takes a letter's gold.
 	inline constexpr std::uint64_t mail_take_gold = 0;
 
-	// Client -> server. Layout: u64 letter_id, u64 item_guid (mail_take_gold = the gold). Deserialize refuses trailing
+	// Client -> server. Layout: u64 letter_id, u64 item_row_id (mail_take_gold = the gold). Deserialize refuses trailing
 	// bytes.
 	struct mail_take_request
 	{
 		static constexpr message_id id = message_id::mail_take_request;
 
 		std::uint64_t letter_id = 0;
-		std::uint64_t item_guid = mail_take_gold;
+		std::uint64_t item_row_id = mail_take_gold;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<mail_take_request> deserialize(const message& received);
@@ -4042,7 +4051,7 @@ namespace hb::shared::net
 	};
 
 	// Client -> server. Layout: fixed character_name_size recipient, u16-length subject, u16-length body, i64 gold,
-	// u8 item_count (<= max_mail_attachments), u64 guid each, u8 as_gm (0 or 1). The text and gold are RAW: the server
+	// u8 item_count (<= max_mail_attachments), u64 row_id each, u8 as_gm (0 or 1). The text and gold are RAW: the server
 	// checks them (text_too_long, text_invalid, too_many_attachments with gold). Deserialize refuses a count over the
 	// cap, an as_gm other than 0 or 1, or trailing bytes.
 	struct mail_send_request
@@ -4053,7 +4062,7 @@ namespace hb::shared::net
 		std::string subject;
 		std::string body;
 		std::int64_t gold = 0;
-		std::vector<std::uint64_t> item_guids;
+		std::vector<std::uint64_t> item_row_ids;
 		std::uint8_t as_gm = 0;
 
 		[[nodiscard]] message serialize() const;
@@ -4093,12 +4102,12 @@ namespace hb::shared::net
 	// One owned item's new durability (HB-0335).
 	struct item_durability_entry
 	{
-		std::uint64_t guid = 0;                // the owned item (player_items.guid)
+		std::uint64_t row_id = 0;                // the owned item (player_items.id)
 		std::uint16_t current_durability = 0;  // its durability now
 	};
 
 	// Server -> owner, at most once per tick: every owned item whose durability changed that tick without breaking,
-	// last value per guid. Breaking changes the bag, so it rides a full inventory_update instead.
+	// last value per row_id. Breaking changes the bag, so it rides a full inventory_update instead.
 	struct item_durability_update
 	{
 		static constexpr message_id id = message_id::item_durability_update;
@@ -4119,7 +4128,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::inventory_move_request;
 
-		std::uint64_t guid = 0;  // hb_player player_items.guid of the dragged item
+		std::uint64_t row_id = 0;  // hb_player player_items.id of the dragged item
 		std::int16_t pos_x = 0;  // new inventory-panel-relative position
 		std::int16_t pos_y = 0;
 		std::uint16_t pos_z = 1; // new draw layer (a grab raises the item to the front of the stack)
@@ -4134,7 +4143,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::equip_request;
 
-		std::uint64_t guid = 0; // hb_player player_items.guid of the item to equip
+		std::uint64_t row_id = 0; // hb_player player_items.id of the item to equip
 		std::uint8_t target_slot = 0; // 0 = the server chooses; a ring may name right_finger (10) or left_finger (11)
 
 		[[nodiscard]] message serialize() const;
@@ -4142,12 +4151,12 @@ namespace hb::shared::net
 	};
 
 	// Client -> server: take one equipped item off (back to the bag). The server persists and re-sends the full
-	// inventory_update. Only the guid travels.
+	// inventory_update. Only the row_id travels.
 	struct unequip_request
 	{
 		static constexpr message_id id = message_id::unequip_request;
 
-		std::uint64_t guid = 0; // hb_player player_items.guid of the equipped item to take off
+		std::uint64_t row_id = 0; // hb_player player_items.id of the equipped item to take off
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<unequip_request> deserialize(const message& received);
@@ -4159,20 +4168,20 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::use_item_request;
 
-		std::uint64_t guid = 0; // hb_player player_items.guid of the item to use
+		std::uint64_t row_id = 0; // hb_player player_items.id of the item to use
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<use_item_request> deserialize(const message& received);
 	};
 
-	// Client -> server (HB-0597): use one owned item (a dye) on another owned item. Layout: u64 tool_guid,
-	// u64 target_guid; trailing bytes are refused. A refusal spends nothing and answers with an action_notice.
+	// Client -> server (HB-0597): use one owned item (a dye) on another owned item. Layout: u64 tool_row_id,
+	// u64 target_row_id; trailing bytes are refused. A refusal spends nothing and answers with an action_notice.
 	struct use_item_on_item_request
 	{
 		static constexpr message_id id = message_id::use_item_on_item_request;
 
-		std::uint64_t tool_guid = 0;   // player_items.guid of the item being used (the dye)
-		std::uint64_t target_guid = 0; // player_items.guid of the item it is used on (bag or worn)
+		std::uint64_t tool_row_id = 0;   // player_items.id of the item being used (the dye)
+		std::uint64_t target_row_id = 0; // player_items.id of the item it is used on (bag or worn)
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<use_item_on_item_request> deserialize(const message& received);
@@ -4291,14 +4300,14 @@ namespace hb::shared::net
 	// placed game objects (HB-0660) and cooking at stations (HB-0661)
 	//============================================================================
 
-	// Client -> server: place the item's gameobject on the tile. Layout: u64 item_guid, i16 x, i16 y. Deserialize
+	// Client -> server: place the item's gameobject on the tile. Layout: u64 item_row_id, i16 x, i16 y. Deserialize
 	// refuses trailing bytes. A refusal is an action_notice (placement_blocked / placement_not_adjacent); success has
 	// no notice, the object streams in.
 	struct place_gameobject_request
 	{
 		static constexpr message_id id = message_id::place_gameobject_request;
 
-		std::uint64_t item_guid = 0;
+		std::uint64_t item_row_id = 0;
 		std::int16_t x = 0;
 		std::int16_t y = 0;
 
@@ -4515,7 +4524,7 @@ namespace hb::shared::net
 	// HB-0715 FISHING. Every x, y below is a WORLD PIXEL (the bobber sits exactly where the player clicked); the
 	// server checks the tile under it (px / tile_pixels) for water and the attack reach circle.
 
-	// Client -> server: cast the rod at this point. Layout: u64 rod_guid, i16 x, i16 y; trailing bytes refused. A cast
+	// Client -> server: cast the rod at this point. Layout: u64 rod_row_id, i16 x, i16 y; trailing bytes refused. A cast
 	// while a line is out replaces it (cancelled/interrupted, then accepted). A refused cast answers an action_notice
 	// alone (fishing_not_water, fishing_out_of_range, fishing_bag_full, profession_not_learned,
 	// profession_tool_required, item_broken), never a fishing_state.
@@ -4523,7 +4532,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::fishing_cast_request;
 
-		std::uint64_t rod_guid = 0; // player_items.guid of the rod in the bag
+		std::uint64_t rod_row_id = 0; // player_items.id of the rod in the bag
 		std::int16_t x = 0;
 		std::int16_t y = 0;
 
@@ -4720,12 +4729,12 @@ namespace hb::shared::net
 	inline constexpr std::uint16_t brew_slot_qty_max = 999;
 
 	// Server -> the OWNER ONLY, immediate: the bowl use passed; open the alchemy dialog on this bowl. Layout: u64
-	// bowl_guid. Trailing bytes refused. The client sends bowl_guid back on every probe and brew.
+	// bowl_row_id. Trailing bytes refused. The client sends bowl_row_id back on every probe and brew.
 	struct alchemy_open
 	{
 		static constexpr message_id id = message_id::alchemy_open;
 
-		std::uint64_t bowl_guid = 0; // hb_player player_items.guid of the bowl in the bag
+		std::uint64_t bowl_row_id = 0; // hb_player player_items.id of the bowl in the bag
 
 		[[nodiscard]] bool operator==(const alchemy_open&) const = default;
 		[[nodiscard]] message serialize() const;
@@ -4777,14 +4786,14 @@ namespace hb::shared::net
 	};
 
 	// Client -> server: ask what the slots' ingredient TYPES make (counts are never sent). Layout: u8 seq, u64
-	// bowl_guid, u8 count (0..brew_slot_count_max), count x u32 item_id (distinct). Trailing bytes, a count above the
+	// bowl_row_id, u8 count (0..brew_slot_count_max), count x u32 item_id (distinct). Trailing bytes, a count above the
 	// cap and a repeated item_id are refused. Answered by brew_probe_result with the same seq.
 	struct brew_probe_request
 	{
 		static constexpr message_id id = message_id::brew_probe_request;
 
 		std::uint8_t seq = 0;
-		std::uint64_t bowl_guid = 0;
+		std::uint64_t bowl_row_id = 0;
 		std::vector<std::uint32_t> item_ids;
 
 		[[nodiscard]] bool operator==(const brew_probe_request&) const = default;
@@ -4823,7 +4832,7 @@ namespace hb::shared::net
 		[[nodiscard]] bool operator==(const brew_slot&) const = default;
 	};
 
-	// Client -> server: brew the slot contents `count` times. Layout: u64 bowl_guid, u16 count (1..cook_count_max), u8
+	// Client -> server: brew the slot contents `count` times. Layout: u64 bowl_row_id, u16 count (1..cook_count_max), u8
 	// slot_count (1..brew_slot_count_max), slot_count x {u32 item_id, u16 qty}. Deserialize refuses trailing bytes, a
 	// count or slot_count out of range, a qty of 0 or above brew_slot_qty_max, and a repeated item_id. The slot order
 	// is not meaningful.
@@ -4831,7 +4840,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::brew_request;
 
-		std::uint64_t bowl_guid = 0;
+		std::uint64_t bowl_row_id = 0;
 		std::uint16_t count = 1;
 		std::vector<brew_slot> slots;
 
@@ -4968,8 +4977,8 @@ namespace hb::shared::net
 	inline constexpr std::size_t warehouse_open_header_size = 6;
 	// The most rows one tab may hold or send: warehouse_open carries both tabs, so two full tabs fit one frame. The
 	// server refuses a stages table whose base and every stage add up past it (measured 2026-11-08: a 1000-row cap
-	// would not fit max_payload_size).
-	inline constexpr std::size_t warehouse_rows_max = 600;
+	// would not fit max_payload_size; HB-0898: 600 rows stopped fitting once a row gained its u32 uiid).
+	inline constexpr std::size_t warehouse_rows_max = 590;
 	inline constexpr std::size_t warehouse_tab_max_bytes =
 		warehouse_tab_header_size + (warehouse_stages_max + 1) * warehouse_stage_wire_size +
 		warehouse_rows_max * inventory_item_wire_size;
@@ -5033,13 +5042,13 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<warehouse_open> deserialize(const message& received);
 	};
 
-	// Client -> server: move `quantity` of bag item `guid` into tab `tab`. Layout: u64 guid, u32 quantity (0 = the
+	// Client -> server: move `quantity` of bag item `row_id` into tab `tab`. Layout: u64 row_id, u32 quantity (0 = the
 	// whole stack; more than the stack is clamped), u8 tab. Trailing bytes and an unknown tab refused.
 	struct warehouse_store_request
 	{
 		static constexpr message_id id = message_id::warehouse_store_request;
 
-		std::uint64_t guid = 0;
+		std::uint64_t row_id = 0;
 		std::uint32_t quantity = 0;
 		warehouse_tab tab = warehouse_tab::character;
 
@@ -5048,13 +5057,13 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<warehouse_store_request> deserialize(const message& received);
 	};
 
-	// Client -> server: move `quantity` of warehouse row `guid` of tab `tab` into the bag; the server picks the bag
-	// position. Layout: u64 guid, u32 quantity (0 = the whole row), u8 tab. Trailing bytes and an unknown tab refused.
+	// Client -> server: move `quantity` of warehouse row `row_id` of tab `tab` into the bag; the server picks the bag
+	// position. Layout: u64 row_id, u32 quantity (0 = the whole row), u8 tab. Trailing bytes and an unknown tab refused.
 	struct warehouse_take_request
 	{
 		static constexpr message_id id = message_id::warehouse_take_request;
 
-		std::uint64_t guid = 0;
+		std::uint64_t row_id = 0;
 		std::uint32_t quantity = 0;
 		warehouse_tab tab = warehouse_tab::character;
 

@@ -91,7 +91,7 @@ namespace hb::server
 	}
 
 	bool world_runtime::item_may_wear_ability(const client_session& session, const item_definition& def,
-	                                          std::uint64_t equipping_guid, hb::shared::game::equip_position target,
+	                                          std::uint64_t equipping_row_id, hb::shared::game::equip_position target,
 	                                          int sub_type) const
 	{
 		if (m_items.ability_effect_of(def) == nullptr)
@@ -100,7 +100,7 @@ namespace hb::server
 		}
 		for (const hb::shared::net::inventory_item& item : session.inventory)
 		{
-			if (item.guid == equipping_guid || item.location != location_equipped)
+			if (item.id == equipping_row_id || item.location != location_equipped)
 			{
 				continue;
 			}
@@ -126,12 +126,12 @@ namespace hb::server
 		{
 			return 0;
 		}
-		const std::uint64_t kept_guid = kept->item->guid;
+		const std::uint64_t kept_row_id = kept->item->id;
 		const std::int64_t stamp = hb::shared::util::to_db(hb::shared::util::now_unix_seconds()); // row stamp
 		int shed = 0;
 		for (hb::shared::net::inventory_item& item : session.inventory)
 		{
-			if (item.guid == kept_guid || item.location != location_equipped)
+			if (item.id == kept_row_id || item.location != location_equipped)
 			{
 				continue;
 			}
@@ -142,12 +142,12 @@ namespace hb::server
 			}
 			// A worn row already counts against the bag, so taking it off always fits (the PM's E.2 ruling, 2026-11-04).
 			unequip_item(session, item, unequip_cause::load_fixup);
-			unit.ops.push_back(item_row_update(item.guid, {{"location", static_cast<std::int64_t>(location_inventory)},
+			unit.ops.push_back(item_row_update(item.id, {{"location", static_cast<std::int64_t>(location_inventory)},
 			                                               {"worn_slot", std::int64_t{0}},
 			                                               {"last_updated", stamp}}));
 			session.ability_items_shed.push_back(item.item_id);
-			log::info("special items: character {} wore a second ability item (guid {}) - moved to the bag",
-			          session.character_id, item.guid);
+			log::info("special items: character {} wore a second ability item (row {}) - moved to the bag",
+			          session.character_id, item.id);
 			++shed;
 		}
 		return shed;
@@ -195,7 +195,7 @@ namespace hb::server
 		// ends an active window at once; the cooldown runs on from the original end. Never at entry (nothing resolved).
 		const bool resolved_lost =
 			session.ability_effect_id != 0 &&
-			(session.ability_item_came_off || !worn.has_value() || worn->item->guid != session.ability_item_guid ||
+			(session.ability_item_came_off || !worn.has_value() || worn->item->id != session.ability_item_row_id ||
 			 worn->effect->id != session.ability_effect_id);
 		const bool resolved_broken = session.ability_effect_id != 0 && worn.has_value() && is_broken(*worn->item);
 		session.ability_item_came_off = false;
@@ -210,7 +210,7 @@ namespace hb::server
 				// the item comes off; the character's cooldown stays (HB-0868)
 				session.ability_effect_id = 0;
 				session.ability_kind = 0;
-				session.ability_item_guid = 0;
+				session.ability_item_row_id = 0;
 				session.ability_item_id = 0;
 				session.ability_lifetime_seconds = 0;
 				session.ability_cooldown_ms = 0;
@@ -219,7 +219,7 @@ namespace hb::server
 			return;
 		}
 		const effect_definition& effect = *worn->effect;
-		const bool unchanged = !resolved_lost && session.ability_item_guid == worn->item->guid &&
+		const bool unchanged = !resolved_lost && session.ability_item_row_id == worn->item->id &&
 		                       session.ability_effect_id == effect.id &&
 		                       session.ability_lifetime_seconds == effect.lifetime_seconds &&
 		                       session.ability_cooldown_ms == effect.cooldown_ms;
@@ -241,7 +241,7 @@ namespace hb::server
 		// closed here, so the sweep tells no late `expired`.
 		session.ability_effect_id = effect.id;
 		session.ability_kind = effect.kind;
-		session.ability_item_guid = worn->item->guid;
+		session.ability_item_row_id = worn->item->id;
 		session.ability_item_id = static_cast<int>(worn->item->item_id);
 		session.ability_lifetime_seconds = effect.lifetime_seconds;
 		session.ability_cooldown_ms = effect.cooldown_ms;
@@ -313,8 +313,8 @@ namespace hb::server
 		}
 		const auto item_id = static_cast<std::uint32_t>(session.ability_item_id);
 		// HB-0867: a broken worn ability item holds the slot but switches nothing on (the broken-item refusal)
-		const auto worn_item = std::ranges::find(session.inventory, session.ability_item_guid,
-		                                         &hb::shared::net::inventory_item::guid);
+		const auto worn_item = std::ranges::find(session.inventory, session.ability_item_row_id,
+		                                         &hb::shared::net::inventory_item::id);
 		if (worn_item != session.inventory.end() && is_broken(*worn_item))
 		{
 			if (end_special_ability_window(session, now)) // broken while on: ends as a removal does
@@ -589,8 +589,8 @@ namespace hb::server
 			// E.5: through the one break path (hooks, auto-unequip); an indestructible weapon is untouched
 			if (item.max_durability > 0 && item.current_durability > 0)
 			{
-				log::info("special items: character {}'s weapon (guid {}) broke on character {}'s armour",
-				          attacker.character_id, item.guid, target.character_id);
+				log::info("special items: character {}'s weapon (row {}) broke on character {}'s armour",
+				          attacker.character_id, item.id, target.character_id);
 				wear_item(attacker, item, item.current_durability);
 			}
 			return; // one equipped weapon at most
