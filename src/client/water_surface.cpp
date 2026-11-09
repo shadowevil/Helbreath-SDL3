@@ -61,6 +61,9 @@ namespace hb::client
 		// report only what costs this much (CLAUDE.md: runtime bakes report past a named threshold). A chunk bakes on
 		// a worker, so its threshold is the delay a player could see before that water moves, not a frame stall.
 		constexpr double chunk_bake_report_ms = 100.0;
+		// a failed shore chunk retries after 2 s at 60 fps, doubling each time, and gives up after this many failures
+		constexpr std::uint64_t retry_base_frames = 120;
+		constexpr int retry_max_failures = 5;
 		constexpr double map_scan_report_ms = 8.0;
 
 		using clock = std::chrono::steady_clock;
@@ -88,6 +91,7 @@ namespace hb::client
 		m_no_foam.clear();
 		m_fish_tile.clear();
 		m_chunk_kinds.clear();
+		m_retries.clear();
 		m_tile_masks.clear();
 		m_chunks.clear();
 		m_deep.reset();
@@ -177,6 +181,7 @@ namespace hb::client
 		const clock::time_point start = clock::now();
 		// what animates is the table's call, read from the tile art; the map's water flag is gameplay (fishing)
 		std::vector<water_bake::tile_water> water(map.tile_id.size(), water_bake::tile_water::dry);
+		std::unordered_set<std::uint16_t> misfits; // tile ids whose frame lies outside its sheet, warned once each
 		std::vector<std::uint16_t> unlisted; // water-flagged ids the table does not know: drawn masked, logged once
 		bool any_water = false;
 		std::size_t painted_tiles = 0; // m_tile_masks holds both kinds; counted apart for the scan log
@@ -252,7 +257,7 @@ namespace hb::client
 		for (std::size_t i = 0; i < m_water.size(); ++i)
 		{
 			const std::uint16_t id = m_tile_id[i];
-			if (m_water[i] != water_bake::tile_water::rocky || m_tile_masks.contains(id))
+			if (m_water[i] != water_bake::tile_water::rocky || m_tile_masks.contains(id) || misfits.contains(id))
 			{
 				continue;
 			}
@@ -271,6 +276,7 @@ namespace hb::client
 			                  && sheet->pixels.size() >= static_cast<std::size_t>(sheet->width) * sheet->height * rgba;
 			if (!fits)
 			{
+				misfits.insert(id);
 				hb::log::warning("water surface: tile {} lies outside its sheet - read as full water", id);
 				continue;
 			}
@@ -472,7 +478,7 @@ namespace hb::client
 			if (next->pixels.empty())
 			{
 				hb::log::warning("water surface: chunk {} unavailable: its bake failed: {}", next->key, next->error);
-				m_chunk_kinds[static_cast<std::size_t>(next->key)] = chunk_kind::dry;
+				mark_failed(next->key);
 				continue;
 			}
 			if (next->milliseconds >= chunk_bake_report_ms)
@@ -488,6 +494,7 @@ namespace hb::client
 				if (pixels != nullptr)
 				{
 					m_chunks.emplace(next->key, cached_chunk{std::move(pixels), std::move(next->field), m_frame});
+					m_retries.erase(next->key); // a success clears its failure count
 					continue;
 				}
 				hb::log::warning("water surface: chunk {} unavailable: no texture", next->key);
@@ -496,7 +503,7 @@ namespace hb::client
 			{
 				hb::log::warning("water surface: chunk {} unavailable: {}", next->key, error.what());
 			}
-			m_chunk_kinds[static_cast<std::size_t>(next->key)] = chunk_kind::dry;
+			mark_failed(next->key);
 		}
 		m_uploads.erase(m_uploads.begin(), next);
 	}
@@ -508,6 +515,15 @@ namespace hb::client
 		if (kind == chunk_kind::dry)
 		{
 			return nullptr;
+		}
+		if (kind == chunk_kind::failed)
+		{
+			const auto retry = m_retries.find(key);
+			if (retry == m_retries.end() || m_frame < retry->second.next_frame)
+			{
+				return nullptr; // waiting out its backoff: it stays still meanwhile
+			}
+			kind = chunk_kind::shore;
 		}
 		if (kind == chunk_kind::deep)
 		{
@@ -551,6 +567,19 @@ namespace hb::client
 		}
 		request_bake(chunk_x, chunk_y);
 		return nullptr; // not ready: the chunk shows its still tile art
+	}
+
+	void water_surface::mark_failed(int key)
+	{
+		retry_state& retry = m_retries[key];
+		++retry.failures;
+		if (retry.failures > retry_max_failures)
+		{
+			m_chunk_kinds[static_cast<std::size_t>(key)] = chunk_kind::dry; // gives up: still tile art for the map
+			return;
+		}
+		retry.next_frame = m_frame + (retry_base_frames << (retry.failures - 1));
+		m_chunk_kinds[static_cast<std::size_t>(key)] = chunk_kind::failed;
 	}
 
 	void water_surface::evict_unused()
@@ -655,7 +684,11 @@ namespace hb::client
 			{
 				if (const texture* pixels = chunk_texture(target, cx, cy); pixels != nullptr)
 				{
-					m_visible.push_back({pixels, rect{origin_x + cx * chunk_px, origin_y + cy * chunk_px, 0, 0}});
+					// w, h: the part inside the map, so the last row and column never ripple what lies outside it
+					const int inside_w = std::min(chunk_px, m_width * tile_px - cx * chunk_px);
+					const int inside_h = std::min(chunk_px, m_height * tile_px - cy * chunk_px);
+					m_visible.push_back(
+						{pixels, rect{origin_x + cx * chunk_px, origin_y + cy * chunk_px, inside_w, inside_h}});
 				}
 			}
 		}
@@ -683,7 +716,7 @@ namespace hb::client
 		}
 		for (const auto& [pixels, at] : m_visible)
 		{
-			target.draw_water_chunk(*pixels, at.x, at.y);
+			target.draw_water_chunk(*pixels, at.x, at.y, at.width, at.height);
 		}
 		water_pass pass{};
 		pass.origin_x = static_cast<float>(m_origin_x);

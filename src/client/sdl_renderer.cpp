@@ -2101,7 +2101,8 @@ namespace hb::client
 		return true;
 	}
 
-	void sdl_renderer::draw_water_chunk(const texture& chunk, int dest_x, int dest_y)
+	void sdl_renderer::draw_water_chunk(const texture& chunk, int dest_x, int dest_y, int visible_width,
+	                                    int visible_height)
 	{
 		if (!m_water_mask_active)
 		{
@@ -2118,6 +2119,9 @@ namespace hb::client
 		SDL_SetTextureColorMod(native, channel_max, channel_max, channel_max);
 		SDL_SetTextureAlphaMod(native, channel_max);
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_NONE);
+		width = std::min(width, static_cast<float>(visible_width));
+		height = std::min(height, static_cast<float>(visible_height));
+		const SDL_FRect source_rect{0.0f, 0.0f, width, height};
 		SDL_FRect dest_rect{static_cast<float>(dest_x), static_cast<float>(dest_y), width, height};
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		// the pass box grows by the chunk, rounded outward a pixel past any partial edge
@@ -2132,7 +2136,7 @@ namespace hb::client
 		m_water_box_any = true;
 		COUNT_DRAW(native);
 		note_layer_draw();
-		SDL_RenderTexture(m_renderer, native, nullptr, &dest_rect);
+		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND);
 	}
 
