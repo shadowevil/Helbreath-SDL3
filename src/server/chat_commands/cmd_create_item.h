@@ -65,6 +65,8 @@ namespace hb::server::chat_commands
 		static constexpr std::string_view fail_ambiguous_key = "chatcmd.item_create.fail.ambiguous";
 		static constexpr std::string_view fail_player_key = "chatcmd.item_create.fail.player";
 		static constexpr std::string_view fail_full_key = "chatcmd.item_create.fail.full";
+		static constexpr std::string_view fail_unique_key = "chatcmd.item_create.fail.unique";
+		static constexpr std::string_view partial_unique_key = "chatcmd.item_create.partial_unique";
 	};
 
 } // namespace hb::server::chat_commands

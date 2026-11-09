@@ -143,14 +143,34 @@ namespace hb::server::chat_commands
 				last_affix_id = row.affix_id;
 			}
 		}
+		// HB-0843: a short grant names the owned uniqueness group that capped it; only a grant no group caps ran out of
+		// bag room. A store roll asks about the plain type (its next roll is unknown).
+		std::optional<world_runtime::unique_limit> capped;
+		if (granted < amount)
+		{
+			capped = context.world.owned_unique_limit(
+				target, def->id, plan.affix != nullptr ? plan.affix->id : hb::shared::game::no_affix);
+		}
 		if (granted <= 0)
 		{
+			if (capped)
+			{
+				result.args = {std::string(fail_unique_key), target_name, def->item_name, capped->group_name,
+				               std::to_string(capped->max_count)};
+				return result;
+			}
 			result.args = {std::string(fail_full_key), target_name};
 			return result;
 		}
 		result.code = net::chat_command_notice::ok;
 		if (granted < amount)
 		{
+			if (capped)
+			{
+				result.args = {std::string(partial_unique_key), std::to_string(granted), std::to_string(amount),
+				               def->item_name, capped->group_name};
+				return result;
+			}
 			result.args = {std::string(partial_key), std::to_string(granted), std::to_string(amount), def->item_name,
 			               target_name};
 			return result;

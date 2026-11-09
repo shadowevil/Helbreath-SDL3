@@ -379,6 +379,15 @@ namespace hb::server
 		int give_affixed_item(std::int64_t character_id, int item_id, int quantity, bool overfill,
 		                      const affix_grant& grant, std::vector<item_row_change>& rows,
 		                      const gm_issue& issuer = {});
+		// HB-0843: the owned uniqueness group that leaves no room for one more copy of `item_id` (with `affix_id`, 0 =
+		// plain) on the character now - what capped a grant; nullopt when none does or the character is not in the world.
+		struct unique_limit
+		{
+			std::string group_name; // unique_groups.internal_name (the cache names it)
+			int max_count = 0;
+		};
+		[[nodiscard]] std::optional<unique_limit> owned_unique_limit(std::int64_t character_id, int item_id,
+		                                                             int affix_id) const;
 		// Takes up to `quantity` of an item from the character: a currency through spend_currency, clamped to what is
 		// held; anything else from bag and worn rows, lowest row id first. One atomic unit, then a snapshot. Returns the
 		// count removed; `rows` gets each touched row and the units taken from it.

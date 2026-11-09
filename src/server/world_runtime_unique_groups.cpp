@@ -114,6 +114,24 @@ namespace hb::server
 		return owned_limit_breach_of(session, {{.def = &def, .affix_id = affix_id, .copies = incoming}});
 	}
 
+	std::optional<world_runtime::unique_limit> world_runtime::owned_unique_limit(std::int64_t character_id, int item_id,
+	                                                                             int affix_id) const
+	{
+		const client_session* session = find_session_by_character(character_id);
+		const item_definition* def = m_items.definition_of(item_id);
+		if (session == nullptr || def == nullptr)
+		{
+			return std::nullopt;
+		}
+		const std::optional<int> group_id = owned_limit_breach(*session, *def, affix_id, 1);
+		const unique_group_definition* group = group_id ? m_items.unique_group_of(*group_id) : nullptr;
+		if (group == nullptr)
+		{
+			return std::nullopt;
+		}
+		return unique_limit{.group_name = group->internal_name, .max_count = group->max_count};
+	}
+
 	std::optional<int> world_runtime::owned_limit_breach_of(const client_session& session,
 	                                                        const std::vector<unique_incoming>& incoming) const
 	{
