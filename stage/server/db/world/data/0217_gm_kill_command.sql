@@ -1,5 +1,5 @@
 -- release: 0.4.5-alpha
--- content sha256: 0000000000000000000000000000000000000000000000000000000000000000
+-- content sha256: 70887978f295f1c6431148eeb54f18e7d55ffc33bd0ea19f6affed888f91b7b3
 -- HB-0882: the GM /kill command. /kill --radius N (required) kills every creature within N tiles (1 to 40) of the GM.
 --   The GM is credited as the killer, so drops and kill statistics apply; players are never touched.
 --   The command is server code (cmd_kill); this file seeds its row, its one flag parameter and its text.
