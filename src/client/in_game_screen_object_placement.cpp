@@ -8,7 +8,7 @@
 #include "lang.h"
 #include "object_animations.h"
 #include "object_editor_dialog.h"
-#include "object_tint.h" // object_mask_slot_base: the mask sheets share the object sprite collection
+#include "object_art.h"
 #include "sprite.h"
 #include "ui_colors.h"
 #include "ui_math.h" // fit_inside
@@ -59,26 +59,24 @@ namespace hb::client
 
 	std::vector<std::uint16_t> in_game_screen::object_display_catalog()
 	{
-		// the later cells of an object-sheet animation are its frames, not objects of their own
+		// the later cells of an object-sheet animation are its frames, not objects of their own; a listed id's cycle
+		// lives on its own sheet (object_art_of never reads past its stride cell), so the cells after it stand alone
 		std::unordered_set<std::uint32_t> animation_cells;
 		for (const object_animations::animation& anim : object_animations::all())
 		{
-			if (anim.sheet != object_animations::art_sheet::objects)
+			if (object_art::find(anim.display_id) != nullptr)
 			{
 				continue;
 			}
 			const game::object_sheet_cell own = game::object_sheet_cell_of(anim.display_id);
-			const std::size_t first = anim.first_frame.value_or(own.frame);
-			for (std::size_t frame = first; frame < first + static_cast<std::size_t>(anim.frame_count); ++frame)
+			for (std::size_t frame = own.frame + 1; frame < own.frame + static_cast<std::size_t>(anim.frame_count);
+			     ++frame)
 			{
-				if (frame != own.frame)
-				{
-					animation_cells.insert(cell_key(own.sprite, frame));
-				}
+				animation_cells.insert(cell_key(own.sprite, frame));
 			}
 		}
 		std::vector<std::uint16_t> ids;
-		const std::size_t sheets = std::min(m_context.object_sprites.slot_count(), object_tint::object_mask_slot_base);
+		const std::size_t sheets = m_context.object_sprites.slot_count();
 		for (std::size_t sheet = 0; sheet < sheets; ++sheet)
 		{
 			sprite* art = m_context.object_sprites.find(sheet);
@@ -873,10 +871,19 @@ namespace hb::client
 		const object_art_ref ref = object_art_of(display_id);
 		pivot_override entry;
 		entry.display_id = display_id;
-		const bool tree_sheet = ref.shadows == &m_context.tree_shadows;
-		entry.group = tree_sheet ? std::string(tree_frames_group) + "/" + std::to_string(display_id)
-		                         : std::string(object_frames_group);
-		entry.sheet = tree_sheet ? 0 : ref.sheet; // a tree's wind frames are the 00 sheet of its own folder
+		const object_art::entry* own = object_art::find(display_id);
+		if (own != nullptr && ref.shadows == &m_context.dynamic_shadows)
+		{
+			// an own sheet is named, not numbered: the group is its whole entry path
+			const object_art::sheet& listed = object_art::sheets()[own->sheet_index];
+			entry.group = listed.folder + "/" + listed.names.front();
+			entry.sheet = 0;
+		}
+		else
+		{
+			entry.group = std::string(object_frames_group);
+			entry.sheet = ref.sheet;
+		}
 		const std::size_t count = ref.animation != nullptr ? static_cast<std::size_t>(ref.animation->frame_count) : 1;
 		for (std::size_t offset = 0; offset < count; ++offset)
 		{
@@ -918,7 +925,7 @@ namespace hb::client
 		{
 			static_cast<void>(ref.shadows->set_pivots(ref.sheet, frames)); // the shadow bakes sit in the same anchor space
 		}
-		m_context.object_sprites.drop_recolored(); // a tinted copy carries the pivot it was made with
+		ref.art->drop_recolored(); // a tinted copy carries the pivot it was made with
 	}
 
 	void in_game_screen::apply_pivot_overrides()

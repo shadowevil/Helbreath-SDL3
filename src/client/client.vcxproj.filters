@@ -499,6 +499,9 @@
     <ClCompile Include="object_tint.cpp">
       <Filter>helbreath\content\objects</Filter>
     </ClCompile>
+    <ClCompile Include="object_art.cpp">
+      <Filter>helbreath\content\objects</Filter>
+    </ClCompile>
     <ClCompile Include="light_emitters.cpp">
       <Filter>helbreath\world\lighting_data</Filter>
     </ClCompile>
@@ -1133,6 +1136,9 @@
       <Filter>helbreath\content\objects</Filter>
     </ClInclude>
     <ClInclude Include="object_tint.h">
+      <Filter>helbreath\content\objects</Filter>
+    </ClInclude>
+    <ClInclude Include="object_art.h">
       <Filter>helbreath\content\objects</Filter>
     </ClInclude>
     <ClInclude Include="weather.h">

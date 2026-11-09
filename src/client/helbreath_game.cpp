@@ -15,9 +15,9 @@
 #include "dev_directory.h"
 #include "light_emitters.h"
 #include "object_animations.h"
+#include "object_art.h"
 #include "object_draw_layers.h"
 #include "object_shadows.h"
-#include "object_tint.h"
 #include "loading_screen.h"
 #include "login_screen.h"
 #include "main_menu_screen.h"
@@ -177,7 +177,7 @@ namespace hb::client
 		m_sound_manager.emplace(*m_assets);
 		m_sound_manager->apply_settings(sound_cfg);
 		m_screen_context.emplace(screen_context{m_ui_screens, m_ui_widgets, m_item_atlases, m_object_sprites,
-		                                        m_object_shadows, m_tree_sprites, m_tree_shadows, m_effect_player,
+		                                        m_object_shadows, m_dynamic_sprites, m_dynamic_shadows, m_effect_player,
 		                                        screen_faces->regular,
 		                                        screen_faces->bold, screen_faces->title, *m_font_combat,
 		                                        *m_font_overlay_small, *m_font_general, *m_font_general_bold,
@@ -226,6 +226,7 @@ namespace hb::client
 			});
 #endif
 			static_cast<void>(object_animations::load(m_assets->read_data(object_animations_path)));
+			static_cast<void>(object_art::load(m_assets->read_data(object_art::table_path)));
 			static_cast<void>(object_shadows::load(m_assets->read_data(object_shadows_path)));
 			static_cast<void>(object_draw_layers::load(m_assets->read_data(object_draw_layers_path)));
 			static_cast<void>(map_environment::load(m_assets->read_data(map_environments_path)));
@@ -237,18 +238,15 @@ namespace hb::client
 		m_loading_stages.push_back(loading_stage{"loading.step_maps", [this, &target]()
 		{
 			// the global static-map object art and its shadows, decoded once so a map change never re-pays it
-			static_cast<void>(object_tint::load_object_art(target, *m_assets, m_object_sprites, objects_group));
+			static_cast<void>(m_object_sprites.load_group(target, *m_assets, objects_group));
 			static_cast<void>(m_object_shadows.load(*m_assets, objects_group));
-			// HB-0613: one decode feeds the tree shadow masks, then the sprites take it over (HB-0173); a missing
-			// group leaves every wind tree on its static object frame
-			std::vector<loaded_sprite> tree_frames = object_animations::load_tree_sheets(*m_assets, tree_frames_group);
-			const bool trees_shadowed = m_tree_shadows.load_decoded(tree_frames, tree_frames_group);
-			if (!trees_shadowed || !m_tree_sprites.load_decoded(target, std::move(tree_frames), tree_frames_group))
+			// HB-0722: the dynamic objects' own sheets; one that did not load draws from its object sheet cell
+			if (!object_art::load_art(target, *m_assets, m_dynamic_sprites, m_dynamic_shadows))
 			{
-				log::warning("tree wind frames '{}' did not load - trees draw static", tree_frames_group);
+				log::warning("dynamic object art did not load - those objects draw from '{}'", objects_group);
 			}
 #ifdef DEF_CLAUDE_TESTING
-			in_game_screen::check_object_animations(m_object_sprites, m_tree_sprites);
+			in_game_screen::check_object_animations(m_object_sprites, m_dynamic_sprites);
 #endif
 		}});
 		m_loading_stages.push_back(loading_stage{"loading.step_world_tables", [this]()
@@ -645,14 +643,11 @@ namespace hb::client
 			pivot_reload_group{std::string(item_catalog::item_atlas_group), &m_item_atlases, nullptr,
 			                   {item_catalog::atlas_sheet_names.begin(), item_catalog::atlas_sheet_names.end()}},
 		};
-		// each wind tree's own folder: its wind and stump sheets sit at the tree's slots of the tree sprite group
-		for (const object_animations::animation& anim : object_animations::all())
+		// each dynamic object's own sheet with its stump and mask, at their slots of the dynamic sprite collection
+		for (const object_art::sheet& own : object_art::sheets())
 		{
-			if (anim.sheet == object_animations::art_sheet::trees)
-			{
-				groups.push_back(pivot_reload_group{std::string(tree_frames_group) + "/" + std::to_string(anim.display_id),
-				                                    &m_tree_sprites, &m_tree_shadows, {}, anim.tree_slot});
-			}
+			groups.push_back(pivot_reload_group{own.folder, &m_dynamic_sprites, &m_dynamic_shadows,
+			                                    {own.names.begin(), own.names.end()}, own.slot});
 		}
 		// each widget family sheet lives in its own slot of the ui_widgets collection (HB-0546)
 		for (const ui_widgets::family_sheet& family : ui_widgets::family_sheets)

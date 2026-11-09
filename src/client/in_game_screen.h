@@ -366,9 +366,9 @@ namespace hb::client
 		// Agent-bridge world commands: entities, tile_to_screen, walk_to and set_time_of_day.
 		[[nodiscard]] bool agent_world(const agent_world_request& request, std::string& reply_json,
 		                               std::string& error) override;
-		// Once at load: every animated object's frames have its static object frame's size
-		// and pivot; warns per mismatch, silent when they agree.
-		static void check_object_animations(sprite_collection& object_sprites, sprite_collection& tree_sprites);
+		// Once at load: every animated object's frames fit its sheet, and a wind tree's have its static object frame's
+		// size and pivot; warns per mismatch, silent when they agree.
+		static void check_object_animations(sprite_collection& object_sprites, sprite_collection& dynamic_sprites);
 #endif
 
 	private:

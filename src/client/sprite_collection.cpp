@@ -150,10 +150,10 @@ namespace hb::client
 	}
 
 	bool sprite_collection::load_decoded(renderer& target, std::vector<loaded_sprite> sprites,
-	                                     std::string_view prefix)
+	                                     std::string_view prefix, std::span<const std::size_t> keep_pixel_slots)
 	{
 		return load_slots(target, std::move(sprites), prefix, 0, false, native_render_density, nullptr, nullptr,
-		                  enlarge_filter::catmull_rom, {}, ui_smoothing::never, {}, false);
+		                  enlarge_filter::catmull_rom, {}, ui_smoothing::never, {}, false, keep_pixel_slots);
 	}
 
 	void sprite_collection::set(std::size_t index, std::unique_ptr<sprite> loaded)

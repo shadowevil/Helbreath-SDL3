@@ -75,9 +75,6 @@ namespace hb::client
 		std::function<void()> run; // performs this phase's blocking load
 	};
 
-	// HB-0613/HB-0750: the wind trees' sprite group (screen_context::tree_sprites / tree_shadows): one folder per
-	// tree, "<group>/<display_id>", holding its wind sheet (00) and its stump sheet (01)
-	inline constexpr std::string_view tree_frames_group = "sprites/trees";
 	// the static map object art's sprite group (screen_context::object_sprites / object_shadows): numbered sheets
 	inline constexpr std::string_view object_frames_group = "sprites/objects";
 
@@ -91,9 +88,9 @@ namespace hb::client
 		// the static-map object art and its shadows, preloaded once: objects.pak is map-independent
 		sprite_collection& object_sprites;
 		shadow_caster& object_shadows;
-		// HB-0613: the authored tree wind frames and their shadow masks, preloaded with the object art
-		sprite_collection& tree_sprites;
-		shadow_caster& tree_shadows;
+		// HB-0722: the dynamic objects' own sheets (object_art.h) and their shadow masks, preloaded with the object art
+		sprite_collection& dynamic_sprites;
+		shadow_caster& dynamic_shadows;
 		// the effect catalogue and its lightmap bake, loaded under the progress bar (effects.md 10c)
 		effect_player& effects;
 

@@ -131,6 +131,7 @@
     <ClCompile Include="inventory_dialog.cpp" />
     <ClCompile Include="item_art.cpp" />
     <ClCompile Include="object_tint.cpp" />
+    <ClCompile Include="object_art.cpp" />
     <ClCompile Include="doll_layout.cpp" />
     <ClCompile Include="item_glows.cpp" />
     <ClCompile Include="item_catalog.cpp" />
@@ -406,6 +407,7 @@
     <ClInclude Include="inventory_dialog.h" />
     <ClInclude Include="item_art.h" />
     <ClInclude Include="object_tint.h" />
+    <ClInclude Include="object_art.h" />
     <ClInclude Include="doll_layout.h" />
     <ClInclude Include="item_glows.h" />
     <ClInclude Include="item_catalog.h" />
