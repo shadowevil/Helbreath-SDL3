@@ -18,7 +18,7 @@
 #include "game_settings.h"
 #include "lang.h"
 #include "main_menu_screen.h"
-#include "object_tint.h"
+#include "object_art.h"
 #include "portrait.h"
 #include "renderer.h"
 #include "screen_manager.h"
@@ -931,21 +931,17 @@ namespace hb::client
 		{
 			return;
 		}
-		static_cast<void>(object_tint::load_object_art(m_context.target, m_context.archives, m_context.object_sprites,
-		                                               object_frames_group));
+		static_cast<void>(m_context.object_sprites.load_group(m_context.target, m_context.archives, object_frames_group));
 		static_cast<void>(m_context.object_shadows.load(m_context.archives, object_frames_group));
-		// HB-0613: the tree wind frames ride the same fallback, decoded once for masks and sprites (HB-0173); a
-		// missing group leaves the trees static
-		if (m_context.tree_shadows.is_loaded())
+		// HB-0722: the dynamic objects' own sheets ride the same fallback; one that did not load draws from its cell
+		if (m_context.dynamic_shadows.is_loaded())
 		{
 			return;
 		}
-		std::vector<loaded_sprite> tree_frames = object_animations::load_tree_sheets(m_context.archives, tree_frames_group);
-		const bool trees_shadowed = m_context.tree_shadows.load_decoded(tree_frames, tree_frames_group);
-		if (!trees_shadowed
-		    || !m_context.tree_sprites.load_decoded(m_context.target, std::move(tree_frames), tree_frames_group))
+		if (!object_art::load_art(m_context.target, m_context.archives, m_context.dynamic_sprites,
+		                          m_context.dynamic_shadows))
 		{
-			hb::log::warning("tree wind frames '{}' did not load - trees draw static", tree_frames_group);
+			hb::log::warning("dynamic object art did not load - those objects draw from '{}'", object_frames_group);
 		}
 	}
 

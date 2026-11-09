@@ -193,8 +193,8 @@ namespace hb::client
 		// the map-independent static-object art and its shadows, preloaded once so a map change never re-decodes it
 		sprite_collection m_object_sprites{"objects"};
 		shadow_caster m_object_shadows{shadow_anchor::tile_left}; // objects anchor at their tile's left edge
-		sprite_collection m_tree_sprites{"trees"}; // HB-0613: the authored tree wind frames
-		shadow_caster m_tree_shadows{shadow_anchor::tile_left}; // their shadow masks, anchored like the objects'
+		sprite_collection m_dynamic_sprites{"dynamic_objects"}; // HB-0722: the dynamic objects' own sheets
+		shadow_caster m_dynamic_shadows{shadow_anchor::tile_left}; // their shadow masks, anchored like the objects'
 		// the effect catalogue and its lightmap bake, loaded on the loading screen, never on map entry
 		effect_player m_effect_player;
 		// The shared compositors and the entity registry, loaded once and kept across screen transitions.

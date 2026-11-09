@@ -35,8 +35,9 @@ namespace hb::client
 	struct pivot_override
 	{
 		std::uint16_t display_id = 0;
-		std::string group;     // the sprite group the sheet belongs to ("sprites/objects", "sprites/trees/<id>")
-		std::size_t sheet = 0; // the sheet's number in that group
+		// the sprite group the sheet belongs to ("sprites/objects"), or a dynamic object's own sheet path (object_art.h)
+		std::string group;
+		std::size_t sheet = 0; // the sheet's number in that group; 0 for an own sheet
 		std::vector<pivot_frame_override> frames;
 	};
 

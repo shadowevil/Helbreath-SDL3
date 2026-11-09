@@ -9,6 +9,7 @@
 #include "item_art.h"
 #include "item_catalog.h"
 #include "object_animations.h"
+#include "object_art.h"
 #include "object_tint.h"
 #include "renderer.h"
 #include "sprite.h"
@@ -132,46 +133,37 @@ namespace hb::client
 	in_game_screen::object_art_ref in_game_screen::object_art_of(std::uint16_t display_id, bool stump) const
 	{
 		const object_animations::animation* anim = object_animations::find(display_id);
-		const game::object_sheet_cell cell = game::object_sheet_cell_of(display_id);
+		const std::size_t cycle = anim != nullptr ? static_cast<std::size_t>(anim->frame_count) : 1;
+		const object_art::entry* own = object_art::find(display_id);
 		if (stump)
 		{
 			// HB-0750: the felled tree's own stump sheet; a type without one is an empty sprite, which draws nothing
 			const std::size_t stump_sheet =
-				anim != nullptr && anim->sheet == object_animations::art_sheet::trees
-					? anim->tree_slot + object_animations::tree_stump_slot_offset
-					: 0;
-			sprite* stump_art = anim != nullptr && anim->sheet == object_animations::art_sheet::trees
-				? m_context.tree_sprites.find(stump_sheet)
-				: nullptr;
-			if (stump_art != nullptr && stump_art->get_frame_count() > 0 && m_context.tree_shadows.is_loaded())
+				own != nullptr ? object_art::slot_of(*own) + object_art::stump_slot_offset : 0;
+			sprite* stump_art = own != nullptr ? m_context.dynamic_sprites.find(stump_sheet) : nullptr;
+			if (stump_art != nullptr && stump_art->get_frame_count() > 0 && m_context.dynamic_shadows.is_loaded())
 			{
-				return object_art_ref{stump_art, &m_context.tree_shadows, stump_sheet, 0, nullptr};
+				return object_art_ref{stump_art, &m_context.dynamic_shadows, stump_sheet, 0, nullptr};
 			}
 			// no shadow caster either: a stump-less felled tree casts nothing (the shadow passes skip a null caster)
 			return object_art_ref{&sprite_collection::empty_sprite(), nullptr, stump_sheet, 0, nullptr};
 		}
-		if (anim != nullptr && anim->sheet == object_animations::art_sheet::trees)
+		if (own != nullptr)
 		{
-			sprite* wind_art = m_context.tree_sprites.find(anim->tree_slot);
-			const std::size_t wind_needed = static_cast<std::size_t>(anim->frame_count);
-			if (wind_art != nullptr && wind_art->get_frame_count() >= wind_needed && m_context.tree_shadows.is_loaded())
+			const std::size_t sheet = object_art::slot_of(*own);
+			sprite* own_art = m_context.dynamic_sprites.find(sheet);
+			if (own_art != nullptr && own_art->get_frame_count() >= own->first_frame + cycle &&
+			    m_context.dynamic_shadows.is_loaded())
 			{
-				return object_art_ref{wind_art, &m_context.tree_shadows, anim->tree_slot, 0, anim};
+				return object_art_ref{own_art, &m_context.dynamic_shadows, sheet, own->first_frame, anim};
 			}
-			// a missing or short trees sheet (the load warned): the tree falls back to its object frame
+			// a missing or short own sheet (the load warned): the object falls back to its stride cell
 		}
-		else if (anim != nullptr)
-		{
-			const std::size_t first = anim->first_frame.value_or(cell.frame);
-			sprite& sheet_art = m_context.object_sprites[cell.sprite];
-			if (sheet_art.get_frame_count() >= first + static_cast<std::size_t>(anim->frame_count))
-			{
-				return object_art_ref{&sheet_art, &m_context.object_shadows, cell.sprite, first, anim};
-			}
-			// a short object sheet: the first cell stands still
-		}
-		return object_art_ref{&m_context.object_sprites[cell.sprite], &m_context.object_shadows, cell.sprite,
-		                      cell.frame, nullptr};
+		const game::object_sheet_cell cell = game::object_sheet_cell_of(display_id);
+		sprite& sheet_art = m_context.object_sprites[cell.sprite];
+		// the cells after a listed id's are other objects, and a short object sheet's: the first cell stands still
+		const bool cycles = anim != nullptr && own == nullptr && sheet_art.get_frame_count() >= cell.frame + cycle;
+		return object_art_ref{&sheet_art, &m_context.object_shadows, cell.sprite, cell.frame, cycles ? anim : nullptr};
 	}
 
 	sprite* in_game_screen::object_tinted_art(const map_object& object) const
@@ -182,44 +174,46 @@ namespace hb::client
 		{
 			return nullptr;
 		}
-		return object_tint::tinted_art(m_context.target, m_context.object_sprites, object.display_id, row->color_id);
+		const object_art_ref ref = object_art_of(object.display_id);
+		// the mask sheet sits beside an own sheet; a stride-cell object recolours whole
+		const sprite* masks = ref.shadows == &m_context.dynamic_shadows
+			? m_context.dynamic_sprites.find(ref.sheet + object_art::mask_slot_offset)
+			: nullptr;
+		return object_tint::tinted_art(m_context.target, *ref.art, ref.frame, masks, row->color_id);
 	}
 
 #ifdef DEF_CLAUDE_TESTING
-	void in_game_screen::check_object_animations(sprite_collection& object_sprites, sprite_collection& tree_sprites)
+	void in_game_screen::check_object_animations(sprite_collection& object_sprites, sprite_collection& dynamic_sprites)
 	{
 		for (const object_animations::animation& anim : object_animations::all())
 		{
-			const bool on_trees = anim.sheet == object_animations::art_sheet::trees;
+			const object_art::entry* own = object_art::find(anim.display_id);
 			const game::object_sheet_cell cell = game::object_sheet_cell_of(anim.display_id);
-			sprite* art = on_trees ? tree_sprites.find(anim.tree_slot) : object_sprites.find(cell.sprite);
+			sprite* art = own != nullptr ? dynamic_sprites.find(object_art::slot_of(*own))
+			                             : object_sprites.find(cell.sprite);
 			if (art == nullptr)
 			{
-				if (!on_trees)
+				if (own == nullptr)
 				{
 					hb::log::warning("animated object {}: no object sheet {}", anim.display_id, cell.sprite);
 				}
-				continue; // a missing trees sheet: the load already warned
+				continue; // a missing own sheet: the load already warned
 			}
-			const std::size_t first_frame = on_trees ? 0 : anim.first_frame.value_or(cell.frame);
-			if (on_trees && tree_sprites.find(anim.tree_slot + object_animations::tree_stump_slot_offset) == nullptr)
+			const std::size_t first_frame = own != nullptr ? own->first_frame : cell.frame;
+			if (first_frame + static_cast<std::size_t>(anim.frame_count) > art->get_frame_count())
+			{
+				hb::log::warning("animated object {}: frames {}.. are past its sheet", anim.display_id, first_frame);
+				continue;
+			}
+			if (!object_animations::is_tree(anim.display_id) || own == nullptr)
+			{
+				continue;
+			}
+			if (dynamic_sprites.find(object_art::slot_of(*own) + object_art::stump_slot_offset) == nullptr)
 			{
 				hb::log::warning("animated tree {}: no stump sheet (it leaves nothing when felled)", anim.display_id);
 			}
-			if (!on_trees)
-			{
-				if (first_frame + static_cast<std::size_t>(anim.frame_count) > art->get_frame_count())
-				{
-					hb::log::warning("animated object {}: frames {}.. are past object sheet {}", anim.display_id,
-					                 first_frame, cell.sprite);
-				}
-				continue;
-			}
 			// a wind tree: each wind frame has its static object frame's size and pivot
-			if (!object_animations::is_tree(anim.display_id))
-			{
-				hb::log::warning("animated tree {} is not in the trees list", anim.display_id);
-			}
 			sprite* static_art = object_sprites.find(cell.sprite);
 			if (static_art == nullptr || static_art->get_frame_count() <= cell.frame)
 			{
