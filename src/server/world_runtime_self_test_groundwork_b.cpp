@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "shared/game/item.h"
 #include "shared/game/shop.h"
@@ -125,9 +126,9 @@ namespace hb::server
 		constexpr std::uint32_t keeper_guid = creature_guid_base + 3951;
 		constexpr std::int64_t minted_row_id_floor = 395'000;
 		constexpr std::int64_t buyback_id_floor = 395'000;
-		constexpr int armor_id = 990'001;
-		constexpr int potion_id = 990'002;
-		constexpr int heal_effect_id = 990'101;
+		constexpr int armor_id = self_test_ids::groundwork_b_armor_id;
+		constexpr int potion_id = self_test_ids::groundwork_b_potion_id;
+		constexpr int heal_effect_id = self_test_ids::groundwork_b_heal_effect_id;
 		constexpr int heal_points = 1;
 		constexpr int armor_durability = 10;
 		constexpr int armor_sell_price = 10;
@@ -398,8 +399,8 @@ namespace hb::server
 
 		constexpr int field_half = 4;
 		constexpr int slime_id = 1;
-		constexpr int fresh_spawn_id = 990'001;
-		constexpr int respawn_spawn_id = 990'002;
+		constexpr int fresh_spawn_id = self_test_ids::groundwork_b_armor_id;
+		constexpr int respawn_spawn_id = self_test_ids::groundwork_b_potion_id;
 		constexpr int spot_offset = 2;
 		constexpr std::uint32_t caster_id = 396;
 		constexpr std::int64_t caster_character = 3961;
@@ -604,12 +605,12 @@ namespace hb::server
 
 		constexpr int field_half = 4;
 		constexpr int slime_id = 1;
-		constexpr int spawner_id = 990'101;
+		constexpr int spawner_id = self_test_ids::groundwork_b_heal_effect_id;
 		constexpr int spawner_cap = 50;
 		constexpr int spot_offset = 2;
 		constexpr std::uint32_t caster_id = 416;
 		constexpr std::int64_t caster_character = 4161;
-		constexpr std::int64_t row_less_map = 987'654;
+		constexpr std::int64_t row_less_map = self_test_ids::groundwork_b_row_less_map;
 		constexpr int followers_wanted = 4;
 		constexpr int places_given = 3;
 		constexpr int two_places = 2;

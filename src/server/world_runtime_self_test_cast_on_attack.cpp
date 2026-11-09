@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "shared/game/caster_gear.h"
 #include "shared/game/entity_action.h"
@@ -38,19 +39,19 @@ namespace hb::server
 		constexpr std::uint32_t target_guid = creature_guid_base + 141;
 		constexpr std::uint32_t unknown_target = creature_guid_base + 142; // never placed
 		// ids above any seeded row
-		constexpr int cast_effect_id = 990141;
-		constexpr int bonus_effect_id = 990142;
-		constexpr int staff_item_id = 990141;
-		constexpr int ring_item_id = 990142;
+		constexpr int cast_effect_id = self_test_ids::cast_on_attack_cast_effect_id;
+		constexpr int bonus_effect_id = self_test_ids::cast_on_attack_bonus_effect_id;
+		constexpr int staff_item_id = self_test_ids::cast_on_attack_cast_effect_id;
+		constexpr int ring_item_id = self_test_ids::cast_on_attack_bonus_effect_id;
 		constexpr std::uint64_t staff_row_id = 0x6001;
 		constexpr std::uint64_t ring_row_id = 0x6002;
 		constexpr std::uint64_t cast_ring_row_id = 0x6003;
-		constexpr int cast_ring_item_id = 990143;
-		constexpr int sword_item_id = 990144;
+		constexpr int cast_ring_item_id = self_test_ids::cast_on_attack_cast_ring_item_id;
+		constexpr int sword_item_id = self_test_ids::cast_on_attack_sword_item_id;
 		constexpr int bolt_mana_cost = 7; // a cost a test pool can just meet or miss
 		constexpr std::uint64_t sword_row_id = 0x6004;
-		constexpr int missing_effect_id = 990199; // no item_effects row
-		constexpr int missing_spell_id = 990199;  // no spells row
+		constexpr int missing_effect_id = self_test_ids::cast_on_attack_missing_effect_id; // no item_effects row
+		constexpr int missing_spell_id = self_test_ids::cast_on_attack_missing_effect_id;  // no spells row
 		constexpr int staff_and_wand_mastery_id = 6; // hb_world masteries 'staff_and_wand' (0050)
 		constexpr int staff_damage = 1;
 		constexpr int staff_durability = 300;

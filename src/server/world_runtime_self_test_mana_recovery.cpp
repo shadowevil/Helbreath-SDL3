@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "shared/util/self_test.h"
 #include "shared/util/units.h"
@@ -38,10 +39,10 @@ namespace hb::server
 		constexpr int helm_item_id = 64292;
 		constexpr int boots_item_id = 64293;
 		constexpr int shield_item_id = 64294;
-		constexpr std::uint64_t body_row_id = 919101;
-		constexpr std::uint64_t helm_row_id = 919102;
-		constexpr std::uint64_t boots_row_id = 919103;
-		constexpr std::uint64_t shield_row_id = 919104;
+		constexpr std::uint64_t body_row_id = self_test_ids::mana_recovery_body_row_id;
+		constexpr std::uint64_t helm_row_id = self_test_ids::mana_recovery_helm_row_id;
+		constexpr std::uint64_t boots_row_id = self_test_ids::mana_recovery_boots_row_id;
+		constexpr std::uint64_t shield_row_id = self_test_ids::mana_recovery_shield_row_id;
 		constexpr int converting_value = 7;  // a v7 Mana Converting piece
 		constexpr int recovery_step = 7;     // one recovery step is 7%
 		constexpr int top_recovery = 21;     // v3

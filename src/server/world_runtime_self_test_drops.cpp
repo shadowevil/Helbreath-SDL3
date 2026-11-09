@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "shared/game/affix.h"
 #include "shared/util/self_test.h"
@@ -262,9 +263,9 @@ namespace hb::server
 		                             "{:.2f}) and evenly over {}..{}",
 		                             stat_trials, gold_hits, gold_z, gold_low, gold_high));
 
-		constexpr int test_creature_id = 987501;
-		constexpr std::int64_t primary_list = 987501;
-		constexpr std::int64_t secondary_list = 987502;
+		constexpr int test_creature_id = self_test_ids::drops_test_creature_id;
+		constexpr std::int64_t primary_list = self_test_ids::drops_test_creature_id;
+		constexpr std::int64_t secondary_list = self_test_ids::drops_secondary_list;
 		constexpr std::uint32_t player_id = 0x7F000875;
 		constexpr std::int64_t player_character = 9875;
 		constexpr std::uint32_t victim_guid = creature_guid_base + 875;

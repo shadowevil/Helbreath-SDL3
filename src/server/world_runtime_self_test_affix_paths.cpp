@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "persistence_character.h"
 #include "persistence_player.h"
@@ -250,7 +251,7 @@ namespace hb::server
 		      "with it");
 
 		// --- the test catalog: a weapon and one affix of each kind these paths read ---
-		constexpr int blade_id = 908410;
+		constexpr int blade_id = self_test_ids::affix_paths_blade_id;
 		constexpr int blade_value = 100;
 		constexpr int blade_durability = 100;
 		constexpr int sharp_id = 60850;
@@ -277,7 +278,7 @@ namespace hb::server
 			rig.items.self_test_define_effect(effect);
 			return effect_id;
 		};
-		constexpr int sharp_effect_id = 908450;
+		constexpr int sharp_effect_id = self_test_ids::affix_paths_sharp_effect_id;
 		sharp.effect_ids[0] = own_effect(sharp_effect_id, game::item_effect::weapon_damage_bonus, sharp_value, sharp_value);
 		rig.items.self_test_define_affix(sharp);
 		item_definition blade;
@@ -305,7 +306,7 @@ namespace hb::server
 		constexpr std::uint32_t victim_object = 0x7F000141;
 		constexpr std::int64_t victim_character = 9141;
 		constexpr std::uint32_t keeper_guid = 0x7F000142;
-		constexpr int sell_shop_id = 908410;
+		constexpr int sell_shop_id = self_test_ids::affix_paths_blade_id;
 		constexpr std::size_t sessions = 2;
 		sim.m_clients.reserve(sessions);
 		const game::tile_coord centre = field->centre;
@@ -528,8 +529,8 @@ namespace hb::server
 
 		// --- a swing whose wear breaks the weapon still poisons (PM ruling: it was made with the unbroken weapon) ---
 		constexpr int venom_id = 60851;
-		constexpr int venom_blade_id = 908411;
-		constexpr int bow_like_id = 908412;
+		constexpr int venom_blade_id = self_test_ids::affix_paths_venom_blade_id;
+		constexpr int bow_like_id = self_test_ids::affix_paths_bow_like_id;
 		constexpr int bow_ammo = 1; // any ammo sub-type
 		constexpr std::uint32_t target_guid = 0x7F000143;
 		constexpr int target_hp = 100000;
@@ -540,7 +541,7 @@ namespace hb::server
 		venom.internal_name = "hb0840_paths_venom";
 		venom.item_classes = game::affix_kind_classes(game::item_effect::poison_on_hit);
 		// F.9: the poison row - status, lifetime_seconds the duration, value band the tick, proc_chance the chance
-		constexpr int venom_effect_id = 908451;
+		constexpr int venom_effect_id = self_test_ids::affix_paths_venom_effect_id;
 		effect_definition venom_effect;
 		venom_effect.id = venom_effect_id;
 		venom_effect.kind = static_cast<int>(game::item_effect::poison_on_hit);
@@ -616,7 +617,7 @@ namespace hb::server
 		// --- user ruling 2026-11-03: an affix tints weapons only; armour keeps its own colour, a dye still wins ---
 		constexpr int strong_id = 60853;
 		constexpr int strong_color = 40; // an appearance_colors usage-6 id
-		constexpr int chest_id = 908415;
+		constexpr int chest_id = self_test_ids::affix_paths_chest_id;
 		constexpr int chest_color = 12;
 		constexpr int sword_color = 7;
 		constexpr int dye_color = 3;
@@ -651,8 +652,8 @@ namespace hb::server
 
 		// --- D12 on a plain copy: a type slotting durability_percent mints and loads at the raised maximum, through
 		// the one rule an affixed copy uses (item_service::copy_max_durability) ---
-		constexpr int sturdy_id = 908414;
-		constexpr int sturdy_effect_id = 908453;
+		constexpr int sturdy_id = self_test_ids::affix_paths_sturdy_id;
+		constexpr int sturdy_effect_id = self_test_ids::affix_paths_sturdy_effect_id;
 		constexpr int sturdy_pct = 50;
 		constexpr int sturdy_max = blade_durability * (game::percent_whole + sturdy_pct) / game::percent_whole;
 		item_definition sturdy = blade;
@@ -676,7 +677,7 @@ namespace hb::server
 		      "an affixed copy of it keeps the type's raise");
 
 		// --- an affixed row is never "the stack": a top-up joins the plain row ---
-		constexpr int stacking_id = 908413;
+		constexpr int stacking_id = self_test_ids::affix_paths_stacking_id;
 		constexpr int stack_cap_units = 10;
 		constexpr std::uint64_t affixed_row_id = 0x7F001001;
 		constexpr std::uint64_t plain_guid = 0x7F001002;
@@ -729,7 +730,7 @@ namespace hb::server
 		// --- F.8 on the sweep: an affix row deleted in hb_world reverts its copy on the next check, the items group
 		// unchanged, and the sale after it writes a NULL affix_id, never the gone id (F.10) ---
 		constexpr std::int64_t gone_id = 60852;
-		constexpr std::int64_t gone_effect_id = 908452;
+		constexpr std::int64_t gone_effect_id = self_test_ids::affix_paths_gone_effect_id;
 		constexpr std::int64_t gone_value = 2;
 		const game::item_effect gone_kind = game::item_effect::weapon_damage_bonus;
 		// #2: the row is a version of the seeded Sharp attribute, at a version no seed uses

@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "persistence_character.h"
 #include "persistence_ledger.h"
@@ -52,7 +53,7 @@ namespace hb::server
 		constexpr std::int64_t gold_slipped = 50; // units that appear with no posting
 		constexpr std::int64_t short_balance = 10;
 		constexpr std::int64_t arrows_held = 40;
-		constexpr int arrows_id = 990871;
+		constexpr int arrows_id = self_test_ids::ledger_arrows_id;
 		constexpr int arrows_stack = 100;
 
 		self_test_rig rig(world, maps);
@@ -395,7 +396,7 @@ namespace hb::server
 		constexpr std::int64_t orphan_units = 40;
 		constexpr std::int64_t stale_gold = 500;
 		constexpr std::int64_t opened_stamp = 1'000'000;     // when the test types joined the ledger (S6)
-		constexpr std::int64_t living_created = 900'000;     // a character older than the ledger
+		constexpr std::int64_t living_created = self_test_ids::ledger_living_created;     // a character older than the ledger
 		constexpr std::int64_t reused_created = 2'000'000;   // the reused id's new holder, created after the ledger opened
 		// past the clock-skew margin before the creation, and a few seconds before it (skew, kept)
 		constexpr std::int64_t written_before = reused_created - ledger_reused_id_margin_seconds - 1;
@@ -413,7 +414,7 @@ namespace hb::server
 		constexpr double a_second_later = 1.0;
 		constexpr int cycle_pass_limit = 64; // a cycle here is a list, the tick's sweep and 4 database sweeps
 		constexpr int field_half = 4;
-		constexpr int arrows_id = 990889;
+		constexpr int arrows_id = self_test_ids::ledger_arrows_id_2;
 		constexpr int arrows_stack = 100;
 		constexpr std::int64_t arrows_held = 40;
 
@@ -1240,7 +1241,7 @@ namespace hb::server
 		namespace net = hb::shared::net;
 		hb::shared::util::self_test_checks check;
 		constexpr int field_half = 4;
-		constexpr int turn_id = 990875;      // stackable at the first boot, whole at the third
+		constexpr int turn_id = self_test_ids::ledger_turn_id;      // stackable at the first boot, whole at the third
 		constexpr int turn_stack = 20;
 		constexpr std::int64_t opened_before = 1'000'000;
 		constexpr std::int64_t row_id_floor = 887500;

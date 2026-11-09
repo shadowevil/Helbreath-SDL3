@@ -6037,10 +6037,79 @@ namespace hb::shared::net
 			writer.write_u64(item.server_hash);
 			if (item.changed)
 			{
+				writer.write_u32(item.chunk_offset);
+				writer.write_u32(item.total_size != 0 ? item.total_size : static_cast<std::uint32_t>(item.bytes.size()));
 				writer.write_blob(item.bytes);
 			}
 		}
 		return writer.take();
+	}
+
+	std::vector<cache_sync_response> split_cache_sync_response(cache_sync_response response)
+	{
+		// HB-0555: a cold client asks for everything (~75 KB), past the 48 KiB cap, so the answer goes as several
+		// responses under it; the client applies each on its own. HB-0557: a single resource over the cap goes as
+		// consecutive chunks, one response each.
+		const std::size_t header_bytes = cache_sync_response{}.serialize().payload.size();
+		cache_sync_response::entry empty_changed;
+		empty_changed.changed = true;
+		cache_sync_response probe;
+		probe.resources.push_back(empty_changed);
+		const std::size_t entry_overhead = probe.serialize().payload.size() - header_bytes;
+		// a chunk's bytes: what one response holds beyond its header and the entry's fixed part (blob length incl.)
+		const std::size_t chunk_capacity = max_payload_size - header_bytes - entry_overhead;
+		std::vector<cache_sync_response> parts;
+		std::size_t part_bytes = 0;
+		auto place = [&](cache_sync_response::entry entry, std::size_t entry_bytes)
+		{
+			if (parts.empty() || part_bytes + entry_bytes > max_payload_size)
+			{
+				parts.emplace_back();
+				part_bytes = header_bytes;
+			}
+			parts.back().resources.push_back(std::move(entry));
+			part_bytes += entry_bytes;
+		};
+		for (cache_sync_response::entry& entry : response.resources)
+		{
+			if (entry.changed && entry.total_size == 0)
+			{
+				entry.total_size = static_cast<std::uint32_t>(entry.bytes.size());
+			}
+			const std::size_t entry_bytes = entry_overhead + (entry.changed ? entry.bytes.size() : 0);
+			if (!entry.changed || header_bytes + entry_bytes <= max_payload_size)
+			{
+				place(std::move(entry), entry_bytes);
+				continue;
+			}
+			if (entry.total_size > max_cache_resource_bytes)
+			{
+				log::error("cache: resource {} is {} byte(s), past the {} byte resource limit - left out", entry.resource,
+				           entry.total_size, max_cache_resource_bytes);
+				continue;
+			}
+			// chunks, each alone in its response so no other resource's entry sits between them
+			for (std::size_t offset = 0; offset < entry.bytes.size(); offset += chunk_capacity)
+			{
+				const std::size_t length = std::min(chunk_capacity, entry.bytes.size() - offset);
+				cache_sync_response::entry chunk;
+				chunk.resource = entry.resource;
+				chunk.changed = true;
+				chunk.server_hash = entry.server_hash;
+				chunk.chunk_offset = static_cast<std::uint32_t>(entry.chunk_offset + offset);
+				chunk.total_size = entry.total_size;
+				chunk.bytes.assign(entry.bytes.begin() + static_cast<std::ptrdiff_t>(offset),
+				                   entry.bytes.begin() + static_cast<std::ptrdiff_t>(offset + length));
+				parts.emplace_back();
+				parts.back().resources.push_back(std::move(chunk));
+			}
+			part_bytes = max_payload_size; // the next entry opens a fresh response
+		}
+		if (parts.empty())
+		{
+			parts.emplace_back(); // nothing to send: still answered, as before
+		}
+		return parts;
 	}
 
 	std::optional<cache_sync_response> cache_sync_response::deserialize(const message& received)
@@ -6061,7 +6130,14 @@ namespace hb::shared::net
 				entry.server_hash = reader.read_u64();
 				if (entry.changed)
 				{
+					entry.chunk_offset = reader.read_u32();
+					entry.total_size = reader.read_u32();
 					entry.bytes = reader.read_blob();
+					const std::uint64_t chunk_end = static_cast<std::uint64_t>(entry.chunk_offset) + entry.bytes.size();
+					if (entry.total_size > max_cache_resource_bytes || chunk_end > entry.total_size)
+					{
+						return false; // a chunk past its resource's end, or a resource past the limit: malformed
+					}
 				}
 				response.resources.push_back(std::move(entry));
 			}

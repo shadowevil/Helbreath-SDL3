@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "shared/game/entity_action.h"
 #include "shared/util/self_test.h"
@@ -135,7 +136,7 @@ namespace hb::server
 		constexpr std::int64_t player_character = 9163;
 		constexpr std::uint32_t target_guid = creature_guid_base + 163;
 		constexpr std::uint32_t brute_guid = creature_guid_base + 164;
-		constexpr int sword_item_id = 990163;
+		constexpr int sword_item_id = self_test_ids::swings_sword_item_id;
 		constexpr std::uint64_t sword_row_id = 0x6301;
 		constexpr int sword_damage = 5;
 		constexpr int sword_durability = 1000;

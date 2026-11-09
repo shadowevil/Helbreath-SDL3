@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "persistence_player.h"
 
@@ -35,25 +36,25 @@ namespace hb::server
 		constexpr std::int64_t player_character = 90'834;
 		constexpr std::int64_t minted_row_id_floor = 834'000;
 		// Fixture ids, outside every seeded row (990834..990849 grepped unused in src/ on 2026-11-02).
-		constexpr int bowl_item_id = 990'834;
-		constexpr int bowl_effect_id = 990'834;
-		constexpr int herb_a_id = 990'835;
-		constexpr int herb_b_id = 990'836;
-		constexpr int herb_c_id = 990'837;
-		constexpr int potion_id = 990'838;
-		constexpr int note_item_id = 990'839;
-		constexpr int note_effect_id = 990'839;
-		constexpr std::int64_t starter_recipe_id = 990'840; // A + B, starter, skill 1
-		constexpr std::int64_t discover_recipe_id = 990'841; // A x2, discover, skill 1
-		constexpr std::int64_t note_recipe_id = 990'842;     // B, note only, skill 300
-		constexpr std::int64_t hard_recipe_id = 990'843;     // C, discover, skill 300
-		constexpr std::uint64_t bowl_row_id = 990'834;
-		constexpr std::uint64_t herb_a_row_id = 990'835;
-		constexpr std::uint64_t herb_b_row_id = 990'836;
-		constexpr std::uint64_t herb_c_row_id = 990'837;
-		constexpr std::uint64_t note_row_id = 990'839;
-		constexpr std::uint64_t second_note_row_id = 990'844;
-		constexpr std::uint64_t far_row_id = 990'845; // an item id the bag does not hold
+		constexpr int bowl_item_id = self_test_ids::alchemy_bowl_item_id;
+		constexpr int bowl_effect_id = self_test_ids::alchemy_bowl_item_id;
+		constexpr int herb_a_id = self_test_ids::alchemy_herb_a_id;
+		constexpr int herb_b_id = self_test_ids::alchemy_herb_b_id;
+		constexpr int herb_c_id = self_test_ids::alchemy_herb_c_id;
+		constexpr int potion_id = self_test_ids::alchemy_potion_id;
+		constexpr int note_item_id = self_test_ids::alchemy_note_item_id;
+		constexpr int note_effect_id = self_test_ids::alchemy_note_item_id;
+		constexpr std::int64_t starter_recipe_id = self_test_ids::alchemy_starter_recipe_id; // A + B, starter, skill 1
+		constexpr std::int64_t discover_recipe_id = self_test_ids::alchemy_discover_recipe_id; // A x2, discover, skill 1
+		constexpr std::int64_t note_recipe_id = self_test_ids::alchemy_note_recipe_id;     // B, note only, skill 300
+		constexpr std::int64_t hard_recipe_id = self_test_ids::alchemy_hard_recipe_id;     // C, discover, skill 300
+		constexpr std::uint64_t bowl_row_id = self_test_ids::alchemy_bowl_item_id;
+		constexpr std::uint64_t herb_a_row_id = self_test_ids::alchemy_herb_a_id;
+		constexpr std::uint64_t herb_b_row_id = self_test_ids::alchemy_herb_b_id;
+		constexpr std::uint64_t herb_c_row_id = self_test_ids::alchemy_herb_c_id;
+		constexpr std::uint64_t note_row_id = self_test_ids::alchemy_note_item_id;
+		constexpr std::uint64_t second_note_row_id = self_test_ids::alchemy_second_note_row_id;
+		constexpr std::uint64_t far_row_id = self_test_ids::alchemy_far_row_id; // an item id the bag does not hold
 		constexpr int hard_skill = 300;
 		constexpr int alchemy_skill_max = 400;
 		constexpr int alchemy_top_cost = 2500;
@@ -67,20 +68,20 @@ namespace hb::server
 		constexpr std::uint16_t batch_count = 3;
 		constexpr std::uint16_t over_stock = herb_stock + 1;
 		// P3b fixtures (990850..990860 grepped unused in src/ on 2026-11-02).
-		constexpr int trainer_creature_id = 990'850;
-		constexpr int trainer_offering_id = 990'850;
-		constexpr std::uint32_t trainer_guid = creature_guid_base + 990'850;
+		constexpr int trainer_creature_id = self_test_ids::alchemy_trainer_creature_id;
+		constexpr int trainer_offering_id = self_test_ids::alchemy_trainer_creature_id;
+		constexpr std::uint32_t trainer_guid = creature_guid_base + self_test_ids::alchemy_trainer_creature_id;
 		constexpr std::uint8_t test_path_id = 200; // a chosen non-Traveler path may learn (HB-0661)
-		constexpr std::int64_t late_starter_recipe_id = 990'851; // B + C, a starter added after the learn
-		constexpr int rejuvenate_item_id = 990'852;
-		constexpr int rejuvenate_effect_id = 990'852;
-		constexpr int unfreeze_item_id = 990'853;
-		constexpr int unfreeze_effect_id = 990'853;
-		constexpr int ward_item_id = 990'854;
-		constexpr int ward_effect_id = 990'854;
-		constexpr std::uint64_t rejuvenate_row_id = 990'852;
-		constexpr std::uint64_t unfreeze_row_id = 990'853;
-		constexpr std::uint64_t ward_row_id = 990'854;
+		constexpr std::int64_t late_starter_recipe_id = self_test_ids::alchemy_late_starter_recipe_id; // B + C, a starter added after the learn
+		constexpr int rejuvenate_item_id = self_test_ids::alchemy_rejuvenate_item_id;
+		constexpr int rejuvenate_effect_id = self_test_ids::alchemy_rejuvenate_item_id;
+		constexpr int unfreeze_item_id = self_test_ids::alchemy_unfreeze_item_id;
+		constexpr int unfreeze_effect_id = self_test_ids::alchemy_unfreeze_item_id;
+		constexpr int ward_item_id = self_test_ids::alchemy_ward_item_id;
+		constexpr int ward_effect_id = self_test_ids::alchemy_ward_item_id;
+		constexpr std::uint64_t rejuvenate_row_id = self_test_ids::alchemy_rejuvenate_item_id;
+		constexpr std::uint64_t unfreeze_row_id = self_test_ids::alchemy_unfreeze_item_id;
+		constexpr std::uint64_t ward_row_id = self_test_ids::alchemy_ward_item_id;
 		constexpr std::uint64_t filler_row_id_floor = 990'855'000; // the bag-filling stacks of the full-bag test
 		constexpr int rejuvenate_percent = 15;
 		constexpr int pool_max = 200;

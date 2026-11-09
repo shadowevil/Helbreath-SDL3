@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "persistence_ledger.h"
 #include "persistence_player.h"
@@ -47,9 +48,9 @@ namespace hb::server
 		using hb::shared::db::schema_kind;
 		using hb::shared::db::value;
 		hb::shared::util::self_test_checks check;
-		constexpr int whole_id = 990981;   // max_stack 1
-		constexpr int stack_id = 990982;   // max_stack 50
-		constexpr int joined_id = 990983;  // a stack type joining the ledger at this boot
+		constexpr int whole_id = self_test_ids::item_uiid_whole_id;   // max_stack 1
+		constexpr int stack_id = self_test_ids::item_uiid_stack_id;   // max_stack 50
+		constexpr int joined_id = self_test_ids::item_uiid_joined_id;  // a stack type joining the ledger at this boot
 		constexpr int stack_cap_units = 50;
 		constexpr std::int64_t row_floor = 898000;
 		constexpr std::int64_t quarantine_floor = 8980;
@@ -263,7 +264,7 @@ namespace hb::server
 
 		// --- 5. destroying one copy of an undetected dupe: refused by the key, the verdict takes every copy ---
 		{
-			constexpr int trinket_id = 990984; // whole, not equipment
+			constexpr int trinket_id = self_test_ids::item_uiid_trinket_id; // whole, not equipment
 			constexpr std::int64_t alice_character = 98981;
 			constexpr std::int64_t bob_character = 98982;
 			constexpr std::int64_t alice_account = 9981;

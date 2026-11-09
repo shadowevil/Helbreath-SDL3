@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "scripts/entity/attack_modules/spellcasting_module.h"
 #include "scripts/probe_scripts.h"
@@ -1174,9 +1175,9 @@ namespace hb::server
 		hb::shared::util::self_test_checks check;
 
 		constexpr int field_half = 4;
-		constexpr int pendant_id = 990'436;    // outside every seeded item id
-		constexpr int summon_row = 990'436;    // outside every seeded item_effects id
-		constexpr std::uint64_t pendant_row_id = 990'436;
+		constexpr int pendant_id = self_test_ids::guards_pendant_id;    // outside every seeded item id
+		constexpr int summon_row = self_test_ids::guards_pendant_id;    // outside every seeded item_effects id
+		constexpr std::uint64_t pendant_row_id = self_test_ids::guards_pendant_id;
 		constexpr int pet_id = 5;   // above its tier: summon_pet's values are no min/max band
 		constexpr int pet_tier = 0;
 		constexpr std::uint32_t owner_id = 4071;
@@ -1646,9 +1647,9 @@ namespace hb::server
 		hb::shared::util::self_test_checks check;
 
 		constexpr int field_half = 4;
-		constexpr int staff_id = 990'643;     // outside every seeded item id
-		constexpr int grant_row = 990'643;    // outside every seeded item_effects id
-		constexpr std::uint64_t staff_row_id = 990'643;
+		constexpr int staff_id = self_test_ids::guards_staff;     // outside every seeded item id
+		constexpr int grant_row = self_test_ids::guards_staff;    // outside every seeded item_effects id
+		constexpr std::uint64_t staff_row_id = self_test_ids::guards_staff;
 		constexpr std::uint32_t player_id = 4073;
 		constexpr std::int64_t player_character = 40'713;
 		constexpr double now = 150.0;
@@ -1880,7 +1881,7 @@ namespace hb::server
 		constexpr std::int64_t owner_character = 40'611;
 		constexpr std::uint32_t watcher_id = 4062;
 		constexpr std::int64_t watcher_character = 40'612;
-		constexpr std::int64_t other_map_id = 987'654;
+		constexpr std::int64_t other_map_id = self_test_ids::guards_other_map_id;
 		constexpr double now = 200.0;
 		constexpr double just_before = 1.0;
 		constexpr double half_second = 0.5;

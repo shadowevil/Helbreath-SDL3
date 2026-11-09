@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "persistence_player.h"
 
@@ -159,10 +160,10 @@ namespace hb::server
 		constexpr int field_half = 4;
 		constexpr std::int64_t character = 9141;
 		constexpr std::int64_t account = 9142;
-		constexpr std::int64_t row_id_floor = 914000;
-		constexpr std::int64_t letter_floor = 914500;
-		constexpr int sword_id = 991411;
-		constexpr int arrows_id = 991412;
+		constexpr std::int64_t row_id_floor = self_test_ids::small_sweep_row_id_floor;
+		constexpr std::int64_t letter_floor = self_test_ids::small_sweep_letter_floor;
+		constexpr int sword_id = self_test_ids::small_sweep_sword_id;
+		constexpr int arrows_id = self_test_ids::small_sweep_arrows_id;
 		constexpr int arrows_stack = 100;
 		constexpr int arrows_held = 5;
 		constexpr int over_rows = 7; // past the ceiling: one full letter and a short one
