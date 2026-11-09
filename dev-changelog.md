@@ -2,6 +2,7 @@
 
 ### SQL
 **Added**
+- Gamedata migration `0004_drop_unlinked_whole_buybacks.sql`: deletes whole (affixed or max_stack-1) `buyback_history` rows with no `item_provenance_id` (20 legacy DEV rows of character 41); stackable rows are kept (HB-0894).
 - `drop_table_entries.chance` DECIMAL(5,4) (0 < chance <= 1, nullable until the next baseline) with UNIQUE (`drop_table_id`, `item_id`); world migration `0219_drop_table_chances.sql` states all 178 fishing, mining and wood chances, within about 0.4 points of the old odds, the most common entry of each table at 1.0. `drop_tables.rolls`, `drop_table_entries.weight` and `always_drops` are retired and unread (baselines 0162 / 0201 still write them); DEV needs one `--allow-destructive-schema` boot (HB-0841).
 - World migration `0217_gm_kill_command.sql`: chat command 22 `/kill` (GM, role 50) with its required `--radius` flag parameter (uint, 1-40) and five enUS texts (HB-0882).
 
@@ -12,6 +13,12 @@
 
 ### Server (login/world)
 **Added**
+- Refused persistence units can no longer duplicate (HB-0845, `world_runtime_refusals.cpp`): every unit that adds to a bag (grants, crafts, catches, gathers, pickup, buy-back, warehouse take, GM grants, level gold, ground spawns) undoes exactly its own memory change on refusal and holds its characters (`write_unit::holds_items`, the starter-grant hold) until a settle read; drop, sell, mail, warehouse, buy, buy-back, repair, learning and use-on-item refuse while held. Every correction unit goes through `guard_correction`: on its own refusal what it gave back leaves play (loss logged at ERROR, never a copy), raised rows drop back, lowered rows are rewritten from current memory up to 3 times, and nothing is written once the character has logged out. A refused shop buy restores the town's cut and `tax_remainder`; a refused spell / profession learn returns the gold and forgets it; a refused alchemy discovery forgets the recipe.
+- DB outage policy (HB-0845, user-approved): a lost connection is never a refusal; past `persistence.economy_pause_seconds` (default 10, 1-600, live) buy, sell, buy-back, drop, pickup (Possession too) and warehouse moves answer notice 90 `try_again_later`, mail answers `mail_reason::try_again`; a shutdown that drops unsaved units logs each one with its characters at ERROR.
+- A whole buy-back row with no provenance link is quarantined and flagged (kind 1) at entry once gamedata migration `0004_drop_unlinked_whole_buybacks` is applied (HB-0894).
+
+**Fixed**
+- Ledger (HB-0891): a refused reused-id burn restores the balance with its original `updated_at`, kept until an adopting settle lands; a settle's stamp token covers only its own postings; a key with a kept reused-id stamp is never enforced upward.
 - One character in the world per account (HB-0900): entry is refused while any character of the account is online, and the refusal names it; an entry sent with `force_logout` logs the old character out (normal save) only after the new entry's own checks pass, holds the entry up to 2 s, then re-reads it as a plain entry behind the old save. Wire: `enter_game_request` +u8 `force_logout`; `enter_game_response` result 5 + `in_use_character`; `preload_request` +u8 flags (required, bit 0 force); `preload_response` result 5 + name; new `session_ended` 0x0250 (u8 `session_end_reason`, 1 = `logged_in_elsewhere`). Client and both servers ship together.
 - Login password queue: at most 4 password jobs per IP address inside the 16-job queue, refusal warnings rate-capped; account-create no longer re-checks the name on its second pass (HB-0550).
 - GM `/kill --radius N` (1-40, required; `chat_command_id::kill = 22`, `cmd_kill.cpp`, `kill_creatures_near`): kills every living creature in range, never players, summons or invulnerable creatures, crediting the GM so drops, kill statistics and death hooks fire (HB-0882).

@@ -1,7 +1,7 @@
 {
   "id": "HB-0894",
   "summary": "Whole buy-back row with no item_uid is still adopted at entry (forgeable)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,9 +11,11 @@
   ],
   "author": "pm",
   "created": "2026-11-08T05:59:05Z",
-  "updated": "2026-11-09T05:00:10Z",
+  "updated": "2026-11-09T07:57:44Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "d24fdcd3"
+    ],
     "files": [],
     "tickets": [],
     "relates_to": [

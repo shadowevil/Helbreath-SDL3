@@ -1,0 +1,26 @@
+{
+  "id": "HB-0901",
+  "summary": "Seventh angel pendant for Vitality",
+  "status": "blocked",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    7,
+    8,
+    14,
+    4
+  ],
+  "author": "pm",
+  "created": "2026-11-09T07:52:33Z",
+  "updated": "2026-11-09T07:52:33Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0776"
+    ]
+  },
+  "body": "User 2026-11-09: the pendants are \"Strength, Dexterity, Vitality, Intelligence, Magic, Agility, Spirit\". Six exist (HB-0776, migration 0218): Geburiel STR, Agiliel DEX, Raziel MAG, Jophiel INT, Raphael AGI, Ruhiel SPI. Vitality's pendant comes later (user: \"Vitality later\"): a new angel pendant item (name, art, pet pairing), +5 Vitality via an item_effects row of kind 53 vitality_bonus on effect_id2, like the others.\n\n**Done when:** a Vitality pendant item exists with its art, its +5 vitality_bonus effect, and its pet pairing.\n"
+}
