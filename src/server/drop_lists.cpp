@@ -3,6 +3,7 @@
 #include "shared/db/cell_readers.h"
 #include "shared/game/affix.h"
 #include "shared/util/log.h"
+#include "shared/util/rng.h"
 #include "shared/util/self_test.h"
 
 #include <algorithm>

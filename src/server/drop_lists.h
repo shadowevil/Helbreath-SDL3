@@ -1,6 +1,5 @@
 #pragma once
 
-#include "drop_tables.h"
 #include "service_util.h"
 
 #include "shared/db/database.h"
@@ -20,6 +19,13 @@
 
 namespace hb::server
 {
+
+	// One granted stack out of a roll.
+	struct drop_grant
+	{
+		std::int64_t item_id = 0; // hb_world items(id)
+		int qty = 1;
+	};
 
 	// An inclusive integer draw in [low, high]: the world's rng.range, or a scripted one in a self-test.
 	using drop_draw = std::function<int(int, int)>;
@@ -60,7 +66,7 @@ namespace hb::server
 	};
 
 	// THE CREATURE DROP LISTS (HB-0875): hb_world drop_lists and drop_list_entries, loaded whole and immutable. A list
-	// rolls ONE item by the binding rarest-first rule; the weighted drop_tables stay the gathering yields.
+	// rolls ONE item by the binding rarest-first rule; the drop_tables (gathering yields) use the same roll.
 	class drop_list_catalog
 	{
 	public:

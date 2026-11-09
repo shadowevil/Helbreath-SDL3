@@ -289,19 +289,13 @@ namespace hb::server
 			rig.items.self_test_define(fish);
 		}
 		const gameobject_catalog served = maps.gameobjects();
-		const auto install_table = [&maps, &served](const std::vector<drop_entry>& entries)
+		const auto install_table = [&maps, &served](const std::vector<drop_list_entry>& entries)
 		{
 			gameobject_catalog with_table = served;
-			drop_table table;
-			table.weighted = entries;
-			for (const drop_entry& entry : entries)
-			{
-				table.total_weight += entry.weight;
-			}
-			with_table.self_test_define_drop_table(fishing::catch_table_id, table);
+			with_table.self_test_define_drop_table(fishing::catch_table_id, entries);
 			static_cast<void>(maps.replace_gameobjects(with_table));
 		};
-		const auto entry_of = [](int item_id) { return drop_entry{.item_id = item_id, .weight = 1, .qty_min = 1, .qty_max = 1}; };
+		const auto entry_of = [](int item_id) { return drop_list_entry{.item_id = item_id, .chance = drop_chance_scale, .qty_min = 1, .qty_max = 1}; };
 		install_table({entry_of(cheap_fish_id), entry_of(middle_fish_id), entry_of(dear_fish_id)});
 		check(sim.fishing_difficulty_of(cheap_fish_id) == 0 &&
 		          sim.fishing_difficulty_of(middle_fish_id) == middle_difficulty &&

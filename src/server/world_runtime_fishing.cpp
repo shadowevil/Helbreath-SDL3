@@ -99,8 +99,8 @@ namespace hb::server
 	{
 		const drop_table* table = m_maps.gameobjects().drop_tables().table_of(fishing::catch_table_id);
 		return table != nullptr &&
-		       std::ranges::any_of(table->weighted,
-		                           [this, &session](const drop_entry& entry) { return fish_fits_bag(session, entry.item_id); });
+		       std::ranges::any_of(table->entries,
+		                           [this, &session](const drop_list_entry& entry) { return fish_fits_bag(session, entry.item_id); });
 	}
 
 	int world_runtime::fishing_difficulty_of(std::int64_t fish_item_id) const
@@ -114,7 +114,7 @@ namespace hb::server
 		int value_min = std::numeric_limits<int>::max();
 		int value_max = 0;
 		int value = 0;
-		for (const drop_entry& entry : table->weighted)
+		for (const drop_list_entry& entry : table->entries)
 		{
 			const item_definition* def = m_items.definition_of(static_cast<int>(entry.item_id));
 			if (def == nullptr)

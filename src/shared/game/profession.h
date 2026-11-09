@@ -94,7 +94,6 @@ namespace hb::shared::game
 	// The bounds of a resource rule's required_skill.
 	inline constexpr int profession_required_skill_min = 1;
 	inline constexpr int profession_required_skill_max = profession_skill_max;
-	inline constexpr int drop_table_rolls_max = 100; // caps the weighted picks one roll makes so a mistyped value cannot stall the world tick
 
 	// Tool wear: one durability per this many landed strikes (counted per session, never persisted).
 	inline constexpr int profession_strikes_per_wear = 2;
