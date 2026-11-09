@@ -118,6 +118,8 @@ namespace hb::client
 		[[nodiscard]] const hb::shared::net::item_effect_cache_row* item_effect_of(std::uint16_t effect_id) const;
 		// every item set (HB-0465); an item may sit in several, so a tooltip filters by membership
 		[[nodiscard]] const std::vector<hb::shared::net::item_set_cache_row>& item_sets() const { return m_item_sets; }
+		// HB-0843: the uniqueness group an id names (internal name, scope, max_count), or nullptr: id 0 or not delivered
+		[[nodiscard]] const hb::shared::net::unique_group_cache_row* unique_group_of(std::uint16_t group_id) const;
 		// the cached creature TEMPLATE for a template id (art display_id + internal name), or nullptr on a miss.
 		[[nodiscard]] const hb::shared::net::creature_cache_row* creature_of(std::uint16_t creature_id) const;
 		// HB-0857: the creature category an item effect names (kind 41) -> its raw internal name, or nullptr on a miss
@@ -295,6 +297,7 @@ namespace hb::client
 		std::unordered_map<std::uint16_t, hb::shared::net::item_cache_row> m_items;        // by item id
 		std::uint32_t m_gold_item_id = 0; // the sole currency/gold row of m_items, 0 = none (HB-0468)
 		std::vector<hb::shared::net::item_set_cache_row> m_item_sets; // sorted by set id (HB-0465)
+		std::vector<hb::shared::net::unique_group_cache_row> m_unique_groups; // sorted by id (HB-0843)
 		// by item_effects id - the rows an item's effect slots name, delivered in the same items blob
 		std::unordered_map<std::uint16_t, hb::shared::net::item_effect_cache_row> m_item_effects;
 		std::unordered_map<std::uint16_t, hb::shared::net::creature_cache_row> m_creatures; // by template id

@@ -369,7 +369,7 @@ namespace hb::server
 
 	world_runtime::command_intake world_runtime::command_intake_of(const client_session& session,
 	                                                               const item_definition& def, int quantity,
-	                                                               bool overfill) const
+	                                                               bool overfill, int affix_id) const
 	{
 		using hb::shared::game::item_type;
 		command_intake intake;
@@ -404,6 +404,16 @@ namespace hb::server
 		const int rows_wanted = cap > 1 ? (rest + cap - 1) / cap : rest;
 		intake.new_rows = std::min(rows_wanted, free_slots);
 		intake.minted = std::min(rest, intake.new_rows * std::max(cap, 1));
+		// HB-0843: an owned uniqueness group caps the grant, --force included (it lifts the bag limit only). A grouped
+		// type never stacks, so one row is one copy.
+		const int unique_room = owned_unique_room(session, def, affix_id);
+		if (unique_room < intake.minted)
+		{
+			log::info("world: a grant of {}x '{}' to character {} is capped at {} by a unique group", quantity,
+			          def.item_name, session.character_id, unique_room);
+			intake.minted = unique_room;
+			intake.new_rows = std::min(intake.new_rows, unique_room);
+		}
 		return intake;
 	}
 
@@ -427,7 +437,7 @@ namespace hb::server
 		}
 		else
 		{
-			const command_intake intake = command_intake_of(*session, *def, quantity, overfill);
+			const command_intake intake = command_intake_of(*session, *def, quantity, overfill, hb::shared::game::no_affix);
 			if (intake.topped_up + intake.minted <= 0)
 			{
 				return 0;
@@ -466,7 +476,8 @@ namespace hb::server
 		}
 		const std::unordered_map<std::uint64_t, std::int64_t> before = row_quantities(session->inventory, item_id);
 		const std::unordered_map<std::uint64_t, std::uint32_t> before_uiids = row_uiids(session->inventory, item_id);
-		const command_intake intake = command_intake_of(*session, *def, quantity, overfill);
+		const command_intake intake =
+			command_intake_of(*session, *def, quantity, overfill, grant.affix != nullptr ? grant.affix->id : hb::shared::game::no_affix);
 		if (intake.minted <= 0)
 		{
 			return 0;
@@ -483,6 +494,15 @@ namespace hb::server
 				grant.store != nullptr ? roll_affix_from(*grant.store, *def)
 				: grant.affix != nullptr ? std::optional(hb::shared::game::item_affix_roll{.affix_id = grant.affix->id})
 				                         : std::nullopt;
+			// HB-0843: each copy against the groups its own affix reaches (a rolled one is known only now); the copies
+			// already minted are held, so they count
+			if (const std::optional<int> group =
+			        owned_limit_breach(*session, *def, roll.has_value() ? roll->affix_id : 0, one_copy))
+			{
+				log::info("world: an affixed grant of '{}' to character {} stops at {} - past unique group {}",
+				          def->item_name, character_id, granted, *group);
+				break;
+			}
 			const std::optional<item_affix_copy> affix =
 				roll.has_value() ? std::optional<item_affix_copy>(affix_copy_of(*def, *roll)) : std::nullopt;
 			const int minted = mint_item_rows(*session, *def, one_copy, one_copy, fresh_durability(*def, roll), m_item_ids,

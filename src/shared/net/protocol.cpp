@@ -4695,6 +4695,7 @@ namespace hb::shared::net
 			writer.write_u16(row.status_effect_id);
 			writer.write_u32(row.cooldown_ms); // appended (HB-0857 W.3)
 			writer.write_u16(row.creature_category_id);
+			writer.write_u16(row.unique_group_id); // appended (HB-0843)
 		}
 		const std::size_t count = std::min(catalog.items.size(), max_cache_rows);
 		writer.write_u16(static_cast<std::uint16_t>(count));
@@ -4740,6 +4741,7 @@ namespace hb::shared::net
 			writer.write_u8(row.required_mag);
 			writer.write_u8(row.damage_dice); // appended (HB-0840 G.6)
 			writer.write_u8(row.glow);        // appended (HB-0858 W.4)
+			writer.write_u16(row.unique_group_id); // appended (HB-0843)
 		}
 		const std::size_t set_count = std::min(catalog.sets.size(), max_cache_rows);
 		writer.write_u16(static_cast<std::uint16_t>(set_count));
@@ -4758,6 +4760,16 @@ namespace hb::shared::net
 			{
 				writer.write_u16(row.item_ids[piece]);
 			}
+		}
+		const std::size_t group_count = std::min(catalog.unique_groups.size(), max_cache_rows); // appended (HB-0843)
+		writer.write_u16(static_cast<std::uint16_t>(group_count));
+		for (std::size_t i = 0; i < group_count; ++i)
+		{
+			const unique_group_cache_row& row = catalog.unique_groups[i];
+			writer.write_u16(row.id);
+			writer.write_string(row.internal_name);
+			writer.write_u8(row.scope);
+			writer.write_u8(row.max_count);
 		}
 		return writer.take_bytes();
 	}
@@ -4781,6 +4793,7 @@ namespace hb::shared::net
 			row.status_effect_id = reader.read_u16();
 			row.cooldown_ms = reader.read_u32(); // appended (HB-0857 W.3)
 			row.creature_category_id = reader.read_u16();
+			row.unique_group_id = reader.read_u16(); // appended (HB-0843)
 			catalog.effects.push_back(row);
 		}
 		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
@@ -4827,6 +4840,7 @@ namespace hb::shared::net
 			row.required_mag = reader.read_u8();
 			row.damage_dice = reader.read_u8(); // HB-0840 G.6
 			row.glow = reader.read_u8();        // HB-0858 W.4
+			row.unique_group_id = reader.read_u16(); // HB-0843
 			catalog.items.push_back(std::move(row));
 		}
 		const std::size_t set_count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
@@ -4847,6 +4861,17 @@ namespace hb::shared::net
 				row.item_ids.push_back(reader.read_u16());
 			}
 			catalog.sets.push_back(std::move(row));
+		}
+		const std::size_t group_count = std::min<std::size_t>(reader.read_u16(), max_cache_rows); // HB-0843
+		catalog.unique_groups.reserve(group_count);
+		for (std::size_t i = 0; i < group_count && reader.is_valid(); ++i)
+		{
+			unique_group_cache_row row;
+			row.id = reader.read_u16();
+			row.internal_name = reader.read_string();
+			row.scope = reader.read_u8();
+			row.max_count = reader.read_u8();
+			catalog.unique_groups.push_back(std::move(row));
 		}
 		if (!reader.is_valid())
 		{
@@ -5557,6 +5582,7 @@ namespace hb::shared::net
 			{
 				writer.write_u16(effect_id);
 			}
+			writer.write_u16(row.unique_group_id); // appended (HB-0843)
 		}
 		return writer.take_bytes();
 	}
@@ -5591,6 +5617,7 @@ namespace hb::shared::net
 			{
 				effect_id = reader.read_u16();
 			}
+			row.unique_group_id = reader.read_u16(); // appended (HB-0843)
 			catalog.affixes.push_back(std::move(row));
 		}
 		if (!reader.is_valid() || reader.remaining() != 0)

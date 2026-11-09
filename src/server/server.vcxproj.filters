@@ -256,6 +256,9 @@
     <ClCompile Include="world_runtime_self_test_special_items.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_unique_groups.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_self_test_mana_recovery.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
@@ -553,6 +556,9 @@
       <Filter>helbreath\items</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_inventory.cpp">
+      <Filter>helbreath\items</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_unique_groups.cpp">
       <Filter>helbreath\items</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_affixes.cpp">

@@ -882,23 +882,58 @@ namespace hb::client::item_text
 		}
 	}
 
-	std::string unique_line(bool is_unique, int unique_equipped_limit)
+	std::string unique_group_name(const content_cache& content, const hb::shared::net::unique_group_cache_row& group)
 	{
-		if (is_unique)
+		namespace loc = hb::shared::game::localization;
+		return content.localization().resolve(loc::ns_item, "unique_group." + group.internal_name, loc::field_name,
+		                                      group.internal_name);
+	}
+
+	std::vector<std::string> unique_lines(const content_cache& content, int type_group_id,
+	                                      const effect_slots& type_effect_ids, int affix_id)
+	{
+		// a copy's groups: its type, the type's effects, its affix, the affix's effects; each counts once
+		std::vector<std::uint16_t> group_ids;
+		const auto add_group = [&group_ids](std::uint16_t id)
 		{
-			return lang::localized("item.tooltip.unique");
-		}
-		if (unique_equipped_limit <= 0)
+			if (id != 0 && std::find(group_ids.begin(), group_ids.end(), id) == group_ids.end())
+			{
+				group_ids.push_back(id);
+			}
+		};
+		const auto add_effects = [&content, &add_group](const auto& effect_ids)
 		{
-			return {};
-		}
-		if (unique_equipped_limit == 1)
+			for (const std::uint16_t effect_id : effect_ids)
+			{
+				if (const auto* effect = effect_id != 0 ? content.item_effect_of(effect_id) : nullptr; effect != nullptr)
+				{
+					add_group(effect->unique_group_id);
+				}
+			}
+		};
+		add_group(static_cast<std::uint16_t>(type_group_id));
+		add_effects(type_effect_ids);
+		if (const hb::shared::net::affix_cache_row* affix = affix_id != 0 ? content.affix_of(affix_id) : nullptr;
+		    affix != nullptr)
 		{
-			return lang::localized("item.tooltip.unique_equipped");
+			add_group(affix->unique_group_id);
+			add_effects(affix->effect_ids);
 		}
-		std::string text = lang::localized("item.tooltip.unique_equipped_count");
-		lang::inject(text, "{n}", std::to_string(unique_equipped_limit));
-		return text;
+		std::vector<std::string> lines;
+		for (const std::uint16_t id : group_ids)
+		{
+			const hb::shared::net::unique_group_cache_row* group = content.unique_group_of(id);
+			if (group == nullptr)
+			{
+				continue; // not delivered yet: draw nothing rather than guess
+			}
+			const bool owned = group->scope == static_cast<std::uint8_t>(hb::shared::game::unique_scope::owned);
+			std::string text = lang::localized(owned ? "item.tooltip.unique_group_owned" : "item.tooltip.unique_group_worn");
+			lang::inject(text, "{group}", unique_group_name(content, *group));
+			lang::inject(text, "{n}", std::to_string(group->max_count));
+			lines.push_back(std::move(text));
+		}
+		return lines;
 	}
 
 	bool has_activated_ability(const content_cache& content, const effect_slots& effect_ids)

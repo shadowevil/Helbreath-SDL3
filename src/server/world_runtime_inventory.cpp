@@ -254,24 +254,18 @@ namespace hb::server
 			send_inventory_snapshot(session);
 			return;
 		}
-		// Wear limit (HB-0502): past unique_equipped_limit of this item is refused, the bag re-sent.
-		if (const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id));
-		    def != nullptr && !item_may_wear_another(session, *def))
+		// Uniqueness groups (HB-0843; the one-ability rule E.2 is one of them): past an equipped group's limit is
+		// refused, GM mode included, the bag re-sent. A piece this equip takes off does not count.
+		if (const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id)); def != nullptr)
 		{
-			send_action_notice(session, hb::shared::net::notice_code::item_equip_limit);
-			send_inventory_snapshot(session);
-			return;
-		}
-		// HB-0857 E.2: one special-ability item worn at a time, GM mode included; a piece this equip displaces does not
-		// count. The notice names the ability item already worn.
-		if (const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id));
-		    def != nullptr && !item_may_wear_ability(session, *def, found->id, target, def->item_sub_type))
-		{
-			const std::optional<worn_ability> worn = worn_ability_of(session);
-			send_action_notice(session, hb::shared::net::notice_code::special_item_equip_limit,
-			                   worn.has_value() ? worn->item->item_id : 0);
-			send_inventory_snapshot(session);
-			return;
+			if (const std::optional<int> group = equip_limit_breach(session, *def, *found, target))
+			{
+				log::info("equip: character {} item row {} would pass unique group {} (rejected)", session.character_id,
+				          request.row_id, *group);
+				send_unique_refusal(session, hb::shared::net::notice_code::item_equip_limit, def->id, *group);
+				send_inventory_snapshot(session);
+				return;
+			}
 		}
 		// Broken gate (plans/completed/shop-dialog.md): unusable until repaired; the authority backstop.
 		if (found->max_durability > 0 && found->current_durability == 0)
@@ -1188,12 +1182,15 @@ namespace hb::server
 			quantity_by_item[worst->item_id] += worst->quantity;
 		}
 		self_grant_need need;
+		std::vector<unique_incoming> incoming; // HB-0843: every grant of the cast, against each owned group at once
 		for (const auto& [item_id, quantity] : quantity_by_item)
 		{
 			const bag_intake intake = bag_intake_of(session, *m_items.definition_of(item_id), quantity);
 			need.slots_wanted += intake.slots_wanted;
 			need.fits_whole = need.fits_whole && intake.accepted >= quantity;
+			incoming.push_back({.def = m_items.definition_of(item_id), .copies = quantity});
 		}
+		need.unique_room = !owned_limit_breach_of(session, incoming).has_value();
 		return need;
 	}
 

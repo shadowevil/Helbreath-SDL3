@@ -1119,11 +1119,9 @@ namespace hb::client
 		case hb::shared::net::notice_code::item_bound:
 			id = "world.notice.item_bound";
 			break;
-		case hb::shared::net::notice_code::item_equip_limit:
-			id = "world.notice.item_equip_limit";
-			break;
-		case hb::shared::net::notice_code::item_unique_held:
-			id = "world.notice.item_unique_held";
+		// 29 / 30 / 91 / 92 are read by show_unique_notice (through show_special_ability_notice)
+		case hb::shared::net::notice_code::try_again_later:
+			id = "world.notice.try_again_later"; // HB-0845: the server could not do it just now; nothing changed
 			break;
 		// HB-0515 citizenship: granted (31) names the new town once entity_status_changed brings it; 32-35 refuse
 		case hb::shared::net::notice_code::citizenship_granted:
@@ -1859,6 +1857,10 @@ namespace hb::client
 			sheet_stats.sp = m_vitals.sp;
 			sheet_stats.max_sp = m_vitals.max_sp;
 			sheet_stats.attributes = m_stats.attributes;
+			// HB-0776: the Character rows show base + worn bonuses (the Attributes tab keeps the base it edits)
+			const game::requirement_stats full = own_full_stats();
+			sheet_stats.full_attributes = {full.strength, full.vitality, full.dexterity, full.intelligence,
+			                               full.magic,    full.spirit,   full.agility};
 			sheet_stats.unspent_points = m_stats.unspent_points;
 			// combat-scaling inputs so the sheet can derive the potential Damage range (bare-hand/weapon roll scaled
 			// by STR) and cap the STR ramp - the same formula the server rolls

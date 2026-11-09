@@ -43,6 +43,7 @@
     <ClCompile Include="game\account_bans.cpp" />
     <ClCompile Include="game\affix_catalog.cpp" />
     <ClCompile Include="game\rich_text_parse.cpp" />
+    <ClCompile Include="game\loc_reference.cpp" />
     <ClCompile Include="db\connection.cpp">
       <!-- net\connection.cpp compiles to connection.obj in the same IntDir; a distinct name keeps both -->
       <ObjectFileName>$(IntDir)db_connection.obj</ObjectFileName>
@@ -97,6 +98,7 @@
     <ClInclude Include="game\chat_command_parse.h" />
     <ClInclude Include="game\account_bans.h" />
     <ClInclude Include="game\rich_text_parse.h" />
+    <ClInclude Include="game\loc_reference.h" />
     <ClInclude Include="db\cell_readers.h" />
     <ClInclude Include="db\connection.h" />
     <ClInclude Include="db\database.h" />

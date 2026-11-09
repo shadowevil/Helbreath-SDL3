@@ -1395,8 +1395,14 @@ namespace hb::server
 			// The next settle re-sends the state because of a world entry or a content reload, not an equip (HB-0869):
 			// it goes out as cause restored.
 			bool ability_state_restored = false;
-			// E.2: the ability items shed to the bag at entry or a reload, told by notice 84 at the next settle
-			std::vector<std::uint32_t> ability_items_shed;
+			// HB-0843: the copies a uniqueness group moved at entry or a reload, told at the next settle (91 bag, 92 mail)
+			struct unique_move
+			{
+				std::uint32_t item_id = 0;
+				int group_id = 0;
+				hb::shared::net::notice_code code = hb::shared::net::notice_code::unique_unequipped;
+			};
+			std::vector<unique_move> unique_moved;
 			// HB-0863: the Blood penalty max_hp carries now (recompute_max_pools), so a worn change re-cuts it
 			int max_hp_penalty_applied_pct = 0;
 			// A cast in flight, in two steps (spells.md 4.32): arm starts the wind-up, release aims and fires. The
@@ -1529,7 +1535,7 @@ namespace hb::server
 			requested,  // the player took it off
 			displaced,  // an equip took its slot
 			broken,     // its durability reached 0
-			load_fixup, // loaded worn but broken, or a second ability item (HB-0857 E.2), taken off at entry / a reload
+			load_fixup, // loaded worn but broken, or past a uniqueness group (HB-0843), taken off at entry / a reload
 			removed,    // it left the character while worn: dropped, or used up
 			requirements_unmet, // HB-0775: the full stats no longer meet it (settle_worn_requirements)
 		};
@@ -2509,14 +2515,8 @@ namespace hb::server
 			const effect_definition* effect = nullptr;
 		};
 		[[nodiscard]] std::optional<worn_ability> worn_ability_of(const client_session& session) const;
-		// E.2: true when `def` carries no ability, or no OTHER worn item does. A piece the equip displaces (it clashes
-		// with `target` / `sub_type`) does not count, so a same-slot swap is allowed.
-		[[nodiscard]] bool item_may_wear_ability(const client_session& session, const item_definition& def,
-		                                         std::uint64_t equipping_row_id, hb::shared::game::equip_position target,
-		                                         int sub_type) const;
-		// E.2 at world entry and after a reload: every worn ability item past the first goes to the bag, its row update
-		// appended to `unit` and its id kept for notice 84 (ability_items_shed). Returns how many moved.
-		int shed_extra_ability_items(client_session& session, write_unit& unit);
+		// E.2 (one ability item worn) is the special_ability uniqueness group since HB-0843 (equip_limit_breach,
+		// shed_unique_worn).
 		// Every entered special_items_stale session: resolves the worn ability (worn / removed / a changed row) and the
 		// Blood max-HP cut. On the 2 ms poll, after the worn requirements.
 		void settle_special_items(double now);
@@ -3254,6 +3254,7 @@ namespace hb::server
 		{
 			int slots_wanted = 0;
 			bool fits_whole = true;
+			bool unique_room = true; // HB-0843: no grant passes an owned uniqueness group
 		};
 		[[nodiscard]] self_grant_need self_grant_need_of(const client_session& session,
 		                                                 const spell_definition& spell) const;
@@ -3262,6 +3263,11 @@ namespace hb::server
 		// HB-0536: at the inbox load, the newest bag rows past the 1.5x ceiling go to system letters of at most
 		// max_mail_attachments rows each; one atomic unit a letter. Returns the letters written.
 		std::size_t mail_bag_overflow(client_session& session);
+		// Mails bag rows to their own character as system letters of at most max_mail_attachments rows each, one
+		// atomic unit a letter (uiids, affixes and use counts kept; a refusal returns the rows to the bag). The caller
+		// picked rows that may travel and are not held for a verdict. Returns the letters written.
+		std::size_t mail_bag_rows_home(client_session& session, const std::vector<hb::shared::net::inventory_item>& leaving,
+		                               std::string_view subject, std::string_view body);
 		struct bag_overflow_undo
 		{
 			std::int64_t character_id = 0;
@@ -3817,14 +3823,58 @@ namespace hb::server
 		                                                              int weapon_ammo_sub_type);
 		// HB-0463: may this player obtain or wear the item? false for an item locked to another faction.
 		[[nodiscard]] static bool item_serves_faction(const client_session& session, const item_definition& def);
-		// HB-0502 binding rules; GM mode passes all three, as it does the faction gate.
-		// May this instance leave the character (drop)? False for soulbound_on_pickup, account_bound, or an instance
+		// HB-0502 binding. May this instance leave the character (drop)? False for soulbound_on_pickup, account_bound, or an instance
 		// already bound (is_soulbound) - for everyone, GM mode included (HB-0511).
 		[[nodiscard]] static bool item_may_leave(const item_definition& def, const hb::shared::net::inventory_item& instance);
-		// May the character obtain one more? False for a unique item already held (worn or in the bag).
-		[[nodiscard]] static bool item_may_obtain(const client_session& session, const item_definition& def);
-		// May one more be worn? False once unique_equipped_limit of this item is worn (0 = no limit).
-		[[nodiscard]] static bool item_may_wear_another(const client_session& session, const item_definition& def);
+		// --- uniqueness groups (HB-0843; world_runtime_unique_groups.cpp). GM mode obeys them (user, 2026-11-09). ---
+		// The groups a held row reaches: its type's and slots', its admitted affix's and that affix's slots'; each once.
+		[[nodiscard]] std::vector<int> row_unique_groups(const client_session& session,
+		                                                 const hb::shared::net::inventory_item& row) const;
+		// The groups a copy of `def` with `affix_id` (0 = plain) reaches.
+		[[nodiscard]] std::vector<int> copy_unique_groups(const item_definition& def, int affix_id) const;
+		// The copies on the person reaching `group_id`: the bag, the worn items and a whole item still arriving.
+		[[nodiscard]] int owned_copies(const client_session& session, int group_id) const;
+		// The groups of each whole item still arriving in this bag from the warehouse, one entry a copy.
+		[[nodiscard]] std::vector<std::vector<int>> arriving_unique_groups(const client_session& session) const;
+		// The first owned group (lowest id) that ALL of `incoming` together would pass (several items of one grant may
+		// share a group); nullopt when they fit. Each entry: a definition, its affix (0 = plain) and its copies.
+		struct unique_incoming
+		{
+			const item_definition* def = nullptr;
+			int affix_id = 0;
+			int copies = 0;
+		};
+		[[nodiscard]] std::optional<int> owned_limit_breach_of(const client_session& session,
+		                                                       const std::vector<unique_incoming>& incoming) const;
+		// How many more copies of `def` / `affix_id` the owned groups allow (the bag, the worn items and a whole item
+		// still arriving from the warehouse count); unique_room_unlimited when no owned group limits it.
+		[[nodiscard]] int owned_unique_room(const client_session& session, const item_definition& def, int affix_id) const;
+		// The first owned group (lowest id) that `incoming` more copies would pass; nullopt when they fit.
+		[[nodiscard]] std::optional<int> owned_limit_breach(const client_session& session, const item_definition& def,
+		                                                    int affix_id, int incoming) const;
+		// The first equipped group that wearing `equipping` (its type `def`) at `target` would pass. The row itself and
+		// every worn piece the equip takes off (worn_pieces_clash) do not count, so a same-slot swap always passes.
+		[[nodiscard]] std::optional<int> equip_limit_breach(const client_session& session, const item_definition& def,
+		                                                    const hb::shared::net::inventory_item& equipping,
+		                                                    hb::shared::game::equip_position target) const;
+		// Notice 29 (equip) or 30 (obtain) naming the item refused and the group.
+		void send_unique_refusal(client_session& session, hb::shared::net::notice_code code, int item_id, int group_id);
+		// Owned check + notice 30 in one: true when refused (one copy of `def` / `affix_id` incoming).
+		bool refuse_owned_limit(client_session& session, const item_definition& def, int affix_id, int incoming = 1);
+		// Entry and reload: worn copies past an equipped group's limit, or past an owned group's, go into the bag (a
+		// worn row already holds a bag slot, so it always fits), the first in equip_position order kept. The row writes
+		// go into `unit`; the moves are told at the next settle (notice 91 for an equipped group). Returns how many.
+		int shed_unique_worn(client_session& session, write_unit& unit);
+		// At the inbox load and a reload: bag copies past an owned group's limit (the worn ones kept first, then the
+		// oldest row) go home as one system letter each, naming the item and the group (loc_reference); notice 92.
+		// A copy that may not travel or is held for a verdict stays, logged. Returns the letters written.
+		std::size_t mail_unique_extras(client_session& session);
+		// The slot a worn piece occupies: its recorded slot, else its definition's (a row from before worn_slot).
+		[[nodiscard]] static int worn_slot_order(const hb::shared::net::inventory_item& item, const item_definition& def);
+		static constexpr int unique_room_unlimited = std::numeric_limits<int>::max();
+		// the letter's localized texts (loc_reference keys the client resolves)
+		static constexpr std::string_view unique_letter_subject_key = "mail.unique_moved.subject";
+		static constexpr std::string_view unique_letter_body_key = "mail.unique_moved.body";
 		// The bonus of a complete item set the player wears (HB-0465), none when no set is complete.
 		[[nodiscard]] worn_set_bonuses worn_set_bonus(const client_session& session) const;
 		// Spends one unit of a bag stack: the quantity drops, or the last unit's row goes; queued, then the snapshot.
@@ -5677,6 +5727,10 @@ namespace hb::server
 		// HB-0856..0863: the ability state machine, the one-ability rule, the ability hits, the Blood cut, the day /
 		// night, category and reach bonuses, row 226 and the boot faults (special_items_contracts.md WP-server).
 		[[nodiscard]] static bool self_test_special_items(hb::shared::db::database& world, map_service& maps);
+		// HB-0843: uniqueness groups through the handlers - equip (a group of two, GM mode obeys), pickup, GM grant with
+		// --force, the entry shed, the letter home with its loc reference and notice 92, the refused take, the refused
+		// letter unit returning the row.
+		[[nodiscard]] static bool self_test_unique_groups_paths(hb::shared::db::database& world, map_service& maps);
 		// HB-0846 / HB-0850: Mana Converting and the HP / MP / SP recovery kinds - the profile sums, the converting
 		// funnel with its live cap, and the recovery percent the regen tick reads.
 		[[nodiscard]] static bool self_test_mana_recovery(hb::shared::db::database& world, map_service& maps);
@@ -7350,8 +7404,9 @@ namespace hb::server
 			int minted = 0;     // units into new rows
 			int new_rows = 0;   // the new rows those take
 		};
+		// `affix_id`: the placed affix whose uniqueness groups cap the grant too (HB-0843; 0 = a plain or rolled copy)
 		[[nodiscard]] command_intake command_intake_of(const client_session& session, const item_definition& def,
-		                                               int quantity, bool overfill) const;
+		                                               int quantity, bool overfill, int affix_id) const;
 		static constexpr int value_query_burst = 4;                // queries a burst may carry
 		static constexpr double value_query_refill_seconds = 0.5;  // one query back per half second
 		// Boot: registers every command class, reads hb_world roles and the command rows, and links them. A failed

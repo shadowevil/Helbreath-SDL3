@@ -642,10 +642,10 @@ namespace hb::server
 			send_action_notice(session, hb::shared::net::notice_code::item_wrong_faction);
 			return false;
 		}
-		if (!item_may_obtain(session, *def))
+		// HB-0843: a pile is one copy of a grouped type (a grouped type never stacks)
+		if (refuse_owned_limit(session, *def, top->affix.has_value() ? top->affix->affix_id : 0))
 		{
-			detail = "a unique item already held";
-			send_action_notice(session, hb::shared::net::notice_code::item_unique_held);
+			detail = "past a unique group's limit";
 			return false;
 		}
 		// The bag limit, in slots: what fits is taken and the rest stays on the ground (user, 2026-10-01).

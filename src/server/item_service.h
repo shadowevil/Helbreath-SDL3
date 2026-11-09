@@ -42,10 +42,12 @@ namespace hb::server
 		int ammo_sub_type = 0;
 		// HB-0463: the game::faction allowed to obtain or wear it (0 = any); equip, shop buy and pickup refuse others.
 		int faction_restriction = 0;
-		// HB-0502 binding: how many may be worn at once (0 = no limit), at most one held, and the bind (bind_type).
-		int unique_equipped_limit = 0;
-		bool is_unique = false;
+		// HB-0502 binding: game::item_bind (bind_type).
 		int bind_type = 0;
+		// HB-0843: items.unique_group_id as authored (0 = none), and the groups a plain copy reaches - its own and its
+		// effect slots', sorted, each once. A stacking type's links fault and read as none (unique_groups only).
+		int unique_group_id = 0;
+		std::vector<int> unique_groups;
 		// melee damage range for a WEAPON (hb_world items.damage_min/max). When this item is the equipped weapon,
 		// the attack roll uses [damage_min, damage_max] instead of the bare-hand range. 0/0 for non-weapons. A bow's
 		// range is its shot's roll before falloff; an arrow's is added to the shot whole.
@@ -120,7 +122,19 @@ namespace hb::server
 		int cooldown_ms = 0;
 		// Mana a cast_on_attack bolt costs its wielder (HB-0630; 0 = free), before worn mana save. Non-negative.
 		int mana_cost = 0;
+		// HB-0843: item_effects.unique_group_id, the uniqueness group a copy carrying this row joins; 0 = none
+		int unique_group_id = 0;
 		std::unordered_map<std::string, std::string> descriptions; // locale -> template ({value_min} / {value_max})
+	};
+
+	// HB-0843: one uniqueness group (hb_world unique_groups). A copy reaching it counts once toward max_count, in the
+	// bag and worn together (owned) or worn only (equipped).
+	struct unique_group_definition
+	{
+		int id = 0;
+		std::string internal_name;
+		hb::shared::game::unique_scope scope = hb::shared::game::unique_scope::owned;
+		int max_count = hb::shared::game::unique_group_max_count_min;
 	};
 
 	// One ITEM SET (hb_world item_set_definitions + item_sets, HB-0465): wearing pieces_required of its member
@@ -257,6 +271,16 @@ namespace hb::server
 		std::size_t sync_affix_rows(const std::unordered_set<int>& present);
 		void forget_affix(int affix_id);
 
+		// HB-0843: a loaded uniqueness group by id; nullptr when none.
+		[[nodiscard]] const unique_group_definition* unique_group_of(int group_id) const;
+		// The groups a copy reaches: its type's (unique_groups), then its affix's own group and its affix effects'
+		// groups; sorted, each once. `affix_id` 0 or not loaded adds nothing.
+		[[nodiscard]] std::vector<int> unique_groups_of(const item_definition& def, int affix_id) const;
+		// The ability rows (kinds 34-37) outside an equipped group of one, by id: a load fault each (E.2). Pure.
+		[[nodiscard]] static std::vector<int> abilities_outside_one_group(
+			const std::unordered_map<int, effect_definition>& effects,
+			const std::unordered_map<int, unique_group_definition>& groups);
+
 		// What the last load dropped or repaired, and whether a read failed (HB-0253: a live reload is judged by it).
 		[[nodiscard]] const load_report& report() const { return m_report; }
 
@@ -297,6 +321,12 @@ namespace hb::server
 		// F.10: the state a failed affixes read leaves (the set no proof of anything).
 		void self_test_fail_affix_read() { m_affix_ids_read = false; }
 		void self_test_define_affix_store(affix_store_definition store);
+		// HB-0843: a group, and a type's reached groups recomputed as the load does (after its effects are defined)
+		void self_test_define_unique_group(unique_group_definition group);
+		void self_test_resolve_unique_groups(int item_id);
+		// HB-0843: a copy's groups from its type, its slots, its affix and the affix's slots, each once; a stacking type
+		// reaches none.
+		[[nodiscard]] static bool self_test_unique_groups();
 		// HB-0840: the load's pure affix checks over hand-built rows (kind, trigger, classes, values, stores).
 		[[nodiscard]] static bool self_test_affix_faults();
 #endif
@@ -313,6 +343,12 @@ namespace hb::server
 		void check_affix_versions();
 		// An item's store must exist and some entry admit the item; the roll filters the entries by class.
 		void check_affix_stores();
+		// HB-0843: reads unique_groups, then fills every type's unique_groups (a stacking type's links fault).
+		void load_unique_groups(hb::shared::db::database& world);
+		// One type's reached groups; false when it reaches some but stacks (the fault case: the caller logs it).
+		[[nodiscard]] bool resolve_unique_groups(item_definition& def) const;
+		// a group's display name rides the item namespace (item.unique_group.<name>.name) for the client cache only
+		static constexpr std::string_view unique_group_text_prefix = "unique_group.";
 		// a set's display name rides the item namespace (item.set.<set_name>.name) for the client cache only
 		static constexpr std::string_view item_set_text_prefix = "set.";
 
@@ -326,6 +362,7 @@ namespace hb::server
 		std::unordered_map<int, int> m_affix_row_attributes; // affixes.id -> attribute_id, every row read (#6)
 		bool m_affix_ids_read = false;        // F.10: m_affix_rows came from a read that answered
 		std::unordered_map<int, affix_store_definition> m_affix_stores; // by affix_stores.id
+		std::unordered_map<int, unique_group_definition> m_unique_groups; // by unique_groups.id (HB-0843)
 		load_report m_report;
 	};
 

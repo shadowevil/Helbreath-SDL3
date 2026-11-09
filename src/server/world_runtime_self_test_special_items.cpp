@@ -85,10 +85,12 @@ namespace hb::server
 			.cooldown_ms = cooldown_ms, .creature_category_id = category_id});
 		const std::vector<std::uint8_t> effect_blob = net::serialize_items_blob(catalog);
 		const net::item_catalog_cache effect_back = net::parse_items_blob(effect_blob);
-		check(effect_blob.size() == 3 * count_bytes + net::item_effect_cache_row_bytes && effect_back.effects.size() == 1 &&
+		// four section counts since HB-0843 (effects, items, sets, unique groups)
+		check(effect_blob.size() == 4 * count_bytes + net::item_effect_cache_row_bytes && effect_back.effects.size() == 1 &&
 		          effect_back.effects[0].cooldown_ms == cooldown_ms &&
 		          effect_back.effects[0].creature_category_id == category_id,
-		      "special items wire: an item-effect cache row is 26 bytes and carries cooldown_ms and creature_category_id");
+		      "special items wire: an item-effect cache row (28 bytes since HB-0843) carries cooldown_ms and "
+		      "creature_category_id");
 		net::item_catalog_cache with_item;
 		with_item.items.push_back(net::item_cache_row{});
 		with_item.items[0].glow = blue;
@@ -167,6 +169,7 @@ namespace hb::server
 		constexpr int night_effect_id = 64187;  // kind 40
 		constexpr int category_effect_id = 64188; // kind 41
 		constexpr int reach_effect_id = 64189;  // kind 42
+		constexpr int ability_group_id = 64190; // HB-0843: the one-ability uniqueness group, clear of authored rows
 		// item ids fit the u16 of 0x0248 (W.2), clear of authored rows
 		constexpr int strike_item_id = 64281;    // a two-handed ability weapon
 		constexpr int second_strike_item_id = 64282;
@@ -222,6 +225,9 @@ namespace hb::server
 		const game::tile_coord centre = field->centre;
 		const std::int64_t map_id = field->identity.id;
 
+		// HB-0843: E.2 is a uniqueness group (equipped, one) every ability row points at, as 0220 seeds group 1
+		rig.items.self_test_define_unique_group({.id = ability_group_id, .internal_name = "self_test_special_ability",
+		                                         .scope = game::unique_scope::equipped, .max_count = 1});
 		// The test rows: four abilities, then the five on_equip kinds.
 		const auto define_effect = [&rig](int id, game::item_effect kind, game::effect_trigger trigger, int value)
 		{
@@ -236,6 +242,7 @@ namespace hb::server
 			{
 				row.lifetime_seconds = lifetime_seconds;
 				row.cooldown_ms = cooldown_ms;
+				row.unique_group_id = ability_group_id;
 			}
 			rig.items.self_test_define_effect(row);
 		};
@@ -713,7 +720,8 @@ namespace hb::server
 		const std::optional<worn_ability> broken_worn = sim.worn_ability_of(wearer);
 		const bool broken_holds_slot =
 			broken_worn.has_value() && broken_worn->item->id == strike_row_id &&
-			!sim.item_may_wear_ability(wearer, plate, plate_row_id, game::equip_position::body, plate.item_sub_type);
+			sim.equip_limit_breach(wearer, plate, net::inventory_item{.id = plate_row_id, .item_id = plate_item_id},
+			                       game::equip_position::body) == ability_group_id;
 		mark = mark_of(wearer);
 		sim.handle_special_ability_request(wearer, net::special_ability_request{}, at);
 		const std::vector<net::action_notice> broken_refused = notices_since(wearer, mark);
@@ -742,26 +750,29 @@ namespace hb::server
 		wearer.special_items_stale = true;
 		sim.settle_special_items(wearer, at + 2.0);
 
-		// --- E.2: one ability item worn at a time ---
+		// --- E.2: one ability item worn at a time - the special_ability uniqueness group since HB-0843 ---
 		give(wearer, plate_row_id, plate, location_inventory);
 		mark = mark_of(wearer);
 		sim.handle_equip(wearer, net::equip_request{.row_id = plate_row_id});
 		const std::vector<net::action_notice> refused = notices_since(wearer, mark);
-		check(refused.size() == 1 &&
-		          refused[0].code == static_cast<std::uint16_t>(net::notice_code::special_item_equip_limit) &&
-		          refused[0].subject_item_id == strike_item_id && held(wearer, plate_row_id).location == location_inventory,
-		      "special items E.2: a second ability item is refused with notice 83 naming the worn one");
+		check(refused.size() == 1 && refused[0].code == static_cast<std::uint16_t>(net::notice_code::item_equip_limit) &&
+		          refused[0].subject_item_id == plate_item_id && refused[0].required_value == ability_group_id &&
+		          held(wearer, plate_row_id).location == location_inventory,
+		      "special items E.2: a second ability item is refused with notice 29 naming it and the group");
 		give(wearer, second_strike_row_id, second_strike, location_inventory);
-		check(sim.item_may_wear_ability(wearer, second_strike, second_strike_row_id, game::equip_position::two_hand,
-		                                second_strike.item_sub_type) &&
-		          sim.item_may_wear_ability(wearer, sword, sword_row_id, game::equip_position::two_hand, 0),
+		check(!sim.equip_limit_breach(wearer, second_strike, held(wearer, second_strike_row_id),
+		                              game::equip_position::two_hand)
+		           .has_value() &&
+		          !sim.equip_limit_breach(wearer, sword, net::inventory_item{.id = sword_row_id, .item_id = sword_item_id},
+		                                  game::equip_position::two_hand)
+		               .has_value(),
 		      "special items E.2: a same-slot swap of ability weapons is allowed, and so is any plain item");
 		held(wearer, plate_row_id).location = location_equipped; // as a row written outside the game would load
 		held(wearer, plate_row_id).worn_slot = static_cast<std::uint8_t>(plate.equip_position);
 		const int saved_bag_limit = sim.m_ground.inventory_max;
 		sim.m_ground.inventory_max = 0; // an over-limit bag still takes it: the worn row already counted
 		write_unit shed_unit = atomic_unit(unit_equip);
-		const int shed = sim.shed_extra_ability_items(wearer, shed_unit);
+		const int shed = sim.shed_unique_worn(wearer, shed_unit);
 		sim.m_ground.inventory_max = saved_bag_limit;
 		mark = mark_of(wearer);
 		sim.settle_special_items(wearer, at + 3.0);
@@ -769,10 +780,11 @@ namespace hb::server
 		check(shed == 1 && held(wearer, strike_row_id).location == location_inventory &&
 		          held(wearer, plate_row_id).location == location_equipped && shed_unit.ops.size() == 1 &&
 		          shed_notices.size() == 1 &&
-		          shed_notices[0].code == static_cast<std::uint16_t>(net::notice_code::special_item_unequipped) &&
-		          shed_notices[0].subject_item_id == strike_item_id && wearer.ability_effect_id == break_effect_id,
+		          shed_notices[0].code == static_cast<std::uint16_t>(net::notice_code::unique_unequipped) &&
+		          shed_notices[0].subject_item_id == strike_item_id && shed_notices[0].required_value == ability_group_id &&
+		          wearer.ability_effect_id == break_effect_id,
 		      "special items E.2: two worn at load keep the first in slot order (the plate); the other goes to the bag, "
-		      "even over its limit, with notice 84");
+		      "even over its limit, with notice 91 naming the group");
 
 		// W.5: the worn glow follows build_worn's pieces
 		const std::vector<std::uint8_t> glow = sim.build_worn_glow(wearer);

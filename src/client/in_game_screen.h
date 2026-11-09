@@ -3375,6 +3375,9 @@ namespace hb::client
 		void handle_special_ability_state(const hb::shared::net::message& incoming);
 		[[nodiscard]] bool show_special_ability_notice(hb::shared::net::notice_code code, std::uint32_t item_id,
 		                                               std::uint16_t required_value);
+		// HB-0843: notices 29 / 30 / 91 / 92 naming the refused or moved item and its uniqueness group
+		[[nodiscard]] bool show_unique_notice(hb::shared::net::notice_code code, std::uint32_t item_id,
+		                                      std::uint16_t group_id);
 		special_ability_indicator m_special_ability;
 		// A queued bow shot whose target is already in reach from this tile: the approach stops here (HB-0377).
 		[[nodiscard]] bool pending_shot_in_reach() const;

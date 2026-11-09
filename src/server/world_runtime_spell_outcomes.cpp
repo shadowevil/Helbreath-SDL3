@@ -1072,10 +1072,9 @@ namespace hb::server
 			                        outcome.item_id));
 			return;
 		}
-		if (!item_may_obtain(*victim_player, *def))
+		if (refuse_owned_limit(*victim_player, *def, 0, outcome.quantity)) // HB-0843
 		{
-			send_action_notice(*victim_player, hb::shared::net::notice_code::item_unique_held); // HB-0502
-			note_victim(pending, std::format("{} skip create_item '{}' - unique, already held", label, def->item_name));
+			note_victim(pending, std::format("{} skip create_item '{}' - past a unique group", label, def->item_name));
 			return;
 		}
 		// A grant that does not fit whole is refused whole (a shop buy trims to fit instead); spilling would

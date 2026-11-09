@@ -434,6 +434,21 @@ namespace hb::shared::game
 	// valid (it rides the wire as one byte). The schema's CHECK upper bound and the server's range check read this.
 	inline constexpr int item_glow_id_max = std::numeric_limits<std::uint8_t>::max();
 
+	// HB-0843 uniqueness groups (unique_groups.scope): what a group's max_count limits. Owned counts the bag and the
+	// worn items together (never the warehouse or the mailbox); equipped counts the worn items.
+	enum class unique_scope : std::uint8_t
+	{
+		owned = 1,
+		equipped = 2,
+	};
+	inline constexpr unique_scope unique_scope_first = unique_scope::owned;
+	inline constexpr unique_scope unique_scope_last = unique_scope::equipped;
+	// unique_groups.max_count rides the wire as a u8; a group of 0 would forbid the item outright
+	inline constexpr int unique_group_max_count_min = 1;
+	inline constexpr int unique_group_max_count_max = std::numeric_limits<std::uint8_t>::max();
+	// unique_groups.id rides notices and the cache as a u16
+	inline constexpr int unique_group_id_max = std::numeric_limits<std::uint16_t>::max();
+
 	// The named item_effects columns of one row (HB-0665); NULL reads as 0. The kind decides which are used.
 	struct effect_named_values
 	{

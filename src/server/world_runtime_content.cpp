@@ -585,15 +585,24 @@ namespace hb::server
 			}
 			if (wears)
 			{
-				// HB-0857 E.2: a reload that makes a second worn item an ability item sheds it to the bag
+				// HB-0843: a reload that adds a group or lowers a limit sheds the worn extras to the bag (E.2 included)
 				write_unit shed_unit = atomic_unit(unit_equip);
-				if (shed_extra_ability_items(session, shed_unit) > 0)
+				if (shed_unique_worn(session, shed_unit) > 0)
 				{
 					enqueue_player_unit(session.character_id, std::move(shed_unit));
 					changed = true;
 				}
 				session.special_items_stale = true; // a changed ability row is told again; the timer stays (HB-0868)
 				session.ability_state_restored = true; // told as restored, not as an equip (HB-0869)
+			}
+			// HB-0843: the bag's copies past an owned group go home (after the shed, so a shed copy can go too)
+			if (mail_unique_extras(session) > 0)
+			{
+				send_mail_unread(session);
+				if (mailbox_in_reach(session))
+				{
+					send_mail_inbox(session);
+				}
 			}
 			if (changed)
 			{

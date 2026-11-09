@@ -2289,9 +2289,11 @@ namespace hb::shared::net
 		// APPENDED (HB-0857 W.3): 26 bytes a row (was 20). An on_equipped_use row's wait after it ends; 0 elsewhere.
 		std::uint32_t cooldown_ms = 0;
 		std::uint16_t creature_category_id = 0; // item_effects.creature_category_id (kind 41); 0 = NULL
+		// APPENDED (HB-0843): 28 bytes a row (was 26). item_effects.unique_group_id, a unique_group_cache_row id; 0 = none
+		std::uint16_t unique_group_id = 0;
 	};
 	// The bytes one item_effect_cache_row takes in the items blob (the cache ledger's figure).
-	inline constexpr std::size_t item_effect_cache_row_bytes = 26;
+	inline constexpr std::size_t item_effect_cache_row_bytes = 28;
 
 	// One item DEFINITION as the items cache carries it: everything to render an item from its item_id, with the
 	// server-authority fields left out. Sorted by id in the blob.
@@ -2326,7 +2328,8 @@ namespace hb::shared::net
 		std::uint8_t faction_restriction = 0;
 		// APPENDED (HB-0493): items.mastery_id, signed; mastery_not_applicable (-1) = no weapon or shield
 		std::int8_t mastery_id = 0;
-		// APPENDED (HB-0502): how many may be worn (0 = no limit), at most one held, and game::item_bind
+		// APPENDED (HB-0502): game::item_bind. The two bytes before it are retired by HB-0843 (uniqueness groups) and
+		// always written 0; they stay so the row layout does not shift.
 		std::uint8_t unique_equipped_limit = 0;
 		std::uint8_t is_unique = 0;
 		std::uint8_t bind_type = 0;
@@ -2354,6 +2357,21 @@ namespace hb::shared::net
 		std::uint8_t damage_dice = hb::shared::game::single_damage_die;
 		// APPENDED (HB-0858 W.4), last on the row: items.glow, game::item_glow; the owner's own world sprite reads it
 		std::uint8_t glow = 0;
+		// APPENDED (HB-0843), last on the row: items.unique_group_id, a unique_group_cache_row id; 0 = none
+		std::uint16_t unique_group_id = 0;
+	};
+
+	// One UNIQUENESS GROUP as the items cache carries it (HB-0843, hb_world unique_groups): a copy reaching it by its
+	// type, a type effect, its affix or an affix effect counts once toward max_count. Name key
+	// item.unique_group.<internal_name>.name in loc_item.
+	struct unique_group_cache_row
+	{
+		std::uint16_t id = 0;
+		std::string internal_name;
+		std::uint8_t scope = 0;     // game::unique_scope: 1 owned (bag + worn), 2 equipped (worn)
+		std::uint8_t max_count = 1; // 1..255
+
+		[[nodiscard]] bool operator==(const unique_group_cache_row&) const = default;
 	};
 
 	// One ITEM SET as the items cache carries it (HB-0465): its pieces and the bonus a full set grants. The name
@@ -2599,6 +2617,7 @@ namespace hb::shared::net
 		std::vector<item_effect_cache_row> effects;
 		std::vector<item_cache_row> items;
 		std::vector<item_set_cache_row> sets; // APPENDED (HB-0465): third section, sorted by id
+		std::vector<unique_group_cache_row> unique_groups; // APPENDED (HB-0843): fourth section, sorted by id
 	};
 	[[nodiscard]] std::vector<std::uint8_t> serialize_items_blob(const item_catalog_cache& catalog);
 	[[nodiscard]] item_catalog_cache parse_items_blob(std::span<const std::uint8_t> bytes);
@@ -2732,6 +2751,7 @@ namespace hb::shared::net
 		std::uint8_t version = 0;       // 1..255: the "Sharp (v3)" label
 		// item_effect_cache_row ids in slot order (G.8, affixes.effect_id1..4): the affix's dedicated effects; 0 = empty
 		std::array<std::uint16_t, hb::shared::game::item_effect_slot_count> effect_ids{};
+		std::uint16_t unique_group_id = 0; // APPENDED (HB-0843): affixes.unique_group_id; 0 = none
 
 		[[nodiscard]] bool operator==(const affix_cache_row&) const = default;
 	};
@@ -2746,7 +2766,7 @@ namespace hb::shared::net
 	};
 	// u16 attribute_count, then per attribute: u16 id, string internal_name, u8 affix_kind, u8 item_classes,
 	// u16 color_id; then u16 affix_count, then per affix: u16 id, string internal_name, u16 attribute_id, u8 version,
-	// four u16 effect ids (G.8, 0 = empty). A malformed blob parses as no rows of either.
+	// four u16 effect ids (G.8, 0 = empty), u16 unique_group_id (HB-0843). A malformed blob parses as no rows of either.
 	[[nodiscard]] std::vector<std::uint8_t> serialize_affixes_blob(const affix_catalog_cache& catalog);
 	[[nodiscard]] affix_catalog_cache parse_affixes_blob(std::span<const std::uint8_t> bytes);
 
@@ -3736,8 +3756,11 @@ namespace hb::shared::net
 		                     // or a two-handed weapon blocks. Acts like status_forbids on the arm state
 		item_wrong_faction = 27, // equip, shop buy or pickup refused: the item serves another faction (HB-0463)
 		item_bound = 28,         // drop refused: the item is soulbound or account-bound (HB-0502)
-		item_equip_limit = 29,   // equip refused: unique_equipped_limit of this item already worn (HB-0502)
-		item_unique_held = 30,   // pickup, shop buy or grant refused: a unique item already held (HB-0502)
+		// HB-0843 uniqueness groups: subject_item_id = the item refused, required_value = the unique group id (its name,
+		// scope and max_count come from the items cache). 29: an equip would pass an equipped group's limit. 30: a
+		// pickup, buy, buy-back, mail take, warehouse take, craft, gather or grant would pass an owned group's limit.
+		item_equip_limit = 29,
+		item_unique_held = 30,
 		// HB-0515 citizenship at a city hall officer:
 		citizenship_granted = 31, // you are now a citizen of the hall's town (your faction changed)
 		not_traveler = 32,        // refused: only a traveler may request citizenship
@@ -3814,8 +3837,8 @@ namespace hb::shared::net
 		brew_interrupted = 79,
 		// HB-0857 special abilities: the request found no worn ability item (80, subject 0); the ability is cooling
 		// (81, required_value = seconds until ready, clamped) or already on (82, required_value = seconds left); a second
-		// ability item was refused (83, subject = the worn ability item); an ability item was moved off at load (84,
-		// subject = the item moved). required_value 0 where not named.
+		// ability item was refused (83); an ability item was moved off at load (84). required_value 0 where not named.
+		// 83 and 84 are RETIRED by HB-0843 (the special_ability uniqueness group sends 29 and 91): never sent.
 		special_ability_none = 80,
 		special_ability_cooling = 81,
 		special_ability_already_active = 82,
@@ -3834,6 +3857,11 @@ namespace hb::shared::net
 		// persistence.economy_pause_seconds); a buy, sale, buy-back, drop, pickup or warehouse move is refused, nothing
 		// changed. subject_item_id 0, required_value 0.
 		try_again_later = 90,
+		// HB-0843: at world entry or a reload a character was over a uniqueness group's limit. 91: a worn extra went
+		// into the bag (equipped scope). 92: a carried extra went to the mailbox as a system letter (owned scope).
+		// subject_item_id = the item moved, required_value = the unique group id.
+		unique_unequipped = 91,
+		unique_mailed = 92,
 	};
 
 	// Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
@@ -3963,6 +3991,7 @@ namespace hb::shared::net
 		not_gm = 17,                // as_gm asked by a session not in GM mode
 		try_again = 18,             // the server could not check just now; nothing changed
 		stack_full = 19,            // take: the player already carries a full stack of this item
+		unique_held = 20,           // take (HB-0843): the item would pass an owned uniqueness group's limit
 	};
 
 	// mail_inbox_entry.flags

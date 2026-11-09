@@ -400,9 +400,10 @@ namespace hb::server
 			           "outside the game; the bag will not be sent until it is back under",
 			           claimed->character_id, session.inventory.size(), hb::shared::net::max_inventory_items);
 		}
-		// HB-0857 E.2: one ability item stays worn, the rest go to the bag (notice 84 once the entry is out); the settle
-		// then tells the kept one's state (cause worn) from the character's stored timer (HB-0868).
-		static_cast<void>(shed_extra_ability_items(session, fixups));
+		// HB-0843: worn copies past a uniqueness group go to the bag (notice 91 once the entry is out; the one-ability
+		// rule E.2 is one such group); the settle then tells the kept ability's state from the stored timer (HB-0868).
+		// The bag's own extras past an owned group are mailed home at the inbox load (mail_unique_extras).
+		static_cast<void>(shed_unique_worn(session, fixups));
 		restore_special_ability_timer(session, preloaded.ability_timer, m_now_seconds,
 		                              unix_time::now_unix_millis().time_since_epoch().count());
 		session.special_items_stale = true;

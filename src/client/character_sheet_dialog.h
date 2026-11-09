@@ -77,6 +77,8 @@ namespace hb::client
 			// the seven primary attributes in canonical order and the unspent level-up points, from the
 			// authoritative world-enter / stats-updated data
 			std::array<int, attribute_count> attributes{};
+			// HB-0776: the same seven with the worn stat bonuses added; the Character rows and the STR ramp read it
+			std::array<int, attribute_count> full_attributes{};
 			int unspent_points = 0;
 			// combat-scaling server config streamed by world_rules (these defaults hold until it lands): the STR
 			// ramp bounds, the bare-hand range and the STR damage multiplier in ppm per point (2000 = STR/500)

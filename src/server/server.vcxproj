@@ -60,10 +60,12 @@
     <ClCompile Include="world_runtime_self_test_invulnerable.cpp" />
     <ClCompile Include="world_runtime_self_test_god_mode.cpp" />
     <ClCompile Include="world_runtime_self_test_special_items.cpp" />
+    <ClCompile Include="world_runtime_self_test_unique_groups.cpp" />
     <ClCompile Include="world_runtime_self_test_mana_recovery.cpp" />
     <ClCompile Include="world_runtime_self_test_stat_absorb.cpp" />
     <ClCompile Include="world_runtime_self_test_damage_dice.cpp" />
     <ClCompile Include="world_runtime_special_ability.cpp" />
+    <ClCompile Include="world_runtime_unique_groups.cpp" />
     <ClCompile Include="world_runtime_self_test_revive_jail.cpp" />
     <ClCompile Include="world_runtime_debug_teleports.cpp" />
     <ClCompile Include="world_runtime_self_test_holidays.cpp" />

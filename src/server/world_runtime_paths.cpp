@@ -129,6 +129,7 @@ namespace hb::server
 		plan.clear();
 		int slots_needed = 0;
 		int rows_needed = 0;
+		std::vector<unique_incoming> incoming; // HB-0843: the whole grant, counted against each owned group at once
 		for (const hb::shared::net::archetype_item_cache_row& entry : set.items)
 		{
 			const item_definition* def = m_items.definition_of(static_cast<int>(entry.item_id));
@@ -150,11 +151,20 @@ namespace hb::server
 				}
 			}
 			item.minted = count - item.topped_up;
+			incoming.push_back({.def = def, .copies = item.minted});
 			item.new_rows = cap > 1 ? (item.minted + cap - 1) / cap : item.minted;
 			item.wear = honour_equip && entry.is_equipped != 0 && item.new_rows > 0;
 			slots_needed += row_slots(def, item.minted);
 			rows_needed += item.new_rows;
 			plan.push_back(item);
+		}
+		// HB-0843: a grant past an owned uniqueness group is refused whole (a grouped type never stacks)
+		if (const std::optional<int> group = owned_limit_breach_of(session, incoming))
+		{
+			log::warning("paths: archetype {} ('{}') would give character {} more than unique group {} allows - nothing "
+			             "granted",
+			             set.id, set.internal_name, session.character_id, *group);
+			return false;
 		}
 		// The grant must land whole: past the plain limit up to the ceiling (the documented gate), never past it.
 		return slots_needed <= slots_under_ceiling(session) && rows_needed <= rows_free(session);
@@ -237,8 +247,8 @@ namespace hb::server
 					                               static_cast<game::equip_position>(other.worn_slot), other_sub_type);
 				});
 				if (!slot_free || !game::sex_can_wear(item.def->sex_restriction, session.entity.look().sex) ||
-				    !item_serves_faction(session, *item.def) || !item_may_wear_another(session, *item.def) ||
-				    !item_may_wear_ability(session, *item.def, owned.id, target, item.def->item_sub_type))
+				    !item_serves_faction(session, *item.def) ||
+				    equip_limit_breach(session, *item.def, owned, target).has_value())
 				{
 					log::warning("paths: character {} could not wear '{}' from archetype '{}' - left in the bag",
 					             session.character_id, item.def->item_name, set.internal_name);

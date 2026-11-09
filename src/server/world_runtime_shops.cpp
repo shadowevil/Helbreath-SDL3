@@ -652,15 +652,17 @@ namespace hb::server
 			send_action_notice(session, hb::shared::net::notice_code::item_wrong_faction); // never listed: forged
 			return;
 		}
-		if (!item_may_obtain(session, *def))
+		// HB-0843: no room left in an owned uniqueness group refuses before the charge; some room clamps the buy
+		const int unique_room = owned_unique_room(session, *def, 0);
+		if (refuse_owned_limit(session, *def, 0))
 		{
-			send_action_notice(session, hb::shared::net::notice_code::item_unique_held); // HB-0502
 			return;
 		}
 		// Clamped, never refused for asking too much: at most one full stack per purchase, one at a time for anything
-		// that does not stack, and no more than the bag takes (one stack per item id, HB-0376). A unique item: one.
+		// that does not stack, and no more than the bag takes (one stack per item id, HB-0376) or a group allows.
 		const std::int64_t asked = static_cast<std::int64_t>(request.quantity);
-		const std::int64_t purchase_max = def->is_unique && !session.gm_mode ? 1 : game::shop_purchase_max(def->max_stack);
+		const std::int64_t purchase_max =
+			std::min<std::int64_t>(game::shop_purchase_max(def->max_stack), unique_room);
 		const int wanted = static_cast<int>(std::clamp<std::int64_t>(asked, 1, purchase_max));
 		const int quantity = bag_intake_of(session, *def, wanted).accepted;
 		if (quantity <= 0)
@@ -1157,10 +1159,9 @@ namespace hb::server
 			send_action_notice(session, hb::shared::net::notice_code::item_wrong_faction);
 			return; // another faction's piece (HB-0463); the row stays in the pool
 		}
-		if (!item_may_obtain(session, *def))
+		if (refuse_owned_limit(session, *def, pooled->affix.has_value() ? pooled->affix->affix_id : 0))
 		{
-			send_action_notice(session, hb::shared::net::notice_code::item_unique_held);
-			return; // a unique item already held (HB-0502); the row stays in the pool
+			return; // past an owned uniqueness group (HB-0843); the row stays in the pool
 		}
 		// A buy-back is a purchase (user, 2026-10-06): it takes what the one bag stack has room for (HB-0376) and
 		// the rest stays in the pool row.

@@ -144,7 +144,7 @@ namespace hb::client
 
 	private:
 		// the reasons a mail_result carries, in mail_reason order (an ok reads per operation instead)
-		static constexpr std::size_t reason_count = static_cast<std::size_t>(mail_reason::stack_full) + 1;
+		static constexpr std::size_t reason_count = static_cast<std::size_t>(mail_reason::unique_held) + 1;
 		static constexpr std::array<std::string_view, reason_count> id_reasons{
 			"mail.result.ok",             "mail.result.not_at_mailbox", "mail.result.no_such_character",
 			"mail.result.self",           "mail.result.other_faction",  "mail.result.traveler",
@@ -152,7 +152,8 @@ namespace hb::client
 			"mail.result.item_bound",     "mail.result.item_missing",   "mail.result.not_enough_gold",
 			"mail.result.text_too_long",  "mail.result.text_invalid",   "mail.result.letter_gone",
 			"mail.result.bag_full",       "mail.result.take_attachments_first", "mail.result.not_gm",
-			"mail.result.try_again",      "mail.result.stack_full"};
+			"mail.result.try_again",      "mail.result.stack_full",
+			"mail.result.unique_held"};
 		static constexpr std::string_view id_sent = "mail.result.sent";
 		static constexpr std::string_view id_taken = "mail.result.taken";
 		static constexpr std::string_view id_taken_part = "mail.result.taken_part";
