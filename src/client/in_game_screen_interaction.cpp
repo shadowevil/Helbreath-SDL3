@@ -54,6 +54,10 @@ namespace hb::client
 			return false; // a corpse is identifiable (read who died) but never a target; the server refuses too
 		}
 		const game::entity& target = *remote.sim;
+		if (target.is_invulnerable())
+		{
+			return false; // HB-0876: a keeper takes no blow, so no swing, Ctrl or not, and no sword cursor
+		}
 		if (zone_blocks_damage(target))
 		{
 			return false;

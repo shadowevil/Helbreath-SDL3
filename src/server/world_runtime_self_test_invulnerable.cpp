@@ -25,6 +25,8 @@ namespace hb::server
 		namespace net = hb::shared::net;
 		hb::shared::util::self_test_checks check;
 
+		constexpr int knight_aresden_id = 102; // creatures.id of aresden_knight (migration 0063)
+		constexpr int knight_elvine_id = 103;  // creatures.id of elvine_knight
 		constexpr int field_half = 4;
 		constexpr std::uint32_t player_id = 0x7F000151;
 		constexpr std::int64_t player_character = 9151;
@@ -46,6 +48,12 @@ namespace hb::server
 		{
 			return check.ok();
 		}
+		// HB-0876: the city-hall knights are seeded invulnerable, so every refusal below covers them.
+		const creature_template* aresden_knight = rig.creatures.template_of(knight_aresden_id);
+		const creature_template* elvine_knight = rig.creatures.template_of(knight_elvine_id);
+		check(aresden_knight != nullptr && aresden_knight->invulnerable && elvine_knight != nullptr &&
+		          elvine_knight->invulnerable,
+		      "invulnerable: both city-hall knights are seeded invulnerable");
 		const spell_definition* missile = rig.spells.definition_of_name("magic_missile");
 		const status_effect_definition* affliction = rig.spells.status_of_name("inhibited");
 		check(missile != nullptr && affliction != nullptr && !affliction->positive,
