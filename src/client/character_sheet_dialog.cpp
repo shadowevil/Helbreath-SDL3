@@ -113,7 +113,7 @@ namespace hb::client
 				weapon_worn = true;
 			}
 		}
-		const int strength = s.attributes[attribute_strength];
+		const int strength = s.full_attributes[attribute_strength];
 		double str_mult = 1.0; // bare hands take no STR multiplier
 		if (weapon_worn)
 		{
@@ -148,7 +148,7 @@ namespace hb::client
 		std::vector<stat_row> attribute_rows;
 		for (std::size_t i = 0; i < std::size(attribute_lang_ids); ++i)
 		{
-			attribute_rows.push_back({lang::get(attribute_lang_ids[i]), std::format("{}", s.attributes[i])});
+			attribute_rows.push_back({lang::get(attribute_lang_ids[i]), std::format("{}", s.full_attributes[i])});
 		}
 		const combat_derived combat = compute_combat(s, items);
 		return {

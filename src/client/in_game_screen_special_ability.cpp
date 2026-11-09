@@ -126,17 +126,47 @@ namespace hb::client
 			m_status_feed.push(status_kind::warning, "world.notice.special_ability_already_active",
 			                   {cached_item_name(item_id), item_text::ability_time_text(required_value)});
 			return true;
-		case net::notice_code::special_item_equip_limit:
-			m_status_feed.push(status_kind::warning, "world.notice.special_item_equip_limit",
-			                   {cached_item_name(item_id)});
-			return true;
-		case net::notice_code::special_item_unequipped:
-			m_status_feed.push(status_kind::warning, "world.notice.special_item_unequipped",
-			                   {cached_item_name(item_id)});
-			return true;
+		default:
+			return show_unique_notice(code, item_id, required_value);
+		}
+	}
+
+	bool in_game_screen::show_unique_notice(net::notice_code code, std::uint32_t item_id, std::uint16_t group_id)
+	{
+		// HB-0843: 29 / 30 refuse, 91 / 92 report a move; required_value is the group id (0 = a gate naming none)
+		std::string_view group_key;
+		std::string_view generic_key;
+		switch (code)
+		{
+		case net::notice_code::item_equip_limit:
+			group_key = "world.notice.item_equip_limit_group";
+			generic_key = "world.notice.item_equip_limit";
+			break;
+		case net::notice_code::item_unique_held:
+			group_key = "world.notice.item_unique_held_group";
+			generic_key = "world.notice.item_unique_held";
+			break;
+		case net::notice_code::unique_unequipped:
+			group_key = "world.notice.unique_unequipped";
+			generic_key = "world.notice.unique_unequipped_generic";
+			break;
+		case net::notice_code::unique_mailed:
+			group_key = "world.notice.unique_mailed";
+			generic_key = "world.notice.unique_mailed_generic";
+			break;
 		default:
 			return false;
 		}
+		const net::unique_group_cache_row* group = group_id != 0 ? m_context.content.unique_group_of(group_id) : nullptr;
+		if (group == nullptr)
+		{
+			m_status_feed.push(status_kind::warning, generic_key, {cached_item_name(item_id)});
+			return true;
+		}
+		m_status_feed.push(status_kind::warning, group_key,
+		                   {cached_item_name(item_id), item_text::unique_group_name(m_context.content, *group),
+		                    std::to_string(group->max_count)});
+		return true;
 	}
 
 } // namespace hb::client

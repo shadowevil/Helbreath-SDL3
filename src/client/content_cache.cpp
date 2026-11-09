@@ -528,6 +528,7 @@ namespace hb::client
 		m_items.clear();
 		m_item_effects.clear();
 		m_item_sets.clear();
+		m_unique_groups.clear();
 		m_gold_item_id = 0;
 		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::items);
 		if (bytes == nullptr)
@@ -556,6 +557,15 @@ namespace hb::client
 			               gold_finder.count());
 		}
 		m_item_sets = std::move(catalog.sets);
+		m_unique_groups = std::move(catalog.unique_groups);
+	}
+
+	const hb::shared::net::unique_group_cache_row* content_cache::unique_group_of(std::uint16_t group_id) const
+	{
+		const auto found = std::lower_bound(m_unique_groups.begin(), m_unique_groups.end(), group_id,
+		                                    [](const hb::shared::net::unique_group_cache_row& row, std::uint16_t id)
+		                                    { return row.id < id; });
+		return found != m_unique_groups.end() && found->id == group_id ? &*found : nullptr;
 	}
 
 	void content_cache::rebuild_creatures()

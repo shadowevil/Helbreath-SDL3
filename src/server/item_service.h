@@ -276,6 +276,10 @@ namespace hb::server
 		// The groups a copy reaches: its type's (unique_groups), then its affix's own group and its affix effects'
 		// groups; sorted, each once. `affix_id` 0 or not loaded adds nothing.
 		[[nodiscard]] std::vector<int> unique_groups_of(const item_definition& def, int affix_id) const;
+		// The ability rows (kinds 34-37) outside an equipped group of one, by id: a load fault each (E.2). Pure.
+		[[nodiscard]] static std::vector<int> abilities_outside_one_group(
+			const std::unordered_map<int, effect_definition>& effects,
+			const std::unordered_map<int, unique_group_definition>& groups);
 
 		// What the last load dropped or repaired, and whether a read failed (HB-0253: a live reload is judged by it).
 		[[nodiscard]] const load_report& report() const { return m_report; }

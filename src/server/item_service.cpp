@@ -334,6 +334,13 @@ namespace hb::server
 			group.scope = static_cast<game::unique_scope>(scope);
 			m_unique_groups.emplace(group.id, std::move(group));
 		}
+		for (const int effect_id : abilities_outside_one_group(m_effects, m_unique_groups))
+		{
+			const effect_definition& effect = m_effects.at(effect_id);
+			m_report.fault("items: ability effect '{}' (id {}, kind {}) is not in an equipped unique group of one - the "
+			               "one-ability rule does not hold for it",
+			               effect.effect_name, effect_id, effect.kind);
+		}
 		for (auto& [item_id, definition] : m_definitions)
 		{
 			if (!resolve_unique_groups(definition))
@@ -343,6 +350,32 @@ namespace hb::server
 				               definition.item_name, item_id, definition.max_stack, definition.item_type);
 			}
 		}
+	}
+
+	std::vector<int> item_service::abilities_outside_one_group(
+		const std::unordered_map<int, effect_definition>& effects,
+		const std::unordered_map<int, unique_group_definition>& groups)
+	{
+		namespace game = hb::shared::game;
+		// E.2 (one ability item worn) is a group: worn_ability_of reads one, so every ability row must be in an
+		// equipped group of one, or two worn abilities can be told as one
+		constexpr int one_ability_worn = 1;
+		std::vector<int> outside;
+		for (const auto& [effect_id, effect] : effects)
+		{
+			if (!game::is_special_ability(static_cast<game::item_effect>(effect.kind)))
+			{
+				continue;
+			}
+			const auto group = groups.find(effect.unique_group_id);
+			if (group == groups.end() || group->second.scope != game::unique_scope::equipped ||
+			    group->second.max_count != one_ability_worn)
+			{
+				outside.push_back(effect_id);
+			}
+		}
+		std::ranges::sort(outside);
+		return outside;
 	}
 
 	bool item_service::resolve_unique_groups(item_definition& def) const
@@ -802,6 +835,35 @@ namespace hb::server
 		stray.unique_group_id = unknown_group;
 		stray.effect_ids = {};
 		check(items.resolve_unique_groups(stray) && stray.unique_groups.empty(), "a group id with no row reaches nothing");
+
+		// E.2 load fault: an ability row outside an equipped group of one
+		constexpr int one_ability_group = 4;
+		constexpr int in_group = 31;        // kind 34 in the equipped group of one: fine
+		constexpr int in_owned = 32;        // kind 35 in an owned group: a fault
+		constexpr int ungrouped = 33;       // kind 36 in no group: a fault
+		constexpr int in_group_of_two = 34; // kind 37 in an equipped group of two: a fault
+		constexpr int plain_ungrouped = 35; // not an ability: never a fault
+		const std::unordered_map<int, unique_group_definition> ability_groups{
+			{one_ability_group, {.id = one_ability_group, .scope = game::unique_scope::equipped, .max_count = 1}},
+			{owned_group, {.id = owned_group, .scope = game::unique_scope::owned, .max_count = 1}},
+			{equipped_group, {.id = equipped_group, .scope = game::unique_scope::equipped, .max_count = 2}}};
+		const auto ability_row = [](int id, game::item_effect kind, int group_id)
+		{
+			effect_definition row;
+			row.id = id;
+			row.kind = static_cast<int>(kind);
+			row.unique_group_id = group_id;
+			return std::pair{id, row};
+		};
+		const std::unordered_map<int, effect_definition> ability_rows{
+			ability_row(in_group, game::item_effect::ability_half_health_strike, one_ability_group),
+			ability_row(in_owned, game::item_effect::ability_status_on_hit, owned_group),
+			ability_row(ungrouped, game::item_effect::ability_break_attacker_weapon, 0),
+			ability_row(in_group_of_two, game::item_effect::ability_untouchable, equipped_group),
+			ability_row(plain_ungrouped, game::item_effect::max_hp_penalty_percent, 0)};
+		check(abilities_outside_one_group(ability_rows, ability_groups) ==
+		          std::vector<int>{in_owned, ungrouped, in_group_of_two},
+		      "an ability row (kinds 34-37) outside an equipped group of one is a load fault; other kinds never are");
 		return check.ok();
 	}
 

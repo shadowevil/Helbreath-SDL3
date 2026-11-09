@@ -1182,14 +1182,15 @@ namespace hb::server
 			quantity_by_item[worst->item_id] += worst->quantity;
 		}
 		self_grant_need need;
+		std::vector<unique_incoming> incoming; // HB-0843: every grant of the cast, against each owned group at once
 		for (const auto& [item_id, quantity] : quantity_by_item)
 		{
 			const bag_intake intake = bag_intake_of(session, *m_items.definition_of(item_id), quantity);
 			need.slots_wanted += intake.slots_wanted;
 			need.fits_whole = need.fits_whole && intake.accepted >= quantity;
-			need.unique_room =
-				need.unique_room && !owned_limit_breach(session, *m_items.definition_of(item_id), 0, quantity).has_value();
+			incoming.push_back({.def = m_items.definition_of(item_id), .copies = quantity});
 		}
+		need.unique_room = !owned_limit_breach_of(session, incoming).has_value();
 		return need;
 	}
 

@@ -1,4 +1,5 @@
 -- release: 0.4.5-alpha
+-- content sha256: 114c06c3b62174b64ffd3543df713eeb31b929a22d7b42aa6c5eb8128535a08f
 -- HB-0843: item uniqueness groups. A group caps how many copies a character may hold (scope 1 owned: bag + worn) or wear
 --   (scope 2 equipped) at once; items, item_effects and affixes point at a group through unique_group_id, and a copy joins
 --   every group its type, its type's effects, its affix and its affix's effects reach. The table and columns come from the

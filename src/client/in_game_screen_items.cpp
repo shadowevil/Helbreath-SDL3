@@ -13,6 +13,7 @@
 #include "shared/util/log.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -66,8 +67,7 @@ namespace hb::client
 		entry.sellable = def.is_sellable != 0;
 		entry.mastery_id = static_cast<int>(def.mastery_id);
 		entry.profession_id = static_cast<int>(def.profession_id);
-		entry.unique_equipped_limit = static_cast<int>(def.unique_equipped_limit);
-		entry.is_unique = def.is_unique != 0;
+		entry.unique_group_id = static_cast<int>(def.unique_group_id);
 		entry.bind_type = static_cast<int>(def.bind_type);
 		entry.is_dyable = def.is_dyable != 0;
 		// HB-0775: the server's own rule, so the pre-check and the tooltip judge what the server does
@@ -85,10 +85,20 @@ namespace hb::client
 		                                   .magic = m_stats.attributes[attribute_magic],
 		                                   .spirit = m_stats.attributes[attribute_spirit],
 		                                   .agility = m_stats.attributes[attribute_agility]};
-		// No item effect or status grants a stat yet (HB-0775, as the server's full_stats_of): their sums join here.
-		constexpr game::requirement_stats no_gear_bonus{};
+		// HB-0776: worn stat-bonus effects (kinds 52-58) fold through add_stat_bonus as the server's combat profile
+		// does; a broken piece gives nothing (worn_effect_total). No status grants a stat yet (HB-0775).
+		constexpr std::array stat_bonus_kinds{game::item_effect::strength_bonus,     game::item_effect::vitality_bonus,
+		                                      game::item_effect::dexterity_bonus,    game::item_effect::intelligence_bonus,
+		                                      game::item_effect::magic_bonus,        game::item_effect::spirit_bonus,
+		                                      game::item_effect::agility_bonus};
+		game::requirement_stats gear_bonus{};
+		for (const game::item_effect kind : stat_bonus_kinds)
+		{
+			static_cast<void>(
+				game::add_stat_bonus(gear_bonus, kind, worn_effect_total(m_context.content, m_equipped_items, kind)));
+		}
 		constexpr game::requirement_stats no_status_bonus{};
-		return game::full_stats(base, no_gear_bonus, no_status_bonus);
+		return game::full_stats(base, gear_bonus, no_status_bonus);
 	}
 
 	std::string in_game_screen::cached_item_name(std::uint32_t item_id) const

@@ -3834,6 +3834,18 @@ namespace hb::server
 		[[nodiscard]] std::vector<int> copy_unique_groups(const item_definition& def, int affix_id) const;
 		// The copies on the person reaching `group_id`: the bag, the worn items and a whole item still arriving.
 		[[nodiscard]] int owned_copies(const client_session& session, int group_id) const;
+		// The groups of each whole item still arriving in this bag from the warehouse, one entry a copy.
+		[[nodiscard]] std::vector<std::vector<int>> arriving_unique_groups(const client_session& session) const;
+		// The first owned group (lowest id) that ALL of `incoming` together would pass (several items of one grant may
+		// share a group); nullopt when they fit. Each entry: a definition, its affix (0 = plain) and its copies.
+		struct unique_incoming
+		{
+			const item_definition* def = nullptr;
+			int affix_id = 0;
+			int copies = 0;
+		};
+		[[nodiscard]] std::optional<int> owned_limit_breach_of(const client_session& session,
+		                                                       const std::vector<unique_incoming>& incoming) const;
 		// How many more copies of `def` / `affix_id` the owned groups allow (the bag, the worn items and a whole item
 		// still arriving from the warehouse count); unique_room_unlimited when no owned group limits it.
 		[[nodiscard]] int owned_unique_room(const client_session& session, const item_definition& def, int affix_id) const;
@@ -7392,8 +7404,9 @@ namespace hb::server
 			int minted = 0;     // units into new rows
 			int new_rows = 0;   // the new rows those take
 		};
+		// `affix_id`: the placed affix whose uniqueness groups cap the grant too (HB-0843; 0 = a plain or rolled copy)
 		[[nodiscard]] command_intake command_intake_of(const client_session& session, const item_definition& def,
-		                                               int quantity, bool overfill) const;
+		                                               int quantity, bool overfill, int affix_id) const;
 		static constexpr int value_query_burst = 4;                // queries a burst may carry
 		static constexpr double value_query_refill_seconds = 0.5;  // one query back per half second
 		// Boot: registers every command class, reads hb_world roles and the command rows, and links them. A failed

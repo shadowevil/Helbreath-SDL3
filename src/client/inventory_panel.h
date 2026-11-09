@@ -80,9 +80,8 @@ namespace hb::client
 		// the mastery wielding it trains (masteries.id; HB-0493), shown as the tooltip's Mastery row; -1 = none
 		int mastery_id = -1;
 		int profession_id = 0; // the profession a gathering tool serves (professions.id), shown as the Tool row; 0 = none
-		// HB-0502: how many may be worn (0 = no limit), at most one held, and game::item_bind
-		int unique_equipped_limit = 0;
-		bool is_unique = false;
+		// HB-0843: the type's uniqueness group (items.unique_group_id; 0 = none), and HB-0502's game::item_bind
+		int unique_group_id = 0;
 		int bind_type = 0;
 		bool is_soulbound = false; // this instance was bound by its first equip (a soulbound_on_equip item)
 		bool is_dyable = false;    // HB-0597: a Dye may recolour this item (items.is_dyable)

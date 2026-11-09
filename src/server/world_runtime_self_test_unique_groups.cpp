@@ -43,6 +43,11 @@ namespace hb::server
 		constexpr std::uint64_t second_ring_row = 8'431'012;
 		constexpr std::uint64_t third_ring_row = 8'431'013;
 		constexpr int amulet_id = 64'313;     // reaches ring_group too, worn at the neck
+		constexpr int charm_id = 64'314;      // a second type in owned_group
+		constexpr int affix_group = 64'303;   // owned, one, reached only through an affix
+		constexpr int blade_id = 64'315;      // a plain weapon in no group
+		constexpr int marked_affix_id = 64'331;
+		constexpr int marked_store_id = 64'341;
 		constexpr std::uint64_t amulet_row = 8'431'021;
 		constexpr std::uint32_t whole_stack = 0;
 		constexpr auto right_ring_slot = static_cast<std::uint8_t>(game::equip_position::right_finger);
@@ -285,8 +290,56 @@ namespace hb::server
 		      "unique groups: a refused letter unit returns the row to the bag and takes the letter away (memory as "
 		      "the database)");
 
+		// --- review fixes: a held character is never mailed home; one grant's items count together ---
+		const std::size_t letters_while_held_before = player.mail.size();
+		++player.starter_grants_pending; // a unit that added to the bag is still being written (HB-0845)
+		const std::size_t held_letters = sim.mail_unique_extras(player);
+		--player.starter_grants_pending;
+		check(held_letters == 0 && player.mail.size() == letters_while_held_before && holds(talisman_row) &&
+		          holds(second_talisman_row),
+		      "unique groups: a character whose bag-adding unit is in flight keeps its extras until a later pass");
 		std::erase_if(player.inventory, [&](const net::inventory_item& row)
 		              { return row.id == talisman_row || row.id == second_talisman_row; });
+		item_definition charm = talisman;
+		charm.id = charm_id;
+		charm.item_name = "self_test_charm";
+		rig.items.self_test_define(charm); // a second type in the talisman's owned group
+		const item_definition& charm_def = *rig.items.definition_of(charm_id);
+		check(!sim.owned_limit_breach_of(player, {{.def = &talisman, .copies = 1}}).has_value() &&
+		          sim.owned_limit_breach_of(player, {{.def = &talisman, .copies = 1}, {.def = &charm_def, .copies = 1}}) ==
+		              owned_group,
+		      "unique groups: two different items of one owned group in one grant are counted together");
+
+		// --- an affixed GM grant stops at the copy whose ROLLED affix would pass an owned group ---
+		rig.items.self_test_define_unique_group({.id = affix_group, .internal_name = "self_test_marked",
+		                                         .scope = game::unique_scope::owned, .max_count = 1});
+		affix_definition marked;
+		marked.id = marked_affix_id;
+		marked.internal_name = "self_test_marked_v1";
+		marked.affix_kind = static_cast<int>(game::affix_kind::prefix);
+		marked.item_classes = static_cast<int>(game::affix_item_class::weapon);
+		marked.unique_group_id = affix_group;
+		rig.items.self_test_define_affix(marked);
+		rig.items.self_test_define_affix_store(
+			{.id = marked_store_id, .internal_name = "self_test_marked_store",
+		     .entries = {{.affix_id = marked_affix_id, .chance = game::affix_roll_chance_scale}}});
+		item_definition blade;
+		blade.id = blade_id;
+		blade.item_name = "self_test_marked_blade";
+		blade.item_type = static_cast<int>(game::item_type::weapon); // the class the affix admits
+		rig.items.self_test_define(blade);
+		std::vector<item_row_change> rolled_rows;
+		const affix_grant rolled{.store = rig.items.affix_store_of(marked_store_id)};
+		constexpr int asked_copies = 3;
+		const int rolled_granted =
+			sim.give_affixed_item(player_character, blade_id, asked_copies, false, rolled, rolled_rows);
+		const auto blades_held = std::ranges::count_if(player.inventory, [](const net::inventory_item& row)
+		                                               { return row.item_id == static_cast<std::uint32_t>(blade_id); });
+		check(rolled.store != nullptr && rolled_granted == 1 && blades_held == 1,
+		      "unique groups: an affixed GM grant of three copies rolling an affix in an owned group of one stops at "
+		      "the first (the plain type reaches no group, so the intake did not cap it)");
+		std::erase_if(player.inventory, [](const net::inventory_item& row)
+		              { return row.item_id == static_cast<std::uint32_t>(blade_id); });
 		return check.ok();
 	}
 

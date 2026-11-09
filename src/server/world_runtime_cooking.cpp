@@ -103,6 +103,7 @@ namespace hb::server
 	bool world_runtime::recipe_outputs_fit(const client_session& session, const recipe_definition& recipe) const
 	{
 		int new_slots = 0;
+		std::vector<unique_incoming> incoming; // HB-0843: every output, against each owned group at once
 		for (const recipe_item& output : recipe.outputs)
 		{
 			const item_definition* def = m_items.definition_of(static_cast<int>(output.item_id));
@@ -111,14 +112,16 @@ namespace hb::server
 				return false;
 			}
 			const bag_intake intake = bag_intake_of(session, *def, output.qty);
-			// HB-0843: an output past an owned uniqueness group does not fit either
-			if (intake.accepted < output.qty || owned_limit_breach(session, *def, 0, output.qty).has_value())
+			if (intake.accepted < output.qty)
 			{
 				return false;
 			}
 			new_slots += intake.slots;
+			incoming.push_back({.def = def, .copies = output.qty});
 		}
-		return new_slots <= std::max(0, m_ground.inventory_max - bag_slots_used(session));
+		// an output past an owned uniqueness group does not fit either
+		return !owned_limit_breach_of(session, incoming).has_value() &&
+		       new_slots <= std::max(0, m_ground.inventory_max - bag_slots_used(session));
 	}
 
 	std::optional<hb::shared::net::notice_code> world_runtime::cook_refusal(const client_session& session,
