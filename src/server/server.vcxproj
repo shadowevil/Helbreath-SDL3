@@ -312,6 +312,7 @@
     <ClInclude Include="spell_shop_service.h" />
     <ClInclude Include="world_config.h" />
     <ClInclude Include="world_runtime.h" />
+    <ClInclude Include="world_runtime_self_test_ids.h" />
     <ClInclude Include="scripts\all_scripts.h" />
     <ClInclude Include="scripts\attack_options.h" />
     <ClInclude Include="scripts\behavior_scripts.h" />

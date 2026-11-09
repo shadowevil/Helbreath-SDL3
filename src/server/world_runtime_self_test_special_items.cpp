@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "chat_commands/cmd_ability_ready.h"
 #include "persistence_character.h"
@@ -180,13 +181,13 @@ namespace hb::server
 		constexpr int durable_item_id = 64288;   // an indestructible weapon
 		constexpr int fault_item_id = 64289;     // the S.6 cases' item
 		constexpr int full_ward_status_id = 9181; // a synthetic status, clear of authored rows
-		constexpr std::uint64_t strike_row_id = 918101;
-		constexpr std::uint64_t second_strike_row_id = 918102;
-		constexpr std::uint64_t plate_row_id = 918103;
-		constexpr std::uint64_t blood_row_id = 918105;
-		constexpr std::uint64_t storm_row_id = 918106;
-		constexpr std::uint64_t sword_row_id = 918107;
-		constexpr std::uint64_t durable_row_id = 918108;
+		constexpr std::uint64_t strike_row_id = self_test_ids::special_items_strike_row_id;
+		constexpr std::uint64_t second_strike_row_id = self_test_ids::special_items_second_strike_row_id;
+		constexpr std::uint64_t plate_row_id = self_test_ids::special_items_plate_row_id;
+		constexpr std::uint64_t blood_row_id = self_test_ids::special_items_blood_row_id;
+		constexpr std::uint64_t storm_row_id = self_test_ids::special_items_storm_row_id;
+		constexpr std::uint64_t sword_row_id = self_test_ids::special_items_sword_row_id;
+		constexpr std::uint64_t durable_row_id = self_test_ids::special_items_durable_row_id;
 		constexpr int lifetime_seconds = 60;
 		constexpr int lifetime_ms = 60000;
 		constexpr int cooldown_ms = 1200000;

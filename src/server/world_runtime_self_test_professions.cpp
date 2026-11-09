@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "shared/game/dialogue.h"
 #include "shared/game/gameobject.h"
@@ -101,9 +102,9 @@ namespace hb::server
 		constexpr std::int64_t player_account = 90'646;
 		constexpr std::int64_t minted_row_id_floor = 645'000;
 		constexpr std::uint16_t test_profession = 250;      // outside every seeded professions id
-		constexpr int pick_id = 990'645;                     // outside every seeded item id
-		constexpr std::uint64_t pick_row_id = 990'645;
-		constexpr std::int64_t node_type = 990'645;          // outside every seeded gameobjects id
+		constexpr int pick_id = self_test_ids::professions_pick;                     // outside every seeded item id
+		constexpr std::uint64_t pick_row_id = self_test_ids::professions_pick;
+		constexpr std::int64_t node_type = self_test_ids::professions_pick;          // outside every seeded gameobjects id
 		constexpr std::uint16_t node_display = 1;            // any art id: nothing draws in a test
 		constexpr int required_skill = 10;
 		constexpr int hits_to_deplete = 3;
@@ -147,8 +148,8 @@ namespace hb::server
 		node_definition.display_id = node_display;
 		node_definition.category = game::gameobject_category::resource;
 		node_definition.footprint = {game::footprint_offset{.dx = 0, .dy = 0}};
-		constexpr std::int64_t gem_table = 990'672;
-		constexpr int gem_item_id = 990'672;
+		constexpr std::int64_t gem_table = self_test_ids::professions_gem;
+		constexpr int gem_item_id = self_test_ids::professions_gem;
 		constexpr int permille_full = hb::shared::schema::models::drop_chance_permille_max;
 		item_definition gem;
 		gem.id = gem_item_id;
@@ -156,8 +157,8 @@ namespace hb::server
 		gem.max_durability = 0;
 		rig.items.self_test_define(gem);
 		with_node.self_test_define_drop_table(gem_table, {drop_list_entry{.item_id = gem_item_id, .chance = drop_chance_scale, .qty_min = 1, .qty_max = 1}});
-		constexpr std::int64_t ore_table = 990'673;
-		constexpr int ore_item_id = 990'673;
+		constexpr std::int64_t ore_table = self_test_ids::professions_ore;
+		constexpr int ore_item_id = self_test_ids::professions_ore;
 		item_definition ore;
 		ore.id = ore_item_id;
 		ore.item_name = "self_test_ore";

@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "shared/game/gameobject.h"
 #include "shared/game/item.h"
@@ -59,14 +60,14 @@ namespace hb::server
 		constexpr std::int64_t partner_character = 90'751;
 		constexpr std::int64_t minted_row_id_floor = 750'000;
 		constexpr std::uint16_t test_profession = 251;  // outside every seeded professions id
-		constexpr int hatchet_id = 990'750;             // outside every seeded item id
-		constexpr int war_axe_id = 990'751;
-		constexpr int log_id = 990'752;
-		constexpr std::uint64_t hatchet_row_id = 990'750;
-		constexpr std::uint64_t war_axe_row_id = 990'751;
-		constexpr std::uint64_t partner_hatchet_row_id = 990'752;
-		constexpr std::int64_t tree_type = 990'750;     // outside every seeded gameobjects id
-		constexpr std::int64_t log_table = 990'750;
+		constexpr int hatchet_id = self_test_ids::trees_hatchet_id;             // outside every seeded item id
+		constexpr int war_axe_id = self_test_ids::trees_war_axe_id;
+		constexpr int log_id = self_test_ids::trees_log_id;
+		constexpr std::uint64_t hatchet_row_id = self_test_ids::trees_hatchet_id;
+		constexpr std::uint64_t war_axe_row_id = self_test_ids::trees_war_axe_id;
+		constexpr std::uint64_t partner_hatchet_row_id = self_test_ids::trees_log_id;
+		constexpr std::int64_t tree_type = self_test_ids::trees_hatchet_id;     // outside every seeded gameobjects id
+		constexpr std::int64_t log_table = self_test_ids::trees_hatchet_id;
 		constexpr std::uint16_t tree_display = 1;       // any art id: nothing draws in a test
 		constexpr int tree_logs_ceiling = 6;
 		constexpr int hatchet_durability = 100;
@@ -344,7 +345,7 @@ namespace hb::server
 
 		// 4b. AN EMPTY GRANT spends no log (as mining): the due strike lands at 0 and the next one rolls again.
 		{
-			constexpr std::int64_t empty_table = 990'751;
+			constexpr std::int64_t empty_table = self_test_ids::trees_war_axe_id;
 			gameobject_catalog empty_drops = with_tree;
 			empty_drops.self_test_define_drop_table(empty_table, {});
 			gameobject_definition barren = tree_definition;
@@ -368,7 +369,7 @@ namespace hb::server
 
 		// 4c. A STATIC NON-TREE with a rule is never seeded or struck as a tree.
 		{
-			constexpr std::int64_t rock_type = 990'752;
+			constexpr std::int64_t rock_type = self_test_ids::trees_log_id;
 			gameobject_catalog with_rock = with_tree;
 			gameobject_definition rock_definition = tree_definition;
 			rock_definition.category = game::gameobject_category::resource;

@@ -82,7 +82,16 @@ namespace hb::client
 			const hb::shared::net::cache_ledger& ledger, ledger_phase phase);
 
 		// a handshake answer: stores every changed resource and rebuilds the views that read them; true if any changed
+		// HB-0557: an over-cap resource arrives as ordered chunks, held in one buffer per resource until whole and
+		// hash-checked; a refused chunk drops the buffer
 		bool apply(const hb::shared::net::cache_sync_response& response);
+		// frees every partial buffer (a new sync request, a disconnect)
+		void clear_partial_transfers();
+		// true while a chunked resource is part-received
+		[[nodiscard]] bool has_partial_transfer(hb::shared::net::cache_resource resource) const
+		{
+			return m_pending.contains(resource);
+		}
 		// a server push of one resource's fresh bytes (the force-push path): bytes equal to those held do nothing,
 		// others rebuild only that resource's view; true if it changed
 		bool apply(const hb::shared::net::cache_update& update);
@@ -212,6 +221,17 @@ namespace hb::client
 			std::uint64_t hash = 0; // fnv1a of bytes (recomputed on every store, so it always matches the bytes)
 			std::uint64_t changed_at = 0; // the m_generation its view was last rebuilt at
 		};
+
+		struct pending_resource
+		{
+			std::vector<std::uint8_t> bytes;
+			std::uint32_t total_size = 0;
+			std::uint64_t server_hash = 0;
+		};
+		// the entry's whole resource, or nullptr while chunks are still due or the stream was refused
+		const std::vector<std::uint8_t>* accept_chunk(hb::shared::net::cache_resource resource,
+		                                              const hb::shared::net::cache_sync_response::entry& entry);
+		std::map<hb::shared::net::cache_resource, pending_resource> m_pending; // one partial buffer per resource
 
 		// resource storage
 		// store one resource's bytes (memory, and disk when `persist`) under their fnv1a `hash`; false, storing

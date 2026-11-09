@@ -1,7 +1,7 @@
 {
   "id": "HB-0900",
   "summary": "One character online per account: name the character in use at login and offer an instant force logout",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "user",
   "created": "2026-11-09T02:06:15Z",
-  "updated": "2026-11-09T07:14:10Z",
+  "updated": "2026-11-09T16:22:56Z",
   "links": {
     "commits": [
       "9ca5bc42"
@@ -23,5 +23,12 @@
       "HB-0896"
     ]
   },
-  "body": "User ruling, 2026-11-08: \"This should not happen, as we only want to allow one character online per account. If for some reason the server thinks the character is online but another login says it shouldn't be, we should notify the logging in user of which character is already in use. Once that happens they should get an option to force logout the character. Until we author the 10s countdown, it's instant.\"\n\nToday the world allows two characters of one account in the world at once. The warehouse (HB-0896) was built around it: the Shared tab is held by the first character whose warehouse is open (`m_warehouses`, `shared_holder` in `src/server/world_runtime_warehouse.cpp`). How the login and world servers decide presence today needs measuring first: `character_presence` and the presence query in `src/loginserver/app.cpp`, around lines 560 and 650.\n\nScope:\n- **One character per account.** The world refuses entry for a character while another character of the same account is in the world.\n- **Conflict at login.** When an account logs in or picks a character while the server thinks one of its characters is still online, the login answer names that character. The player then gets an option to force it out.\n- **Force logout.** It is instant for now. A later, separately authored 10-second countdown replaces the instant kick. The force logout saves the character normally and never skips the logout save.\n- **Client.** The popup names the character in use and has a Force logout button, plus Cancel. Its strings are lang.json keys.\n- **Simplify the warehouse.** Once one character per account holds, the Shared tab \"holder\" logic and its tests (`self_test_warehouse`, the Shared across characters part) can be reduced to the single online character. Decide in the design whether to keep the guard as defence in depth.\n- **Tests.** Self-tests for the refusal and the forced logout. Live: log in a second character of an online account, see the named popup, force logout, and enter.\n\nCoordination: client and server agree the wire contract first (the login reply carrying the character name, and the force-logout request).\n"
+  "body": "User ruling, 2026-11-08: \"This should not happen, as we only want to allow one character online per account. If for some reason the server thinks the character is online but another login says it shouldn't be, we should notify the logging in user of which character is already in use. Once that happens they should get an option to force logout the character. Until we author the 10s countdown, it's instant.\"\n\nToday the world allows two characters of one account in the world at once. The warehouse (HB-0896) was built around it: the Shared tab is held by the first character whose warehouse is open (`m_warehouses`, `shared_holder` in `src/server/world_runtime_warehouse.cpp`). How the login and world servers decide presence today needs measuring first: `character_presence` and the presence query in `src/loginserver/app.cpp`, around lines 560 and 650.\n\nScope:\n- **One character per account.** The world refuses entry for a character while another character of the same account is in the world.\n- **Conflict at login.** When an account logs in or picks a character while the server thinks one of its characters is still online, the login answer names that character. The player then gets an option to force it out.\n- **Force logout.** It is instant for now. A later, separately authored 10-second countdown replaces the instant kick. The force logout saves the character normally and never skips the logout save.\n- **Client.** The popup names the character in use and has a Force logout button, plus Cancel. Its strings are lang.json keys.\n- **Simplify the warehouse.** Once one character per account holds, the Shared tab \"holder\" logic and its tests (`self_test_warehouse`, the Shared across characters part) can be reduced to the single online character. Decide in the design whether to keep the guard as defence in depth.\n- **Tests.** Self-tests for the refusal and the forced logout. Live: log in a second character of an online account, see the named popup, force logout, and enter.\n\nCoordination: client and server agree the wire contract first (the login reply carrying the character name, and the force-logout request).\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T16:22:55Z",
+      "body": "PM 2026-11-09 live (integration, two clients on one account): B got the popup naming Pool01 with Force logout (bold) + Cancel; Cancel left A in the world; Force logged A out in ~4 s, A showed the logged-in-elsewhere Connection Lost dialog, world log 'forced logout: Pool01', no auto-retry in the next 10 s. Verified."
+    }
+  ]
 }

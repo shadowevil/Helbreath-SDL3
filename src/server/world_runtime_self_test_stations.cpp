@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "shared/game/dialogue.h"
 #include "shared/game/gameobject.h"
@@ -28,15 +29,15 @@ namespace hb::server
 	namespace
 	{
 		constexpr int field_half = 4;
-		constexpr std::int64_t station_type_id = 990'660;  // outside every seeded gameobjects id
-		constexpr int kit_item_id = 990'660;                // outside every seeded item id
-		constexpr int kit_effect_id = 990'660;              // outside every seeded item_effects id
-		constexpr std::uint64_t kit_row_id = 990'660;
-		constexpr std::uint64_t plain_guid = 990'661;       // an item that places nothing
-		constexpr int plain_item_id = 990'661;
+		constexpr std::int64_t station_type_id = self_test_ids::stations_kit;  // outside every seeded gameobjects id
+		constexpr int kit_item_id = self_test_ids::stations_kit;                // outside every seeded item id
+		constexpr int kit_effect_id = self_test_ids::stations_kit;              // outside every seeded item_effects id
+		constexpr std::uint64_t kit_row_id = self_test_ids::stations_kit;
+		constexpr std::uint64_t plain_guid = self_test_ids::stations_plain_item;       // an item that places nothing
+		constexpr int plain_item_id = self_test_ids::stations_plain_item;
 		// HB-0670 fixture ids, grepped unused across src/server and src/shared on 2026-10-19: 990680 (item, row id), 60680.
-		constexpr int gated_kit_item_id = 990'680;          // a kit whose use needs a profession (HB-0670)
-		constexpr std::uint64_t gated_kit_row_id = 990'680;
+		constexpr int gated_kit_item_id = self_test_ids::stations_gated_kit;          // a kit whose use needs a profession (HB-0670)
+		constexpr std::uint64_t gated_kit_row_id = self_test_ids::stations_gated_kit;
 		constexpr std::uint16_t gated_profession_id = 60'680;  // a u16 on the wire; outside every seeded professions id
 		constexpr int lifetime_seconds = 300;
 		constexpr double now = 1000.0;
@@ -421,9 +422,9 @@ namespace hb::server
 		                                                        .skill_max = cooking_skill_max,
 		                                                        .top_step_cost = cooking_top_cost,
 		                                                        .learn_cost_gold = 250});
-		constexpr int raw_item_id = 990'662;
-		constexpr int cooked_item_id = 990'663;
-		constexpr std::int64_t recipe_id = 990'660;
+		constexpr int raw_item_id = self_test_ids::cooking_raw_item;
+		constexpr int cooked_item_id = self_test_ids::cooking_cooked_item;
+		constexpr std::int64_t recipe_id = self_test_ids::cooking_recipe;
 		constexpr int stack_max = 500;
 		item_definition raw;
 		raw.id = raw_item_id;

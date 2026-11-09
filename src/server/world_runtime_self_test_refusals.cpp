@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "persistence_player.h"
 #include "recipe_catalog.h"
@@ -37,8 +38,8 @@ namespace hb::server
 		constexpr std::int64_t character = 98451;
 		constexpr std::int64_t account = 8451;
 		constexpr std::int64_t row_id_floor = 845000;
-		constexpr int ore_id = 990845;     // a stack
-		constexpr int trinket_id = 990846; // whole
+		constexpr int ore_id = self_test_ids::refusals_ore_id;     // a stack
+		constexpr int trinket_id = self_test_ids::refusals_trinket_id; // whole
 		constexpr int ore_stack = 50;
 		constexpr std::uint64_t ore_row = 845101;
 		constexpr std::uint64_t gold_row = 845102;

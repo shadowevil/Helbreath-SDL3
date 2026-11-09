@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "persistence_mail.h"
 #include "persistence_player.h"
@@ -42,10 +43,10 @@ namespace hb::server
 		constexpr std::int64_t offline_account = 590;
 		constexpr std::int64_t letter_id_floor = 70000;
 		constexpr std::int64_t row_id_floor = 880000;
-		constexpr int sword_id = 990601;
-		constexpr int arrow_id = 990602;
-		constexpr int soulbound_id = 990603;
-		constexpr int account_bound_id = 990604;
+		constexpr int sword_id = self_test_ids::mail_sword_id;
+		constexpr int arrow_id = self_test_ids::mail_arrow_id;
+		constexpr int soulbound_id = self_test_ids::mail_soulbound_id;
+		constexpr int account_bound_id = self_test_ids::mail_account_bound_id;
 		constexpr int sword_durability = 120;
 		constexpr int arrow_stack_cap = 1000;
 		constexpr std::uint64_t sword_row_id = 880101;
@@ -223,7 +224,7 @@ namespace hb::server
 		rig.items.self_test_define(sword);
 		// HB-0840: the sword travels affixed, so the letter carries its affix_id there and back
 		constexpr int mail_affix_id = 60844;
-		constexpr int mail_effect_id = 908444;
+		constexpr int mail_effect_id = self_test_ids::mail_mail_effect_id;
 		constexpr int mail_affix_value = 4;
 		effect_definition mail_effect;
 		mail_effect.id = mail_effect_id;

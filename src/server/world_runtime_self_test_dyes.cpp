@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "persistence_character.h"
 #include "persistence_player.h"
@@ -137,12 +138,12 @@ namespace hb::server
 		constexpr std::int64_t dyer_account = 9131;
 		constexpr std::size_t sessions = 2;
 		// ids above any seeded row
-		constexpr int dye_effect_id = 990001;
-		constexpr int clear_effect_id = 990002;
-		constexpr int dye_item_id = 990001;
-		constexpr int clear_item_id = 990002;
-		constexpr int cape_item_id = 990003;
-		constexpr int ring_item_id = 990004;
+		constexpr int dye_effect_id = self_test_ids::dyes_dye_effect_id;
+		constexpr int clear_effect_id = self_test_ids::dyes_clear_effect_id;
+		constexpr int dye_item_id = self_test_ids::dyes_dye_effect_id;
+		constexpr int clear_item_id = self_test_ids::dyes_clear_effect_id;
+		constexpr int cape_item_id = self_test_ids::dyes_cape_item_id;
+		constexpr int ring_item_id = self_test_ids::dyes_ring_item_id;
 		constexpr int dye_colour = 9; // an item colour (usage 6) the dye sets
 		constexpr int cape_own_colour = 3;
 		constexpr std::uint64_t dye_a = 0x5001;
@@ -375,11 +376,11 @@ namespace hb::server
 		// HB-0603: a dyed copy keeps its colour when its row leaves player_items and is minted again.
 		namespace net = hb::shared::net;
 		namespace game = hb::shared::game;
-		constexpr std::int64_t minted_row_id_floor = 913'000;
-		constexpr std::int64_t buyback_id_floor = 913'000;
+		constexpr std::int64_t minted_row_id_floor = self_test_ids::dyes_minted_row_id_floor;
+		constexpr std::int64_t buyback_id_floor = self_test_ids::dyes_minted_row_id_floor;
 		constexpr std::uint32_t keeper_guid = creature_guid_base + 9131;
 		constexpr std::uint32_t whole_stack = 0; // a drop or sale of quantity 0 takes the whole stack
-		constexpr int sellable_cape_id = 990005;
+		constexpr int sellable_cape_id = self_test_ids::dyes_sellable_cape_id;
 		constexpr int sellable_durability = 10;
 		constexpr std::int64_t buyback_purse = 100'000;
 		constexpr std::uint64_t sellable_row_id = 0x5020;

@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "shared/game/gameobject.h"
 #include "shared/game/rock_pool.h"
@@ -194,7 +195,7 @@ namespace hb::server
 
 		// The pure spawner rig: a 40x40 block of pool on a 100-wide map, tier tables of a tier-5 map, and a world that
 		// takes every tile it is offered unless told otherwise.
-		constexpr std::int64_t pure_map_id = 990'677;
+		constexpr std::int64_t pure_map_id = self_test_ids::rocks_pure_map_id;
 		constexpr int pure_width = 100;
 		constexpr int block_low = 10;
 		constexpr int block_high = 49;
@@ -490,7 +491,7 @@ namespace hb::server
 
 		// 8. THE HOOK in a world: a rock placed through the world's checks, mined through deplete_resource_node.
 		constexpr int field_half = 4;
-		constexpr std::int64_t rock_type = 990'676;
+		constexpr std::int64_t rock_type = self_test_ids::rocks_rock_type;
 		constexpr std::uint16_t rock_display = 1; // any art id: nothing draws in a test
 		constexpr int rock_hits = 3;
 		constexpr int rock_tile_offset = 2;

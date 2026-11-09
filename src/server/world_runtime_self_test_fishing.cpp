@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "fishing_rules.h"
 #include "persistence_player.h"
@@ -29,13 +30,13 @@ namespace hb::server
 	namespace
 	{
 		// Fixture ids, grepped unused across src/server and src/shared on 2026-10-22.
-		constexpr int rod_item_id = 990'715;
-		constexpr std::uint64_t rod_row_id = 990'715;
-		constexpr std::uint64_t pole_row_id = 990'716; // a rod of no profession: not a fishing rod
-		constexpr int pole_item_id = 990'716;
-		constexpr int cheap_fish_id = 990'717;
-		constexpr int middle_fish_id = 990'718;
-		constexpr int dear_fish_id = 990'719;
+		constexpr int rod_item_id = self_test_ids::fishing_rod_item_id;
+		constexpr std::uint64_t rod_row_id = self_test_ids::fishing_rod_item_id;
+		constexpr std::uint64_t pole_row_id = self_test_ids::fishing_pole_row_id; // a rod of no profession: not a fishing rod
+		constexpr int pole_item_id = self_test_ids::fishing_pole_row_id;
+		constexpr int cheap_fish_id = self_test_ids::fishing_cheap_fish_id;
+		constexpr int middle_fish_id = self_test_ids::fishing_middle_fish_id;
+		constexpr int dear_fish_id = self_test_ids::fishing_dear_fish_id;
 		constexpr int cheap_value = 200;  // the 1999 Crucian Carp
 		constexpr int middle_value = 1200; // the 1999 Red Carp
 		constexpr int dear_value = 3000;  // the 1999 Gold Carp
@@ -43,7 +44,7 @@ namespace hb::server
 		// Seeded raw fish (migration 0128), both stacking to 25: the loop runs on real items.
 		constexpr int crucian_carp_item_id = 137;
 		constexpr int golden_carp_item_id = 141;
-		constexpr std::uint64_t golden_stack_row_id = 990'720;
+		constexpr std::uint64_t golden_stack_row_id = self_test_ids::fishing_golden_stack_row_id;
 		constexpr int exploit_casts = 40; // both fish equally weighted: every one rolling golden is 2^-40
 		constexpr std::uint16_t seq_max = 0xFFFF;
 		constexpr std::uint32_t unknown_owner_id = 0x7F00071F; // a player the viewer does not know
@@ -794,7 +795,7 @@ namespace hb::server
 		          !player.fishing.has_value(),
 		      "fishing: the player's cancel reels in as cancelled/none");
 		// HB-0815: a cast ends a herb pick in hand, as a pick start reels a line in.
-		constexpr std::uint32_t picked_plant_id = 990'818; // no plant needs to exist: only the pick's end is read
+		constexpr std::uint32_t picked_plant_id = self_test_ids::fishing_picked_plant_id; // no plant needs to exist: only the pick's end is read
 		player.herb_gather = client_session::herb_gather_job{
 			.object_id = picked_plant_id, .map_id = player.map_id, .finishes_at_seconds = clock, .direction = 0};
 		mark = mark_of(player);

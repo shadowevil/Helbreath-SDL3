@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "scripts/probe_scripts.h"
 
@@ -889,9 +890,9 @@ namespace hb::server
 		constexpr int field_half = 3;
 		constexpr std::uint32_t player_id = 3994;
 		constexpr std::int64_t player_character = 39'941;
-		constexpr int armor_id = 990'401;
-		constexpr int potion_id = 990'402;
-		constexpr int heal_effect_id = 990'411;
+		constexpr int armor_id = self_test_ids::script_hooks_armor_id;
+		constexpr int potion_id = self_test_ids::script_hooks_potion_id;
+		constexpr int heal_effect_id = self_test_ids::script_hooks_heal_effect_id;
 		constexpr std::uint64_t armor_row_id = 399'401;
 		constexpr std::uint64_t potion_row_id = 399'402;
 		constexpr int heal_points = 5;

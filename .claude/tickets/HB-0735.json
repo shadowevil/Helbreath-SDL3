@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-10-23T17:54:47Z",
-  "updated": "2026-11-09T05:00:13Z",
+  "updated": "2026-11-09T16:22:57Z",
   "links": {
     "commits": [],
     "files": [],
@@ -19,5 +19,12 @@
       "HB-0734"
     ]
   },
-  "body": "Found by the HB-0734 in-game test (2026-10-23): the chat command dropdown offers no player names for a player_name parameter, typed in order or after `--player `. The value-candidate lambda in `src/client/in_game_screen.cpp` (~lines 220-229 as of 2026-10-23) returns candidates only for held-item, item and creature kinds; player_name falls through to the creature list. Pre-existing, not a regression.\n\nDone when: typing a player_name argument (/createitem x 1 Po, /learnspell all --player Po) offers matching online player names.\n"
+  "body": "Found by the HB-0734 in-game test (2026-10-23): the chat command dropdown offers no player names for a player_name parameter, typed in order or after `--player `. The value-candidate lambda in `src/client/in_game_screen.cpp` (~lines 220-229 as of 2026-10-23) returns candidates only for held-item, item and creature kinds; player_name falls through to the creature list. Pre-existing, not a regression.\n\nDone when: typing a player_name argument (/createitem x 1 Po, /learnspell all --player Po) offers matching online player names.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T16:22:57Z",
+      "body": "PM 2026-11-09 live: after '/to ' the dropdown listed Pool01 (nearby) and Pool02 (self). Verified (8c86a4ec)."
+    }
+  ]
 }

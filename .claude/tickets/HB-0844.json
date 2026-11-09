@@ -1,7 +1,7 @@
 {
   "id": "HB-0844",
   "summary": "Chat item links: composed name in the item's pale tint, hover tooltip",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "backlog",
@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-11-03T17:31:00Z",
-  "updated": "2026-11-09T04:56:38Z",
+  "updated": "2026-11-09T16:43:52Z",
   "links": {
     "commits": [],
     "files": [],
@@ -27,6 +27,11 @@
       "author": "pm",
       "at": "2026-11-09T04:56:38Z",
       "body": "User decision 2026-11-08 (ticket sweep, multiple choice): lookup scope \"Same chat channel\" (anyone who saw the link); the link carries the \"uiid\"; rate \"2 per second\". Note: the body's 'player_items guid' is now player_items.id (HB-0898); the link uses uiid instead."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T16:43:52Z",
+      "body": "User decisions 2026-11-09 (multiple choice): offline owner - \"Read from database and cache for 30 minutes. Then discard until it is needed to be recached because someone wanted to see it. Keeps it cheap and cost is upfront instead of everytime\"; forged/stale link - strip the link (an emptied line is refused); inserting a link - Shift+click a bag or worn item while the chat box is open. Server half built on dev-58-chatlinks: token [item:<uiid>], lookup 0x0251/0x0252, scope = last 128 links delivered per player, 2 lookups/s."
     }
   ]
 }

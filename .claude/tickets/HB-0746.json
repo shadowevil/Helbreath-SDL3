@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-10-24T20:10:16Z",
-  "updated": "2026-11-09T05:00:13Z",
+  "updated": "2026-11-09T16:22:58Z",
   "links": {
     "commits": [],
     "files": [],
@@ -19,5 +19,12 @@
       "HB-0745"
     ]
   },
-  "body": "Found during HB-0745 testing (2026-10-24, client agent): in the in-game Settings window, a dropdown's option list that opens below the dialog's bottom edge cannot be clicked. The click goes to the game world instead. Example: the Graphics \"Grass quality\" dropdown only accepted a click on \"High\" at y <= 399.\n\nExpected: every visible option in an open dropdown list is clickable, wherever the list extends. The list popup owns the input while it is open (`render_popup` draws unclipped; `captures_point` should claim the click).\n\nWhere to start: `ui_controls` dropdown `captures_point` / `handle_event`, and how `settings_dialog` routes events. Its row hit-testing is probably clipped to the dialog rect before the open popup sees the event.\n\nThe user asked for this to be its own ticket, fixed separately from grass.\n"
+  "body": "Found during HB-0745 testing (2026-10-24, client agent): in the in-game Settings window, a dropdown's option list that opens below the dialog's bottom edge cannot be clicked. The click goes to the game world instead. Example: the Graphics \"Grass quality\" dropdown only accepted a click on \"High\" at y <= 399.\n\nExpected: every visible option in an open dropdown list is clickable, wherever the list extends. The list popup owns the input while it is open (`render_popup` draws unclipped; `captures_point` should claim the click).\n\nWhere to start: `ui_controls` dropdown `captures_point` / `handle_event`, and how `settings_dialog` routes events. Its row hit-testing is probably clipped to the dialog rect before the open popup sees the event.\n\nThe user asked for this to be its own ticket, fixed separately from grass.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T16:22:58Z",
+      "body": "PM 2026-11-09 live: Interface tab, Ground item names dropdown - the option below the dialog frame was clicked and selected. Verified; no code change was needed on this build."
+    }
+  ]
 }

@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_self_test_fixture_ids as fixture_ids  # noqa: E402
 import verify_servers as vs  # noqa: E402
 from verify_servers import VerifyFail, say  # noqa: E402
 
@@ -36,6 +37,9 @@ def run(args) -> int:
 	names = None
 	try:
 		vs.require_staged_map()
+		problems = fixture_ids.check(REPO_ROOT)  # HB-0667: a stray or duplicate fixture id fails before the run
+		if problems:
+			raise VerifyFail("self-test fixture ids: " + "; ".join(problems))
 		if args.no_build:
 			say(f"[1/3] using the existing worldserver build ({args.configuration})")
 		else:

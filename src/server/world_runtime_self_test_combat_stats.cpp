@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "scripts/probe_scripts.h"
 
@@ -59,20 +60,20 @@ namespace hb::server
 		constexpr std::uint32_t creature_guid = creature_guid_base + 770;
 		constexpr int self_test_creature_id = 1; // the slime self_test_creature places
 		// ids above any seeded row
-		constexpr int ring_item_id = 977'001;
-		constexpr int helm_item_id = 977'002;
-		constexpr int shield_item_id = 977'003;
-		constexpr int sure_shield_item_id = 977'004;
-		constexpr int chest_item_id = 977'005;
-		constexpr int hit_effect_id = 977'101;
-		constexpr int defense_effect_id = 977'102;
-		constexpr int dodge_effect_id = 977'103;
-		constexpr int block_effect_id = 977'104;
-		constexpr std::uint64_t ring_row_id = 977'201;
-		constexpr std::uint64_t bag_ring_row_id = 977'202;
-		constexpr std::uint64_t helm_row_id = 977'203;
-		constexpr std::uint64_t shield_row_id = 977'204;
-		constexpr std::uint64_t chest_row_id = 977'205;
+		constexpr int ring_item_id = self_test_ids::combat_stats_ring_item_id;
+		constexpr int helm_item_id = self_test_ids::combat_stats_helm_item_id;
+		constexpr int shield_item_id = self_test_ids::combat_stats_shield_item_id;
+		constexpr int sure_shield_item_id = self_test_ids::combat_stats_sure_shield_item_id;
+		constexpr int chest_item_id = self_test_ids::combat_stats_chest_item_id;
+		constexpr int hit_effect_id = self_test_ids::combat_stats_hit_effect_id;
+		constexpr int defense_effect_id = self_test_ids::combat_stats_defense_effect_id;
+		constexpr int dodge_effect_id = self_test_ids::combat_stats_dodge_effect_id;
+		constexpr int block_effect_id = self_test_ids::combat_stats_block_effect_id;
+		constexpr std::uint64_t ring_row_id = self_test_ids::combat_stats_ring_row_id;
+		constexpr std::uint64_t bag_ring_row_id = self_test_ids::combat_stats_bag_ring_row_id;
+		constexpr std::uint64_t helm_row_id = self_test_ids::combat_stats_helm_row_id;
+		constexpr std::uint64_t shield_row_id = self_test_ids::combat_stats_shield_row_id;
+		constexpr std::uint64_t chest_row_id = self_test_ids::combat_stats_chest_row_id;
 		// the authored numbers and what the contract derives from them (sect. 2.1)
 		constexpr int ring_hit_bonus = 7;
 		constexpr int ring_defense_bonus = 4;
@@ -253,7 +254,7 @@ namespace hb::server
 		                  ring_dodge_bonus, built.defender.dodge));
 		// HB-0840 G.3: an Evasion affix on the shield counts, as 1999's did; the type's own dodge slot still does not
 		constexpr int evasion_affix_id = 60860;
-		constexpr int evasion_effect_id = 908460;
+		constexpr int evasion_effect_id = self_test_ids::combat_stats_evasion_effect_id;
 		constexpr int evasion_value = 5;
 		effect_definition evasion_effect;
 		evasion_effect.id = evasion_effect_id;
@@ -280,7 +281,7 @@ namespace hb::server
 		                  evasion_value, evasive_dodge));
 		// HB-0840 G.7: an Absorption affix on a chestplate absorbs at the body only
 		constexpr int absorption_affix_id = 60861;
-		constexpr int absorption_effect_id = 908461;
+		constexpr int absorption_effect_id = self_test_ids::combat_stats_absorption_effect_id;
 		constexpr int absorption_value = 30;
 		constexpr game::item_effect absorb_kind = game::item_effect::physical_absorb_location;
 		effect_definition absorption_effect;
