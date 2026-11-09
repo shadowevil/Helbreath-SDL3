@@ -272,6 +272,7 @@
     <ClCompile Include="sharp_resampler.cpp" />
     <ClCompile Include="backdrop_flames.cpp" />
     <ClCompile Include="ui_frame_sizes.cpp" />
+    <ClCompile Include="frame_manifest.cpp" />
     <ClCompile Include="tile_atlas.cpp" />
     <ClCompile Include="tile_sheet_cache.cpp" />
     <ClCompile Include="ui_controls.cpp" />
@@ -568,6 +569,7 @@
     <ClInclude Include="sharp_resampler.h" />
     <ClInclude Include="backdrop_flames.h" />
     <ClInclude Include="ui_frame_sizes.h" />
+    <ClInclude Include="frame_manifest.h" />
     <ClInclude Include="stb_config.h" />
     <ClInclude Include="tile_atlas.h" />
     <ClInclude Include="tile_sheet_cache.h" />

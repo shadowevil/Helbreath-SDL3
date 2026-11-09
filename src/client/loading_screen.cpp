@@ -59,16 +59,19 @@ namespace hb::client
 
 		// the gate-menu backdrop, cover-fit to the window, then its bottom darkening across the full window width
 		sprite& backdrop = m_context.ui_screens[ui_screens::menu_backdrop];
-		backdrop.draw_screen_cover(target, ui_screens::menu_backdrop_frame(ui_screens::menu_backdrop_layer::background));
+		const std::size_t darkening_frame =
+			ui_screens::menu_backdrop_frame(ui_screens::menu_backdrop_layer::darkening);
+		backdrop.draw_screen_cover(
+			target, ui_screens::menu_backdrop_frame(ui_screens::menu_backdrop_layer::background));
 		int out_w = 0;
 		int out_h = 0;
 		target.get_output_size(out_w, out_h);
-		const hb::shared::sprite_sheet::sprite_frame darkening = backdrop.get_frame(ui_screens::menu_backdrop_frame(ui_screens::menu_backdrop_layer::darkening));
+		const hb::shared::sprite_sheet::sprite_frame darkening = backdrop.get_frame(darkening_frame);
 		const int dark_h = static_cast<int>(static_cast<float>(darkening.logical_height())
 		                                        * (static_cast<float>(out_h) / static_cast<float>(native_height))
 		                                    + round_to_nearest);
 		target.begin_overlay();
-		backdrop.draw_scaled(target, ui_screens::menu_backdrop_frame(ui_screens::menu_backdrop_layer::darkening), rect{0, out_h - dark_h, out_w, dark_h});
+		backdrop.draw_scaled(target, darkening_frame, rect{0, out_h - dark_h, out_w, dark_h});
 		target.end_overlay();
 
 		draw_game_logo(target, m_context); // the shared logo placement, identical on the main menu

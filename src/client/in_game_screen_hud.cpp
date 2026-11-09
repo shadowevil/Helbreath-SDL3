@@ -204,9 +204,9 @@ namespace hb::client
 		                                   tint, ui_colors::hud_map_name_shadow);
 	}
 
-	in_game_screen::hp_bar_status in_game_screen::current_hp_bar_status() const
+	const hb::shared::net::status_effect_cache_row* in_game_screen::current_hp_bar_status() const
 	{
-		hp_bar_status found = hp_bar_status::none;
+		const hb::shared::net::status_effect_cache_row* found = nullptr;
 		for (const hb::shared::net::active_status_entry& live : m_player_statuses)
 		{
 			const hb::shared::net::status_effect_cache_row* row = m_context.content.status_effect_of(live.status_effect_id);
@@ -214,16 +214,46 @@ namespace hb::client
 			{
 				continue; // the cache row has not arrived yet
 			}
-			if (row->internal_name == burn_status_name)
+			if (has_hp_bar_tint(*row))
 			{
-				return hp_bar_status::burning;
+				return row;
 			}
-			if (row->internal_name == poison_status_name)
+			if (found == nullptr && !row->hp_bar_fill_frame_name.empty())
 			{
-				found = hp_bar_status::poisoned;
+				found = row;
 			}
 		}
 		return found;
+	}
+
+	const in_game_screen::hp_bar_look& in_game_screen::refreshed_hp_bar_look()
+	{
+		const hb::shared::net::status_effect_cache_row* row = current_hp_bar_status();
+		const std::uint64_t generation =
+			m_context.content.generation_of({hb::shared::net::cache_resource::status_effects});
+		if (row == m_hp_bar_look.row && generation == m_hp_bar_look.cache_generation)
+		{
+			return m_hp_bar_look;
+		}
+		hp_bar_look look;
+		look.row = row;
+		look.cache_generation = generation;
+		const std::string_view fill_name = row != nullptr && !row->hp_bar_fill_frame_name.empty()
+			? std::string_view(row->hp_bar_fill_frame_name)
+			: hp_bar_default_fill_name;
+		// an unknown name draws the default fill
+		look.fill_frame = m_hud_bar_frames.resolve(fill_name).value_or(
+			ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::health_fill));
+		if (row != nullptr && has_hp_bar_tint(*row))
+		{
+			look.tint_frame = m_hud_bar_frames.resolve(hp_bar_tint_frame_name);
+			const auto channel = [&row](std::uint32_t shift)
+			{ return static_cast<std::uint8_t>((row->hp_bar_tint >> shift) & hp_bar_channel_mask); };
+			look.tint = color{channel(hp_bar_tint_shift_r), channel(hp_bar_tint_shift_g),
+			                  channel(hp_bar_tint_shift_b), channel(0)};
+		}
+		m_hp_bar_look = look;
+		return m_hp_bar_look;
 	}
 
 	void in_game_screen::hud_local_point(int screen_x, int screen_y, int& local_x, int& local_y) const

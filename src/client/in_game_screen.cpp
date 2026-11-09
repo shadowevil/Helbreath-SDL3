@@ -3557,7 +3557,8 @@ namespace hb::client
 
 				// HP / MP horizontal fills, clipped left-to-right to the eased fraction
 				// `overlay`, when set, is laid ADDITIVELY over the fill (the burning bar's orange)
-				const auto draw_hbar = [&](std::size_t frame, int local_y, double frac, const color* overlay)
+				const auto draw_hbar = [&](std::size_t frame, int local_y, double frac, const color* overlay,
+				                           std::size_t overlay_frame)
 				{
 					// Round up so a sliver of health shows; safe because the ease snaps to its target.
 					const int fw = static_cast<int>(std::ceil(std::clamp(frac, 0.0, 1.0) * hud_bar_h_w));
@@ -3570,29 +3571,27 @@ namespace hb::client
 					blit(frame, full.x, full.y);
 					if (overlay != nullptr)
 					{
-						hud.draw_tinted_scaled_additive(
-							target, ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::health_poisoned),
-							hud_scale_rect(t, full), *overlay);
+						hud.draw_tinted_scaled_additive(target, overlay_frame, hud_scale_rect(t, full), *overlay);
 					}
 					target.pop_clip();
 				};
 				// a running poison swaps in the green fill, a burn tints the red one orange; the label names it
-				const hp_bar_status hp_status = current_hp_bar_status();
-				const bool hp_poisoned = hp_status == hp_bar_status::poisoned;
-				const bool hp_burning = hp_status == hp_bar_status::burning;
-				const auto hp_fill = hp_poisoned ? ui_widgets::hud_bar_part::health_poisoned
-				                                 : ui_widgets::hud_bar_part::health_fill;
-				draw_hbar(ui_widgets::hud_bar_frame(hp_fill), hud_hp_y, m_vital_fill[0],
-				          hp_burning ? &ui_colors::hp_burn_overlay : nullptr);
+				const hp_bar_look& hp_look = refreshed_hp_bar_look();
+				const bool hp_tinted = hp_look.tint_frame.has_value();
+				draw_hbar(hp_look.fill_frame, hud_hp_y, m_vital_fill[0], hp_tinted ? &hp_look.tint : nullptr,
+				          hp_look.tint_frame.value_or(0));
 				draw_hbar(ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::mana_fill), hud_mp_y, m_vital_fill[1],
-				          nullptr);
-				if (hp_status != hp_bar_status::none)
+				          nullptr, 0);
+				if (hp_look.row != nullptr)
 				{
-					const std::string label(lang::get(hp_burning ? "world.hp_burning" : "world.hp_poisoned"));
+					// the driving status's own cached name, shown raw while un-localized
+					namespace loc = hb::shared::game::localization;
+					const std::string label = m_context.content.localization().resolve(
+						loc::ns_status_effect, hp_look.row->internal_name, loc::field_name, hp_look.row->internal_name);
 					const rect label_anchor{hud_x + hud_hp_x + bar_label_left_margin, hud_y + hud_hp_y,
 					                        hud_bar_h_w - bar_label_left_margin, hud_bar_h_h};
 					draw_hud_number(target, t, label_anchor, hud_number_align::left, label, font_face::general_bold, bar_number_px,
-					                hp_burning ? ui_colors::hp_label_burning : ui_colors::hp_label_poisoned, true);
+					                hp_tinted ? ui_colors::hp_label_burning : ui_colors::hp_label_poisoned, true);
 				}
 
 				// HP / MP value text: the true value, additive and right-aligned at the bar's far right.

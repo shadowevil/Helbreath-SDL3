@@ -1,6 +1,7 @@
 #pragma once
 
 #include "agent_widget.h" // gated internally by DEF_CLAUDE_TESTING (agent_widgets below)
+#include "frame_manifest.h" // name -> frame index, read once at load
 #include "screen.h"       // screen_context (fonts, content cache) + renderer/rect
 #include "sprite_collection.h"
 #include "tooltip_style.h" // scope - the tooltip draws at the UI scale (HB-0872)
@@ -18,35 +19,14 @@
 #include <utility>
 #include <vector>
 
-// The status icon sheet (`sprites/status_icons/00`): a backing plate plus a centred symbol per status. Members are
-// named for the art file, never the status; only status_icon_bar's table maps them (see decisions/status-display.md).
+// The status icon sheet (`sprites/status_icons/00`): a backing plate plus a centred symbol per status. Frames
+// are found by NAME through data/frames/status_icons_00.json; each status row's `icon_frame_name` picks its symbol
+// (HB-0542), and a NULL name draws the plate alone.
 namespace hb::client::status_icons
 {
-	enum frame : std::size_t
-	{
-		backing = 0, // the metal plate every occupied slot draws first; the symbol goes over it
-		// symbols in file-name order: inserted, not appended, since every consumer names its frame here
-		absolute_protection_from_magic = 1,
-		berserk = 2,
-		burning = 3, // hb_world row `burn` - one status, see the binding table
-		chilled = 4, // hb_world row was `freeze` until legacy world 0077 - see the binding table
-		confuse_language = 5, // the status is `babbling` (see the header's naming rule)
-		confusion = 6,        // the status is `confused`
-		defense_shield = 7,
-		electrocuted = 8,
-		greater_defense_shield = 9,
-		illusion = 10,
-		illusion_movement = 11,
-		immobile = 12, // shared with `paralyzed`; the binding table says why that is correct
-		inhibition_casting = 13, // the status is `inhibited`
-		invisibility = 14,
-		poisoned = 15,
-		protection_from_arrow = 16,
-		protection_from_magic = 17,
-	};
-
-	// the sheet's frame count, for reference only: a 4-wide grid, eighteen frames in five rows
-	inline constexpr std::size_t frame_count = 18;
+	// the manifest entry and the frame name of the plate every occupied slot draws first
+	inline constexpr std::string_view manifest_entry = "data/frames/status_icons_00.json";
+	inline constexpr std::string_view backing_name = "backing";
 
 	// The icon's logical height and the bake density that recovers it (each frame reports 21x28), so the row's
 	// geometry is derived from the frames. 91x120 is the measured max draw size to 1440p (see decisions/art-derivations.md).
@@ -79,8 +59,8 @@ namespace hb::client
 		struct slot
 		{
 			hb::shared::net::active_status_entry entry{};
-			std::size_t symbol_frame = status_icons::backing;
-			bool has_symbol = false; // false = bound to no icon yet; the plate draws alone
+			std::size_t symbol_frame = 0;
+			bool has_symbol = false; // false = the row names no icon (or an unknown one); the plate draws alone
 			bool positive = false;   // which side it landed on (the cache row's own column)
 			rect area{};             // HUD-LOCAL, before the action-bar scale
 			std::chrono::steady_clock::time_point expires_at{}; // the clock, seeded from the packet's receipt time
@@ -94,10 +74,6 @@ namespace hb::client
 
 		// false (logged) when the sheet is absent: the row then draws nothing rather than failing the screen
 		[[nodiscard]] bool load();
-
-		// every status the icon table binds, for the boot audit against the status cache (a dead binding
-		// otherwise misses silently, like a dead statuses.json key)
-		[[nodiscard]] static std::vector<std::string_view> bound_status_names();
 
 		// Rebuilds the row when the status set changes (not per frame) and re-seeds the clocks; an id new to
 		// the row takes a fresh ceiling. `received_at` is the packet's delivery time, not the render pass's.
@@ -120,42 +96,6 @@ namespace hb::client
 #endif
 
 	private:
-		// internal status name -> sheet symbol, authored: an unbound status draws its plate alone, on purpose
-		// (per-entry notes: decisions/status-display.md)
-		struct icon_binding
-		{
-			std::string_view internal_name;
-			std::size_t symbol_frame = status_icons::backing;
-		};
-		static constexpr std::array<icon_binding, 18> icon_bindings = {{
-			{"defense_shield", status_icons::defense_shield},
-			{"greater_defense_shield", status_icons::greater_defense_shield},
-			{"arrow_protection", status_icons::protection_from_arrow},
-			{"magic_protection", status_icons::protection_from_magic},
-			// not magic_protection's symbol: the two wards share one aura sheet, told apart by hue
-			{"absolute_magic_protection", status_icons::absolute_protection_from_magic},
-			{"poison", status_icons::poisoned},
-			// legacy world 0077 renamed status id 1 `freeze` -> `chilled`; the dead `freeze` row is removed.
-			{"chilled", status_icons::chilled},
-			{"berserk", status_icons::berserk},
-			// Hold Person and Paralyze share one symbol on purpose; the pie timer tells them apart
-			{"immobile", status_icons::immobile},
-			{"paralyzed", status_icons::immobile},
-			// key is `invisible` (the status), art file is `invisibility` - the two vocabularies meet only here.
-			{"invisible", status_icons::invisibility},
-			// key is `inhibited` (legacy world 0097 id 12), art file is `inhibition_casting`.
-			{"inhibited", status_icons::inhibition_casting},
-			// hb_world seeds `burn` (id 7); the sheet's frame is named `burning`.
-			{"burn", status_icons::burning},
-			{"electrocuted", status_icons::electrocuted}, // legacy world 0105 id 18
-			{"babbling", status_icons::confuse_language},
-			{"confused", status_icons::confusion},
-			{"illusion", status_icons::illusion},
-			{"illusion_movement", status_icons::illusion_movement},
-			// complete for hb_world's eighteen status_effects rows; bound_status_names() audits a nineteenth
-		}};
-		[[nodiscard]] static bool bound_symbol(std::string_view internal_name, std::size_t& symbol_frame);
-
 		static constexpr std::string_view icon_sheet_group = "sprites/status_icons";
 
 		// row geometry
@@ -190,6 +130,8 @@ namespace hb::client
 
 		screen_context& m_context;
 		sprite_collection& m_sheet; // the session's sheet (world_assets.h), loaded once
+		frame_manifest m_frames; // status_icons_00.json, read by load()
+		std::size_t m_backing_frame = 0;
 		std::vector<slot> m_slots;
 		int m_timed_slot = -1;
 		double m_hover_seconds = 0.0;
