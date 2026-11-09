@@ -1,7 +1,7 @@
 {
   "id": "HB-0839",
   "summary": "Dyes move from shops to alchemy (skill 50) as recipes or discoveries; the colour-clearing dye stays in shops",
-  "status": "in_progress",
+  "status": "in_review",
   "severity": "low",
   "owner_area": "sql",
   "target_patch": "next",
@@ -12,9 +12,11 @@
   ],
   "author": "user",
   "created": "2026-11-03T06:10:16Z",
-  "updated": "2026-11-09T20:44:28Z",
+  "updated": "2026-11-09T21:11:22Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "c042a1da"
+    ],
     "files": [],
     "tickets": []
   },
@@ -34,6 +36,11 @@
       "author": "pm",
       "at": "2026-11-09T20:44:28Z",
       "body": "User 2026-11-09: \"Use the placeholder for now\" - the five flowers use the existing placeholder item art; real flower art is a later step."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T21:11:22Z",
+      "body": "Live 2026-11-09: Marta (afarmshop) lists only Dye (Clear) at 100; shop 1 has no coloured dye rows. /createitem of all five flowers works; names and descriptions show; bag art is the shared placeholder (display 458). Boot: 51 recipes, alchemy 34, no duplicates dropped. Unverified: brewing a dye in game - no GM command sets a profession skill, so a skill-50 brew cannot be reached by a test bot."
     }
   ]
 }

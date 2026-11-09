@@ -1,7 +1,7 @@
 {
   "id": "HB-0545",
   "summary": "Event and effect bindings (spell charge, flameburst, footprints, arrow sound, cursor frames) move to config",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,9 +12,11 @@
   ],
   "author": "pm",
   "created": "2026-10-14T15:23:41Z",
-  "updated": "2026-11-09T20:38:24Z",
+  "updated": "2026-11-09T21:11:21Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "d56daf59"
+    ],
     "files": [],
     "tickets": [
       "HB-0470"
@@ -31,6 +33,11 @@
       "author": "pm",
       "at": "2026-11-09T04:56:38Z",
       "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Effects only\": spell-charge and flameburst bindings move into effects.json; footprint and arrow-sound constants stay in code as engine policy."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T21:11:21Z",
+      "body": "Live verified 2026-11-09: energy_bolt cast shows the gold rune circle at the caster (journal effect_start energy_ball_8 from the spell_charge binding); client.log has no binding warnings."
     }
   ]
 }
