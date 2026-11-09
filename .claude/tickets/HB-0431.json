@@ -1,7 +1,7 @@
 {
   "id": "HB-0431",
   "summary": "Summons: experience (none for killing one; its kills credit the summoner)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -12,9 +12,11 @@
   ],
   "author": "user",
   "created": "2026-10-09T14:24:23Z",
-  "updated": "2026-11-09T05:00:11Z",
+  "updated": "2026-11-09T06:51:22Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "9e2fb6b3"
+    ],
     "files": [],
     "tickets": [
       "HB-0412",
