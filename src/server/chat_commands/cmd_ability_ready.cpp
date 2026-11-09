@@ -20,7 +20,8 @@ namespace hb::server::chat_commands
 			target.has_value() ? context.world.gm_ready_special_ability(target->character_id) : std::nullopt;
 		if (!readied.has_value())
 		{
-			result.args = {std::string(fail_player_key), target.has_value() ? target->name : args[player_at].text};
+			result.args = {std::string(fail_player_key),
+					plain_arg(target.has_value() ? target->name : args[player_at].text)};
 			return result;
 		}
 		result.target_character_id = target->character_id;

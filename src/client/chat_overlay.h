@@ -22,6 +22,7 @@
 #endif
 
 #include "shared/game/chat_command_id.h" // the command ids the client acts on itself
+#include "shared/game/loc_reference.h" // argument_kind: the typed reply arguments (HB-0902)
 #include "shared/game/entity.h"  // game::faction - the speaker's side, for the traveler's tag
 #include "shared/net/protocol.h" // chat_channel / chat_message / chat_text_size
 #include "shared/util/claude_testing.h"
@@ -255,6 +256,9 @@ namespace hb::client
 		// text for a cache key, and the request out. A '/' line never reaches m_on_send.
 		std::function<const chat_command_defs*()> m_commands;
 		std::function<std::string(const std::string& key)> m_resolve_text;
+		// HB-0902: a typed reply argument (kind, internal value) -> its cached name, raw value when not localized
+		std::function<std::string(hb::shared::game::loc_reference::argument_kind kind, const std::string& value)>
+			m_resolve_argument;
 		// HB-0570: the item / creature value lists for the palette (a parameter's own choices need no provider)
 		chat_value_provider m_value_candidates;
 		// HB-0593: the input closed; server-backed value lists are dropped so the next command asks afresh
@@ -665,6 +669,8 @@ namespace hb::client
 
 	private:
 #endif
+		// HB-0902: the reply's arguments with each well-formed typed token swapped for its localized name
+		[[nodiscard]] std::vector<std::string> resolve_typed_arguments(const std::vector<std::string>& wire_args) const;
 		// the ok line of a reply: its own cached text when it names a key, else the generic notice
 		[[nodiscard]] std::string command_ok_text(const std::vector<std::string>& args) const;
 		// a command text's {0}..{3} filled from `values` (extra placeholders stay empty)

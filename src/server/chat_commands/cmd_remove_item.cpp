@@ -21,14 +21,14 @@ namespace hb::server::chat_commands
 		if (amount < min_amount || amount > max_amount)
 		{
 			result.code = net::chat_command_notice::bad_value;
-			result.args = {std::string(amount_name_key), args[amount_at].text};
+			result.args = {std::string(amount_name_key), plain_arg(args[amount_at].text)};
 			return result;
 		}
 		const std::string& player_text = args[player_at].text;
 		const std::optional<std::int64_t> target = context.world.character_by_name(player_text);
 		if (!target.has_value())
 		{
-			result.args = {std::string(fail_player_key), player_text};
+			result.args = {std::string(fail_player_key), plain_arg(player_text)};
 			return result;
 		}
 		result.target_character_id = *target;
@@ -36,7 +36,7 @@ namespace hb::server::chat_commands
 		const item_definition* def = context.world.held_item_by_ref(*target, args[item_at].text, ambiguous);
 		if (ambiguous)
 		{
-			result.args = {std::string(fail_ambiguous_key), args[item_at].text};
+			result.args = {std::string(fail_ambiguous_key), plain_arg(args[item_at].text)};
 			return result;
 		}
 		std::vector<world_runtime::item_row_change> rows;
@@ -45,7 +45,7 @@ namespace hb::server::chat_commands
 		if (removed <= 0)
 		{
 			// an unknown item is one the player does not hold; the text reads "{0} holds no {1}"
-			result.args = {std::string(fail_none_key), player_text, args[item_at].text};
+			result.args = {std::string(fail_none_key), plain_arg(player_text), plain_arg(args[item_at].text)};
 			return result;
 		}
 		for (const world_runtime::item_row_change& row : rows)
@@ -59,10 +59,12 @@ namespace hb::server::chat_commands
 		if (removed < amount)
 		{
 			// the text reads "Removed {0} {1} from {2}; that was all they held."
-			result.args = {std::string(partial_key), std::to_string(removed), def->item_name, player_text};
+			result.args = {std::string(partial_key), std::to_string(removed),
+					content_ref(loc_argument_kind::item, def->item_name), plain_arg(player_text)};
 			return result;
 		}
-		result.args = {std::string(ok_key), std::to_string(removed), def->item_name, player_text};
+		result.args = {std::string(ok_key), std::to_string(removed),
+				content_ref(loc_argument_kind::item, def->item_name), plain_arg(player_text)};
 		return result;
 	}
 

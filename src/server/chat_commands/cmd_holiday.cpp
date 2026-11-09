@@ -49,7 +49,7 @@ namespace hb::server::chat_commands
 			if (!named.has_value())
 			{
 				result.code = net::chat_command_notice::command_failed;
-				result.args = {std::string(fail_unknown_key), args[holiday_at].text};
+				result.args = {std::string(fail_unknown_key), plain_arg(args[holiday_at].text)};
 				return result;
 			}
 			context.world.set_forced_holiday(*named);

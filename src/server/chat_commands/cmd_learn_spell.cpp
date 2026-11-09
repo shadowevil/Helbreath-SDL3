@@ -20,7 +20,7 @@ namespace hb::server::chat_commands
 		const std::optional<command_target> target = resolve_command_target(context, args, player_at);
 		if (!target.has_value())
 		{
-			result.args = {std::string(fail_player_key), args[player_at].text};
+			result.args = {std::string(fail_player_key), plain_arg(args[player_at].text)};
 			return result;
 		}
 		const bool force = hb::shared::game::has_argument(args, force_at) && args[force_at].number != 0;
@@ -33,7 +33,7 @@ namespace hb::server::chat_commands
 		if (spell == nullptr)
 		{
 			result.target_character_id = target->character_id;
-			result.args = {std::string(fail_spell_key), spell_text};
+			result.args = {std::string(fail_spell_key), plain_arg(spell_text)};
 			return result;
 		}
 		return learn_one(context, target->character_id, target->name, *spell, force);
@@ -48,16 +48,16 @@ namespace hb::server::chat_commands
 		const std::optional<int> taught = context.world.gm_learn_all_spells(target, force);
 		if (!taught.has_value())
 		{
-			result.args = {std::string(fail_player_key), target_name};
+			result.args = {std::string(fail_player_key), plain_arg(target_name)};
 			return result;
 		}
 		if (*taught == 0)
 		{
-			result.args = {std::string(fail_none_key), target_name};
+			result.args = {std::string(fail_none_key), plain_arg(target_name)};
 			return result;
 		}
 		result.code = hb::shared::net::chat_command_notice::ok;
-		result.args = {std::string(ok_all_key), target_name, std::to_string(*taught)};
+		result.args = {std::string(ok_all_key), plain_arg(target_name), std::to_string(*taught)};
 		return result;
 	}
 
@@ -72,31 +72,34 @@ namespace hb::server::chat_commands
 		const std::optional<spell_learn_result> learned = context.world.gm_learn_spell(target, spell, force);
 		if (!learned.has_value())
 		{
-			result.args = {std::string(fail_player_key), target_name};
+			result.args = {std::string(fail_player_key), plain_arg(target_name)};
 			return result;
 		}
 		if (*learned == spell_learn_result::learned)
 		{
 			result.code = hb::shared::net::chat_command_notice::ok;
-			result.args = {std::string(ok_key), target_name, spell.spell_name};
+			result.args = {std::string(ok_key), plain_arg(target_name),
+					content_ref(loc_argument_kind::spell, spell.spell_name)};
 		}
 		else if (*learned == spell_learn_result::already_known)
 		{
-			result.args = {std::string(fail_known_key), target_name, spell.spell_name};
+			result.args = {std::string(fail_known_key), plain_arg(target_name),
+					content_ref(loc_argument_kind::spell, spell.spell_name)};
 		}
 		else if (*learned == spell_learn_result::int_too_low)
 		{
-			result.args = {std::string(fail_int_key), target_name, std::to_string(spell.required_int), spell.spell_name};
+			result.args = {std::string(fail_int_key), plain_arg(target_name), std::to_string(spell.required_int),
+					content_ref(loc_argument_kind::spell, spell.spell_name)};
 		}
 		else if (*learned == spell_learn_result::spirit_too_low)
 		{
-			result.args = {std::string(fail_spirit_key), target_name, std::to_string(spell.required_spirit),
-			               spell.spell_name};
+			result.args = {std::string(fail_spirit_key), plain_arg(target_name), std::to_string(spell.required_spirit),
+					content_ref(loc_argument_kind::spell, spell.spell_name)};
 		}
 		else
 		{
 			// not learnable: no player may hold it, so it reads as no such spell
-			result.args = {std::string(fail_spell_key), spell.spell_name};
+			result.args = {std::string(fail_spell_key), content_ref(loc_argument_kind::spell, spell.spell_name)};
 		}
 		return result;
 	}

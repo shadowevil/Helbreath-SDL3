@@ -23,7 +23,7 @@ namespace hb::server::chat_commands
 		if (radius < min_radius || radius > max_radius)
 		{
 			result.code = net::chat_command_notice::bad_value;
-			result.args = {std::string(radius_name_key), args[radius_at].text};
+			result.args = {std::string(radius_name_key), plain_arg(args[radius_at].text)};
 			return result;
 		}
 		const int killed = context.world.kill_creatures_near(context.character_id, static_cast<int>(radius));
