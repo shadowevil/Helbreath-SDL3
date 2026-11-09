@@ -1,7 +1,7 @@
 {
   "id": "HB-0575",
   "summary": "Localization key role.gm fails the key-shape check",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -12,9 +12,11 @@
   ],
   "author": "pm",
   "created": "2026-10-14T21:45:38Z",
-  "updated": "2026-11-09T05:00:17Z",
+  "updated": "2026-11-09T05:15:22Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "b40c1ddc"
+    ],
     "files": [],
     "tickets": []
   },

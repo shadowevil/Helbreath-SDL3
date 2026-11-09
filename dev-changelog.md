@@ -1,5 +1,11 @@
 ## Ticket sweep: open tickets audited, decided and worked in parallel worktrees
 
+### SQL
+**Changed**
+- World migration `0216_role_name_keys.sql`: role localization keys take the `role.<x>.name` shape and `roles.name_key` is repointed, so the boot key-shape warning is gone (HB-0575).
+- `stage/server/db/world/authoring/object_footprints.json` synced to the live table: 40 types added (1033-1056, 1063-1078, `reviewed: false`) and type 44 updated (HB-0756).
+- `gen_object_footprints_migration.py` refuses to drop footprint types missing from the JSON (`--drop-type ID` names an intended removal) and tolerates a predecessor with no content hash (HB-0756).
+
 ### Project
 **Added**
 - Agent MCP: `hb_widgets` `screen` / `prefix` / `contains` filters (HB-0693); `hb_batch` `terse` and per-step `return` (HB-0694); `hb_cast_at` takes a `name` resolved at call time, pins the id for the post-wind-up lookup and answers an unknown id with a stale-id hint and the nearest names (HB-0706); `hb_journal_drain` accepts `limit` as `max`, `hb_key` aliases (Enter, Return, Esc, PgUp...) and the full key list, `hb_flow` lists its flows (HB-0696).
