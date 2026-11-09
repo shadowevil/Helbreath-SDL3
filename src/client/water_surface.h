@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -96,6 +97,7 @@ namespace hb::client
 			std::vector<std::uint8_t> pixels;
 			std::vector<std::int8_t> field;
 			double milliseconds = 0.0;
+			std::string error; // why the bake failed, empty when it did not
 		};
 
 		// one field cell, in world cells (water_bake::field_cell_px); clamped to the map edge
@@ -127,6 +129,7 @@ namespace hb::client
 		std::unordered_map<std::uint16_t, std::array<std::uint8_t, tile_pixel_count>> m_tile_masks;
 		std::unordered_map<int, cached_chunk> m_chunks;
 		std::unique_ptr<texture> m_deep;
+		bool m_deep_failed = false; // the shared deep texture could not be made: no deep chunk retries it
 		std::vector<std::pair<const texture*, rect>> m_visible; // this frame's chunks and where they land, reused
 		std::unordered_set<int> m_pending;     // queued or finished, not uploaded yet (main thread only)
 		std::vector<finished_bake> m_uploads;  // collected from the workers, waiting for an upload slot

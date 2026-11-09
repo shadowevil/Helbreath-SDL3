@@ -297,7 +297,8 @@ namespace hb::client
 		         (param.value_kind == hb::shared::game::chat_value_kind::item_ref ||
 		          param.value_kind == hb::shared::game::chat_value_kind::creature_ref ||
 		          param.value_kind == hb::shared::game::chat_value_kind::held_item_ref ||
-		          param.value_kind == hb::shared::game::chat_value_kind::affix_ref))
+		          param.value_kind == hb::shared::game::chat_value_kind::affix_ref ||
+		          param.value_kind == hb::shared::game::chat_value_kind::player_name))
 		{
 			source = (*provider)(param.value_kind, command_id, earlier_args);
 		}

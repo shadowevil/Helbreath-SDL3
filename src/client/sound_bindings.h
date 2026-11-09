@@ -80,8 +80,11 @@ namespace hb::client::sound_bindings
 	constexpr std::string_view object_sounds_entry = "data/object_sounds.json"; // HB-0715: loops held at objects
 	constexpr std::array<std::string_view, 2> event_groups{"interface", "world"};
 
+	// One binding's sounds: a single id, or several of which one is picked at random on every play.
+	using sound_variants = std::vector<std::string>;
+
 	// one creature's four sounds, indexed by creature_sound
-	using creature_row = std::array<std::string, creature_sound_count>;
+	using creature_row = std::array<sound_variants, creature_sound_count>;
 
 	struct music_track
 	{
@@ -93,11 +96,11 @@ namespace hb::client::sound_bindings
 	// one spell's sounds (see spell_launch below); any may be empty, and that one is silent
 	struct spell_row
 	{
-		std::string launch;
-		std::string shot_launch;
-		std::string burst_launch;
-		std::string impact;
-		std::string field_loop;
+		sound_variants launch;
+		sound_variants shot_launch;
+		sound_variants burst_launch;
+		sound_variants impact;
+		sound_variants field_loop;
 	};
 
 	// The process-wide binding tables the loader fills.
@@ -113,7 +116,7 @@ namespace hb::client::sound_bindings
 		std::unordered_map<std::string, std::vector<std::string>> events; // one sound, or several variants
 		std::vector<music_track> music;
 		std::unordered_map<std::string, spell_row> spells;         // by spell display id
-		std::unordered_map<std::string, std::string> effect_sounds; // per-EFFECT voices, by effect id
+		std::unordered_map<std::string, sound_variants> effect_sounds; // per-EFFECT voices, by effect id
 		std::unordered_map<std::uint32_t, std::string> object_loops; // HB-0715: a held loop, by gameobject id
 	};
 

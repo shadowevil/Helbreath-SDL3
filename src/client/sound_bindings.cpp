@@ -24,6 +24,8 @@ namespace hb::client::sound_bindings
 			return data;
 		}
 
+		// Main-thread only: every pick_variant / event_random caller runs on the UI thread (the only other client
+		// threads are the renderer, the network and the bake workers, none of which play sounds).
 		// The variant pick's engine: quality of randomness does not matter, only that a swing does not repeat a pattern.
 		std::mt19937& variant_engine()
 		{
@@ -43,24 +45,34 @@ namespace hb::client::sound_bindings
 			return weapon_class::none;
 		}
 
-		// A list binding means the original had several call sites under that case: take the FIRST and log
-		// the rest, since picking silently would hide a real authoring question.
-		[[nodiscard]] std::string first_sound(const nlohmann::json& node, std::string_view context)
+		// A binding is one id or a list of them (the original had several call sites under one case); a list is
+		// kept whole and one entry is picked at random on every play (user, 2026-11-08: "Random pick").
+		[[nodiscard]] sound_variants variants_of(const nlohmann::json& node)
 		{
+			sound_variants out;
 			if (node.is_string())
 			{
-				return node.get<std::string>();
+				out.push_back(node.get<std::string>());
 			}
-			if (node.is_array() && !node.empty())
+			else if (node.is_array())
 			{
-				if (node.size() > 1)
+				for (const auto& item : node)
 				{
-					log::warning("sound bindings: {} names {} sounds - using the first ('{}')", context,
-					             node.size(), node[0].get<std::string>());
+					out.push_back(item.get<std::string>());
 				}
-				return node[0].get<std::string>();
 			}
-			return {};
+			return out;
+		}
+
+		// One variant, fresh each call; an empty binding is silent.
+		[[nodiscard]] std::string_view pick_variant(const sound_variants& variants)
+		{
+			if (variants.empty())
+			{
+				return {};
+			}
+			std::uniform_int_distribution<std::size_t> pick(0, variants.size() - 1);
+			return variants[pick(variant_engine())];
 		}
 
 		[[nodiscard]] nlohmann::json parse_manifest(const asset_archives& archives, std::string_view entry)
@@ -137,7 +149,7 @@ namespace hb::client::sound_bindings
 				{
 					if (entry.contains(creature_keys[i]) && !entry.at(creature_keys[i]).is_null())
 					{
-						row[i] = first_sound(entry.at(creature_keys[i]), name + "." + std::string(creature_keys[i]));
+						row[i] = variants_of(entry.at(creature_keys[i]));
 					}
 				}
 				data.creatures.emplace(name, std::move(row));
@@ -285,13 +297,16 @@ namespace hb::client::sound_bindings
 					}
 					const std::string spell = entry.at("spell").get<std::string>();
 					spell_row row;
-					const auto read = [&](std::string_view key, std::string& out)
+					const auto read = [&](std::string_view key, sound_variants& out)
 					{
 						if (entry.contains(key))
 						{
 							const std::string key_text(key);
-							out = first_sound(entry.at(key), "spell " + spell + " " + key_text);
-							warn_if_undeclared(out, "spell '" + spell + "' " + key_text);
+							out = variants_of(entry.at(key));
+							for (const std::string& id : out)
+							{
+								warn_if_undeclared(id, "spell '" + spell + "' " + key_text);
+							}
 						}
 					};
 					read("launch", row.launch);
@@ -303,7 +318,7 @@ namespace hb::client::sound_bindings
 					if (!row.launch.empty() && row.launch == row.shot_launch)
 					{
 						log::warning("sound bindings: spell '{}' binds '{}' as both launch and shot_launch - its first "
-						             "shot will sound it twice", spell, row.launch);
+						             "shot will sound it twice", spell, row.launch.front());
 					}
 					data.spells[spell] = std::move(row);
 				}
@@ -317,18 +332,21 @@ namespace hb::client::sound_bindings
 						continue;
 					}
 					const std::string effect = entry.at("effect").get<std::string>();
-					std::string sound = first_sound(entry.at("sound"), "effect " + effect);
-					warn_if_undeclared(sound, "effect '" + effect + "'");
-					data.effect_sounds[effect] = std::move(sound);
+					sound_variants sounds = variants_of(entry.at("sound"));
+					for (const std::string& id : sounds)
+					{
+						warn_if_undeclared(id, "effect '" + effect + "'");
+					}
+					data.effect_sounds[effect] = std::move(sounds);
 				}
 			}
 		}
 
 		// One field of a spell's row; empty when the manifest binds that spell nothing at all.
-		[[nodiscard]] std::string_view spell_sound(std::string_view spell_id, std::string spell_row::* field)
+		[[nodiscard]] std::string_view spell_sound(std::string_view spell_id, sound_variants spell_row::* field)
 		{
 			const auto found = store().spells.find(std::string{spell_id});
-			return found == store().spells.end() ? std::string_view{} : std::string_view{found->second.*field};
+			return found == store().spells.end() ? std::string_view{} : pick_variant(found->second.*field);
 		}
 
 		// object_sounds.json: "loops", one held voice per object of a gameobject type
@@ -409,7 +427,7 @@ namespace hb::client::sound_bindings
 	std::string_view effect_voice(std::string_view effect_id)
 	{
 		const auto found = store().effect_sounds.find(std::string{effect_id});
-		return found == store().effect_sounds.end() ? std::string_view{} : std::string_view{found->second};
+		return found == store().effect_sounds.end() ? std::string_view{} : pick_variant(found->second);
 	}
 
 	std::string_view creature(std::string_view internal_name, creature_sound action)
@@ -420,7 +438,7 @@ namespace hb::client::sound_bindings
 		{
 			return {};
 		}
-		return found->second[static_cast<std::size_t>(action)];
+		return pick_variant(found->second[static_cast<std::size_t>(action)]);
 	}
 
 	std::string_view character(character_sound action, int sex)

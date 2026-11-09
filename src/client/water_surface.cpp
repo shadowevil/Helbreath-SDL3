@@ -91,6 +91,7 @@ namespace hb::client
 		m_tile_masks.clear();
 		m_chunks.clear();
 		m_deep.reset();
+		m_deep_failed = false;
 		m_visible.clear();
 		m_loaded = false;
 		// bakes still running hand back under the old generation and are dropped at upload
@@ -393,6 +394,12 @@ namespace hb::client
 				}
 			}
 		}
+		{
+			// room for every bake in flight plus a stale one per worker (past its generation check across a reset), so a
+			// worker's push_back below never reallocates
+			const std::scoped_lock lock(m_finished_mutex);
+			m_finished.reserve(bakes_in_flight + bake_workers);
+		}
 		m_pending.insert(key);
 		const std::uint64_t generation = m_generation.load();
 		m_workers.submit(
@@ -404,20 +411,35 @@ namespace hb::client
 					return;
 				}
 				const clock::time_point start = clock::now();
-				finished_bake done{key, generation, {}, {}, 0.0};
+				finished_bake done{key, generation, {}, {}, 0.0, {}};
 				try
 				{
 					done.pixels = water_bake::bake(job);
 					done.field = water_bake::steer_field(done.pixels);
 				}
-				catch (const std::exception&)
+				catch (const std::exception& error)
 				{
 					// posted empty all the same, so the frame clears the pending key and marks the chunk still
 					done.pixels.clear();
+					try
+					{
+						done.error = error.what();
+					}
+					catch (...)
+					{
+						// the reason is lost; the failure itself is still posted
+					}
 				}
 				done.milliseconds = ms_since(start);
-				const std::scoped_lock lock(m_finished_mutex);
-				m_finished.push_back(std::move(done));
+				try
+				{
+					const std::scoped_lock lock(m_finished_mutex);
+					m_finished.push_back(std::move(done));
+				}
+				catch (...)
+				{
+					// reserved above, so not expected; an escape would end the process, so this result is dropped
+				}
 			});
 	}
 
@@ -449,7 +471,7 @@ namespace hb::client
 			m_pending.erase(next->key);
 			if (next->pixels.empty())
 			{
-				hb::log::warning("water surface: chunk {} unavailable: its bake failed", next->key);
+				hb::log::warning("water surface: chunk {} unavailable: its bake failed: {}", next->key, next->error);
 				m_chunk_kinds[static_cast<std::size_t>(next->key)] = chunk_kind::dry;
 				continue;
 			}
@@ -493,6 +515,10 @@ namespace hb::client
 			{
 				return m_deep.get();
 			}
+			if (m_deep_failed)
+			{
+				return nullptr; // already failed once: its chunks stay still instead of retrying every frame
+			}
 			// the one all-water chunk every deep chunk shares: filled, not baked, so it is made here
 			try
 			{
@@ -512,6 +538,7 @@ namespace hb::client
 			}
 			if (m_deep == nullptr)
 			{
+				m_deep_failed = true;
 				kind = chunk_kind::dry;
 			}
 			return m_deep.get();
@@ -651,6 +678,7 @@ namespace hb::client
 	{
 		if (m_visible.empty() || !target.begin_water_mask())
 		{
+			evict_unused(); // a failed mask pass must not leave the chunk cache past its cap
 			return;
 		}
 		for (const auto& [pixels, at] : m_visible)
