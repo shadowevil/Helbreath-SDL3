@@ -55,6 +55,7 @@
 - The client cache reassembles chunked resources (one buffer per resource, out-of-order / overrun / changed total drops it, the whole is hash-checked before it applies); login stays in cache sync until every requested id is whole, unchanged or refused; `reconcile()` drops only the buffers it supersedes (HB-0557).
 - A dye's target pick hits items worn in the Character window: the screen point is converted to dialog-local first (`character_sheet_dialog::worn_item_at_screen`) (HB-0684).
 - Water bakes (HB-0717): a failed deep texture latches once for all deep chunks; a bake failure logs its reason; `m_finished` reserves `bakes_in_flight + bake_workers` and the worker's push and error copy cannot throw out of the pool task; the cache cap also evicts when `begin_water_mask` fails. `light_emitters.h` states `halo_radius` is in world px (HB-0749).
+- effects.hba drops three byte-identical sheets (`garnet_spark`, `red_cloud`, `hit_critical`); their effect records keep their ids and timing and point at the `burst` / `hit` sheets; the stale `effects_hit_critical` frame manifest is removed. The audit's minimap pairs were already retired with the old map names (HB-0652).
 
 ### Project
 **Added**

@@ -1,7 +1,7 @@
 {
   "id": "HB-0844",
   "summary": "Chat item links: composed name in the item's pale tint, hover tooltip",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "backlog",
@@ -12,9 +12,11 @@
   ],
   "author": "pm",
   "created": "2026-11-03T17:31:00Z",
-  "updated": "2026-11-09T18:29:06Z",
+  "updated": "2026-11-09T19:42:22Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "43c410e2"
+    ],
     "files": [],
     "tickets": [],
     "relates_to": [
@@ -37,6 +39,11 @@
       "author": "pm",
       "at": "2026-11-09T18:29:06Z",
       "body": "User decision 2026-11-09 (link names for other viewers): \"We can precache for 15 seconds, then drop if no one looks at it - if someone looks at it the expire timer extends to 30m like desired\". Reading: when a line with a link is delivered the server precaches the copy's data for 15 s; any lookup extends that entry to chat.link_cache_seconds (30 min); clients look links up on display within the 2/s budget so names fill in without hovering."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T19:42:12Z",
+      "body": "Live verified 2026-11-09: Shift+click links reach the other client; names fill in without hovering (auto lookups at 2/s, 0x0251/0x0252 seen); the hover tooltip works. A hover ~54 s after the first answer asks once more, by design: the client trusts an answer 20 s (ready_ttl_seconds), and that look extends the server cache to 30 min."
     }
   ]
 }

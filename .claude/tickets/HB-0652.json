@@ -1,7 +1,7 @@
 {
   "id": "HB-0652",
   "summary": "Audit 2: duplicated sprite-sheet artwork across all archives",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "client",
   "created": "2026-10-19T17:32:33Z",
-  "updated": "2026-11-09T04:56:39Z",
+  "updated": "2026-11-09T19:43:27Z",
   "links": {
     "commits": [],
     "files": [],

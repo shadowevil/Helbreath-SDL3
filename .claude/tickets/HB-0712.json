@@ -13,7 +13,7 @@
   ],
   "author": "pm",
   "created": "2026-10-21T02:09:36Z",
-  "updated": "2026-11-09T04:56:39Z",
+  "updated": "2026-11-09T19:42:12Z",
   "links": {
     "commits": [],
     "files": [],
@@ -27,6 +27,11 @@
       "author": "pm",
       "at": "2026-11-09T04:56:39Z",
       "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Status icons first\": the name-based frame loader starts with status icons and the minimap 8-slice naming."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T19:42:12Z",
+      "body": "Code merged (minimap 8-slice from the ui_minimap_00 manifest). Live check pending: the warehouse map has no minimap, so it needs a map that has one."
     }
   ]
 }

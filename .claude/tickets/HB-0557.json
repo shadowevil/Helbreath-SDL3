@@ -1,7 +1,7 @@
 {
   "id": "HB-0557",
   "summary": "Cache resource over the 48 KiB cap is never delivered",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -13,9 +13,11 @@
   ],
   "author": "pm",
   "created": "2026-10-14T16:09:35Z",
-  "updated": "2026-11-09T17:26:29Z",
+  "updated": "2026-11-09T19:42:22Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "43c410e2"
+    ],
     "files": [],
     "tickets": [
       "HB-0555"
@@ -27,6 +29,11 @@
       "author": "pm",
       "at": "2026-11-09T17:26:29Z",
       "body": "PM 2026-11-09: merged on 4b29d536 (server + login + client reassembly; reviews FAIL->fixed->PASS). Open: the client chunk self-test runs at world entry and has not been executed yet - next live run."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T19:42:11Z",
+      "body": "Live verified 2026-11-09 on a clean Debug build: 13 ledger: and 5 chunks: self-test lines, all ok, no FAIL."
     }
   ]
 }
