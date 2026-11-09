@@ -10,6 +10,9 @@
     <Filter Include="helbreath\game\chat_commands">
       <UniqueIdentifier>{dd47df7d-02f0-4665-bf2e-7759108054e9}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\game\chat_links">
+      <UniqueIdentifier>{9c46ceb4-8537-46d7-b8cc-1c48b7015fbd}</UniqueIdentifier>
+    </Filter>
     <Filter Include="engine">
       <UniqueIdentifier>{aff6fd34-0a4a-5a32-bb87-7b38e9be93bb}</UniqueIdentifier>
     </Filter>
@@ -74,6 +77,9 @@
     </ClCompile>
     <ClCompile Include="game\chat_command_parse.cpp">
       <Filter>helbreath\game\chat_commands</Filter>
+    </ClCompile>
+    <ClCompile Include="game\chat_item_link.cpp">
+      <Filter>helbreath\game\chat_links</Filter>
     </ClCompile>
     <ClCompile Include="game\account_bans.cpp">
       <Filter>helbreath\game\bans</Filter>
@@ -172,6 +178,9 @@
     </ClInclude>
     <ClInclude Include="game\chat_command_parse.h">
       <Filter>helbreath\game\chat_commands</Filter>
+    </ClInclude>
+    <ClInclude Include="game\chat_item_link.h">
+      <Filter>helbreath\game\chat_links</Filter>
     </ClInclude>
     <ClInclude Include="game\account_bans.h">
       <Filter>helbreath\game\bans</Filter>

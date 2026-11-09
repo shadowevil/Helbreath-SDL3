@@ -365,6 +365,7 @@ namespace hb::client
 			shown.own = line.own;
 			shown.notice = line.notice;
 			shown.cached = &slot->second;
+			shown.text = &line.text;
 			shown.top = top;
 			shown.height = std::max(1, static_cast<int>(slot->second.laid.rows.size())) * m_row_pitch;
 			top += shown.height;
@@ -564,6 +565,10 @@ namespace hb::client
 		const dialog_faces& face_set = faces(ctx);
 		const rich_text::faces rich{face_set.body, nullptr, nullptr, &face_set.emoji};
 		const int first_y = m_log_top + log_pad_y;
+		int pointer_x = 0;
+		int pointer_y = 0;
+		cursor_local_point(ctx, pointer_x, pointer_y);
+		const bool pointer_in_log = area.contains(pointer_x, pointer_y);
 		for (const shown_line& line : m_shown)
 		{
 			const int line_top = first_y + line.top;
@@ -580,6 +585,18 @@ namespace hb::client
 			// the stamp leads the first row only: a continuation row can never pass for a fresh line
 			draw_chat_stamp(target, face_set.body, m_row_pitch, line.time, area.x + log_pad_x, line_top,
 			                ui_colors::secondary_ink, ui_colors::text_shadow);
+			if (pointer_in_log && line.text != nullptr && pointer_y >= line_top && pointer_y < line_top + line.height)
+			{
+				// HB-0844: a link under the pointer is the hovered one (its tooltip draws with the world's)
+				const auto row = static_cast<std::size_t>((pointer_y - line_top) / m_row_pitch);
+				const int text_left = area.x + log_pad_x + m_time_width;
+				if (const std::uint32_t uiid =
+				        chat_link_book::link_at(*line.text, line.cached->laid, row, pointer_x - text_left);
+				    uiid != 0)
+				{
+					m_chat.links().hover(uiid);
+				}
+			}
 			for (std::size_t row = 0; row < line.cached->laid.rows.size(); ++row)
 			{
 				draw_chat_row(target, line.cached->laid, row, rich, face_set.body, m_row_pitch,

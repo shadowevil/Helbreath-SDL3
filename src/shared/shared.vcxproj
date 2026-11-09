@@ -40,6 +40,7 @@
   <ItemGroup>
     <ClCompile Include="game\character_creation.cpp" />
     <ClCompile Include="game\chat_command_parse.cpp" />
+    <ClCompile Include="game\chat_item_link.cpp" />
     <ClCompile Include="game\account_bans.cpp" />
     <ClCompile Include="game\affix_catalog.cpp" />
     <ClCompile Include="game\rich_text_parse.cpp" />
@@ -96,6 +97,7 @@
     <ClInclude Include="game\character_creation.h" />
     <ClInclude Include="game\chat_command_id.h" />
     <ClInclude Include="game\chat_command_parse.h" />
+    <ClInclude Include="game\chat_item_link.h" />
     <ClInclude Include="game\account_bans.h" />
     <ClInclude Include="game\rich_text_parse.h" />
     <ClInclude Include="game\loc_reference.h" />

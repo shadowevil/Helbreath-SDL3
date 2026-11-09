@@ -2060,6 +2060,58 @@ namespace hb::shared::net
 	}
 
 	//----------------------------------------------------------------------------
+	// chat item links (HB-0844)
+	//----------------------------------------------------------------------------
+
+	message chat_item_lookup_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(uiid);
+		return writer.take();
+	}
+
+	std::optional<chat_item_lookup_request> chat_item_lookup_request::deserialize(const message& received)
+	{
+		return read_checked_message<chat_item_lookup_request>(received, [](payload_reader& reader, auto& request)
+		{
+			request.uiid = reader.read_u32();
+			return reader.remaining() == 0;
+		});
+	}
+
+	message chat_item_lookup_result::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(uiid);
+		writer.write_u8(static_cast<std::uint8_t>(status));
+		writer.write_u32(item_id);
+		writer.write_u16(affix_id);
+		writer.write_u16(color_id);
+		writer.write_u16(current_durability);
+		writer.write_u16(max_durability);
+		writer.write_i32(unit_value);
+		writer.write_u8(is_soulbound);
+		return writer.take();
+	}
+
+	std::optional<chat_item_lookup_result> chat_item_lookup_result::deserialize(const message& received)
+	{
+		return read_checked_message<chat_item_lookup_result>(received, [](payload_reader& reader, auto& result)
+		{
+			result.uiid = reader.read_u32();
+			result.status = static_cast<chat_item_lookup_status>(reader.read_u8());
+			result.item_id = reader.read_u32();
+			result.affix_id = reader.read_u16();
+			result.color_id = reader.read_u16();
+			result.current_durability = reader.read_u16();
+			result.max_durability = reader.read_u16();
+			result.unit_value = reader.read_i32();
+			result.is_soulbound = reader.read_u8();
+			return reader.remaining() == 0;
+		});
+	}
+
+	//----------------------------------------------------------------------------
 	// friends and ignores (HB-0563)
 	//----------------------------------------------------------------------------
 

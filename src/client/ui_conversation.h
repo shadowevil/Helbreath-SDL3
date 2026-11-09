@@ -4,7 +4,9 @@
 #include "rich_text.h"
 
 #include <cstddef>
+#include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // The UI kit's conversation view (HB-0560): a column of message bubbles for the Messages pane. Each bubble is a
@@ -39,6 +41,11 @@ namespace hb::client
 	class conversation_view
 	{
 	public:
+		// HB-0844: how a line's text becomes spans (the owner's chat link parse); unset = typed syntax alone
+		std::function<std::vector<rich_text::span>(std::string_view)> m_parse_text;
+		// a changed parse (a link's name arrived): every line is wrapped again at the next measure
+		void invalidate() { m_stale = true; }
+
 		void set_lines(std::vector<conversation_line> lines);
 		void append(conversation_line line);
 		[[nodiscard]] std::size_t line_count() const { return m_lines.size(); }

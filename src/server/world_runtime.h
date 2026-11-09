@@ -1000,6 +1000,13 @@ namespace hb::server
 			hb::shared::game::requirement_stats gear_stats;
 		};
 
+		// HB-0844: one item link a session was delivered - the copy and the character who linked it.
+		struct chat_link_seen
+		{
+			std::uint32_t uiid = 0;
+			std::int64_t owner_character_id = 0;
+		};
+
 		struct client_session
 		{
 			hb::shared::net::connection conn;
@@ -1282,6 +1289,13 @@ namespace hb::server
 			// HB-0634: who last whispered this player, for /r and /reply; never persisted. 0 = no one yet.
 			std::int64_t last_whisperer_id = 0;
 			std::string last_whisperer_name;
+			// HB-0844: the item links delivered to this session, newest last, at most chat_links_seen_limit; a lookup
+			// of any other uiid is refused not_seen. Never persisted: a relog starts empty.
+			std::vector<chat_link_seen> chat_links_seen;
+			// HB-0844: the chat_item_lookup_request bucket (same rules as the presence bucket).
+			bool item_lookup_started = false;
+			double item_lookup_tokens = 0.0;
+			double item_lookup_tokens_seconds = 0.0;
 			// HB-0478: the role as the world enter read it (hb_player character_roles, validated against hb_world
 			// roles) and the account's gate (accounts.is_gm_available). Never re-read on the tick: a database change
 			// applies at the next world enter. Read only through effective_role.
@@ -5772,6 +5786,9 @@ namespace hb::server
 		// HB-0562: the five whisper messages, delivery with its echo (the dead may whisper), to_self, an invalid
 		// name, the text gates, channel 2 refused on chat, presence and its bucket, and the chat log queue.
 		[[nodiscard]] static bool self_test_whispers(hb::shared::db::database& world, map_service& maps);
+		// HB-0844: the link token, the two lookup messages, a forged link stripped, the delivery record and its bound,
+		// the scope refusal, the rate limit, a frozen, offline and gone copy.
+		[[nodiscard]] static bool self_test_chat_links(hb::shared::db::database& world, map_service& maps);
 		// HB-0563: the six social messages, the add refusals (self, caps, faction, traveler), remove, the visibility
 		// settings per field, the presence push, and ignore filtering of say, faction, whisper and presence.
 		[[nodiscard]] static bool self_test_social(hb::shared::db::database& world, map_service& maps);
@@ -6857,6 +6874,8 @@ namespace hb::server
 		void finish_warehouse_load(std::int64_t account_id, const stored_warehouse& loaded);
 		// One stored row as the tab holds it; nullopt for an item type the catalog lacks.
 		[[nodiscard]] std::optional<warehouse_row> warehouse_row_of(const stored_storage_row& stored) const;
+		// A held row on the wire: its affix block, after-tax unit value and durability read against the current catalog.
+		[[nodiscard]] hb::shared::net::inventory_item warehouse_wire_of(const warehouse_row& row) const;
 		// A first load: every tab into memory, the whole rows checked, the storage ledger opened against them.
 		void adopt_warehouse(std::int64_t account_id, const stored_warehouse& loaded, client_session& first_holder);
 		// The account already loaded: each unloaded tab whose character is in the world is read again.
@@ -7063,7 +7082,9 @@ namespace hb::server
 		static void reject_chat(client_session& session, hb::shared::net::chat_reject reason);
 		// Routes a validated line: say to every observer of the speaker, faction to the speaker's side plus every
 		// traveler.
-		void broadcast_chat(const client_session& speaker, const hb::shared::net::chat_message& line);
+		// `links` are the line's vouched item links (HB-0844), recorded for each listener queued the readable line.
+		void broadcast_chat(const client_session& speaker, const hb::shared::net::chat_message& line,
+		                    std::span<const std::uint32_t> links);
 		// Scrambles one line (Confuse Language #42; legacy world 0101): pure and seeded, so one broadcast jumbles once.
 		// Length and spaces survive (as in 1999, Game.cpp:9730), every other byte a lowercase letter.
 		[[nodiscard]] static std::string jumble_chat_text(std::string_view text, std::uint32_t seed);
@@ -7083,7 +7104,9 @@ namespace hb::server
 		[[nodiscard]] static bool ignore_blocks_chat(const client_session& recipient, const client_session& sender);
 		// Sends the two whisper_message copies: received to the recipient, the sent echo to the sender. Confuse
 		// Language scrambles them as it does chat, the real text being what is logged.
-		void deliver_whisper(client_session& sender, client_session& recipient, const std::string& text);
+		// `links` as on broadcast_chat: recorded for each end that reads its copy unscrambled.
+		void deliver_whisper(client_session& sender, client_session& recipient, const std::string& text,
+		                     std::span<const std::uint32_t> links);
 		// A name nobody online answers to: one indexed hb_player characters read on the writer, off the tick, decides
 		// no_such_character or not_online; the completion answers the sender if it is still in the world.
 		void answer_offline_whisper(client_session& sender, const std::string& target_name);
@@ -7099,6 +7122,55 @@ namespace hb::server
 		[[nodiscard]] bool take_presence_query_token(client_session& session, double now);
 		static constexpr int presence_query_burst = 4;               // queries a burst may carry
 		static constexpr double presence_query_refill_seconds = 5.0; // one back per 5 s (the client asks every 15 s)
+
+		// --- chat item links (HB-0844; the contract is the shared token plus the two lookup messages) ---
+		// The sender's line with every link token it may not carry stripped (a copy it does not hold in the bag or
+		// worn, a frozen one, past max_chat_item_links distinct), re-trimmed; `links` gets the kept uiids. nullopt
+		// when nothing is left, which the caller refuses as empty.
+		[[nodiscard]] std::optional<std::string> keep_owned_chat_links(const client_session& sender,
+		                                                               std::string_view text,
+		                                                               std::vector<std::uint32_t>& links) const;
+		// Notes `links` (linked by `owner`) as delivered to `recipient`: a repeat moves to the newest end, the oldest
+		// past chat_links_seen_limit falls out.
+		static void record_chat_links(client_session& recipient, std::int64_t owner,
+		                              std::span<const std::uint32_t> links);
+		// One hover: its own bucket, then the scope (delivered to the asker?), then the owner's live copy, else the
+		// offline cache, else a database read answered when it lands.
+		void handle_chat_item_lookup(client_session& session, const hb::shared::net::chat_item_lookup_request& request,
+		                             double now);
+		// The answer from the record, the world and the offline cache, the bucket aside; nullopt when the owner is
+		// offline and no fresh cached read holds the copy, so the database must be read first.
+		[[nodiscard]] std::optional<hb::shared::net::chat_item_lookup_result>
+		chat_item_lookup_answer(const client_session& session, std::uint32_t uiid, double now) const;
+		// An ok answer carrying one copy's state.
+		[[nodiscard]] static hb::shared::net::chat_item_lookup_result
+		lookup_result_of(std::uint32_t uiid, const hb::shared::net::inventory_item& copy);
+		// The record's owner of a link this session was delivered; nullopt when it was not (or fell out).
+		[[nodiscard]] static std::optional<std::int64_t> linked_owner_of(const client_session& session, std::uint32_t uiid);
+		// --- the offline owner's copy (user, 2026-11-09: read once, cached chat.link_cache_seconds) ---
+		// Queues the bag/worn row read on the writer for (owner, uiid), unless one is in flight; `asker` is answered
+		// when it lands. One read per copy at a time, whoever asks.
+		void begin_linked_copy_read(std::int64_t owner, std::uint32_t uiid, std::int64_t asker);
+		// On the tick: caches the read (unless the owner came online meanwhile or it failed) and answers each asker
+		// still in the world.
+		void finish_linked_copy_read(std::int64_t owner, std::uint32_t uiid, const stored_linked_item& loaded);
+		// A read row as the lookup answers it: ok with its state, or gone (no row, or an item type no longer served).
+		[[nodiscard]] hb::shared::net::chat_item_lookup_result linked_copy_answer_of(const stored_linked_item& loaded,
+		                                                                            std::uint32_t uiid) const;
+		// World entry: the owner's cached copies leave, and a read in flight is not cached, so the live copy wins.
+		void evict_linked_copies(std::int64_t owner);
+		// Drops cached copies older than chat.link_cache_seconds; runs at most once per link_cache_sweep_seconds.
+		void sweep_linked_copy_cache(double now);
+		static constexpr double link_cache_sweep_seconds = 60.0;
+		[[nodiscard]] bool take_item_lookup_token(client_session& session, double now);
+		// The copy with `uiid` that `holder` has in the bag or worn (what a link may name); nullptr when none.
+		[[nodiscard]] static const hb::shared::net::inventory_item* held_linkable_copy(const client_session& holder,
+		                                                                              std::uint32_t uiid);
+		// The client keeps 500 history lines, any of which may be hovered: a count bound, not a timer, so a visible link
+		// never expires; 128 x 16 bytes is about 2 KB a player.
+		static constexpr std::size_t chat_links_seen_limit = 128;
+		static constexpr int item_lookup_burst = 2;               // the user's rate: 2 lookups a second
+		static constexpr double item_lookup_refill_seconds = 0.5; // one back per half second
 
 		// --- the chat log (HB-0562: hb_logistics.chat_messages, every DELIVERED line, kept 7 days) ---
 		// Queues one delivered line; the queue goes to the writer as one multi-row insert at the next flush.
@@ -7146,6 +7218,7 @@ namespace hb::server
 		static constexpr std::string_view chat_messages_table = "chat_messages";
 		static constexpr std::string_view job_chat_log = "chat log";
 		static constexpr std::string_view job_whisper_lookup = "whisper lookup";
+		static constexpr std::string_view job_chat_link_read = "chat link read"; // HB-0844
 		// HB-0634: /r's answers, hb_world localization keys the client resolves from its cache
 		// contract key: the client matches it on an ok result to enter the whisper channel ({0} the recipient)
 		static constexpr std::string_view reply_ok_key = "chatcmd.reply.ok";
@@ -7601,6 +7674,22 @@ namespace hb::server
 		creature_tuning m_creature_tuning; // the dials across every creature, and the three global factors
 		player_tuning m_player_tuning;     // the arrival grace
 		chat_tuning m_chat_tuning;         // the chat rate limit
+		// HB-0844: offline owners' linked copies by (owner character id, uiid) - the answer and when it was read
+		// (monotonic seconds) - and the reads in flight with the askers waiting on each (a stale one is not cached).
+		struct linked_copy_cached
+		{
+			hb::shared::net::chat_item_lookup_result answer;
+			double read_at_seconds = 0.0;
+		};
+		struct linked_copy_read
+		{
+			std::vector<std::int64_t> askers; // character ids
+			bool stale = false;               // the owner entered the world while it was in flight
+		};
+		using linked_copy_key = std::pair<std::int64_t, std::uint32_t>;
+		std::map<linked_copy_key, linked_copy_cached> m_linked_copy_cache;
+		std::map<linked_copy_key, linked_copy_read> m_linked_copy_reads;
+		double m_linked_copy_swept_seconds = 0.0;
 		script_tuning m_script_tuning;     // the script state write cadence
 		statistics_tuning m_statistics_tuning;     // HB-0794: the player statistics' flush cadence and kept sessions
 		summon_tuning m_summon_tuning;     // how long a summon lasts

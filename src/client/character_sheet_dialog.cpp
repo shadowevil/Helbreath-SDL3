@@ -1163,6 +1163,15 @@ namespace hb::client
 			// a single press on a worn item (resolved by the hover update above) ARMS a drag; empty space falls
 			// through so the base drags the whole window
 			const std::uint64_t worn_row_id = m_hover_worn_row_id;
+			if (worn_row_id != 0 && ctx.shift_down && ctx.insert_chat_item_link)
+			{
+				// HB-0844: Shift+click on a worn piece puts its chat link in the open chat input
+				const auto linked = std::ranges::find(m_items, worn_row_id, &panel_item::row_id);
+				if (linked != m_items.end() && linked->uiid != 0 && ctx.insert_chat_item_link(linked->uiid))
+				{
+					return true;
+				}
+			}
 			if (worn_row_id != 0)
 			{
 				m_armed_row_id = worn_row_id; // armed = a worn item is held but the cursor has not moved past the threshold

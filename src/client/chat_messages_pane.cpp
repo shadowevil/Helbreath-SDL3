@@ -132,6 +132,17 @@ namespace hb::client
 
 	void chat_messages_pane::sync_view()
 	{
+		if (!m_view.m_parse_text)
+		{
+			// HB-0844: bubbles show an item link as its name, through the chat's one link book
+			m_view.m_parse_text = [this](std::string_view text)
+			{ return m_chat.links().parse_text(text, rich_text::typed_syntax); };
+		}
+		if (m_chat.links().revision() != m_links_revision)
+		{
+			m_links_revision = m_chat.links().revision();
+			m_view.invalidate(); // a link's name changed: wrap the bubbles again
+		}
 		const std::size_t index = selected_index();
 		if (index == whisper_book::not_found)
 		{

@@ -295,6 +295,9 @@
     <ClCompile Include="world_runtime_self_test_whispers.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_chat_links.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_self_test_social.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
@@ -535,6 +538,9 @@
       <Filter>helbreath\spells</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_chat.cpp">
+      <Filter>helbreath\chat</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_chat_links.cpp">
       <Filter>helbreath\chat</Filter>
     </ClCompile>
     <ClCompile Include="combat_resolve.cpp">

@@ -74,6 +74,7 @@
     <ClCompile Include="world_runtime_self_test_item_requirements.cpp" />
     <ClCompile Include="world_runtime_self_test_dyes.cpp" />
     <ClCompile Include="world_runtime_self_test_whispers.cpp" />
+    <ClCompile Include="world_runtime_self_test_chat_links.cpp" />
     <ClCompile Include="world_runtime_self_test_social.cpp" />
     <ClCompile Include="world_runtime_social.cpp" />
     <ClCompile Include="persistence_social.cpp" />
@@ -159,6 +160,7 @@
     <ClCompile Include="world_runtime_casting.cpp" />
     <ClCompile Include="world_runtime_masteries.cpp" />
     <ClCompile Include="world_runtime_chat.cpp" />
+    <ClCompile Include="world_runtime_chat_links.cpp" />
     <ClCompile Include="world_runtime_combat.cpp" />
     <ClCompile Include="world_runtime_creature_ai.cpp" />
     <ClCompile Include="world_runtime_death.cpp" />

@@ -190,6 +190,7 @@ namespace hb::server
 		const std::uint32_t object_id = m_next_object_id++;
 		session.entered = true;
 		session.character_id = claimed->character_id;
+		evict_linked_copies(claimed->character_id); // HB-0844: from here their live copies answer chat link hovers
 		session.account_id = claimed->account_id;
 		session.connection_id = claimed->connection_id;
 		session.name = name;
@@ -567,9 +568,9 @@ namespace hb::server
 	bool world_runtime::input_ends_arrival_grace(hb::shared::net::message_id id)
 	{
 		using hb::shared::net::message_id;
-		// HB-0562: the presence query is the Messages pane's own timer, not the player acting
+		// HB-0562: the presence query is the Messages pane's own timer, not the player acting; HB-0844: nor is a hover
 		return id != message_id::server_time_request && id != message_id::move_request &&
-		       id != message_id::whisper_presence_query;
+		       id != message_id::whisper_presence_query && id != message_id::chat_item_lookup_request;
 	}
 
 	bool world_runtime::arrival_protected(const client_session& session, double now)
@@ -951,6 +952,9 @@ namespace hb::server
 		case message_id::whisper_presence_query:
 			route_timed_request<whisper_presence_query, &world_runtime::handle_whisper_presence_query>(session, incoming,
 			                                                                                         now);
+			break;
+		case message_id::chat_item_lookup_request:
+			route_timed_request<chat_item_lookup_request, &world_runtime::handle_chat_item_lookup>(session, incoming, now);
 			break;
 		case message_id::social_add_request:
 			route_timed_request<social_add_request, &world_runtime::handle_social_add>(session, incoming, now);

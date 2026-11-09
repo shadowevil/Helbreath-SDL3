@@ -250,6 +250,7 @@ namespace hb::client
 		// HB-0480: a command's ok reply is a status line; its errors stay in the chat log
 		m_chat.m_on_status = [this](std::string text) { m_status_feed.push_plain(status_kind::info, std::move(text)); };
 		wire_social(); // HB-0563: the Social tab's requests out
+		wire_chat_links(); // HB-0844: the link lookup out, Shift+click insert
 		wire_mail();   // HB-0605: the mailbox's requests out
 #ifdef DEF_CLAUDE_TESTING
 		chat_command_input::self_test();
@@ -373,6 +374,7 @@ namespace hb::client
 		g.debug_teleport_editor = false;
 		g.debug_camera_zoom = default_camera_zoom;
 		g.debug_minimap_zoom = default_minimap_zoom;
+		m_chat.links().clear(); // HB-0844: no answer or pending ask outlives a session
 	}
 
 	void in_game_screen::mark_enter_failed(std::string_view reason_id)
@@ -3805,6 +3807,7 @@ namespace hb::client
 			{
 				const tooltip_style::scope tip(target, m_context);
 				m_status_icons.render_tooltip(target, tip, m_status_icon_hover);
+				render_chat_link_tooltip(target, tip); // HB-0844: a hovered chat link, drawn as a bag copy's
 				// HB-0869: the worn copy carrying the ability colours the name like its item tooltip
 				const auto worn_ability = std::find_if(m_equipped_items.begin(), m_equipped_items.end(),
 				                                       [&](const panel_item& worn)

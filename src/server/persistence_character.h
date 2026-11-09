@@ -321,6 +321,16 @@ namespace hb::server
 	// Never throws: any failure, a malformed cell included, is loaded = false.
 	[[nodiscard]] stored_warehouse load_stored_warehouse(row_source& source, std::int64_t account_id);
 
+	// HB-0844: an offline owner's linked copy - their bag or worn player_items row linking the uiid, read for a chat
+	// link lookup. loaded = false when the read failed; item empty when no such row (sold, stored, gone).
+	struct stored_linked_item
+	{
+		bool loaded = false;
+		std::optional<stored_item> item;
+	};
+	// Never throws: any failure is loaded = false.
+	[[nodiscard]] stored_linked_item load_linked_item(row_source& source, std::int64_t character_id, item_uiid uiid);
+
 	// Rows held in memory: what a scripted or volatile backend committed, as rows a character load can read.
 	class memory_row_store final : public row_source
 	{

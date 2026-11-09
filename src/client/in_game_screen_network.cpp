@@ -1779,6 +1779,14 @@ namespace hb::client
 						m_chat.receive_presence(*answer);
 					}
 				}
+				else if (id == hb::shared::net::message_id::chat_item_lookup_result)
+				{
+					// HB-0844: the hovered link's copy, as it is now (or why not)
+					if (const auto answer = hb::shared::net::chat_item_lookup_result::deserialize(incoming))
+					{
+						m_chat.links().receive(*answer);
+					}
+				}
 				else if (id == hb::shared::net::message_id::social_list)
 				{
 					// HB-0563: both lists and our visibility, whole, at world entry and after every change

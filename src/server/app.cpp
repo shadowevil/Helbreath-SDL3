@@ -605,6 +605,8 @@ namespace hb::server
 			      "item requirements: equip refusals, half-STR swing, auto-unequip to bag and feet, AGI bow bonus");
 			check(world_runtime::self_test_whispers(world, maps),
 			      "whispers: wire, delivery and echo, to_self, unknown name, text gates, presence, chat log queue");
+			check(world_runtime::self_test_chat_links(world, maps),
+			      "chat links: token, wire, forged link stripped, delivery record, scope, rate, frozen, offline, gone");
 			check(world_runtime::self_test_social(world, maps),
 			      "social: wire, add refusals, caps, remove, visibility per field, presence push, ignore filtering");
 			check(world_runtime::self_test_mail(world, maps),

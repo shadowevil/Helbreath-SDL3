@@ -303,6 +303,9 @@ namespace hb::shared::net
 		warehouse_closed = 0x024F,         // server -> the OWNER ONLY: the interaction ended; close the dialog
 		// HB-0900 (layout at the struct). Id MEASURED free on 2026-11-08.
 		session_ended = 0x0250, // server -> the OWNER ONLY, just before the close: why the world ended this session
+		// HB-0844 chat item links (layouts at the structs). Ids MEASURED free on 2026-11-09.
+		chat_item_lookup_request = 0x0251, // client: show me the linked copy with this uiid, as it is now
+		chat_item_lookup_result = 0x0252,  // server -> the CALLER ONLY: that copy's state, or why not
 #ifdef DEF_CLAUDE_TESTING
 		// Debug-only id. Every id is explicit, so Release keeps every other id unchanged. Compiled on both sides in
 		// Debug builds only.
@@ -1943,6 +1946,56 @@ namespace hb::shared::net
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<whisper_presence> deserialize(const message& received);
 	};
+
+	// --- chat item links (HB-0844; the token is shared/game/chat_item_link.h) ---
+
+	// Client -> server: the hovered link's copy. Layout: u32 uiid (6 bytes with the id); trailing bytes are refused.
+	struct chat_item_lookup_request
+	{
+		static constexpr message_id id = message_id::chat_item_lookup_request;
+
+		std::uint32_t uiid = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<chat_item_lookup_request> deserialize(const message& received);
+	};
+
+	// How a lookup went. Never renumber a value.
+	enum class chat_item_lookup_status : std::uint8_t
+	{
+		ok = 0,           // the owner holds the copy (bag or worn): live state online, the stored row offline
+		gone = 1,         // the owner no longer holds it (sold, destroyed, dropped, traded, stored), online or not
+		unavailable = 2,  // the copy is held by an item verdict, or the offline owner's row could not be read
+		not_seen = 3,     // the asker was never delivered that link (or it fell out of their record)
+		rate_limited = 4, // over the lookup rate; ask again shortly
+	};
+
+	// Server -> the CALLER ONLY. Layout: u32 uiid (the request's), u8 status, u32 item_id, u16 affix_id, u16 color_id,
+	// u16 current_durability, u16 max_durability, i32 unit_value, u8 is_soulbound: 24 bytes with the id. Every item
+	// field is 0 unless status is ok; they mean what the same inventory_item fields mean.
+	struct chat_item_lookup_result
+	{
+		static constexpr message_id id = message_id::chat_item_lookup_result;
+
+		std::uint32_t uiid = 0;
+		chat_item_lookup_status status = chat_item_lookup_status::not_seen;
+		std::uint32_t item_id = 0;
+		std::uint16_t affix_id = 0;
+		std::uint16_t color_id = 0;
+		std::uint16_t current_durability = 0;
+		std::uint16_t max_durability = 0;
+		std::int32_t unit_value = 0;
+		std::uint8_t is_soulbound = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<chat_item_lookup_result> deserialize(const message& received);
+	};
+	inline constexpr std::size_t chat_item_lookup_request_wire_size = message_id_size + sizeof(std::uint32_t);
+	// id, uiid, status, item_id, affix_id, color_id, current_durability, max_durability, unit_value, is_soulbound
+	inline constexpr std::size_t chat_item_lookup_result_wire_size =
+		message_id_size + sizeof(std::uint32_t) + sizeof(std::uint8_t) + sizeof(std::uint32_t) + sizeof(std::uint16_t) +
+		sizeof(std::uint16_t) + sizeof(std::uint16_t) + sizeof(std::uint16_t) + sizeof(std::int32_t) +
+		sizeof(std::uint8_t);
 
 	// --- friends and ignores (HB-0563) ---
 

@@ -96,6 +96,7 @@
     <ClCompile Include="character_sheet_dialog.cpp" />
     <ClCompile Include="chat_command_input.cpp" />
     <ClCompile Include="chat_overlay.cpp" />
+    <ClCompile Include="chat_item_links.cpp" />
     <ClCompile Include="content_cache.cpp" />
     <ClCompile Include="portrait.cpp" />
     <ClCompile Include="bigmap_dialog.cpp" />
@@ -363,6 +364,7 @@
     <ClInclude Include="dialogs.h" />
     <ClInclude Include="chat_command_input.h" />
     <ClInclude Include="chat_overlay.h" />
+    <ClInclude Include="chat_item_links.h" />
     <ClInclude Include="content_cache.h" />
     <ClInclude Include="portrait.h" />
     <ClInclude Include="bigmap_dialog.h" />

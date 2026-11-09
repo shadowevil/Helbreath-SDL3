@@ -3608,6 +3608,11 @@ namespace hb::client
 		void feed_mail_answer(); // a newly published answer to the status feed while the mailbox is shut
 		void handle_mail_unread(const hb::shared::net::mail_unread& unread);
 		[[nodiscard]] panel_item mail_item_from_wire(const hb::shared::net::inventory_item& owned) const;
+		// HB-0844 chat item links: the lookup out and the own-copy read, wired once; the hovered link's tooltip
+		void wire_chat_links();
+		[[nodiscard]] const panel_item* own_copy_by_uiid(std::uint32_t uiid) const;
+		[[nodiscard]] panel_item link_item_from_answer(const hb::shared::net::chat_item_lookup_result& answer) const;
+		void render_chat_link_tooltip(renderer& target, const tooltip_style::scope& tip);
 		[[nodiscard]] std::int64_t bag_gold() const;
 		// ages the minimap envelope's breath clock (HB-0793)
 		void update_mail_pulse(double step_seconds);
