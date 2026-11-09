@@ -15,6 +15,7 @@
 #include "ui_controls.h" // draw_scrubber, fill_fade - the log scrubber and the scrim
 #include "ui_math.h"     // scaled_alpha, with_alpha
 
+#include "shared/game/loc_reference.h" // parse_typed_argument: HB-0902 reply arguments
 #include "shared/game/chat_item_link.h" // chat_item_link_token: Shift+click inserts a link (HB-0844)
 #include "shared/util/log.h"
 
@@ -1574,8 +1575,10 @@ namespace hb::client
 	}
 
 	void chat_overlay::receive_command_result(std::uint16_t request_id, std::uint16_t code,
-	                                          const std::vector<std::string>& args)
+	                                          const std::vector<std::string>& wire_args)
 	{
+		// HB-0902: typed content arguments become their localized names once, here; every line below reads these
+		const std::vector<std::string> args = resolve_typed_arguments(wire_args);
 		const bool waited_on = m_command_pending_id != 0 && request_id == m_command_pending_id;
 #ifdef DEF_CLAUDE_TESTING
 		journal_record(journal_channel::chat_message, "chat_command_reply", [&](journal_fields& fields)
@@ -1610,6 +1613,29 @@ namespace hb::client
 		}
 		m_command_error = format_command_notice(code, args);
 		m_command_error_value = live_field().get_value(); // the line stays, and so does the reason, until it is edited
+	}
+
+	std::vector<std::string> chat_overlay::resolve_typed_arguments(const std::vector<std::string>& wire_args) const
+	{
+		namespace ref = hb::shared::game::loc_reference;
+		std::vector<std::string> resolved = wire_args;
+		if (!m_resolve_argument)
+		{
+			return resolved;
+		}
+		for (std::string& text : resolved)
+		{
+			// only a well-formed token is typed; anything else shows as received. The sinks draw plain text (no markup)
+			if (!text.starts_with(ref::argument_prefix))
+			{
+				continue;
+			}
+			if (const std::optional<ref::argument> typed = ref::parse_typed_argument(text); typed.has_value())
+			{
+				text = m_resolve_argument(typed->kind, typed->value);
+			}
+		}
+		return resolved;
 	}
 
 	std::string chat_overlay::command_ok_text(const std::vector<std::string>& args) const

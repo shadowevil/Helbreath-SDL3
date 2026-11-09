@@ -343,7 +343,7 @@ namespace hb::server
 		{
 			// the whisper text gates (caps, a '/' line, non-printable) refuse the message argument as a bad value
 			result.code = net::chat_command_notice::bad_value;
-			result.args = {std::string(reply_message_name_key), std::string(text)};
+			result.args = {std::string(reply_message_name_key), chat_commands::plain_arg(text)};
 			return result;
 		}
 		std::vector<std::uint32_t> links;
@@ -352,7 +352,7 @@ namespace hb::server
 		{
 			// nothing but unowned links: the same bad value as any other refused message
 			result.code = net::chat_command_notice::bad_value;
-			result.args = {std::string(reply_message_name_key), std::string(text)};
+			result.args = {std::string(reply_message_name_key), chat_commands::plain_arg(text)};
 			return result;
 		}
 		client_session* recipient = find_session_by_character(session->last_whisperer_id);
@@ -360,13 +360,13 @@ namespace hb::server
 		{
 			// ignored reads exactly as offline, as on a typed whisper. The name is the one they whispered under: an
 			// offline character's current name would cost a hb_player read on the writer for a notice line.
-			result.args = {std::string(reply_fail_offline_key), session->last_whisperer_name};
+			result.args = {std::string(reply_fail_offline_key), chat_commands::plain_arg(session->last_whisperer_name)};
 			return result;
 		}
 		deliver_whisper(*session, *recipient, *linked, links);
 		result.code = net::chat_command_notice::ok;
 		result.target_character_id = recipient->character_id;
-		result.args = {std::string(reply_ok_key), recipient->name};
+		result.args = {std::string(reply_ok_key), chat_commands::plain_arg(recipient->name)};
 		return result;
 	}
 

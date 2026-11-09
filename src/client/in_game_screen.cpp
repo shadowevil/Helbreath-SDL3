@@ -223,6 +223,8 @@ namespace hb::client
 		m_chat.m_commands = [this]() { return &m_context.content.chat_commands(); };
 		m_chat.m_resolve_text = [this](const std::string& key)
 		{ return m_context.content.localization().resolve(key, key); };
+		m_chat.m_resolve_argument = [this](hb::shared::game::loc_reference::argument_kind kind, const std::string& value)
+		{ return item_text::typed_argument_name(m_context.content, kind, value); };
 		// HB-0570: the palette's item / creature value lists, localized name shown, internal name inserted;
 		// HB-0593: a held_item_ref lists what the named player holds, asked of the server
 		m_chat.m_value_candidates = [this](hb::shared::game::chat_value_kind kind, std::uint16_t command_id,

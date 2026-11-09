@@ -18,9 +18,13 @@ namespace hb::shared::game::loc_reference
 			argument_kind kind = argument_kind::text;
 			std::string_view name;
 		};
-		constexpr std::array<kind_spelling, 4> kind_spellings{{
+		constexpr std::array<kind_spelling, 8> kind_spellings{{
 			{argument_kind::item, "item"},
 			{argument_kind::unique_group, "unique_group"},
+			{argument_kind::spell, "spell"},
+			{argument_kind::creature, "creature"},
+			{argument_kind::map, "map"},
+			{argument_kind::affix, "affix"},
 			{argument_kind::integer, "int"},
 			{argument_kind::text, "text"},
 		}};
@@ -63,6 +67,10 @@ namespace hb::shared::game::loc_reference
 			{
 			case argument_kind::item:
 			case argument_kind::unique_group:
+			case argument_kind::spell:
+			case argument_kind::creature:
+			case argument_kind::map:
+			case argument_kind::affix:
 				return !value.empty() && value.size() <= reference_token_max && std::ranges::all_of(value, is_name_char);
 			case argument_kind::integer:
 				return is_integer(value);
@@ -125,6 +133,49 @@ namespace hb::shared::game::loc_reference
 			built.append(kind_name(arg.kind)).append(1, kind_separator).append(arg.value);
 		}
 		return built;
+	}
+
+	std::string typed_argument(argument_kind kind, std::string_view value)
+	{
+		if (!value_fits(kind, value))
+		{
+			return std::string(value); // not expressible: shown raw, as an un-localized name is
+		}
+		std::string built(argument_prefix);
+		built.append(kind_name(kind)).append(1, kind_separator).append(value);
+		return built;
+	}
+
+	std::string plain_arg(std::string_view text)
+	{
+		std::string plain;
+		if (text.starts_with(argument_prefix))
+		{
+			plain.push_back(' ');
+		}
+		plain.append(text);
+		return plain;
+	}
+
+	std::optional<argument> parse_typed_argument(std::string_view text)
+	{
+		if (!text.starts_with(argument_prefix))
+		{
+			return std::nullopt;
+		}
+		const std::string_view rest = text.substr(argument_prefix.size());
+		const std::size_t kind_end = rest.find(kind_separator);
+		if (kind_end == std::string_view::npos)
+		{
+			return std::nullopt;
+		}
+		const std::optional<argument_kind> kind = kind_of(rest.substr(0, kind_end));
+		const std::string_view value = rest.substr(kind_end + 1);
+		if (!kind.has_value() || !value_fits(*kind, value))
+		{
+			return std::nullopt;
+		}
+		return argument{.name = {}, .kind = *kind, .value = std::string(value)};
 	}
 
 	std::optional<reference> parse(std::string_view text)
@@ -198,6 +249,19 @@ namespace hb::shared::game::loc_reference
 		          !parse("@loc|key|n=float,1").has_value() && !parse("@loc|key|n").has_value() &&
 		          !parse("@loc|key|n=int,").has_value() && !parse("@loc|key||n=int,1").has_value(),
 		      "loc reference: plain text, an empty key, an unknown kind or a broken field is not one");
+		const std::string typed = typed_argument(argument_kind::item, "staff_of_resurrection");
+		check(typed == "@ref|item,staff_of_resurrection" &&
+		          parse_typed_argument(typed) ==
+		              argument{.name = {}, .kind = argument_kind::item, .value = "staff_of_resurrection"},
+		      "typed argument: item round-trips");
+		check(typed_argument(argument_kind::map, "Bad Name") == "Bad Name" && !parse_typed_argument("@ref|item,A.b") &&
+		          !parse_typed_argument("@ref|bogus,x") && !parse_typed_argument("@ref|item") &&
+		          !parse_typed_argument("plain") && !parse_typed_argument("@ref|item,") &&
+		          parse_typed_argument(typed_argument(argument_kind::creature, "slime")).has_value(),
+		      "typed argument: an unfit value stays raw, a malformed token is not one");
+		check(plain_arg(typed) == " " + typed && !parse_typed_argument(plain_arg(typed)).has_value() &&
+		          plain_arg("Bob") == "Bob" && plain_arg("") == "",
+		      "typed argument: plain_arg turns a typed echo into plain text and leaves other text alone");
 		return check.ok();
 	}
 #endif

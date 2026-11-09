@@ -17,7 +17,7 @@ namespace hb::server::chat_commands
 		if (amount < min_amount || amount > max_amount)
 		{
 			result.code = net::chat_command_notice::bad_value;
-			result.args = {std::string(amount_name_key), args[amount_at].text};
+			result.args = {std::string(amount_name_key), plain_arg(args[amount_at].text)};
 			return result;
 		}
 		const creature_template* tmpl = context.world.creature_by_ref(args[creature_at].text);
@@ -37,7 +37,8 @@ namespace hb::server::chat_commands
 			result.args = {std::string(fail_room_key)};
 			return result;
 		}
-		result.args = {std::string(ok_key), std::to_string(placed), tmpl->internal_name};
+		result.args = {std::string(ok_key), std::to_string(placed),
+				content_ref(loc_argument_kind::creature, tmpl->internal_name)};
 		return result;
 	}
 

@@ -889,6 +889,44 @@ namespace hb::client::item_text
 		                                      group.internal_name);
 	}
 
+	std::string typed_argument_name(const content_cache& content, hb::shared::game::loc_reference::argument_kind kind,
+	                                std::string_view value)
+	{
+		namespace loc = hb::shared::game::localization;
+		using kind_type = hb::shared::game::loc_reference::argument_kind;
+		switch (kind)
+		{
+		case kind_type::item:
+			return display_name(content, value);
+		case kind_type::unique_group:
+		{
+			hb::shared::net::unique_group_cache_row group;
+			group.internal_name = std::string(value);
+			return unique_group_name(content, group);
+		}
+		case kind_type::spell:
+			return content.localization().resolve(loc::ns_spell, value, loc::field_name, value);
+		case kind_type::creature:
+			return content.localization().resolve(loc::ns_creature, value, loc::field_name, value);
+		case kind_type::map:
+			return content.localization().resolve(loc::ns_map, value, loc::field_name, value);
+		case kind_type::affix:
+		{
+			// the server names a version; its name is its attribute's (affix_name), raw until the cache holds it
+			for (const auto& [id, row] : content.affixes())
+			{
+				if (row.internal_name == value)
+				{
+					return affix_name(content, row);
+				}
+			}
+			return std::string(value);
+		}
+		default:
+			return std::string(value);
+		}
+	}
+
 	std::vector<std::string> unique_lines(const content_cache& content, int type_group_id,
 	                                      const effect_slots& type_effect_ids, int affix_id)
 	{

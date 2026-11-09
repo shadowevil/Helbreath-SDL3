@@ -41,7 +41,10 @@ namespace hb::server::chat_commands
 			chat_command_result result;
 			result.code = hb::shared::net::chat_command_notice::command_failed;
 			result.args = {std::string(key)};
-			result.args.insert(result.args.end(), values.begin(), values.end());
+			for (const std::string& value : values)
+			{
+				result.args.push_back(plain_arg(value)); // HB-0902: values may echo typed text
+			}
 			return result;
 		}
 	} // namespace

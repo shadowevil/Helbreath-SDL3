@@ -3,6 +3,7 @@
 #include "renderer.h" // color: the name inks
 
 #include "shared/game/item.h" // item_effect_slot_count
+#include "shared/game/loc_reference.h" // argument_kind: typed_argument_name
 #include "shared/util/claude_testing.h"
 
 #include <array>
@@ -163,6 +164,10 @@ namespace hb::client::item_text
 	// HB-0843: a uniqueness group's display name: the cached 'item.unique_group.<name>.name', else the raw internal name
 	[[nodiscard]] std::string unique_group_name(const content_cache& content,
 	                                            const hb::shared::net::unique_group_cache_row& group);
+	// HB-0902: the player-facing name of one typed chat-reply argument (loc_reference.h), plain text. Each kind reads its
+	// own cached name (item, unique group, spell, creature, map, affix) and falls back to the raw internal value.
+	[[nodiscard]] std::string typed_argument_name(const content_cache& content, hb::shared::game::loc_reference::argument_kind kind,
+	                                              std::string_view value);
 	// HB-0843: one plain line per group the copy reaches (type, type effects, affix, affix effects; once each):
 	// "Unique: <group> (N owned)" / "Unique - Equipped: <group> (N worn)"; empty when it reaches none
 	[[nodiscard]] std::vector<std::string> unique_lines(const content_cache& content, int type_group_id,

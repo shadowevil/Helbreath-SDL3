@@ -20,7 +20,7 @@ namespace hb::server::chat_commands
 		if (asked < world_runtime::gm_min_level)
 		{
 			result.code = net::chat_command_notice::bad_value;
-			result.args = {std::string(level_name_key), args[level_at].text};
+			result.args = {std::string(level_name_key), plain_arg(args[level_at].text)};
 			return result;
 		}
 		const std::optional<command_target> target = resolve_command_target(context, args, player_at);
@@ -28,7 +28,8 @@ namespace hb::server::chat_commands
 			target.has_value() ? context.world.gm_set_level(target->character_id, asked) : std::nullopt;
 		if (!outcome.has_value())
 		{
-			result.args = {std::string(fail_player_key), target.has_value() ? target->name : args[player_at].text};
+			result.args = {std::string(fail_player_key),
+					plain_arg(target.has_value() ? target->name : args[player_at].text)};
 			return result;
 		}
 		result.target_character_id = target->character_id;
@@ -36,20 +37,21 @@ namespace hb::server::chat_commands
 		const std::string level = std::to_string(outcome->level);
 		if (outcome->capped && outcome->stats_reset)
 		{
-			result.args = {std::string(capped_reset_key), target->name, level, args[level_at].text};
+			result.args = {std::string(capped_reset_key), plain_arg(target->name), level,
+					plain_arg(args[level_at].text)};
 			return result;
 		}
 		if (outcome->stats_reset)
 		{
-			result.args = {std::string(reset_key), target->name, level};
+			result.args = {std::string(reset_key), plain_arg(target->name), level};
 			return result;
 		}
 		if (outcome->capped)
 		{
-			result.args = {std::string(capped_key), target->name, level, args[level_at].text};
+			result.args = {std::string(capped_key), plain_arg(target->name), level, plain_arg(args[level_at].text)};
 			return result;
 		}
-		result.args = {std::string(ok_key), target->name, level};
+		result.args = {std::string(ok_key), plain_arg(target->name), level};
 		return result;
 	}
 

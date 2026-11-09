@@ -1,5 +1,6 @@
 #include "shared/game/account_bans.h"
 
+#include "shared/game/loc_reference.h"
 #include "shared/util/log.h"
 
 #include <chrono>
@@ -526,7 +527,7 @@ namespace hb::shared::game
 
 	namespace
 	{
-		[[nodiscard]] ban_reply run_command_in(db::database& player_db, const ban_command& command)
+		[[nodiscard]] ban_reply run_command_unechoed(db::database& player_db, const ban_command& command)
 		{
 			const std::optional<resolved_account> account = resolve_account(player_db, command.target, command.by_account);
 			if (!account.has_value())
@@ -546,6 +547,19 @@ namespace hb::shared::game
 				return run_info(player_db, command, *account);
 			}
 			return failed_reply();
+		}
+
+		// HB-0902: the reply's arguments after its key echo typed names and reasons, so none may read as a typed token
+		constexpr std::size_t reply_echo_from = 1;
+
+		[[nodiscard]] ban_reply run_command_in(db::database& player_db, const ban_command& command)
+		{
+			ban_reply out = run_command_unechoed(player_db, command);
+			for (std::size_t at = reply_echo_from; at < out.args.size(); ++at)
+			{
+				out.args[at] = loc_reference::plain_arg(out.args[at]);
+			}
+			return out;
 		}
 
 		[[nodiscard]] bool write_audit(db::database& player_db, const ban_audit& audit, const ban_reply& out)
