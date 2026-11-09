@@ -1,7 +1,7 @@
 {
   "id": "HB-0336",
   "summary": "Lean wire pass: redundant fields in entity, spell and shop packets",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -13,9 +13,11 @@
   ],
   "author": "pm",
   "created": "2026-10-04T02:46:12Z",
-  "updated": "2026-11-09T04:56:40Z",
+  "updated": "2026-11-09T14:12:55Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "07051d85"
+    ],
     "files": [
       "src/shared/net/protocol.h"
     ],

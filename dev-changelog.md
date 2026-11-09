@@ -25,6 +25,7 @@
 - Bag overflow at entry (`mail_bag_overflow` / `revert_bag_overflow`, end of `finish_mail_load`): rows past the 1.5x slot ceiling, newest first, go out in system letters of up to 5, one atomic unit per letter with `on_refused`; uiids and provenance kept; currency, bound, frozen and ledger-uncovered rows stay (HB-0536).
 
 **Changed**
+- Lean wire (HB-0336, HB-0565): `world_clock` resync default 2 s -> 45 s (`sky.clock_push_seconds` still configurable; the client eases drift under 2 s and snaps larger drift); `spell_cast_resolved` beats lose the always-0 `variant` byte (11 -> 10 B per beat); `world_rules` drops the unused `shop_buyback_markup_per_mille` (54 -> 50 B) and `shop_rates` its markup - buy-back prices come from the rows' `sale_value`. Client and server ship together.
 - Fishing, mining and wood drop tables roll rarest first through `drop_list_catalog::make_list` / `roll` (one roll code for every drop); a table grants at most one stack (HB-0841).
 - A summon's kill on a creature credits its present, living summoner in full (experience, kill statistics, drops, hooks); a summon's blow, miss or affliction on a player is judged as its summoner's (aggression mark, murder / PK brand) via `summoner_standing_in`; a dead summoner gets neither (HB-0431).
 
