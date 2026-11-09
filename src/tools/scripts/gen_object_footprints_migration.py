@@ -155,6 +155,8 @@ def main():
     parser.add_argument("--note", action="append", default=[], metavar="TEXT",
                         help="a line of the header saying WHY this export differs (repeatable, ASCII)")
     parser.add_argument("--release", default=None, help="default: sql_release from version.h")
+    parser.add_argument("--drop-type", action="append", default=[], type=int, metavar="ID",
+                        help="a gameobject type whose footprints this file may delete (repeatable)")
     parser.add_argument("--replace", action="store_true",
                         help="overwrite --out - only a scratch file or one not applied anywhere")
     args = parser.parse_args()
@@ -174,13 +176,23 @@ def main():
     catalog = {row[0] for table, _c, rows in id_tables if table == "gameobjects" for row in rows}
     rows, entries = read_footprints(args.footprints, catalog)
 
+    # No silent drops (HB-0756): this file REPLACES the table, so a type the base holds and the JSON lacks would vanish.
+    base_types = {row[0] for table, _c, table_rows in id_tables if table == TABLE for row in table_rows}
+    dropped = sorted(base_types - {row[0] for row in rows})
+    unlisted = [t for t in dropped if t not in args.drop_type]
+    if unlisted:
+        sys.exit("the base schema holds footprints for types %r that the JSON does not list - this file would delete "
+                 "them. Add them to object_footprints.json, or name an intended removal with --drop-type"
+                 % unlisted)
+
     previous_name, previous_hash = previous_header(args.out)
-    if previous_hash is None:
-        sys.exit("the migration before %s (%s) states no '-- content sha256:' - nothing to check the base against"
-                 % (os.path.basename(args.out), previous_name))
     base = seed.content_hash(id_tables)
     emptied = seed.content_hash(with_footprints(id_tables, []))
-    if previous_hash not in (base, emptied):
+    if previous_hash is None:
+        # Hand-authored migrations need not state the world hash; --mysql is then the only witness of the base.
+        print("note: %s states no '-- content sha256:'; the base is not checked against a predecessor hash"
+              % previous_name)
+    elif previous_hash not in (base, emptied):
         sys.exit("%s is not the content before this file: its hash %s matches neither %s as it is nor with the "
                  "footprints emptied (%s) - use a fresh schema that ran the baseline and every file up to %s"
                  % (args.mysql, base, previous_name, previous_hash, previous_name))

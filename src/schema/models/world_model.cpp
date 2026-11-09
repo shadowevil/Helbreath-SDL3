@@ -1369,7 +1369,7 @@ namespace hb::shared::schema::models
 				t.integer("id").key().check("id > 0");
 				// 0 = player, 100 = admin; the gap leaves room for levels between. Unique: it is what the two tables below point at.
 				t.integer("role_level").unique().check("role_level >= 0");
-				// Localization key of the role's name (role.player, role.admin).
+				// Localization key of the role's name (role.player.name, role.admin.name).
 				t.text("name_key").max_length(role_name_key_max_length);
 				model.add_table(t.take());
 			}
