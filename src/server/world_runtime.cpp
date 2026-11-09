@@ -556,7 +556,6 @@ namespace hb::server
 		rules.hand_str_per_damage_side = m_combat.hand_str_per_damage_side;
 		rules.str_damage_ppm_per_point =
 			static_cast<std::int32_t>(std::llround(m_combat.str_damage_per_point * parts_per_million));
-		rules.shop_buyback_markup_per_mille = m_shop_rates.buyback_markup_per_mille;
 		rules.shop_repair_rate_per_mille = m_shop_rates.repair_rate_per_mille;
 		rules.ranged_max_range_tiles = m_combat.ranged.max_range_tiles;
 		rules.spell_int_requirement_ignored = m_combat.spells.ignore_int_requirement ? 1 : 0;
