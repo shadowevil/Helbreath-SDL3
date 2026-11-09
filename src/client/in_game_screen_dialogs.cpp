@@ -188,7 +188,14 @@ namespace hb::client
 		m_dialogs.register_dialog(dialog_id::entering, [this]()
 		                          { return std::make_unique<entering_dialog>([this]() { switch_character(); }); });
 		m_dialogs.register_dialog(dialog_id::connection_lost, [this]()
-		                          { return std::make_unique<connection_lost_dialog>([this]() { leave_to_menu(); }); });
+		                          {
+			                          // the drop's cause picks the text: another login forcing this character out reads differently
+			                          const bool elsewhere =
+				                          m_session_end_reason == hb::shared::net::session_end_reason::logged_in_elsewhere;
+			                          return std::make_unique<connection_lost_dialog>(
+				                          [this]() { leave_to_menu(); },
+				                          elsewhere ? "world.logged_in_elsewhere" : "world.connection_lost");
+		                          });
 		m_dialogs.register_dialog(dialog_id::drop_confirm, [this]()
 		                          { return std::make_unique<yes_no_dialog>(
 		                                yes_no_spec{dialog_id::drop_confirm, "world.drop_confirm_title",

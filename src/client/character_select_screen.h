@@ -203,7 +203,10 @@ namespace hb::client
 		// Requests and their answers (one in flight at a time).
 		void send_delete(const std::string& name);
 		void send_password_change(const std::string& old_password, const std::string& new_password);
-		void send_enter_game();
+		// `force_logout` true only from the player's click on the already-in-game popup's Force logout (HB-0900)
+		void send_enter_game(bool force_logout = false);
+		// The account already has a character in the world: name it and offer Force logout / Cancel.
+		void offer_force_logout(const std::string& in_use_character);
 		// HB-0886: a ledger id admits one world entry, so every entry first logs in afresh for a new one
 		void send_entry_request();
 		bool on_entry_login_response(const hb::shared::net::message& incoming);
@@ -249,6 +252,7 @@ namespace hb::client
 
 		server_request m_request;
 		pending_request m_pending = pending_request::none;
+		bool m_force_logout_next = false; // the next enter_game_request carries force_logout (set by the player's click only)
 		std::string m_pending_password; // a password change's new password, adopted into the session on success
 
 		overlay m_overlay;

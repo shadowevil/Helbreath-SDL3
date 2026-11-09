@@ -2580,6 +2580,8 @@ namespace hb::client
 		bool m_late_ledger_logged = false; // a ledger after the cache phase is ignored, logged once
 		std::chrono::steady_clock::time_point m_ledger_requested_at{}; // the ledger wait's start, for the deadline
 		phase m_phase = phase::connecting;
+		// HB-0900: why the world ended this session (session_ended), read when the drop notice opens; never a retry trigger
+		hb::shared::net::session_end_reason m_session_end_reason = hb::shared::net::session_end_reason::unspecified;
 
 		// camera zoom (HARD-CODED to default_camera_zoom, not a user setting): the linear zoom factor scales
 		// the world view + the ground render radius. apply_camera_zoom (both ctors + the dev 'z' key) sets both;

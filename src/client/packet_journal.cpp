@@ -110,6 +110,7 @@ namespace hb::client::packet_journal
 		{message_id::warehouse_expand_request, "warehouse_expand_request"},
 		{message_id::warehouse_tab_update, "warehouse_tab_update"},
 		{message_id::warehouse_closed, "warehouse_closed"},
+		{message_id::session_ended, "session_ended"},
 		{message_id::chat_send_request, "chat_send_request"},
 		{message_id::chat_message, "chat_message"},
 		{message_id::chat_rejected, "chat_rejected"},

@@ -419,12 +419,13 @@ namespace hb::client
 		m_pending_password = new_password;
 	}
 
-	void character_select_screen::send_enter_game()
+	void character_select_screen::send_enter_game(bool force_logout)
 	{
 		if (m_request.active())
 		{
 			return;
 		}
+		m_force_logout_next = force_logout;
 		const auto& characters = m_context.session.characters;
 		if (static_cast<std::size_t>(m_selected_slot) >= characters.size())
 		{
@@ -489,6 +490,8 @@ namespace hb::client
 		request.password = m_context.session.password;
 		request.character = characters[static_cast<std::size_t>(m_selected_slot)].name;
 		request.ledger_id = m_context.session.ledger_id; // HB-0886: the row the fresh login just minted
+		request.force_logout = m_force_logout_next;
+		m_force_logout_next = false; // one forced attempt per click: any later entry is a plain one
 		m_pending = pending_request::enter_game;
 		const auto sign = [request](std::int32_t window_offset) mutable
 		{
@@ -695,8 +698,24 @@ namespace hb::client
 			m_overlay.show_message(lang::get(pending_title_id()), login_screen::suspended_text(response->suspended_until));
 			return true;
 		}
+		if (response->result == hb::shared::net::enter_game_result::already_in_game)
+		{
+			m_request.finish();
+			m_pending = pending_request::none;
+			offer_force_logout(response->in_use_character);
+			return true;
+		}
 		finish_request(enter_game_failure_id(response->result), false);
 		return true;
+	}
+
+	void character_select_screen::offer_force_logout(const std::string& in_use_character)
+	{
+		// the name is player data: it goes in as a template argument, raw and never parsed
+		const std::array<std::string, 1> name_argument{in_use_character};
+		m_overlay.show_choice(lang::get("entergame.title"), lang::get("entergame.already_in_game"), name_argument,
+		                      lang::get("entergame.force_logout"), lang::get("entergame.force_cancel"),
+		                      [this]() { send_enter_game(true); }, []() {});
 	}
 
 	std::string_view character_select_screen::enter_game_failure_id(hb::shared::net::enter_game_result result)
@@ -714,8 +733,6 @@ namespace hb::client
 			return "entergame.failed_position";
 		case enter_result::world_full:
 			return "entergame.failed_world_full";
-		case enter_result::already_in_game:
-			return "entergame.failed_already_in_game";
 		case enter_result::build_mismatch:
 		case enter_result::clock_skew:
 			return "login.error_build_mismatch";
@@ -724,6 +741,7 @@ namespace hb::client
 		case enter_result::account_banned:
 			return "login.error_banned";
 		case enter_result::ok:
+		case enter_result::already_in_game: // answered by the Force logout popup (on_enter_game_response), never text
 		case enter_result::server_error:
 		default:
 			return "entergame.failed_unknown";

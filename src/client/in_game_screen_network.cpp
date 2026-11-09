@@ -1689,6 +1689,14 @@ namespace hb::client
 						handle_warehouse_tab_update(*update);
 					}
 				}
+				else if (id == hb::shared::net::message_id::session_ended)
+				{
+					// HB-0900: remembered for the drop notice that follows the close; nothing is re-sent
+					if (const auto ended = hb::shared::net::session_ended::deserialize(incoming))
+					{
+						m_session_end_reason = ended->reason;
+					}
+				}
 				else if (id == hb::shared::net::message_id::warehouse_closed)
 				{
 					close_warehouse(); // the interaction ended (walked away, conversation closed)
