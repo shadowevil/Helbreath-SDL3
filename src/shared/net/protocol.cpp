@@ -1284,7 +1284,6 @@ namespace hb::shared::net
 		writer.write_i32(hand_damage_floor);
 		writer.write_i32(hand_str_per_damage_side);
 		writer.write_i32(str_damage_ppm_per_point);
-		writer.write_i32(shop_buyback_markup_per_mille);
 		writer.write_i32(shop_repair_rate_per_mille);
 		writer.write_i32(ranged_max_range_tiles);
 		writer.write_u8(spell_int_requirement_ignored);
@@ -1306,7 +1305,6 @@ namespace hb::shared::net
 			rules.hand_damage_floor = reader.read_i32();
 			rules.hand_str_per_damage_side = reader.read_i32();
 			rules.str_damage_ppm_per_point = reader.read_i32();
-			rules.shop_buyback_markup_per_mille = reader.read_i32();
 			rules.shop_repair_rate_per_mille = reader.read_i32();
 			rules.ranged_max_range_tiles = reader.read_i32();
 			rules.spell_int_requirement_ignored = reader.read_u8();
@@ -4028,7 +4026,6 @@ namespace hb::shared::net
 			writer.write_u16(beats[i].tile_x);
 			writer.write_u16(beats[i].tile_y);
 			writer.write_u16(beats[i].offset_ms);
-			writer.write_u8(beats[i].variant);
 			writer.write_u32(beats[i].target_id);
 		}
 		writer.write_u8(set_bonus); // appended (HB-0465)
@@ -4055,7 +4052,6 @@ namespace hb::shared::net
 				beat.tile_x = reader.read_u16();
 				beat.tile_y = reader.read_u16();
 				beat.offset_ms = reader.read_u16();
-				beat.variant = reader.read_u8();
 				beat.target_id = reader.read_u32();
 				value.beats.push_back(beat);
 			}

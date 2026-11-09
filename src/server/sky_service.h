@@ -42,7 +42,10 @@ namespace hb::server
 		double max_step_percent = 2.0;    // the biggest single step, in % of the full 0..100 range
 		double dwell_min_seconds = 180.0; // the hold at a reached goal before a new roll
 		double dwell_max_seconds = 600.0;
-		double clock_push_seconds = 2.0;   // how often the clock is re-sent to every client
+		// how often the clock is re-sent to every client (HB-0336): the client advances it itself, so a resync only
+		// corrects drift; 45 s sits mid-way in the 30-60 s the audit allowed
+		static constexpr double default_clock_push_seconds = 45.0;
+		double clock_push_seconds = default_clock_push_seconds;
 		double checkpoint_seconds = 30.0;  // sky state -> hb_gamedata this often (crash tolerance)
 		// goal-roll band weights (any non-negative scale; zero disables a band); the band each entry names is
 		// listed beside cloud_band_count / weather_band_count above

@@ -642,7 +642,7 @@ namespace hb::server
 				const net::spell_beat& beat = resolved->beats[index];
 				const bool on_target_tile = impacts[index].tile == aim;
 				beats_match = beat.tile_x == impacts[index].tile.x && beat.tile_y == impacts[index].tile.y &&
-				              beat.offset_ms == impacts[index].offset_ms && beat.variant == 0 &&
+				              beat.offset_ms == impacts[index].offset_ms &&
 				              beat.target_id == (on_target_tile ? target_guid : 0u) &&
 				              beat.offset_ms >= blizzard->impact_lead_ms;
 			}
