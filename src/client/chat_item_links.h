@@ -89,6 +89,9 @@ namespace hb::client
 		static constexpr double failed_ttl_seconds = 5.0;
 		static constexpr double pending_timeout_seconds = 8.0;
 		static constexpr double rate_retry_seconds = 0.5;
+		// the send gate across ALL links, matching the server's bucket (chat_item_lookup: burst 2, 2 per second)
+		static constexpr double lookup_burst = 2.0;
+		static constexpr double lookup_per_second = 2.0;
 		// a hover outlives its last set() by this many updates, so draw order between the chat and the tooltip is moot
 		static constexpr int hover_hold_ticks = 2;
 		// links hovered in one session stay few; past this the memo is dropped
@@ -111,6 +114,7 @@ namespace hb::client
 
 		std::unordered_map<std::uint32_t, entry> m_entries;
 		double m_clock = 0.0;
+		double m_send_tokens = lookup_burst; // starts full, as the server's does
 		std::uint64_t m_revision = 0;
 		std::uint32_t m_hover_uiid = 0;
 		int m_hover_ticks = 0;

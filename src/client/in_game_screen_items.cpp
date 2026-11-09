@@ -666,7 +666,7 @@ namespace hb::client
 			m_connection.queue(request.serialize());
 		};
 		m_say.set_links(&links);
-		links.m_own_copy =[this](std::uint32_t uiid) { return own_copy_by_uiid(uiid); };
+		links.m_own_copy = [this](std::uint32_t uiid) { return own_copy_by_uiid(uiid); };
 		// Shift+click on a bag or worn copy puts its link in the open chat input
 		m_context.insert_chat_item_link = [this](std::uint32_t uiid) { return m_chat.insert_item_link(uiid); };
 	}

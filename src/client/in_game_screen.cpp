@@ -374,6 +374,7 @@ namespace hb::client
 		g.debug_teleport_editor = false;
 		g.debug_camera_zoom = default_camera_zoom;
 		g.debug_minimap_zoom = default_minimap_zoom;
+		m_chat.links().clear(); // HB-0844: no answer or pending ask outlives a session
 	}
 
 	void in_game_screen::mark_enter_failed(std::string_view reason_id)

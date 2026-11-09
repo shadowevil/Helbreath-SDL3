@@ -51,6 +51,7 @@ namespace hb::client
 	void chat_link_book::update(double step_seconds)
 	{
 		m_clock += step_seconds;
+		m_send_tokens = std::min(lookup_burst, m_send_tokens + step_seconds * lookup_per_second);
 		m_hover_ticks = std::max(0, m_hover_ticks - 1);
 	}
 
@@ -59,6 +60,7 @@ namespace hb::client
 		m_entries.clear();
 		m_hover_uiid = 0;
 		m_hover_ticks = 0;
+		m_send_tokens = lookup_burst;
 		++m_revision;
 	}
 
@@ -126,10 +128,11 @@ namespace hb::client
 			m_entries.clear();
 		}
 		entry& held_entry = m_entries[uiid];
-		if (m_clock < held_entry.next_ask_at)
+		if (m_clock < held_entry.next_ask_at || m_send_tokens < 1.0)
 		{
-			return;
+			return; // not due, or the shared send gate is empty: the next hover frame tries again
 		}
+		m_send_tokens -= 1.0;
 		held_entry.next_ask_at = m_clock + pending_timeout_seconds;
 		if (held_entry.state == phase::rate_limited)
 		{
