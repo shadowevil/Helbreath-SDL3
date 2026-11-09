@@ -1,6 +1,6 @@
 # player data migrations
 
-Deliberately empty, and the directory exists so it stays that way visibly.
+The player baseline is `0011_item_uiid_split.sql` (`-- baseline`, HB-0898). A fresh player schema runs 0011 only: 0001-0010 convert rows a fresh schema does not have, and 0006, 0008 and 0010 name columns 0011 renames. A database that already ran 0001-0010 (DEV) runs 0011 next.
 
 The `player` schema holds accounts, characters and their belongings - contents that cannot be rebuilt from
 anything else. **Nothing here ever ships rows.**

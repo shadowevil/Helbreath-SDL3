@@ -331,10 +331,10 @@ namespace hb::client
 		// takes no input; a partly held one acts on its free units. Replaces this window's set; closing releases it.
 		void hold_bag_items(std::span<const bag_hold> holds);
 		void release_bag_items();
-		[[nodiscard]] bool bag_item_disabled(std::uint64_t guid, int stack) const; // every unit held
-		[[nodiscard]] int bag_item_free_units(std::uint64_t guid, int stack) const; // no window holds them
-		[[nodiscard]] int bag_item_free_units_for_me(std::uint64_t guid, int stack) const; // none of the OTHER windows hold them
-		[[nodiscard]] bool bag_item_held_elsewhere(std::uint64_t guid) const; // a window other than this one holds a unit
+		[[nodiscard]] bool bag_item_disabled(std::uint64_t row_id, int stack) const; // every unit held
+		[[nodiscard]] int bag_item_free_units(std::uint64_t row_id, int stack) const; // no window holds them
+		[[nodiscard]] int bag_item_free_units_for_me(std::uint64_t row_id, int stack) const; // none of the OTHER windows hold them
+		[[nodiscard]] bool bag_item_held_elsewhere(std::uint64_t row_id) const; // a window other than this one holds a unit
 		// The kit's drop-onto-a-holder path: a single free unit calls `on_units(1)` at once; a stack of `free_units` > 1
 		// asks "how many?" first (the quantity picker, default 1, Max = all) and calls `on_units(n)` on confirm only.
 		// `on_units` receives this window found again by id when the picker confirms (never run if it closed).

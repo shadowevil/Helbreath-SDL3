@@ -277,8 +277,8 @@ namespace hb::server
 		undo.account_id = session.account_id;
 		undo.letter_id = letter->id;
 		std::string taken;
-		std::optional<std::int64_t> watched_uid; // HB-0885: a whole row's hand-off, sent to the verdict if refused
-		if (request.item_guid == net::mail_take_gold)
+		item_uiid watched_uiid = item_uiid::none; // HB-0885: a whole row's hand-off, sent to the verdict if refused
+		if (request.item_row_id == net::mail_take_gold)
 		{
 			const item_definition* gold = m_items.definition_of(m_items.gold_item_id());
 			if (letter->gold <= 0 || gold == nullptr)
@@ -293,7 +293,7 @@ namespace hb::server
 			}
 			// A transfer, never a gain: the gold_gaining hook (and any multiplier on it) does not run for it.
 			const bool had_stack = bag_stack_of(session, gold->id) != nullptr;
-			const int granted = grant_item(session, *gold, static_cast<int>(letter->gold), 0, m_item_guids, stamp, unit,
+			const int granted = grant_item(session, *gold, static_cast<int>(letter->gold), 0, m_item_ids, stamp, unit,
 			                               item_origin::mailed);
 			if (granted <= 0)
 			{
@@ -305,7 +305,7 @@ namespace hb::server
 			undo.item_id = gold->id;
 			undo.added = granted;
 			undo.letter_gold = letter->gold;
-			undo.unlanded_guid = !had_stack && purse != nullptr ? purse->guid : 0;
+			undo.unlanded_row_id = !had_stack && purse != nullptr ? purse->id : 0;
 			taken = std::format("{} gold", granted);
 			letter->gold = std::max<std::int64_t>(0, letter->gold - granted);
 			unit.ops.push_back(mail_letter_update(letter->id, {{"gold", letter->gold}}));
@@ -315,7 +315,7 @@ namespace hb::server
 		else
 		{
 			const auto attached = std::ranges::find_if(letter->attachments, [&request](const mail_attachment& held)
-			                                           { return held.item.guid == request.item_guid; });
+			                                           { return held.item.id == request.item_row_id; });
 			const item_definition* def =
 				attached != letter->attachments.end() ? m_items.definition_of(static_cast<int>(attached->item.item_id))
 				                                      : nullptr;
@@ -324,17 +324,17 @@ namespace hb::server
 				refuse(net::mail_reason::item_missing);
 				return;
 			}
-			if (item_frozen(static_cast<std::int64_t>(attached->item.guid)))
+			if (item_frozen(uiid_of(attached->item)))
 			{
 				refuse(net::mail_reason::try_again); // HB-0885: held for a verdict
 				return;
 			}
-			const std::uint64_t asked = attached->item.guid;
+			const std::uint64_t asked = attached->item.id;
 			const bool row_in_flight = std::ranges::any_of(m_mail_takes, [&](const auto& entry)
 			                                               {
 				                                               return entry.second.letter_id == letter->id &&
 				                                                      entry.second.kind != mail_take_kind::gold &&
-				                                                      entry.second.attachment.item.guid == asked;
+				                                                      entry.second.attachment.item.id == asked;
 			                                               });
 			if (row_in_flight)
 			{
@@ -359,7 +359,7 @@ namespace hb::server
 				refuse(net::mail_reason::bag_full); // a new row is all or nothing: a letter never splits one into the bag
 				return;
 			}
-			const std::uint64_t guid = attached->item.guid;
+			const std::uint64_t row_id = attached->item.id;
 			undo.item_id = def->id;
 			undo.attachment = *attached;
 			if (held_stack != nullptr)
@@ -367,25 +367,25 @@ namespace hb::server
 				// One bag stack per item id (HB-0376): the units join the held stack; the letter's row goes, or keeps
 				// what the stack had no room for.
 				undo.kind = mail_take_kind::stack;
-				undo.added = grant_item(session, *def, accepted, def->max_durability, m_item_guids, stamp, unit,
+				undo.added = grant_item(session, *def, accepted, def->max_durability, m_item_ids, stamp, unit,
 				                        item_origin::mailed, attached->item.is_soulbound != 0);
 				ledger_move(unit, letter_of(letter->id), bag_of(session.character_id), def->id, undo.added,
 				            ledger_move_kind::mail_take); // HB-0887
 				const std::int64_t left = static_cast<std::int64_t>(quantity) - undo.added;
 				if (left > 0)
 				{
-					unit.ops.push_back(mail_item_row_update(guid, letter->id, {{"quantity", left}, {"last_updated", now}}));
+					unit.ops.push_back(mail_item_row_update(row_id, letter->id, {{"quantity", left}, {"last_updated", now}}));
 					attached->item.quantity = static_cast<std::uint32_t>(left);
-					taken = std::format("{}x item {} (guid {}, {} left in the letter)", undo.added, def->id, guid, left);
+					taken = std::format("{}x item {} (row {}, {} left in the letter)", undo.added, def->id, row_id, left);
 				}
 				else
 				{
-					unit.ops.push_back(mail_item_row_remove(guid, letter->id));
+					unit.ops.push_back(mail_item_row_remove(row_id, letter->id));
 				}
 			}
 			else
 			{
-				// The row itself moves into the bag: its guid, wear, dye, bind and use count travel with it.
+				// The row itself moves into the bag: its row id, wear, dye, bind and use count travel with it.
 				undo.kind = mail_take_kind::row;
 				const bag_slot slot = next_bag_slot(session);
 				hb::shared::net::inventory_item item = attached->item;
@@ -395,7 +395,7 @@ namespace hb::server
 				item.pos_y = static_cast<std::int16_t>(slot.y);
 				item.pos_z = static_cast<std::uint16_t>(slot.z);
 				unit.ops.push_back(mail_item_row_update(
-					guid, letter->id,
+					row_id, letter->id,
 					{{"character_id", session.character_id},
 					 {"account_id", session.account_id},
 					 {"location", static_cast<std::int64_t>(location_inventory)},
@@ -407,19 +407,18 @@ namespace hb::server
 					 {"last_updated", now}}));
 				if (is_whole(*def, attached->affix.has_value()))
 				{
-					// HB-0885: the same row, now the taker's: last touched by it, still held in player_items
-					const auto uid = static_cast<std::int64_t>(guid);
-					unit.ops.push_back(provenance_handoff(uid, item_holder::player_items, item_holder::player_items,
-					                                      session.character_id, now));
-					watched_uid = uid;
+					// HB-0885: the same row (and link), now the taker's: last touched by it, still held in player_items
+					watched_uiid = uiid_of(attached->item);
+					unit.ops.push_back(provenance_handoff(watched_uiid, item_holder::player_items,
+					                                      item_holder::player_items, session.character_id, now));
 				}
 				if (attached->usage_count != 0)
 				{
-					session.item_usage_counts[guid] = attached->usage_count;
+					session.item_usage_counts[row_id] = attached->usage_count;
 				}
 				if (attached->affix.has_value())
 				{
-					session.item_affixes[guid] = *attached->affix; // HB-0840: the affix travels with the row
+					session.item_affixes[row_id] = *attached->affix; // HB-0840: the affix travels with the row
 				}
 				enlist_inventory_item(session, item, item_origin::mailed);
 				if (attached->affix.has_value())
@@ -435,7 +434,7 @@ namespace hb::server
 			const bool remainder_stays = attached->item.quantity < static_cast<std::uint32_t>(quantity);
 			if (!remainder_stays)
 			{
-				taken = std::format("{}x item {} (guid {})", quantity, def->id, guid);
+				taken = std::format("{}x item {} (row {})", quantity, def->id, row_id);
 				letter->attachments.erase(attached);
 			}
 		}
@@ -443,9 +442,9 @@ namespace hb::server
 		const std::uint64_t token = ++m_mail_undo_ids;
 		world_runtime* const runtime = this;
 		unit.on_refused = [runtime, token]() { runtime->revert_mail_take(token); };
-		if (watched_uid.has_value())
+		if (watched_uiid != item_uiid::none)
 		{
-			watch_handoff(unit, *watched_uid); // after the revert: it runs first, then the verdict reads
+			watch_handoff(unit, watched_uiid); // after the revert: it runs first, then the verdict reads
 		}
 		m_mail_takes.emplace(token, std::move(undo));
 		static_cast<void>(enqueue_mail_unit(std::move(unit), {taker}, {}, 0));
@@ -494,11 +493,11 @@ namespace hb::server
 		if (undo.kind == mail_take_kind::row)
 		{
 			// The row never left the letter (the table keeps a mail_letter_id row at location 3): only the bag drops it.
-			const std::uint64_t guid = undo.attachment.item.guid;
-			if (session != nullptr && find_inventory_item(*session, guid) != session->inventory.end())
+			const std::uint64_t row_id = undo.attachment.item.id;
+			if (session != nullptr && find_inventory_item(*session, row_id) != session->inventory.end())
 			{
-				session->item_usage_counts.erase(guid);
-				erase_inventory_item(*session, guid, item_departure::mailed);
+				session->item_usage_counts.erase(row_id);
+				erase_inventory_item(*session, row_id, item_departure::mailed);
 			}
 		}
 		else
@@ -506,7 +505,7 @@ namespace hb::server
 			const item_definition* def = m_items.definition_of(undo.item_id);
 			const std::int64_t missing =
 				def != nullptr
-					? withdraw_bag_units(undo.character_id, undo.account_id, *def, undo.added, undo.unlanded_guid, fix)
+					? withdraw_bag_units(undo.character_id, undo.account_id, *def, undo.added, undo.unlanded_row_id, fix)
 					: undo.added;
 			if (missing > 0)
 			{
@@ -522,9 +521,9 @@ namespace hb::server
 				else
 				{
 					const std::int64_t left = static_cast<std::int64_t>(undo.attachment.item.quantity) - missing;
-					const std::uint64_t guid = undo.attachment.item.guid;
-					write_op shortened = left > 0 ? mail_item_row_update(guid, undo.letter_id, {{"quantity", left}})
-					                              : mail_item_row_remove(guid, undo.letter_id);
+					const std::uint64_t row_id = undo.attachment.item.id;
+					write_op shortened = left > 0 ? mail_item_row_update(row_id, undo.letter_id, {{"quantity", left}})
+					                              : mail_item_row_remove(row_id, undo.letter_id);
 					shortened.must_match = false; // a letter gone meanwhile must not refuse the bag's correction
 					fix.ops.push_back(std::move(shortened));
 				}
@@ -544,7 +543,7 @@ namespace hb::server
 
 	std::int64_t world_runtime::withdraw_bag_units(std::int64_t character_id, std::int64_t account_id,
 	                                               const item_definition& def, std::int64_t amount,
-	                                               std::uint64_t unlanded_guid, write_unit& fix)
+	                                               std::uint64_t unlanded_row_id, write_unit& fix, item_departure departure)
 	{
 		const unix_time::unix_seconds stamp = unix_time::now_unix_seconds();
 		const std::int64_t now = unix_time::to_db(stamp);
@@ -562,26 +561,26 @@ namespace hb::server
 			const hb::shared::net::inventory_item before = *held;
 			const std::int64_t taken = std::min<std::int64_t>(amount, before.quantity);
 			const std::int64_t left = static_cast<std::int64_t>(before.quantity) - taken;
-			if (before.guid == unlanded_guid)
+			if (before.id == unlanded_row_id)
 			{
 				// Its row never landed: the bag drops it, and what stays (gained since) is minted afresh.
-				erase_inventory_item(*session, before.guid, item_departure::mailed);
+				erase_inventory_item(*session, before.id, departure);
 				if (left > 0)
 				{
 					static_cast<void>(grant_item(*session, def, static_cast<int>(left), before.current_durability,
-					                             m_item_guids, stamp, fix, item_origin::mailed, before.is_soulbound != 0,
+					                             m_item_ids, stamp, fix, item_origin::mailed, before.is_soulbound != 0,
 					                             before.color_id));
 				}
 			}
 			else if (left <= 0)
 			{
-				erase_inventory_item(*session, before.guid, item_departure::mailed);
-				fix.ops.push_back(item_row_remove(before.guid));
+				erase_inventory_item(*session, before.id, departure);
+				fix.ops.push_back(item_row_remove(before.id));
 			}
 			else
 			{
 				held->quantity = static_cast<std::uint32_t>(left);
-				fix.ops.push_back(item_row_update(before.guid, {{"quantity", left}, {"last_updated", now}}));
+				fix.ops.push_back(item_row_update(before.id, {{"quantity", left}, {"last_updated", now}}));
 			}
 			return amount - taken;
 		}
@@ -599,25 +598,26 @@ namespace hb::server
 		}
 		const std::int64_t taken = std::min<std::int64_t>(amount, parked->quantity);
 		const std::int64_t left = static_cast<std::int64_t>(parked->quantity) - taken;
-		if (parked->guid == unlanded_guid)
+		if (parked->id == unlanded_row_id)
 		{
 			mint_parked_stack(character_id, account_id, def, parked, left, fix);
 		}
 		else if (left <= 0)
 		{
-			fix.ops.push_back(item_row_remove(parked->guid));
+			fix.ops.push_back(item_row_remove(parked->id));
 			parked.reset();
 		}
 		else
 		{
 			parked->quantity = static_cast<std::uint32_t>(left);
-			fix.ops.push_back(item_row_update(parked->guid, {{"quantity", left}, {"last_updated", now}}));
+			fix.ops.push_back(item_row_update(parked->id, {{"quantity", left}, {"last_updated", now}}));
 		}
 		return amount - taken;
 	}
 
 	std::int64_t world_runtime::deposit_bag_units(std::int64_t character_id, std::int64_t account_id,
-	                                              const item_definition& def, std::int64_t amount, write_unit& fix)
+	                                              const item_definition& def, std::int64_t amount, write_unit& fix,
+	                                              item_origin origin)
 	{
 		if (amount <= 0)
 		{
@@ -626,8 +626,8 @@ namespace hb::server
 		const unix_time::unix_seconds stamp = unix_time::now_unix_seconds();
 		if (client_session* session = find_session_by_character(character_id))
 		{
-			const int granted = grant_item(*session, def, static_cast<int>(amount), def.max_durability, m_item_guids,
-			                               stamp, fix, item_origin::mailed);
+			const int granted = grant_item(*session, def, static_cast<int>(amount), def.max_durability, m_item_ids,
+			                               stamp, fix, origin);
 			return amount - granted;
 		}
 		const auto parked_bag = m_mail_parked.find(character_id);
@@ -649,7 +649,7 @@ namespace hb::server
 		if (add > 0)
 		{
 			parked->quantity = static_cast<std::uint32_t>(parked->quantity + add);
-			fix.ops.push_back(item_row_update(parked->guid, {{"quantity", static_cast<std::int64_t>(parked->quantity)},
+			fix.ops.push_back(item_row_update(parked->id, {{"quantity", static_cast<std::int64_t>(parked->quantity)},
 			                                                 {"last_updated", unix_time::to_db(stamp)}}));
 		}
 		return amount - add;
@@ -684,23 +684,25 @@ namespace hb::server
 			row.max_durability = static_cast<std::uint16_t>(def.max_durability);
 			row.current_durability = row.max_durability;
 		}
-		const std::int64_t guid = m_item_guids.take();
-		row.guid = static_cast<std::uint64_t>(guid);
+		const std::int64_t row_id = m_item_ids.row_ids.take();
+		row.id = static_cast<std::uint64_t>(row_id);
 		row.quantity = static_cast<std::uint32_t>(quantity);
-		fix.ops.push_back(item_row_insert(
-			guid, {{"account_id", account_id},
-			       {"character_id", character_id},
-			       {"item_id", static_cast<std::int64_t>(def.id)},
-			       {"quantity", quantity},
-			       {"location", static_cast<std::int64_t>(location_inventory)},
-			       {"pos_x", static_cast<std::int64_t>(row.pos_x)},
-			       {"pos_y", static_cast<std::int64_t>(row.pos_y)},
-			       {"pos_z", static_cast<std::int64_t>(row.pos_z)},
-			       {"current_durability", static_cast<std::int64_t>(row.current_durability)},
-			       {"is_soulbound", static_cast<std::int64_t>(row.is_soulbound)},
-			       {"color_id", static_cast<std::int64_t>(row.color_id)},
-			       {"obtained_when", now},
-			       {"last_updated", now}}));
+		// a stack (one bag stack per item id): no link
+		static_cast<void>(queue_item_row_insert(
+			fix, def, false, row_id, item_uiid::none,
+			{{"account_id", account_id},
+			 {"character_id", character_id},
+			 {"item_id", static_cast<std::int64_t>(def.id)},
+			 {"quantity", quantity},
+			 {"location", static_cast<std::int64_t>(location_inventory)},
+			 {"pos_x", static_cast<std::int64_t>(row.pos_x)},
+			 {"pos_y", static_cast<std::int64_t>(row.pos_y)},
+			 {"pos_z", static_cast<std::int64_t>(row.pos_z)},
+			 {"current_durability", static_cast<std::int64_t>(row.current_durability)},
+			 {"is_soulbound", static_cast<std::int64_t>(row.is_soulbound)},
+			 {"color_id", static_cast<std::int64_t>(row.color_id)},
+			 {"obtained_when", now},
+			 {"last_updated", now}}));
 		parked = row;
 	}
 
@@ -726,6 +728,13 @@ namespace hb::server
 		{
 			item_ids.insert(m_items.gold_item_id()); // HB-0885: a sale in flight - its refusal takes the credit from here
 		}
+		for (const auto& [token, flight] : m_warehouse_in_flight)
+		{
+			if (flight.character_id == character_id)
+			{
+				item_ids.insert(flight.item_ids.begin(), flight.item_ids.end()); // HB-0896: its undo corrects from here
+			}
+		}
 		if (item_ids.empty())
 		{
 			return;
@@ -744,7 +753,7 @@ namespace hb::server
 			if (held != nullptr)
 			{
 				unit.ops.push_back(item_row_update(
-					held->guid, {{"quantity", static_cast<std::int64_t>(held->quantity)}, {"last_updated", now}}));
+					held->id, {{"quantity", static_cast<std::int64_t>(held->quantity)}, {"last_updated", now}}));
 			}
 		}
 		static_cast<void>(enqueue_mail_unit(std::move(unit), {character_id}, {}, 0));
@@ -756,7 +765,9 @@ namespace hb::server
 		                                            { return entry.second.character_id == character_id; });
 		const bool sends_left = std::ranges::any_of(m_mail_sends, [character_id](const auto& entry)
 		                                            { return entry.second.sender_id == character_id; });
-		if (!takes_left && !sends_left && escrowed_gold(character_id) <= 0)
+		const bool warehouse_left = std::ranges::any_of(m_warehouse_in_flight, [character_id](const auto& entry)
+		                                                { return entry.second.character_id == character_id; });
+		if (!takes_left && !sends_left && !warehouse_left && escrowed_gold(character_id) <= 0)
 		{
 			m_mail_parked.erase(character_id);
 			m_mail_parked_slots.erase(character_id);
@@ -893,25 +904,25 @@ namespace hb::server
 		{
 			return net::mail_reason::not_enough_gold; // more than any purse holds
 		}
-		if (request.item_guids.size() + (request.gold > 0 ? 1 : 0) > net::max_mail_attachments)
+		if (request.item_row_ids.size() + (request.gold > 0 ? 1 : 0) > net::max_mail_attachments)
 		{
 			return net::mail_reason::too_many_attachments;
 		}
 		std::unordered_set<std::uint64_t> seen;
-		for (const std::uint64_t guid : request.item_guids)
+		for (const std::uint64_t row_id : request.item_row_ids)
 		{
-			const auto found = std::ranges::find_if(sender.inventory, [guid](const hb::shared::net::inventory_item& held)
-			                                        { return held.guid == guid; });
+			const auto found = std::ranges::find_if(sender.inventory, [row_id](const hb::shared::net::inventory_item& held)
+			                                        { return held.id == row_id; });
 			const item_definition* def = found != sender.inventory.end()
 			                                 ? m_items.definition_of(static_cast<int>(found->item_id))
 			                                 : nullptr;
 			// A bag item, named once, never the gold stack (gold travels in the gold field).
-			if (!seen.insert(guid).second || def == nullptr || found->location != location_inventory ||
+			if (!seen.insert(row_id).second || def == nullptr || found->location != location_inventory ||
 			    def->id == m_items.gold_item_id())
 			{
 				return net::mail_reason::item_missing;
 			}
-			if (item_frozen(static_cast<std::int64_t>(guid)))
+			if (item_frozen(uiid_of(*found)))
 			{
 				return net::mail_reason::try_again; // HB-0885: held for a verdict
 			}
@@ -956,10 +967,10 @@ namespace hb::server
 			}
 		}
 		const bool same_account = recipient.account_id == sender.account_id;
-		for (const std::uint64_t guid : request.item_guids)
+		for (const std::uint64_t row_id : request.item_row_ids)
 		{
-			const auto found = std::ranges::find_if(sender.inventory, [guid](const hb::shared::net::inventory_item& held)
-			                                        { return held.guid == guid; });
+			const auto found = std::ranges::find_if(sender.inventory, [row_id](const hb::shared::net::inventory_item& held)
+			                                        { return held.id == row_id; });
 			const item_definition* def = found != sender.inventory.end()
 			                                 ? m_items.definition_of(static_cast<int>(found->item_id))
 			                                 : nullptr;
@@ -1119,10 +1130,10 @@ namespace hb::server
 		const ledger_account bag = bag_of(sender.character_id);
 		const int gold_id = m_items.gold_item_id();
 		std::map<int, std::int64_t> leaving{{gold_id, request.gold + postage}};
-		for (const std::uint64_t guid : request.item_guids)
+		for (const std::uint64_t row_id : request.item_row_ids)
 		{
-			const auto found = find_inventory_item(sender, guid);
-			if (found != sender.inventory.end() && !sender.item_affixes.contains(guid))
+			const auto found = find_inventory_item(sender, row_id);
+			if (found != sender.inventory.end() && !sender.item_affixes.contains(row_id))
 			{
 				leaving[static_cast<int>(found->item_id)] += static_cast<std::int64_t>(found->quantity);
 			}
@@ -1167,15 +1178,15 @@ namespace hb::server
 		write_unit unit = atomic_unit(unit_mail_send);
 		unit.ops.push_back(mail_letter_insert(letter));
 		m_ledger.mark_loaded(letter_of(letter.id)); // HB-0887: a new holder
-		std::vector<std::int64_t> watched_uids; // HB-0885: the whole items whose hand-off a refusal sends to the verdict
-		for (const std::uint64_t guid : request.item_guids)
+		std::vector<item_uiid> watched_uiids; // HB-0885: the whole items whose hand-off a refusal sends to the verdict
+		for (const std::uint64_t row_id : request.item_row_ids)
 		{
-			const auto found = find_inventory_item(sender, guid);
+			const auto found = find_inventory_item(sender, row_id);
 			mail_attachment attached;
 			attached.item = *found;
-			const auto used = sender.item_usage_counts.find(guid);
+			const auto used = sender.item_usage_counts.find(row_id);
 			attached.usage_count = used != sender.item_usage_counts.end() ? used->second : 0;
-			attached.affix = item_affix_of(sender, guid); // HB-0840: the row's columns stay; memory keeps the roll
+			attached.affix = item_affix_of(sender, row_id); // HB-0840: the row's columns stay; memory keeps the roll
 			undo.items.push_back(attached); // the bag row as it left
 			attached.item.location = static_cast<std::uint8_t>(game::item_location::mail);
 			attached.item.worn_slot = 0;
@@ -1197,16 +1208,16 @@ namespace hb::server
 				// wear the bag held but had not flushed travels with the row
 				moved["current_durability"] = static_cast<std::int64_t>(attached.item.current_durability);
 			}
-			write_op moved_row = item_row_update(guid, std::move(moved));
+			write_op moved_row = item_row_update(row_id, std::move(moved));
 			if (is_whole_held(sender, *found))
 			{
-				// HB-0885: the row moves only while the sender still holds it; last touched by the sender
-				const auto uid = static_cast<std::int64_t>(guid);
+				// HB-0885: the row (and its link) moves only while the sender still holds it; last touched by the sender
+				const item_uiid uiid = uiid_of(*found);
 				moved_row.condition["character_id"] = sender.character_id;
 				moved_row.must_match = true;
-				unit.ops.push_back(provenance_handoff(uid, item_holder::player_items, item_holder::player_items,
+				unit.ops.push_back(provenance_handoff(uiid, item_holder::player_items, item_holder::player_items,
 				                                      sender.character_id, now));
-				watched_uids.push_back(uid);
+				watched_uiids.push_back(uiid);
 			}
 			unit.ops.push_back(std::move(moved_row));
 			if (!attached.affix.has_value())
@@ -1214,10 +1225,10 @@ namespace hb::server
 				ledger_move(unit, bag, letter_of(letter.id), static_cast<int>(attached.item.item_id), attached.item.quantity,
 				            ledger_move_kind::mail_send); // HB-0887 (a whole type posts nothing)
 			}
-			sender.worn_item_guids.erase(guid);
-			sender.durability_unsent.erase(guid);
-			sender.item_usage_counts.erase(guid);
-			erase_inventory_item(sender, guid, item_departure::mailed);
+			sender.worn_item_row_ids.erase(row_id);
+			sender.durability_unsent.erase(row_id);
+			sender.item_usage_counts.erase(row_id);
+			erase_inventory_item(sender, row_id, item_departure::mailed);
 			letter.attachments.push_back(std::move(attached));
 		}
 		undo.refund_gold = request.gold + postage;
@@ -1225,7 +1236,7 @@ namespace hb::server
 		{
 			if (step.left <= 0)
 			{
-				undo.spent_gold_guids.push_back(step.guid);
+				undo.spent_gold_row_ids.push_back(step.row_id);
 			}
 		}
 		queue_gold_debit(*debit, stamp, unit);
@@ -1249,9 +1260,9 @@ namespace hb::server
 		const std::int64_t letter_id = letter.id;
 		world_runtime* const runtime = this;
 		unit.on_refused = [runtime, letter_id]() { runtime->revert_mail_send(letter_id); };
-		for (const std::int64_t uid : watched_uids)
+		for (const item_uiid uiid : watched_uiids)
 		{
-			watch_handoff(unit, uid); // after the revert: it runs first, then the verdict reads
+			watch_handoff(unit, uiid); // after the revert: it runs first, then the verdict reads
 		}
 		m_mail_sends.emplace(letter_id, std::move(undo));
 		static_cast<void>(enqueue_mail_unit(std::move(unit), {sender.character_id, recipient.character_id},
@@ -1338,7 +1349,7 @@ namespace hb::server
 			// The rows never moved: they come back into the session, each into a free place as any bag intake.
 			for (const mail_attachment& attached : undo.items)
 			{
-				if (find_inventory_item(*sender, attached.item.guid) != sender->inventory.end())
+				if (find_inventory_item(*sender, attached.item.id) != sender->inventory.end())
 				{
 					continue;
 				}
@@ -1347,17 +1358,17 @@ namespace hb::server
 				item.pos_x = static_cast<std::int16_t>(slot.x);
 				item.pos_y = static_cast<std::int16_t>(slot.y);
 				item.pos_z = static_cast<std::uint16_t>(slot.z);
-				fix.ops.push_back(item_row_update(item.guid, {{"pos_x", static_cast<std::int64_t>(slot.x)},
+				fix.ops.push_back(item_row_update(item.id, {{"pos_x", static_cast<std::int64_t>(slot.x)},
 				                                              {"pos_y", static_cast<std::int64_t>(slot.y)},
 				                                              {"pos_z", static_cast<std::int64_t>(slot.z)},
 				                                              {"last_updated", now}}));
 				if (attached.usage_count != 0)
 				{
-					sender->item_usage_counts[item.guid] = attached.usage_count;
+					sender->item_usage_counts[item.id] = attached.usage_count;
 				}
 				if (attached.affix.has_value())
 				{
-					sender->item_affixes[item.guid] = *attached.affix; // HB-0840
+					sender->item_affixes[item.id] = *attached.affix; // HB-0840
 				}
 				enlist_inventory_item(*sender, item, item_origin::mailed);
 			}
@@ -1365,11 +1376,11 @@ namespace hb::server
 		// Gone, the rows stand where they were: nothing touched them after the bag let them go.
 		// A gold stack the debit removed still stands in the table: it goes, and the refund lands on today's stack (the
 		// session's, or the one parked when the sender left).
-		for (const std::uint64_t guid : undo.spent_gold_guids)
+		for (const std::uint64_t row_id : undo.spent_gold_row_ids)
 		{
-			if (sender == nullptr || find_inventory_item(*sender, guid) == sender->inventory.end())
+			if (sender == nullptr || find_inventory_item(*sender, row_id) == sender->inventory.end())
 			{
-				fix.ops.push_back(item_row_remove(guid));
+				fix.ops.push_back(item_row_remove(row_id));
 			}
 		}
 		const item_definition* gold = m_items.definition_of(m_items.gold_item_id());
@@ -1541,31 +1552,41 @@ namespace hb::server
 				const planned_row& planned = rows[next_row];
 				const int durability = std::clamp(planned.grant->durability.value_or(planned.def->max_durability), 0,
 				                                  planned.def->max_durability);
-				const std::int64_t guid = m_item_guids.take();
+				item_uiid link = item_uiid::none;
 				if (is_whole(*planned.def, false))
 				{
-					// HB-0885: made by the game, carried by this letter
-					unit.ops.push_back(provenance_row_insert(
-						guid, planned.def->id, {.kind = item_origin_kind::system_mail, .ref = letter.id},
-						item_holder::player_items, now));
+					// HB-0885: made by the game, carried by this letter; its provenance first (the row links to it)
+					const std::optional<item_uiid> minted =
+						mint_whole_identity(unit, planned.def->id, {.kind = item_origin_kind::system_mail, .ref = letter.id},
+						                    item_holder::player_items, now);
+					if (!minted.has_value())
+					{
+						continue; // no uiid left: the row is not made (logged by the mint)
+					}
+					link = *minted;
 				}
-				unit.ops.push_back(item_row_insert(
-					guid, {{"account_id", account_id},
-					       {"character_id", recipient_id},
-					       {"item_id", static_cast<std::int64_t>(planned.def->id)},
-					       {"quantity", static_cast<std::int64_t>(planned.quantity)},
-					       {"location", static_cast<std::int64_t>(game::item_location::mail)},
-					       {std::string(mail_letter_id_column), letter.id},
-					       {"pos_x", std::int64_t{0}},
-					       {"pos_y", std::int64_t{0}},
-					       {"pos_z", std::int64_t{0}},
-					       {"current_durability", static_cast<std::int64_t>(durability)},
-					       {"is_soulbound", std::int64_t{planned.grant->soulbound ? 1 : 0}},
-					       {"color_id", static_cast<std::int64_t>(planned.grant->color_id)},
-					       {"obtained_when", now},
-					       {"last_updated", now}}));
+				const std::int64_t row_id = m_item_ids.row_ids.take();
+				if (!queue_item_row_insert(unit, *planned.def, false, row_id, link,
+				                           {{"account_id", account_id},
+				                            {"character_id", recipient_id},
+				                            {"item_id", static_cast<std::int64_t>(planned.def->id)},
+				                            {"quantity", static_cast<std::int64_t>(planned.quantity)},
+				                            {"location", static_cast<std::int64_t>(game::item_location::mail)},
+				                            {std::string(mail_letter_id_column), letter.id},
+				                            {"pos_x", std::int64_t{0}},
+				                            {"pos_y", std::int64_t{0}},
+				                            {"pos_z", std::int64_t{0}},
+				                            {"current_durability", static_cast<std::int64_t>(durability)},
+				                            {"is_soulbound", std::int64_t{planned.grant->soulbound ? 1 : 0}},
+				                            {"color_id", static_cast<std::int64_t>(planned.grant->color_id)},
+				                            {"obtained_when", now},
+				                            {"last_updated", now}}))
+				{
+					continue;
+				}
 				mail_attachment attached;
-				attached.item.guid = static_cast<std::uint64_t>(guid);
+				attached.item.id = static_cast<std::uint64_t>(row_id);
+				attached.item.uiid = static_cast<std::uint32_t>(link);
 				attached.item.item_id = static_cast<std::uint32_t>(planned.def->id);
 				attached.item.quantity = static_cast<std::uint32_t>(planned.quantity);
 				attached.item.location = static_cast<std::uint8_t>(game::item_location::mail);
@@ -1697,9 +1718,9 @@ namespace hb::server
 				const item_definition* def = m_items.definition_of(static_cast<int>(attached.item.item_id));
 				if (def != nullptr && is_whole(*def, attached.affix.has_value()))
 				{
-					const auto uid = static_cast<std::int64_t>(attached.item.guid);
-					unit.ops.push_back(provenance_handoff(uid, item_holder::player_items, item_holder::player_items, from, now));
-					watch_handoff(unit, uid);
+					const item_uiid uiid = uiid_of(attached.item);
+					unit.ops.push_back(provenance_handoff(uiid, item_holder::player_items, item_holder::player_items, from, now));
+					watch_handoff(unit, uiid);
 				}
 			}
 		}
@@ -1761,7 +1782,7 @@ namespace hb::server
 		}
 	}
 
-	void world_runtime::place_arrived_letter(mail_letter_record letter)
+	void world_runtime::place_arrived_letter(mail_letter_record letter, bool announce)
 	{
 		ledger_adopt_letter(letter); // HB-0887
 		client_session* holder = find_session_by_character(letter.holder_character_id);
@@ -1775,6 +1796,10 @@ namespace hb::server
 			return;
 		}
 		insert_oldest_first(holder->mail, std::move(letter));
+		if (!announce)
+		{
+			return;
+		}
 		send_mail_unread(*holder);
 		if (mailbox_in_reach(*holder))
 		{
@@ -1944,11 +1969,11 @@ namespace hb::server
 		{
 			for (const mail_attachment& attached : letter.attachments)
 			{
-				if (find_inventory_item(*session, attached.item.guid) != session->inventory.end())
+				if (find_inventory_item(*session, attached.item.id) != session->inventory.end())
 				{
-					log::error("mail: item guid {} of character {} is both in letter {} and the bag - the letter keeps it",
-					           attached.item.guid, character_id, letter.id);
-					erase_inventory_item(*session, attached.item.guid, item_departure::mailed);
+					log::error("mail: item row {} of character {} is both in letter {} and the bag - the letter keeps it",
+					           attached.item.id, character_id, letter.id);
+					erase_inventory_item(*session, attached.item.id, item_departure::mailed);
 					send_inventory_snapshot(*session);
 				}
 			}
@@ -1988,12 +2013,13 @@ namespace hb::server
 			const item_definition* def = m_items.definition_of(static_cast<int>(stored.item.item_id));
 			if (def == nullptr)
 			{
-				log::warning("mail: letter {} carries unknown item_id {} (guid {}) - kept, shown raw", stored.letter_id,
-				             stored.item.item_id, stored.item.guid);
+				log::warning("mail: letter {} carries unknown item_id {} (row {}) - kept, shown raw", stored.letter_id,
+				             stored.item.item_id, stored.item.row_id);
 			}
 			const int max_durability = def != nullptr ? def->max_durability : 0;
 			mail_attachment attached;
-			attached.item.guid = static_cast<std::uint64_t>(stored.item.guid);
+			attached.item.id = static_cast<std::uint64_t>(stored.item.row_id);
+			attached.item.uiid = static_cast<std::uint32_t>(stored.item.uiid); // HB-0898: 0 for a stack
 			attached.item.item_id = static_cast<std::uint32_t>(stored.item.item_id);
 			attached.item.quantity = static_cast<std::uint32_t>(std::max<std::int64_t>(0, stored.item.quantity));
 			attached.item.location = static_cast<std::uint8_t>(hb::shared::game::item_location::mail);

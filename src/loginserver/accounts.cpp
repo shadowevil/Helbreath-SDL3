@@ -810,47 +810,59 @@ namespace hb::server::login
 	bool account_service::settle_deleted_items(std::int64_t character_id)
 	{
 		using hb::shared::db::value;
-		constexpr std::string_view uid_column = "item_uid";
+		// HB-0898: every holder links to item_provenance.id through this column; player_items.id is the row only.
+		constexpr std::string_view link_column = "item_provenance_id";
+		constexpr std::string_view provenance_key = "id";
 		constexpr std::string_view holder_column = "holder_kind";
 		const hb::shared::db::where by_character{{"character_id", character_id}};
-		const std::string uid_name(uid_column);
+		const std::string link_name(link_column);
+		const std::string key_name(provenance_key);
 
-		// Every id the character holds: its player_items guids, and the uids of its whole buy-back rows.
-		std::vector<value> uids;
-		const hb::shared::db::row_set bag = m_player_db.select_rows("player_items", {"guid"}, by_character);
+		// Every whole item the character holds: the links of its player_items rows and of its whole buy-back rows.
+		std::vector<value> links;
+		const hb::shared::db::row_set bag = m_player_db.select_rows("player_items", {link_name}, by_character);
 		if (m_player_db.last_failure().kind != hb::shared::db::failure_kind::none)
 		{
 			return false;
 		}
 		for (const hb::shared::db::row_set::row_view row : bag)
 		{
-			uids.emplace_back(row.int64(bag.column("guid")));
+			if (!row.is_null(bag.column(link_column)))
+			{
+				links.emplace_back(row.int64(bag.column(link_column)));
+			}
 		}
 		const hb::shared::db::row_set pooled =
-			m_gamedata_db.select_rows("buyback_history", {"id", uid_name}, by_character);
+			m_gamedata_db.select_rows("buyback_history", {"id", link_name}, by_character);
 		if (m_gamedata_db.last_failure().kind != hb::shared::db::failure_kind::none)
 		{
 			return false;
 		}
 		for (const hb::shared::db::row_set::row_view row : pooled)
 		{
-			if (row.is_null(pooled.column(uid_column)))
+			if (row.is_null(pooled.column(link_column)))
 			{
 				continue;
 			}
-			uids.emplace_back(row.int64(pooled.column(uid_column)));
+			links.emplace_back(row.int64(pooled.column(link_column)));
 			// the row would cascade with the character, but its key to provenance refuses the removal below first
 			if (m_gamedata_db.remove("buyback_history", {{"id", row.int64(pooled.column("id"))}}) < 0)
 			{
 				return false;
 			}
 		}
+		// HB-0898: the rows go before their provenance (the key is checked per statement); the character's delete
+		// would cascade them only after the provenance removal below had been refused.
+		if (m_player_db.remove("player_items", by_character) < 0)
+		{
+			return false;
+		}
 
-		// The provenance of those ids, and which of their item types is equipment.
+		// The provenance of those links, and which of their item types is equipment.
 		const hb::shared::db::row_set provenance =
-			uids.empty() ? hb::shared::db::row_set{}
-			             : m_player_db.select_rows("item_provenance", {uid_name, "item_id"}, {},
-			                                       hb::shared::db::one_of{uid_name, uids});
+			links.empty() ? hb::shared::db::row_set{}
+			              : m_player_db.select_rows("item_provenance", {key_name, "item_id"}, {},
+			                                        hb::shared::db::one_of{key_name, links});
 		if (m_player_db.last_failure().kind != hb::shared::db::failure_kind::none)
 		{
 			return false;
@@ -875,35 +887,38 @@ namespace hb::server::login
 					row.int64(defs.column("equip_position")) != static_cast<std::int64_t>(hb::shared::game::equip_position::none);
 			}
 		}
-		// An id another row still names (a dupe on the ground, in another pool, or quarantined) keeps its provenance as
-		// it stands: their keys point at it, and the world's verdict settles that copy.
+		// A provenance row another row still links to (a dupe on the ground, in another pool or bag, or quarantined)
+		// is kept as it stands: their keys point at it, and the world's verdict settles that copy.
 		std::unordered_set<std::int64_t> still_named;
-		if (!uids.empty())
+		if (!links.empty())
 		{
-			const std::array<std::pair<hb::shared::db::database*, std::string_view>, 3> referrers{
-				{{&m_gamedata_db, "ground_items"}, {&m_gamedata_db, "buyback_history"}, {&m_player_db, "item_quarantine"}}};
+			const std::array<std::pair<hb::shared::db::database*, std::string_view>, 4> referrers{
+				{{&m_gamedata_db, "ground_items"},
+				 {&m_gamedata_db, "buyback_history"},
+				 {&m_player_db, "item_quarantine"},
+				 {&m_player_db, "player_items"}}};
 			for (const auto& [db, table] : referrers)
 			{
 				const hb::shared::db::row_set named =
-					db->select_rows(std::string(table), {uid_name}, {}, hb::shared::db::one_of{uid_name, uids});
+					db->select_rows(std::string(table), {link_name}, {}, hb::shared::db::one_of{link_name, links});
 				if (db->last_failure().kind != hb::shared::db::failure_kind::none)
 				{
 					return false;
 				}
 				for (const hb::shared::db::row_set::row_view row : named)
 				{
-					still_named.insert(row.int64(named.column(uid_column)));
+					still_named.insert(row.int64(named.column(link_column)));
 				}
 			}
 		}
 		for (const hb::shared::db::row_set::row_view row : provenance)
 		{
-			const std::int64_t uid = row.int64(provenance.column(uid_column));
-			if (still_named.contains(uid))
+			const std::int64_t provenance_id = row.int64(provenance.column(provenance_key));
+			if (still_named.contains(provenance_id))
 			{
-				log::warning("character delete: item uid {} of character {} is still named by another row - its "
-				             "provenance is kept as it stands",
-				             uid, character_id);
+				log::warning("character delete: item provenance {} of character {} is still linked by another row - it is "
+				             "kept as it stands",
+				             provenance_id, character_id);
 				continue;
 			}
 			const auto kind = equipment.find(row.int64(provenance.column("item_id")));
@@ -912,8 +927,8 @@ namespace hb::server::login
 				keep ? m_player_db.update("item_provenance",
 				                          {{std::string(holder_column),
 				                            static_cast<std::int64_t>(hb::shared::game::item_holder::destroyed)}},
-				                          {{uid_name, uid}})
-				     : m_player_db.remove("item_provenance", {{uid_name, uid}});
+				                          {{key_name, provenance_id}})
+				     : m_player_db.remove("item_provenance", {{key_name, provenance_id}});
 			if (written < 0)
 			{
 				return false;

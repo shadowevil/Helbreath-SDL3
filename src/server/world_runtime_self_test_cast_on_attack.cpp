@@ -42,13 +42,13 @@ namespace hb::server
 		constexpr int bonus_effect_id = 990142;
 		constexpr int staff_item_id = 990141;
 		constexpr int ring_item_id = 990142;
-		constexpr std::uint64_t staff_guid = 0x6001;
-		constexpr std::uint64_t ring_guid = 0x6002;
-		constexpr std::uint64_t cast_ring_guid = 0x6003;
+		constexpr std::uint64_t staff_row_id = 0x6001;
+		constexpr std::uint64_t ring_row_id = 0x6002;
+		constexpr std::uint64_t cast_ring_row_id = 0x6003;
 		constexpr int cast_ring_item_id = 990143;
 		constexpr int sword_item_id = 990144;
 		constexpr int bolt_mana_cost = 7; // a cost a test pool can just meet or miss
-		constexpr std::uint64_t sword_guid = 0x6004;
+		constexpr std::uint64_t sword_row_id = 0x6004;
 		constexpr int missing_effect_id = 990199; // no item_effects row
 		constexpr int missing_spell_id = 990199;  // no spells row
 		constexpr int staff_and_wand_mastery_id = 6; // hb_world masteries 'staff_and_wand' (0050)
@@ -127,10 +127,10 @@ namespace hb::server
 		sim.m_clients.reserve(1);
 		client_session& player =
 			sim.self_test_enter_player(player_id, player_character, field->identity, centre.x, centre.y);
-		const auto wear = [&player](std::uint64_t guid, const item_definition& def)
+		const auto wear = [&player](std::uint64_t row_id, const item_definition& def)
 		{
 			net::inventory_item row;
-			row.guid = guid;
+			row.id = row_id;
 			row.item_id = static_cast<std::uint32_t>(def.id);
 			row.quantity = 1;
 			row.location = location_equipped;
@@ -138,8 +138,8 @@ namespace hb::server
 			row.current_durability = row.max_durability;
 			player.inventory.push_back(row);
 		};
-		wear(staff_guid, staff);
-		wear(ring_guid, ring);
+		wear(staff_row_id, staff);
+		wear(ring_row_id, ring);
 		npc placed = self_test_creature(target_guid, field->identity.id, centre.x + 1, centre.y);
 		placed.entity.set_faction(game::faction::enemy);
 		placed.max_hp = sturdy_hp;
@@ -289,7 +289,7 @@ namespace hb::server
 		check(pad_set && pad_cleared && on_pad == 0, "cast on attack: a swing into a no-damage zone casts nothing");
 
 		// 3d. The swing that breaks the staff is its last bolt; the broken staff then swings bare-handed, no bolt.
-		const auto staff_row = std::ranges::find(player.inventory, staff_guid, &net::inventory_item::guid);
+		const auto staff_row = std::ranges::find(player.inventory, staff_row_id, &net::inventory_item::id);
 		staff_row->current_durability = static_cast<std::uint16_t>(sim.m_combat.weapon_wear_per_hit);
 		const std::size_t breaking = swing(target.entity.id(), stance_combat);
 		check(staff_row->current_durability == 0 && breaking == 0,
@@ -315,11 +315,11 @@ namespace hb::server
 		cast_ring.effect_ids[0] = cast_effect_id;
 		rig.items.self_test_define(cast_ring);
 		staff_row->location = location_inventory;
-		wear(cast_ring_guid, cast_ring);
+		wear(cast_ring_row_id, cast_ring);
 		check(swing(target.entity.id(), stance_combat) == 0, "cast on attack: a ring carrying the effect casts nothing");
 		player.inventory.pop_back();
 		// re-found: the ring's push may have moved the bag
-		std::ranges::find(player.inventory, staff_guid, &net::inventory_item::guid)->location = location_equipped;
+		std::ranges::find(player.inventory, staff_row_id, &net::inventory_item::id)->location = location_equipped;
 
 		// 3f. The boot refusals, each over a catalog holding the one faulty item.
 		const auto refused = [&rig](const item_definition& def, const effect_definition& effect)
@@ -459,8 +459,8 @@ namespace hb::server
 		sword.equip_position = static_cast<int>(game::equip_position::right_hand);
 		sword.effect_ids[0] = game::no_item_effect;
 		rig.items.self_test_define(sword);
-		std::ranges::find(player.inventory, staff_guid, &net::inventory_item::guid)->location = location_inventory;
-		wear(sword_guid, sword);
+		std::ranges::find(player.inventory, staff_row_id, &net::inventory_item::id)->location = location_inventory;
+		wear(sword_row_id, sword);
 		const int sword_basic_before = hp_of(adjacent);
 		static_cast<void>(swing(adjacent, stance_combat, attack_type_basic));
 		const int sword_basic = sword_basic_before - hp_of(adjacent);
@@ -480,7 +480,7 @@ namespace hb::server
 		// 8. The bolt's mana (item_effects.mana_cost): enough mana bolts and pays exactly the shared, gear-saved cost
 		//    once; short of it the hit is melee and nothing is paid. Cost 0 (above) never touched the pool.
 		player.inventory.pop_back(); // the sword off
-		std::ranges::find(player.inventory, staff_guid, &net::inventory_item::guid)->location = location_equipped;
+		std::ranges::find(player.inventory, staff_row_id, &net::inventory_item::id)->location = location_equipped;
 		player.stats.intelligence = missile->required_int;
 		effect_definition costly = cast;
 		costly.mana_cost = bolt_mana_cost;
@@ -499,11 +499,11 @@ namespace hb::server
 		// The breaking swing: the staff is broken when the bolt would fire, so no bolt and no mana.
 		rig.items.self_test_define_effect(costly);
 		player.current_mp = bolt_cost + 1;
-		auto mana_staff = std::ranges::find(player.inventory, staff_guid, &net::inventory_item::guid);
+		auto mana_staff = std::ranges::find(player.inventory, staff_row_id, &net::inventory_item::id);
 		mana_staff->current_durability = static_cast<std::uint16_t>(sim.m_combat.weapon_wear_per_hit);
 		check(swing(adjacent, stance_combat) == 0 && player.current_mp == bolt_cost + 1,
 		      "cast on attack: the swing that breaks the staff fires no bolt and pays nothing");
-		mana_staff = std::ranges::find(player.inventory, staff_guid, &net::inventory_item::guid);
+		mana_staff = std::ranges::find(player.inventory, staff_row_id, &net::inventory_item::id);
 		mana_staff->current_durability = static_cast<std::uint16_t>(staff_durability);
 		mana_staff->location = location_equipped;
 

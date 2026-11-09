@@ -51,7 +51,7 @@ namespace hb::server::scripts
 		hook_id hook = hook_id::creature_after_spawn;
 		std::uint64_t seen = 0; // the reference field as it arrived: a target, else the number
 		std::uint64_t instance_calls = 0;
-		std::uint64_t subject = 0;          // the item guid, else the player, else the creature of the context
+		std::uint64_t subject = 0;          // the item's script key, else the player, else the creature of the context
 		std::int64_t cause = probe_absent;  // cause / reason / delivery / source / pool, as the enum's value
 		std::int64_t other = probe_absent;  // attacker / killer / victim / killed creature / target / map
 		std::int64_t base = probe_absent;   // the base_ value
@@ -280,9 +280,9 @@ namespace hb::server::scripts
 	template <typename hook_type>
 	[[nodiscard]] std::uint64_t probe_subject(const hook_type& hook)
 	{
-		if constexpr (requires { hook.item_guid; })
+		if constexpr (requires { hook.item_key; })
 		{
-			return hook.item_guid;
+			return hook.item_key;
 		}
 		else if constexpr (requires { hook.player_id; })
 		{

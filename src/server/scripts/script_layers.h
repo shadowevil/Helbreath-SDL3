@@ -21,7 +21,7 @@ namespace hb::server::scripts
 	// Which entity an instance belongs to, as a state file keys it (plan sect. 5a).
 	struct instance_key
 	{
-		// A creature's guid, an item's guid, a map's id; 0 for a world script's one instance.
+		// A creature's guid, an item's script key, a map's id; 0 for a world script's one instance.
 		std::uint64_t durable_id = 0;
 		// Whether the entity comes back after a reboot under that id: a fixed-spawn creature, an item, a map and
 		// the world do; a random spawn and a summon do not, so their instances keep no state.

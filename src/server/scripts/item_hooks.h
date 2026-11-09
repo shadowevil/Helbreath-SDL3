@@ -7,7 +7,8 @@
 #include <cstdint>
 
 // THE ITEM HOOKS (HB-0395, named by HB-0405; hook_catalogue.md sect. 5). Fired into one item instance's own table,
-// keyed by its guid; the player is the one holding it. end_chain only skips the later scripts.
+// keyed by its script key (world_runtime::script_key_of: a whole item's uiid, a stack's row id); the player is the one
+// holding it. end_chain only skips the later scripts.
 
 namespace hb::server::scripts
 {
@@ -19,7 +20,7 @@ namespace hb::server::scripts
 		static constexpr hook_family family = hook_family::item;
 		const hook_context& context;
 		const std::uint32_t player_id = 0;
-		const std::uint64_t item_guid = 0;
+		const std::uint64_t item_key = 0;
 		const int item_type_id = 0;
 		bool& cancel;
 	};
@@ -32,7 +33,7 @@ namespace hb::server::scripts
 		static constexpr hook_family family = hook_family::item;
 		const hook_context& context;
 		const std::uint32_t player_id = 0;
-		const std::uint64_t item_guid = 0;
+		const std::uint64_t item_key = 0;
 		const int item_type_id = 0;
 		bool& apply_effect;
 		bool& use_up;
@@ -46,7 +47,7 @@ namespace hb::server::scripts
 		static constexpr hook_family family = hook_family::item;
 		const hook_context& context;
 		const std::uint32_t player_id = 0;
-		const std::uint64_t item_guid = 0;
+		const std::uint64_t item_key = 0;
 		const int item_type_id = 0;
 		const int base_wear = 0;
 		int& wear;
@@ -59,7 +60,7 @@ namespace hb::server::scripts
 		static constexpr hook_family family = hook_family::item;
 		const hook_context& context;
 		const std::uint32_t player_id = 0;
-		const std::uint64_t item_guid = 0;
+		const std::uint64_t item_key = 0;
 		const int item_type_id = 0;
 	};
 
@@ -70,7 +71,7 @@ namespace hb::server::scripts
 		static constexpr hook_family family = hook_family::item;
 		const hook_context& context;
 		const std::uint32_t player_id = 0;
-		const std::uint64_t item_guid = 0;
+		const std::uint64_t item_key = 0;
 		const int item_type_id = 0;
 		const unequip_reason reason = unequip_reason::taken_off;
 	};

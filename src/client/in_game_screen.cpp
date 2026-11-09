@@ -130,6 +130,11 @@ namespace hb::client
 				send_spell_shop_open_request(guid, id);
 				return;
 			}
+			if (kind == game::offering_kind::warehouse)
+			{
+				send_warehouse_open_request(guid, id); // HB-0896: the window opens on the server's warehouse_open
+				return;
+			}
 			if (kind == game::offering_kind::citizenship)
 			{
 				ask_citizenship(guid, id);
@@ -396,7 +401,7 @@ namespace hb::client
 
 	void in_game_screen::mark_connection_lost()
 	{
-		m_dye_tool_guid = 0; // HB-0597: the pick dies with the link; the lost-connection notice says enough
+		m_dye_tool_row_id = 0; // HB-0597: the pick dies with the link; the lost-connection notice says enough
 		m_bobbers.clear();   // HB-0715: and the line; cleared first, so disarming sends no cancel down a dead link
 		end_fishing(false);
 		m_fishing_interrupt_hold = 0.0; // a held notice dies with the link too
@@ -1031,7 +1036,7 @@ namespace hb::client
 			break;
 		case hb::shared::net::notice_code::on_cooldown:
 			// an item use just sent names its item; any other cooldown (an object) keeps the general line
-			if (const panel_item* used = m_last_use_seconds > 0.0 ? find_owned_item_by_guid(m_last_use_guid) : nullptr;
+			if (const panel_item* used = m_last_use_seconds > 0.0 ? find_owned_item_by_row_id(m_last_use_row_id) : nullptr;
 			    used != nullptr)
 			{
 				const std::string name = item_text::instance_name(m_context.content, used->name, used->affix_id);
@@ -1246,6 +1251,22 @@ namespace hb::client
 			break;
 		case hb::shared::net::notice_code::brew_interrupted:
 			id = "world.notice.brew_interrupted";
+			break;
+		// HB-0896 warehouse (85-89): a refused store, take or expansion
+		case hb::shared::net::notice_code::warehouse_full:
+			id = "world.notice.warehouse_full";
+			break;
+		case hb::shared::net::notice_code::warehouse_no_stage:
+			id = "world.notice.warehouse_no_stage";
+			break;
+		case hb::shared::net::notice_code::warehouse_cannot_afford:
+			id = "world.notice.warehouse_cannot_afford";
+			break;
+		case hb::shared::net::notice_code::warehouse_bag_full:
+			id = "world.notice.warehouse_bag_full";
+			break;
+		case hb::shared::net::notice_code::warehouse_not_open:
+			id = "world.notice.warehouse_not_open";
 			break;
 		case hb::shared::net::notice_code::none:
 		default:
@@ -1483,7 +1504,7 @@ namespace hb::client
 	{
 		// The screen keeps polling through its fade-out; this marks the closed link as ours, not a drop.
 		m_connection_closed_on_purpose = true;
-		m_dye_tool_guid = 0; // HB-0597: leaving the world drops an armed dye pick
+		m_dye_tool_row_id = 0; // HB-0597: leaving the world drops an armed dye pick
 		cancel_placing_object(false);
 		end_fishing(false); // HB-0715: and an armed rod
 		m_connection.close();
@@ -1899,7 +1920,7 @@ namespace hb::client
 		// a held item that left the bag (consumed, dropped, sold) is let go (HB-0834)
 		if (bag_reservations& held = m_dialogs.broker().reservations(); !held.empty())
 		{
-			held.release_absent([this](std::uint64_t guid) { return find_owned_item_by_guid(guid) != nullptr; });
+			held.release_absent([this](std::uint64_t row_id) { return find_owned_item_by_row_id(row_id) != nullptr; });
 		}
 		if (auto* inv = m_dialogs.find_as<inventory_dialog>(dialog_id::inventory))
 		{
@@ -1921,6 +1942,23 @@ namespace hb::client
 			// The user closed the shop window: leave the keeper. Server ends clear the guid first.
 			send_npc_leave_request(m_shop_npc_guid);
 			clear_shop_state();
+		}
+		// HB-0896: the warehouse follows the shop - the live sex for the icons; a window the user closed leaves the keeper
+		if (auto* warehouse = m_dialogs.find_as<warehouse_dialog>(dialog_id::warehouse))
+		{
+			warehouse->set_wearer_sex(m_player.look().sex);
+			// a bag opened over the warehouse goes beside it: the player stores by double-clicking bag items
+			dialog* bag = m_dialogs.find(dialog_id::inventory);
+			if (bag != nullptr && !m_bag_was_open_for_warehouse)
+			{
+				bag->place_clear_of(warehouse->drawn_bounds(m_context), m_context);
+			}
+			m_bag_was_open_for_warehouse = bag != nullptr;
+		}
+		else if (m_warehouse_npc_guid != 0)
+		{
+			send_npc_leave_request(m_warehouse_npc_guid);
+			close_warehouse();
 		}
 		// HB-0629: the path window closed (the X, Escape, or a result): leave the NPC. Server ends clear the guid first.
 		if (m_path_npc_guid != 0 && !m_dialogs.is_open(dialog_id::path_choice))
@@ -2038,7 +2076,7 @@ namespace hb::client
 		m_pending_drop_seconds = std::max(0.0, m_pending_drop_seconds - step_seconds);
 		if (m_pending_drop_seconds <= 0.0)
 		{
-			m_pending_drop_sound_guid = 0; // no snapshot proved it in time: the drop was refused or lost
+			m_pending_drop_sound_row_id = 0; // no snapshot proved it in time: the drop was refused or lost
 		}
 		m_last_use_seconds = std::max(0.0, m_last_use_seconds - step_seconds);
 		for (pending_use_gulp& use : m_pending_use_gulps)

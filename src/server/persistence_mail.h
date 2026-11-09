@@ -63,10 +63,10 @@ namespace hb::server
 	[[nodiscard]] write_op mail_letter_remove(std::int64_t letter_id);
 	// Every attachment of a letter at once (player_items where mail_letter_id = letter_id), absolute values.
 	[[nodiscard]] write_op mail_attachments_update(std::int64_t letter_id, hb::shared::db::fields values);
-	// One attachment row, only while it is still in that letter (guid, mail_letter_id and location 3 all match): a
+	// One attachment row, only while it is still in that letter (row id, mail_letter_id and location 3 all match): a
 	// stale take matches no row, and must_match refuses its whole unit.
-	[[nodiscard]] write_op mail_item_row_update(std::uint64_t guid, std::int64_t letter_id, hb::shared::db::fields values);
-	[[nodiscard]] write_op mail_item_row_remove(std::uint64_t guid, std::int64_t letter_id);
+	[[nodiscard]] write_op mail_item_row_update(std::uint64_t row_id, std::int64_t letter_id, hb::shared::db::fields values);
+	[[nodiscard]] write_op mail_item_row_remove(std::uint64_t row_id, std::int64_t letter_id);
 
 	// The columns a letter is read with, and the item columns its attachments are read with.
 	[[nodiscard]] const std::vector<std::string>& mail_letter_columns();

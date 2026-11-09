@@ -99,10 +99,10 @@ namespace hb::server
 		constexpr std::uint32_t player_id = 0x7F000645;
 		constexpr std::int64_t player_character = 90'645;
 		constexpr std::int64_t player_account = 90'646;
-		constexpr std::int64_t minted_guid_floor = 645'000;
+		constexpr std::int64_t minted_row_id_floor = 645'000;
 		constexpr std::uint16_t test_profession = 250;      // outside every seeded professions id
 		constexpr int pick_id = 990'645;                     // outside every seeded item id
-		constexpr std::uint64_t pick_guid = 990'645;
+		constexpr std::uint64_t pick_row_id = 990'645;
 		constexpr std::int64_t node_type = 990'645;          // outside every seeded gameobjects id
 		constexpr std::uint16_t node_display = 1;            // any art id: nothing draws in a test
 		constexpr int required_skill = 10;
@@ -122,7 +122,7 @@ namespace hb::server
 			return check.ok();
 		}
 		world_runtime& sim = *rig.sim;
-		static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
+		static_cast<void>(sim.m_item_ids.self_test_seed(minted_row_id_floor));
 		sim.m_now_seconds = now;
 		sim.m_clients.reserve(1); // held by reference below
 		sim.m_profession_roster.push_back(profession_definition{.id = test_profession,
@@ -300,7 +300,7 @@ namespace hb::server
 		check(notice_sent(mark, net::notice_code::profession_tool_required) && hits_left() == hits_to_deplete,
 		      "professions: no tool equipped is refused with profession_tool_required");
 		net::inventory_item held_pick;
-		held_pick.guid = pick_guid;
+		held_pick.id = pick_row_id;
 		held_pick.item_id = static_cast<decltype(held_pick.item_id)>(pick_id);
 		held_pick.location = location_inventory;
 		held_pick.max_durability = static_cast<std::uint16_t>(pick_durability);
@@ -310,7 +310,7 @@ namespace hb::server
 		sim.handle_resource_strike(player, strike, now, impact_delay);
 		check(notice_sent(mark, net::notice_code::profession_tool_required) && hits_left() == hits_to_deplete,
 		      "professions: the tool in the bag, not equipped, is refused with profession_tool_required");
-		find_inventory_item(player, pick_guid)->location = location_equipped;
+		find_inventory_item(player, pick_row_id)->location = location_equipped;
 		mark = player.conn.queued_bytes().size();
 		sim.handle_resource_strike(player, strike, now, impact_delay);
 		check(notice_sent(mark, net::notice_code::profession_not_learned) && hits_left() == hits_to_deplete,
@@ -352,13 +352,13 @@ namespace hb::server
 		      "professions: a cancelled strike resolves cancelled, spends no hit and gains nothing");
 		mark = player.conn.queued_bytes().size();
 		sim.handle_resource_strike(player, strike, now, impact_delay);
-		find_inventory_item(player, pick_guid)->location = location_inventory; // unequipped mid-swing
+		find_inventory_item(player, pick_row_id)->location = location_inventory; // unequipped mid-swing
 		sim.flush_pending_swing(player.entity.id(), now + impact_delay);
 		const std::optional<net::swing_resolution> unarmed = resolution_of(mark);
 		check(unarmed.has_value() && unarmed->outcome == net::swing_outcome::missed &&
 		          hits_left() == hits_to_deplete && learned_profession(player, test_profession)->progress == 0,
 		      "professions: a tool taken off before the impact misses: the gates are judged again at the impact");
-		find_inventory_item(player, pick_guid)->location = location_equipped;
+		find_inventory_item(player, pick_row_id)->location = location_equipped;
 		// The harvest roll is the first draw after a seed: find a seed whose first draw lands (or misses) at gap 0.
 		const auto seed_harvest = [&sim](bool succeed)
 		{
@@ -392,7 +392,7 @@ namespace hb::server
 		          learned->progress == game::profession_progress_scale &&
 		          player.professions_unsent && player.professions_unsaved.contains(test_profession),
 		      "professions: a swing that drops nothing lands with damage 0, spends no charge and still gains 100 hundredths");
-		check(find_inventory_item(player, pick_guid)->current_durability == pick_durability,
+		check(find_inventory_item(player, pick_row_id)->current_durability == pick_durability,
 		      "professions: the first strike does not wear the tool");
 
 		// A swing that drops: damage 1, one charge spent.
@@ -401,7 +401,7 @@ namespace hb::server
 		strike_to_impact(now);
 		check(strike_landed(mark) && hits_left() == hits_to_deplete - 1 && gems_and_ore_on_ground() == ground_before_miss + 1,
 		      "professions: a swing that drops lands (damage 1), spends one charge and leaves its item");
-		check(find_inventory_item(player, pick_guid)->current_durability == pick_durability - game::profession_tool_wear,
+		check(find_inventory_item(player, pick_row_id)->current_durability == pick_durability - game::profession_tool_wear,
 		      "professions: the second strike wears the tool by one");
 
 		// 4b. THE GEM DROP (HB-0662): a certain chance drops the table's item on the miner's own tile; chance 0 drops none.
@@ -485,7 +485,7 @@ namespace hb::server
 		          learned->progress == static_cast<std::uint32_t>(game::profession_gain_floor_percent),
 		      "professions: a strike at gap 120 gains the floor of 10 hundredths");
 		check(strike_landed(mark) && hits_left() == hits_to_deplete - 2 &&
-		          find_inventory_item(player, pick_guid)->current_durability == pick_durability - game::profession_tool_wear,
+		          find_inventory_item(player, pick_row_id)->current_durability == pick_durability - game::profession_tool_wear,
 		      "professions: the third strike drops again (second charge) and does not wear the tool");
 
 		// 6. DEPLETION: the last hit kills the node, frees its tile and holds the area's slot for the delay.
@@ -497,7 +497,7 @@ namespace hb::server
 		          !tiles->is_object_blocked(centre.x + 1, centre.y) && sim.m_resource_areas.front().alive.empty() &&
 		          sim.m_resource_areas.front().respawn_due.size() == 1,
 		      "professions: the last hit kills the node (killed 1), unblocks its tile and holds the slot");
-		check(find_inventory_item(player, pick_guid)->current_durability == pick_durability - 2 * game::profession_tool_wear,
+		check(find_inventory_item(player, pick_row_id)->current_durability == pick_durability - 2 * game::profession_tool_wear,
 		      "professions: the fourth strike wears the tool again (one wear per two strikes)");
 		mark = player.conn.queued_bytes().size();
 		sim.handle_resource_strike(player, strike, now, impact_delay);

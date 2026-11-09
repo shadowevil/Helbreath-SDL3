@@ -102,6 +102,16 @@ namespace hb::shared::db
 		std::string column;
 	};
 
+	// One column of a read's ORDER BY (HB-0897), mapped onto Schemata's OrderBy.
+	struct order_term
+	{
+		std::string column;
+		bool descending = false;
+	};
+
+	// A read's ORDER BY, first column first. Empty is the model table's primary key (the default).
+	using row_order = std::vector<order_term>;
+
 	// A bounded delete's batch (R47): at most `limit` rows (0 is refused), taken in `order` ascending, first column
 	// first. Empty `order` is the primary key; otherwise it must end on the primary key, so which rows go is decided -
 	// remove() refuses any other order (-1, logged).
@@ -466,7 +476,7 @@ namespace hb::shared::db
 		// What every counting call (insert, update, remove, count, max_of, ...) answers when it failed.
 		static constexpr std::int64_t failed_call = -1;
 
-		// The generated id of an insert that leaves an AUTO_INCREMENT key out (characters.id, player_items.guid); after
+		// The generated id of an insert that leaves an AUTO_INCREMENT key out (characters.id, player_items.id); after
 		// any other insert it is unspecified - test only for -1, which is failure.
 		std::int64_t insert(const std::string& table, const fields& values);
 
@@ -515,27 +525,31 @@ namespace hb::shared::db
 		// The read, as one row_set ordered by the model table's primary key. An empty columns list is every column of
 		// the model's table, in the model's order: resolve each by name once. Empty on none or on failure (the log
 		// says which).
+		// A non-empty `order` (HB-0897) replaces the key order on every read below; the caller names a unique one.
 		[[nodiscard]] row_set select_rows(const std::string& table, const std::vector<std::string>& columns,
-		                                  const where& condition, int limit = 0);
+		                                  const where& condition, int limit = 0, const row_order& order = {});
 
 		// The same read handed to `visit` a row at a time, text and blobs as views (no copy). Rows visited, or -1 on
 		// failure - an exception out of `visit` included.
 		std::int64_t for_each_row(const std::string& table, const std::vector<std::string>& columns,
-		                          const where& condition, const row_visitor& visit, int limit = 0);
+		                          const where& condition, const row_visitor& visit, int limit = 0,
+		                          const row_order& order = {});
 
 		// The two reads with a range besides the equalities: `condition` AND `range.column < range.bound`.
 		[[nodiscard]] row_set select_rows(const std::string& table, const std::vector<std::string>& columns,
-		                                  const where& condition, const less_than& range, int limit = 0);
+		                                  const where& condition, const less_than& range, int limit = 0,
+		                                  const row_order& order = {});
 		std::int64_t for_each_row(const std::string& table, const std::vector<std::string>& columns,
 		                          const where& condition, const less_than& range, const row_visitor& visit,
-		                          int limit = 0);
+		                          int limit = 0, const row_order& order = {});
 
 		// The two reads with an IN list besides the equalities: `condition` AND `list.column IN (list.values)`.
 		[[nodiscard]] row_set select_rows(const std::string& table, const std::vector<std::string>& columns,
-		                                  const where& condition, const one_of& list, int limit = 0);
+		                                  const where& condition, const one_of& list, int limit = 0,
+		                                  const row_order& order = {});
 		std::int64_t for_each_row(const std::string& table, const std::vector<std::string>& columns,
 		                          const where& condition, const one_of& list, const row_visitor& visit,
-		                          int limit = 0);
+		                          int limit = 0, const row_order& order = {});
 
 		// The join's rows `condition` matches (its columns named "<alias>.<column>"), one statement. Cells are typed by
 		// the model on a side in this view's schema, otherwise by Schemata. Empty on none or on failure (logged).
@@ -605,15 +619,16 @@ namespace hb::shared::db
 		template <class visitor>
 		std::int64_t read(schemata::driver::Connection& live, const std::string& table,
 		                  const std::vector<std::string>& columns, const schemata::RowFilter& filter, int limit,
-		                  const visitor& visit);
+		                  const row_order& order, const visitor& visit);
 
 		// select_rows' body over a built filter, shared by its two forms.
 		[[nodiscard]] row_set select_filtered(const std::string& table, const std::vector<std::string>& columns,
-		                                      const schemata::RowFilter& filter, int limit);
+		                                      const schemata::RowFilter& filter, int limit, const row_order& order);
 
 		// for_each_row's body over a built filter, shared by its two forms.
 		std::int64_t for_each_filtered(const std::string& table, const std::vector<std::string>& columns,
-		                               const schemata::RowFilter& filter, const row_visitor& visit, int limit);
+		                               const schemata::RowFilter& filter, const row_visitor& visit, int limit,
+		                               const row_order& order);
 
 		connection& m_owner;
 		schema_kind m_kind = schema_kind::world;

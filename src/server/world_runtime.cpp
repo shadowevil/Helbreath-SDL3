@@ -790,6 +790,14 @@ namespace hb::server
 			return 1;
 		}
 		adopt_ground_items(); // HB-0885 / HB-0892: after the ledger, which names the types made whole at this boot
+		// HB-0898: the stack rule held over every player_items row before anyone enters; a failed read refuses the boot
+		database_row_source sweep_source(player, gamedata);
+		if (!sweep_item_links(sweep_source))
+		{
+			m_game_listener.close();
+			m_interserver_listener.close();
+			return 1;
+		}
 		audit_placeable_items();
 		load_placed_objects(player); // HB-0660: the campfires placed before the restart that have not yet expired
 		null_dead_affix_ids(); // HB-0840 F.10: an affix deleted while the server was down leaves no id behind

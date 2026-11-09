@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 #include <type_traits>
 
@@ -17,6 +18,7 @@ namespace hb::client
 
 	class font;
 	class font_cache;
+	struct screen_context;
 	class sound_manager;
 	class sprite;
 	namespace tooltip_style
@@ -192,6 +194,15 @@ namespace hb::client
 	void draw_kit_button(renderer& target, sprite& buttons, const kit_button_faces& faces, const rect& area,
 	                     std::string_view label, bool hovered, bool pressed, kit_button_role role);
 
+	// HB-0896: a price a kit_button carries inside its frame (Expand, a shop's Buy, a repair): the currency item's icon
+	// and the amount, in the kit gold ink (red when the bag cannot cover it), right-aligned with the label at the left.
+	struct kit_button_cost
+	{
+		std::uint32_t currency_item_id = 0;
+		std::string_view amount; // the formatted amount; the caller keeps it alive across the call
+		bool affordable = true;
+	};
+
 	// HB-0618: the kit's text button - one control for every kit text button, its differences properties (the frame
 	// width, the role, enabled). Its rect is always its frame's own size (a re-bake never
 	// strands a literal), its pointer state is press_state, and it fires on the kit's one activation
@@ -260,9 +271,20 @@ namespace hb::client
 		void render(renderer& target, sprite& buttons, const kit_button_faces& faces, std::string_view label) const;
 		// a button with one label face
 		void render(renderer& target, sprite& buttons, font& label_font, std::string_view label) const;
+		// HB-0896, the cost property: the label at the left, the price at the right inside one frame. Disabled, the
+		// button draws its greyed label alone, with no price (the offer is gone).
+		void render_with_cost(renderer& target, screen_context& ctx, sprite& buttons, font& label_font,
+		                      std::string_view label, const kit_button_cost& cost) const;
+		// the smallest kit preset that holds the label, the gap and the price (set it with set_width when the price changes)
+		[[nodiscard]] static ui_widgets::button_width costed_width(screen_context& ctx, font& label_font,
+		                                                           std::string_view label, const kit_button_cost& cost);
 
 	private:
 		[[nodiscard]] static ui_widgets::button_size clamp_size(ui_widgets::button_size size);
+		// the frame in its current state and the label (centred, or at the left for a costed button); records the
+		// widget for the agent bridge - the one draw render and render_with_cost share
+		void draw_frame_and_label(renderer& target, sprite& buttons, font& label_font, std::string_view label,
+		                          bool label_centred) const;
 
 		ui_widgets::button_size m_size = ui_widgets::button_preset_size(ui_widgets::button_width::l);
 		kit_button_role m_role = kit_button_role::secondary;

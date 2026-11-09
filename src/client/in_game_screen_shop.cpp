@@ -43,20 +43,20 @@ namespace hb::client
 		                      });
 		// selling a STACK opens the amount picker first (how many?); a single item sells at once. The shop's
 		// own sell-confirm (when not skipped) has already run by the time this terminal handler fires.
-		shop->set_sell_handler([this](std::uint64_t guid)
+		shop->set_sell_handler([this](std::uint64_t row_id)
 		                       {
-			                       if (refuse_held_item(guid))
+			                       if (refuse_held_item(row_id))
 			                       {
 				                       return; // another window holds it (HB-0834)
 			                       }
-			                       if (item_free_quantity(guid) > 1)
+			                       if (item_free_quantity(row_id) > 1)
 			                       {
-				                       open_sell_quantity(guid);
+				                       open_sell_quantity(row_id);
 				                       return;
 			                       }
-			                       send_shop_sell_request(guid, 1);
+			                       send_shop_sell_request(row_id, 1);
 		                       });
-		shop->set_held_refusal_handler([this](std::uint64_t guid) { static_cast<void>(refuse_held_item(guid, true)); });
+		shop->set_held_refusal_handler([this](std::uint64_t row_id) { static_cast<void>(refuse_held_item(row_id, true)); });
 		shop->set_sell_refused_handler([this]() { show_local_notice("world.notice.not_sellable", status_kind::warning); });
 		shop->set_repair_not_needed_handler([this]() { show_local_notice("feed.repair_not_needed", status_kind::warning); });
 		shop->set_buyback_handler([this](int sold_index)
@@ -67,15 +67,15 @@ namespace hb::client
 					                          m_shop_sold[static_cast<std::size_t>(sold_index)].buyback_id);
 			                          }
 		                          });
-		shop->set_repair_handler([this](std::uint64_t guid) { send_shop_repair_request(guid, false); });
+		shop->set_repair_handler([this](std::uint64_t row_id) { send_shop_repair_request(row_id, false); });
 		shop->set_repair_all_handler([this]() { send_shop_repair_request(0, true); });
 		// the sell confirm shows the real dropped item + the open shop's exact offer for the units a sale sends (the
 		// whole stack less the units windows hold, HB-0834; the server credits unit_offer x quantity); no offer row
 		// reads as a refusal
 		shop->set_sell_item_resolver(
-			[this](std::uint64_t guid, panel_item& out, int& sale)
+			[this](std::uint64_t row_id, panel_item& out, int& sale)
 			{
-				const panel_item* owned = find_owned_item_by_guid(guid);
+				const panel_item* owned = find_owned_item_by_row_id(row_id);
 				if (owned == nullptr)
 				{
 					return false;
@@ -83,16 +83,16 @@ namespace hb::client
 				out = *owned;
 				const int unit_offer = owned->shop_offer.value_or(0);
 				out.sellable = unit_offer > 0;
-				out.quantity = std::max(1, item_free_quantity(guid)); // the price below matches what is sold
+				out.quantity = std::max(1, item_free_quantity(row_id)); // the price below matches what is sold
 				sale = unit_offer * out.quantity;
 				return true;
 			});
 		// the repair slot reads the live instance wear; sell_price rides on the panel_item so the dialog's
 		// shared-formula cost read-out is exactly what the server debits
 		shop->set_repair_resolver(
-			[this](std::uint64_t guid, panel_item& out, int& cur, int& max)
+			[this](std::uint64_t row_id, panel_item& out, int& cur, int& max)
 			{
-				const panel_item* owned = find_owned_item_by_guid(guid);
+				const panel_item* owned = find_owned_item_by_row_id(row_id);
 				if (owned == nullptr)
 				{
 					return false;
@@ -220,6 +220,7 @@ namespace hb::client
 			entry.item = make_catalog_item(row.item_id, static_cast<int>(row.quantity));
 			// HB-0840: the sold copy's affix names and tips the row; the buy-back price stays what was paid
 			entry.item.apply_affix_block(row.affix, 0);
+			entry.item.uiid = row.uiid;
 			entry.sale_value = row.sale_value;
 			entry.item.shop_buy_price = hb::shared::game::shop_buyback_price(row.sale_value, m_shop_rates);
 			sold.push_back(std::move(entry));
@@ -254,25 +255,25 @@ namespace hb::client
 		m_repair_all_cost = static_cast<int>(std::min(repair_total, display_cap));
 	}
 
-	void in_game_screen::open_sell_quantity(std::uint64_t guid)
+	void in_game_screen::open_sell_quantity(std::uint64_t row_id)
 	{
-		m_pending_sell_guid = guid;
+		m_pending_sell_row_id = row_id;
 		m_dialogs.open(dialog_id::quantity);
 		if (auto* picker = m_dialogs.find_as<quantity_dialog>(dialog_id::quantity))
 		{
 			picker->set_on_result([this](bool confirmed, int quantity) { on_sell_quantity(confirmed, quantity); });
-			picker->configure(std::string(lang::get("shop.sell_quantity_prompt")), item_free_quantity(guid),
+			picker->configure(std::string(lang::get("shop.sell_quantity_prompt")), item_free_quantity(row_id),
 			                  std::string(lang::get("shop.sell_quantity_confirm")));
 		}
 	}
 
 	void in_game_screen::on_sell_quantity(bool confirmed, int quantity)
 	{
-		if (confirmed && m_pending_sell_guid != 0 && quantity > 0)
+		if (confirmed && m_pending_sell_row_id != 0 && quantity > 0)
 		{
-			send_shop_sell_request(m_pending_sell_guid, quantity);
+			send_shop_sell_request(m_pending_sell_row_id, quantity);
 		}
-		m_pending_sell_guid = 0;
+		m_pending_sell_row_id = 0;
 	}
 
 	void in_game_screen::send_shop_open_request(std::uint32_t npc_guid, std::uint32_t offering_id)
@@ -305,7 +306,7 @@ namespace hb::client
 		queue_pending_purchase(static_cast<std::uint32_t>(item_id), request.quantity);
 	}
 
-	void in_game_screen::send_shop_sell_request(std::uint64_t guid, int quantity)
+	void in_game_screen::send_shop_sell_request(std::uint64_t row_id, int quantity)
 	{
 		if (!m_networked || m_shop_npc_guid == 0)
 		{
@@ -313,8 +314,8 @@ namespace hb::client
 		}
 		hb::shared::net::shop_sell_request request;
 		request.npc_guid = m_shop_npc_guid;
-		request.guid = guid;
-		const int free_units = item_free_quantity(guid);
+		request.row_id = row_id;
+		const int free_units = item_free_quantity(row_id);
 		if (free_units <= 0)
 		{
 			return; // every unit is held by a window (HB-0834): nothing to sell
@@ -342,7 +343,7 @@ namespace hb::client
 		}
 	}
 
-	void in_game_screen::send_shop_repair_request(std::uint64_t guid, bool repair_all)
+	void in_game_screen::send_shop_repair_request(std::uint64_t row_id, bool repair_all)
 	{
 		if (!m_networked || m_shop_npc_guid == 0)
 		{
@@ -350,7 +351,7 @@ namespace hb::client
 		}
 		hb::shared::net::shop_repair_request request;
 		request.npc_guid = m_shop_npc_guid;
-		request.guid = guid;
+		request.row_id = row_id;
 		request.repair_all = repair_all ? 1 : 0;
 		m_connection.queue(request.serialize());
 	}
@@ -372,10 +373,10 @@ namespace hb::client
 		{
 			if (row.sellable != 0 && row.unit_offer < 0)
 			{
-				hb::log::warning("shop_sell_offers: negative offer {} for guid {}; shown as refused", row.unit_offer,
-				                 row.guid);
+				hb::log::warning("shop_sell_offers: negative offer {} for row_id {}; shown as refused", row.unit_offer,
+				                 row.row_id);
 			}
-			m_shop_sell_offers[row.guid] = row.sellable != 0 ? std::max(0, static_cast<int>(row.unit_offer)) : 0;
+			m_shop_sell_offers[row.row_id] = row.sellable != 0 ? std::max(0, static_cast<int>(row.unit_offer)) : 0;
 		}
 		apply_shop_sell_offers();
 	}
@@ -384,7 +385,7 @@ namespace hb::client
 	{
 		for (panel_item& owned : m_owned_items)
 		{
-			const auto offer = m_shop_sell_offers.find(owned.guid);
+			const auto offer = m_shop_sell_offers.find(owned.row_id);
 			if (m_shop_npc_guid != 0 && offer != m_shop_sell_offers.end())
 			{
 				owned.shop_offer = offer->second;

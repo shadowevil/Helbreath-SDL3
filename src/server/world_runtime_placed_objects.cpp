@@ -118,11 +118,11 @@ namespace hb::server
 			return; // a corpse places nothing, and nobody places while at a station (HB-0661)
 		}
 		// The item must be held in the bag and fire a placing effect: anything else is a forged request.
-		const auto held = find_inventory_item(session, request.item_guid);
+		const auto held = find_inventory_item(session, request.item_row_id);
 		if (held == session.inventory.end() || held->location != location_inventory)
 		{
-			log::warning("place: character {} named item guid {}, which is not in their bag (dropped)",
-			             session.character_id, request.item_guid);
+			log::warning("place: character {} named item row {}, which is not in their bag (dropped)",
+			             session.character_id, request.item_row_id);
 			return;
 		}
 		const item_definition* def = m_items.definition_of(static_cast<int>(held->item_id));
@@ -130,8 +130,8 @@ namespace hb::server
 			def != nullptr ? m_items.effect_fired_on(*def, game::effect_trigger::on_item_use) : nullptr;
 		if (effect == nullptr || static_cast<game::item_effect>(effect->kind) != game::item_effect::places_gameobject)
 		{
-			log::warning("place: character {} named item guid {}, which places nothing (dropped)", session.character_id,
-			             request.item_guid);
+			log::warning("place: character {} named item row {}, which places nothing (dropped)", session.character_id,
+			             request.item_row_id);
 			return;
 		}
 		if (refuse_unlearned_placement(session, *def))

@@ -510,7 +510,7 @@ namespace hb::shared::net
 		// one owned item's per-instance state (the definition rides the items cache; see inventory_item)
 		void write_inventory_item(payload_writer& writer, const inventory_item& item)
 		{
-			writer.write_u64(item.guid);
+			writer.write_u64(item.id);
 			writer.write_u32(item.item_id);
 			writer.write_u32(item.quantity);
 			writer.write_u8(item.location);
@@ -524,11 +524,12 @@ namespace hb::shared::net
 			writer.write_u16(item.color_id); // appended (HB-0597)
 			write_affix_block(writer, item.affix); // appended (HB-0840)
 			writer.write_i32(item.unit_value);
+			writer.write_u32(item.uiid); // appended (HB-0898)
 		}
 
 		void read_inventory_item(payload_reader& reader, inventory_item& item)
 		{
-			item.guid = reader.read_u64();
+			item.id = reader.read_u64();
 			item.item_id = reader.read_u32();
 			item.quantity = reader.read_u32();
 			item.location = reader.read_u8();
@@ -542,6 +543,7 @@ namespace hb::shared::net
 			item.color_id = reader.read_u16();
 			read_affix_block(reader, item.affix);
 			item.unit_value = reader.read_i32();
+			item.uiid = reader.read_u32();
 		}
 
 		// the buy-back pool list (shop_open and shop_state carry the identical shape)
@@ -556,6 +558,7 @@ namespace hb::shared::net
 				writer.write_u32(sold[i].quantity);
 				writer.write_i32(sold[i].sale_value);
 				write_affix_block(writer, sold[i].affix); // appended (HB-0840)
+				writer.write_u32(sold[i].uiid);           // appended (HB-0898)
 			}
 		}
 
@@ -572,6 +575,7 @@ namespace hb::shared::net
 				row.quantity = reader.read_u32();
 				row.sale_value = reader.read_i32();
 				read_affix_block(reader, row.affix);
+				row.uiid = reader.read_u32();
 				sold.push_back(row);
 			}
 			return sold;
@@ -1749,7 +1753,7 @@ namespace hb::shared::net
 	{
 		payload_writer writer(id);
 		writer.write_u32(npc_guid);
-		writer.write_u64(guid);
+		writer.write_u64(row_id);
 		writer.write_u32(quantity);
 		return writer.take();
 	}
@@ -1759,7 +1763,7 @@ namespace hb::shared::net
 		return read_message<shop_sell_request>(received, [](payload_reader& reader, auto& request)
 		{
 			request.npc_guid = reader.read_u32();
-			request.guid = reader.read_u64();
+			request.row_id = reader.read_u64();
 			request.quantity = reader.read_u32();
 		});
 	}
@@ -1785,7 +1789,7 @@ namespace hb::shared::net
 	{
 		payload_writer writer(id);
 		writer.write_u32(npc_guid);
-		writer.write_u64(guid);
+		writer.write_u64(row_id);
 		writer.write_u8(repair_all);
 		return writer.take();
 	}
@@ -1795,7 +1799,7 @@ namespace hb::shared::net
 		return read_message<shop_repair_request>(received, [](payload_reader& reader, auto& request)
 		{
 			request.npc_guid = reader.read_u32();
-			request.guid = reader.read_u64();
+			request.row_id = reader.read_u64();
 			request.repair_all = reader.read_u8();
 		});
 	}
@@ -1825,7 +1829,7 @@ namespace hb::shared::net
 		writer.write_u16(static_cast<std::uint16_t>(offers.size()));
 		for (const shop_sell_offer_row& row : offers)
 		{
-			writer.write_u64(row.guid);
+			writer.write_u64(row.row_id);
 			writer.write_i32(row.unit_offer);
 			writer.write_u8(row.sellable);
 		}
@@ -1849,7 +1853,7 @@ namespace hb::shared::net
 			for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
 			{
 				shop_sell_offer_row row;
-				row.guid = reader.read_u64();
+				row.row_id = reader.read_u64();
 				row.unit_offer = reader.read_i32();
 				row.sellable = reader.read_u8();
 				offers_message.offers.push_back(row);
@@ -2389,7 +2393,7 @@ namespace hb::shared::net
 	{
 		payload_writer writer(id);
 		writer.write_u64(letter_id);
-		writer.write_u64(item_guid);
+		writer.write_u64(item_row_id);
 		return writer.take();
 	}
 
@@ -2398,7 +2402,7 @@ namespace hb::shared::net
 		return read_exact_message<mail_take_request>(received, [](payload_reader& reader, auto& value)
 		{
 			value.letter_id = reader.read_u64();
-			value.item_guid = reader.read_u64();
+			value.item_row_id = reader.read_u64();
 			return true;
 		});
 	}
@@ -2426,11 +2430,11 @@ namespace hb::shared::net
 		writer.write_string(subject);
 		writer.write_string(body);
 		write_i64(writer, gold);
-		const std::size_t count = std::min(item_guids.size(), max_mail_attachments);
+		const std::size_t count = std::min(item_row_ids.size(), max_mail_attachments);
 		writer.write_u8(static_cast<std::uint8_t>(count));
 		for (std::size_t index = 0; index < count; ++index)
 		{
-			writer.write_u64(item_guids[index]);
+			writer.write_u64(item_row_ids[index]);
 		}
 		writer.write_u8(as_gm);
 		return writer.take();
@@ -2449,10 +2453,10 @@ namespace hb::shared::net
 			{
 				return false;
 			}
-			value.item_guids.reserve(count);
+			value.item_row_ids.reserve(count);
 			for (std::size_t index = 0; index < count; ++index)
 			{
-				value.item_guids.push_back(reader.read_u64());
+				value.item_row_ids.push_back(reader.read_u64());
 			}
 			value.as_gm = reader.read_u8();
 			return value.as_gm <= 1;
@@ -2680,7 +2684,7 @@ namespace hb::shared::net
 	message place_gameobject_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u64(item_guid);
+		writer.write_u64(item_row_id);
 		writer.write_u16(static_cast<std::uint16_t>(x));
 		writer.write_u16(static_cast<std::uint16_t>(y));
 		return writer.take();
@@ -2690,7 +2694,7 @@ namespace hb::shared::net
 	{
 		return read_exact_message<place_gameobject_request>(received, [](payload_reader& reader, auto& value)
 		{
-			value.item_guid = reader.read_u64();
+			value.item_row_id = reader.read_u64();
 			value.x = static_cast<std::int16_t>(reader.read_u16());
 			value.y = static_cast<std::int16_t>(reader.read_u16());
 			return true;
@@ -2948,7 +2952,7 @@ namespace hb::shared::net
 	message fishing_cast_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u64(rod_guid);
+		writer.write_u64(rod_row_id);
 		writer.write_u16(static_cast<std::uint16_t>(x));
 		writer.write_u16(static_cast<std::uint16_t>(y));
 		return writer.take();
@@ -2958,7 +2962,7 @@ namespace hb::shared::net
 	{
 		return read_exact_message<fishing_cast_request>(received, [](payload_reader& reader, auto& value)
 		{
-			value.rod_guid = reader.read_u64();
+			value.rod_row_id = reader.read_u64();
 			value.x = static_cast<std::int16_t>(reader.read_u16());
 			value.y = static_cast<std::int16_t>(reader.read_u16());
 			return true;
@@ -3124,7 +3128,7 @@ namespace hb::shared::net
 	message alchemy_open::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u64(bowl_guid);
+		writer.write_u64(bowl_row_id);
 		return writer.take();
 	}
 
@@ -3132,7 +3136,7 @@ namespace hb::shared::net
 	{
 		return read_exact_message<alchemy_open>(received, [](payload_reader& reader, auto& value)
 		{
-			value.bowl_guid = reader.read_u64();
+			value.bowl_row_id = reader.read_u64();
 			return true;
 		});
 	}
@@ -3265,7 +3269,7 @@ namespace hb::shared::net
 	{
 		payload_writer writer(id);
 		writer.write_u8(seq);
-		writer.write_u64(bowl_guid);
+		writer.write_u64(bowl_row_id);
 		const std::size_t count = std::min(item_ids.size(), brew_slot_count_max);
 		writer.write_u8(static_cast<std::uint8_t>(count));
 		for (std::size_t i = 0; i < count; ++i)
@@ -3280,7 +3284,7 @@ namespace hb::shared::net
 		return read_exact_message<brew_probe_request>(received, [](payload_reader& reader, auto& value)
 		{
 			value.seq = reader.read_u8();
-			value.bowl_guid = reader.read_u64();
+			value.bowl_row_id = reader.read_u64();
 			const std::size_t count = reader.read_u8();
 			if (count > brew_slot_count_max)
 			{
@@ -3317,7 +3321,7 @@ namespace hb::shared::net
 	message brew_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u64(bowl_guid);
+		writer.write_u64(bowl_row_id);
 		writer.write_u16(count);
 		const std::size_t slot_count = std::min(slots.size(), brew_slot_count_max);
 		writer.write_u8(static_cast<std::uint8_t>(slot_count));
@@ -3333,7 +3337,7 @@ namespace hb::shared::net
 	{
 		return read_exact_message<brew_request>(received, [](payload_reader& reader, auto& value)
 		{
-			value.bowl_guid = reader.read_u64();
+			value.bowl_row_id = reader.read_u64();
 			const std::uint16_t batch_count = reader.read_u16();
 			value.count = batch_count;
 			const std::size_t slot_count = reader.read_u8();
@@ -3428,6 +3432,197 @@ namespace hb::shared::net
 			value.remaining_ms = reader.read_u32();
 			return true;
 		});
+	}
+
+	//----------------------------------------------------------------------------
+	// warehouse (HB-0896)
+	//----------------------------------------------------------------------------
+
+	namespace
+	{
+		// A tab state as warehouse_tab_state lays it out; the caller checked fits(), so every entry is written.
+		void write_warehouse_tab_state(payload_writer& writer, const warehouse_tab_state& state)
+		{
+			writer.write_u8(static_cast<std::uint8_t>(state.tab));
+			writer.write_u8(state.bought_stage);
+			writer.write_u8(static_cast<std::uint8_t>(state.stages.size()));
+			for (const warehouse_stage_entry& stage : state.stages)
+			{
+				writer.write_u16(stage.slots);
+				writer.write_u32(stage.cost_item_id);
+				writer.write_u32(stage.cost_quantity);
+			}
+			writer.write_u16(static_cast<std::uint16_t>(state.rows.size()));
+			for (const inventory_item& row : state.rows)
+			{
+				write_inventory_item(writer, row);
+			}
+		}
+
+		// False for an unknown tab or a list past its bound: refused, never clamped.
+		[[nodiscard]] bool read_warehouse_tab_state(payload_reader& reader, warehouse_tab_state& state)
+		{
+			const std::uint8_t tab = reader.read_u8();
+			if (!is_warehouse_tab(tab))
+			{
+				return false;
+			}
+			state.tab = static_cast<warehouse_tab>(tab);
+			state.bought_stage = reader.read_u8();
+			const std::size_t stage_count = reader.read_u8();
+			if (stage_count > warehouse_stages_max + 1)
+			{
+				return false;
+			}
+			state.stages.reserve(stage_count);
+			for (std::size_t i = 0; i < stage_count && reader.is_valid(); ++i)
+			{
+				warehouse_stage_entry stage;
+				stage.slots = reader.read_u16();
+				stage.cost_item_id = reader.read_u32();
+				stage.cost_quantity = reader.read_u32();
+				state.stages.push_back(stage);
+			}
+			const std::size_t row_count = reader.read_u16();
+			if (row_count > warehouse_rows_max)
+			{
+				return false;
+			}
+			state.rows.reserve(row_count);
+			for (std::size_t i = 0; i < row_count && reader.is_valid(); ++i)
+			{
+				inventory_item row;
+				read_inventory_item(reader, row);
+				state.rows.push_back(row);
+			}
+			return true;
+		}
+
+		// The u64 row_id, u32 quantity, u8 tab body store and take share.
+		template <typename request_type>
+		[[nodiscard]] bool read_warehouse_move(payload_reader& reader, request_type& request)
+		{
+			request.row_id = reader.read_u64();
+			request.quantity = reader.read_u32();
+			const std::uint8_t tab = reader.read_u8();
+			request.tab = static_cast<warehouse_tab>(tab);
+			return is_warehouse_tab(tab);
+		}
+	} // namespace
+
+	message warehouse_open_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(offering_id);
+		return writer.take();
+	}
+
+	std::optional<warehouse_open_request> warehouse_open_request::deserialize(const message& received)
+	{
+		return read_exact_message<warehouse_open_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.offering_id = reader.read_u32();
+			return true;
+		});
+	}
+
+	message warehouse_open::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(offering_id);
+		write_warehouse_tab_state(writer, character);
+		write_warehouse_tab_state(writer, shared);
+		return writer.take();
+	}
+
+	std::optional<warehouse_open> warehouse_open::deserialize(const message& received)
+	{
+		return read_exact_message<warehouse_open>(received, [](payload_reader& reader, auto& value)
+		{
+			value.offering_id = reader.read_u32();
+			return read_warehouse_tab_state(reader, value.character) && read_warehouse_tab_state(reader, value.shared);
+		});
+	}
+
+	message warehouse_store_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u64(row_id);
+		writer.write_u32(quantity);
+		writer.write_u8(static_cast<std::uint8_t>(tab));
+		return writer.take();
+	}
+
+	std::optional<warehouse_store_request> warehouse_store_request::deserialize(const message& received)
+	{
+		return read_exact_message<warehouse_store_request>(
+			received, [](payload_reader& reader, auto& value) { return read_warehouse_move(reader, value); });
+	}
+
+	message warehouse_take_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u64(row_id);
+		writer.write_u32(quantity);
+		writer.write_u8(static_cast<std::uint8_t>(tab));
+		return writer.take();
+	}
+
+	std::optional<warehouse_take_request> warehouse_take_request::deserialize(const message& received)
+	{
+		return read_exact_message<warehouse_take_request>(
+			received, [](payload_reader& reader, auto& value) { return read_warehouse_move(reader, value); });
+	}
+
+	message warehouse_expand_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(static_cast<std::uint8_t>(tab));
+		writer.write_u8(next_stage);
+		return writer.take();
+	}
+
+	std::optional<warehouse_expand_request> warehouse_expand_request::deserialize(const message& received)
+	{
+		return read_exact_message<warehouse_expand_request>(received, [](payload_reader& reader, auto& value)
+		{
+			const std::uint8_t tab = reader.read_u8();
+			value.tab = static_cast<warehouse_tab>(tab);
+			value.next_stage = reader.read_u8();
+			return is_warehouse_tab(tab);
+		});
+	}
+
+	message warehouse_tab_update::serialize() const
+	{
+		payload_writer writer(id);
+		write_warehouse_tab_state(writer, state);
+		writer.write_u8(stage_bought);
+		return writer.take();
+	}
+
+	std::optional<warehouse_tab_update> warehouse_tab_update::deserialize(const message& received)
+	{
+		return read_exact_message<warehouse_tab_update>(received, [](payload_reader& reader, auto& value)
+		{
+			if (!read_warehouse_tab_state(reader, value.state))
+			{
+				return false;
+			}
+			value.stage_bought = reader.read_u8();
+			return true;
+		});
+	}
+
+	message warehouse_closed::serialize() const
+	{
+		payload_writer writer(id);
+		return writer.take();
+	}
+
+	std::optional<warehouse_closed> warehouse_closed::deserialize(const message& received)
+	{
+		return read_exact_message<warehouse_closed>(received, [](payload_reader&, auto&) { return true; });
 	}
 
 	message mail_unread::serialize() const
@@ -6547,7 +6742,7 @@ namespace hb::shared::net
 	message drop_item_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u64(guid);
+		writer.write_u64(row_id);
 		writer.write_u32(quantity);
 		return writer.take();
 	}
@@ -6556,7 +6751,7 @@ namespace hb::shared::net
 	{
 		return read_message<drop_item_request>(received, [](payload_reader& reader, auto& value)
 		{
-			value.guid = reader.read_u64();
+			value.row_id = reader.read_u64();
 			value.quantity = reader.read_u32();
 		});
 	}
@@ -6633,7 +6828,7 @@ namespace hb::shared::net
 		writer.write_u16(static_cast<std::uint16_t>(items.size()));
 		for (const item_durability_entry& entry : items)
 		{
-			writer.write_u64(entry.guid);
+			writer.write_u64(entry.row_id);
 			writer.write_u16(entry.current_durability);
 		}
 		return writer.take();
@@ -6656,7 +6851,7 @@ namespace hb::shared::net
 		for (std::size_t i = 0; i < count; ++i)
 		{
 			item_durability_entry entry;
-			entry.guid = reader.read_u64();
+			entry.row_id = reader.read_u64();
 			entry.current_durability = reader.read_u16();
 			value.items.push_back(entry);
 		}
@@ -6670,7 +6865,7 @@ namespace hb::shared::net
 	message inventory_move_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u64(guid);
+		writer.write_u64(row_id);
 		writer.write_u16(static_cast<std::uint16_t>(pos_x));
 		writer.write_u16(static_cast<std::uint16_t>(pos_y));
 		writer.write_u16(pos_z);
@@ -6681,7 +6876,7 @@ namespace hb::shared::net
 	{
 		return read_message<inventory_move_request>(received, [](payload_reader& reader, auto& value)
 		{
-			value.guid = reader.read_u64();
+			value.row_id = reader.read_u64();
 			value.pos_x = static_cast<std::int16_t>(reader.read_u16());
 			value.pos_y = static_cast<std::int16_t>(reader.read_u16());
 			value.pos_z = reader.read_u16();
@@ -6691,7 +6886,7 @@ namespace hb::shared::net
 	message equip_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u64(guid);
+		writer.write_u64(row_id);
 		writer.write_u8(target_slot);
 		return writer.take();
 	}
@@ -6700,7 +6895,7 @@ namespace hb::shared::net
 	{
 		return read_message<equip_request>(received, [](payload_reader& reader, auto& value)
 		{
-			value.guid = reader.read_u64();
+			value.row_id = reader.read_u64();
 			value.target_slot = reader.read_u8();
 		});
 	}
@@ -6708,34 +6903,34 @@ namespace hb::shared::net
 	message unequip_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u64(guid);
+		writer.write_u64(row_id);
 		return writer.take();
 	}
 
 	std::optional<unequip_request> unequip_request::deserialize(const message& received)
 	{
 		return read_message<unequip_request>(received, [](payload_reader& reader, auto& value)
-		{ value.guid = reader.read_u64(); });
+		{ value.row_id = reader.read_u64(); });
 	}
 
 	message use_item_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u64(guid);
+		writer.write_u64(row_id);
 		return writer.take();
 	}
 
 	std::optional<use_item_request> use_item_request::deserialize(const message& received)
 	{
 		return read_message<use_item_request>(received, [](payload_reader& reader, auto& value)
-		{ value.guid = reader.read_u64(); });
+		{ value.row_id = reader.read_u64(); });
 	}
 
 	message use_item_on_item_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u64(tool_guid);
-		writer.write_u64(target_guid);
+		writer.write_u64(tool_row_id);
+		writer.write_u64(target_row_id);
 		return writer.take();
 	}
 
@@ -6747,11 +6942,11 @@ namespace hb::shared::net
 			return std::nullopt;
 		}
 		use_item_on_item_request value;
-		value.tool_guid = reader.read_u64();
-		value.target_guid = reader.read_u64();
+		value.tool_row_id = reader.read_u64();
+		value.target_row_id = reader.read_u64();
 		if (!reader.is_valid() || reader.remaining() != 0)
 		{
-			return std::nullopt; // short, or trailing bytes past target_guid
+			return std::nullopt; // short, or trailing bytes past target_row_id
 		}
 		return value;
 	}

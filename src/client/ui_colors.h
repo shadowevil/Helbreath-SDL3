@@ -442,6 +442,15 @@ namespace hb::client::ui_colors
 	inline constexpr color footer_rule{90, 78, 60, 180};
 	// a faint see-through pane (draw_pane_box): the character sheet's equipment and stats boxes
 	inline constexpr color pane_fill_faint{18, 17, 15, 90};
+	// HB-0896: the stage cells (ui_stage_cells.h): a bought cell, a locked one, the next-to-buy rim and the Burst's glow
+	inline constexpr color stage_cell_owned_fill{88, 76, 56, 255};
+	inline constexpr color stage_cell_owned_rim{150, 128, 92, 255};
+	inline constexpr color stage_cell_locked_fill{18, 16, 14, 215};
+	inline constexpr color stage_cell_locked_rim{70, 62, 50, 255};
+	inline constexpr color stage_cell_next_rim = gold_title;
+	inline constexpr color stage_cell_glow{255, 226, 150, 255};
+	// HB-0896: the veil over a list row a window holds (a warehouse row whose amount prompt is open): faded, no input
+	inline constexpr color held_row_veil{18, 16, 14, 150};
 	// a card on a list (the shop's goods, repair and buy-back cards): its fill, rim and the rim under the pointer
 	inline constexpr color card_fill{38, 35, 30, 215};
 	inline constexpr color card_border{92, 82, 66, 255};

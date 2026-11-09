@@ -281,7 +281,7 @@ namespace hb::client
 		// nor a window drawn over the bar because it is too tall to fit above it (HB-0286).
 		// HB-0597: an armed dye owns Escape, right-click and a left-click on an item, ahead of every normal window;
 		// a modal, a capturing window and a live drag answer first (Escape closes the modal, not the pick)
-		if (m_dye_tool_guid != 0 && !m_dialogs.has_modal() && !m_dialogs.any_capturing() &&
+		if (m_dye_tool_row_id != 0 && !m_dialogs.has_modal() && !m_dialogs.any_capturing() &&
 		    !m_dialogs.broker().active() && handle_dye_target_event(incoming))
 		{
 			take_press(incoming, press_owner::dialogs);
@@ -363,7 +363,7 @@ namespace hb::client
 			return;
 		}
 		// an armed dye's (or placement's) left-click on nothing neither walks nor attacks; the pick stays armed
-		if ((m_dye_tool_guid != 0 || m_item_use_state == item_use_state::placing_object
+		if ((m_dye_tool_row_id != 0 || m_item_use_state == item_use_state::placing_object
 		     || m_item_use_state == item_use_state::fishing) &&
 		    incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
 		{

@@ -1,0 +1,38 @@
+{
+  "id": "HB-0899",
+  "summary": "Rename creature and NPC guid identifiers to ucid (Unique Creature Identifier)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    3,
+    13,
+    14,
+    4
+  ],
+  "author": "pm",
+  "created": "2026-11-08T21:32:05Z",
+  "updated": "2026-11-08T22:24:56Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0898"
+    ]
+  },
+  "body": "Creature and NPC ids (npc_guid, creature_guid*, spawned_creatures.guid; ~800 occurrences) are named guid but are not 128-bit GUIDs. Under the user naming rule of 2026-11-08 (guid = a real 128-bit GUID only; id = row key) they should be renamed (e.g. creature_id / npc_id / spawned_creature id). Split out of HB-0898 (see .claude/design/plans/item_uiid.md, open question 1). machine_profile OS install ids stay guid.\n",
+  "comments": [
+    {
+      "author": "user",
+      "at": "2026-11-08T22:24:41Z",
+      "body": "User ruling, 2026-11-08: creature and NPC identities are \"CUID's \"Creature Unique Identifier\"\".\n\nThe rename target is `cuid`, not `id`, wherever the value is a creature's or NPC's runtime identity. That covers `npc_guid`, `creature_guid*`, `keeper/pet/victim/caster` guids, and wire and log fields. A table's row key stays `id`, and a link to a row is `<table>_id`: for example `spawned_creatures.guid` becomes `id` if it is only the row key, or `cuid` if it is the creature's identity carried elsewhere. The design decides which, per use."
+    },
+    {
+      "author": "user",
+      "at": "2026-11-08T22:24:56Z",
+      "body": "Correction (user, 2026-11-08): \"Or UCID*\". The name is `ucid`, the Unique Creature Identifier, matching `uiid` (Unique Item Identifier). It replaces `cuid` from the previous comment."
+    }
+  ]
+}

@@ -595,7 +595,7 @@ namespace hb::server
 		constexpr std::int64_t herb_id = 990'815;
 		constexpr int herb_item_id = 990'815;
 		constexpr int weapon_item_id = 990'816;
-		constexpr std::uint64_t weapon_guid = 990'816;
+		constexpr std::uint64_t weapon_row_id = 990'816;
 		constexpr int herb_skill = 50;
 		constexpr int herb_yield = 2;
 		constexpr int stack_max = 100;
@@ -604,7 +604,7 @@ namespace hb::server
 		constexpr std::uint32_t viewer_id = 0x7F000816;
 		constexpr std::int64_t player_character = 90'815;
 		constexpr std::int64_t viewer_character = 90'816;
-		constexpr std::int64_t minted_guid_floor = 815'000;
+		constexpr std::int64_t minted_row_id_floor = 815'000;
 		constexpr int test_hp = 100;
 		self_test_rig rig(world, maps);
 		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
@@ -614,7 +614,7 @@ namespace hb::server
 			return check.ok();
 		}
 		world_runtime& sim = *rig.sim;
-		static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
+		static_cast<void>(sim.m_item_ids.self_test_seed(minted_row_id_floor));
 		sim.m_now_seconds = epoch;
 		sim.m_clients.reserve(2); // held by reference below
 		constexpr std::int64_t herbalism_id = game::profession_herbalism_id;
@@ -762,7 +762,7 @@ namespace hb::server
 		sim.load_character_professions(player, {stored_profession{herbalism_id, picker_skill, 0}});
 		sim.load_character_professions(viewer, {stored_profession{herbalism_id, picker_skill, 0}});
 		net::inventory_item worn;
-		worn.guid = weapon_guid;
+		worn.id = weapon_row_id;
 		worn.item_id = static_cast<std::uint32_t>(weapon_item_id);
 		worn.quantity = 1;
 		worn.location = location_equipped;
@@ -771,7 +771,7 @@ namespace hb::server
 		start();
 		check(notice_since(player, mark, net::notice_code::herb_weapon_equipped) && !player.herb_gather.has_value(),
 		      "herbs: a pick with a weapon in hand is refused with herb_weapon_equipped");
-		std::erase_if(player.inventory, [](const net::inventory_item& item) { return item.guid == weapon_guid; });
+		std::erase_if(player.inventory, [](const net::inventory_item& item) { return item.id == weapon_row_id; });
 		const int bag_limit = sim.m_ground.inventory_max;
 		sim.m_ground.inventory_max = 0;
 		mark = mark_of(player);

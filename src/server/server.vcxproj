@@ -75,12 +75,15 @@
     <ClCompile Include="persistence_social.cpp" />
     <ClCompile Include="world_runtime_self_test_mail.cpp" />
     <ClCompile Include="world_runtime_mail.cpp" />
+    <ClCompile Include="world_runtime_self_test_warehouse.cpp" />
+    <ClCompile Include="world_runtime_warehouse.cpp" />
     <ClCompile Include="persistence_mail.cpp" />
     <ClCompile Include="persistence_provenance.cpp" />
     <ClCompile Include="persistence_ledger.cpp" />
     <ClCompile Include="stack_ledger.cpp" />
     <ClCompile Include="world_runtime_provenance.cpp" />
     <ClCompile Include="world_runtime_self_test_provenance.cpp" />
+    <ClCompile Include="world_runtime_self_test_item_uiid.cpp" />
     <ClCompile Include="world_runtime_ledger.cpp" />
     <ClCompile Include="world_runtime_ledger_open.cpp" />
     <ClCompile Include="world_runtime_ledger_audit.cpp" />

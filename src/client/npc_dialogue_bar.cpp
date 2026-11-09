@@ -240,6 +240,8 @@ namespace hb::client
 			return "npc.action.shop";
 		case hb::shared::game::offering_kind::spell_shop:
 			return "npc.action.spell_shop";
+		case hb::shared::game::offering_kind::warehouse:
+			return "npc.offering.warehouse"; // HB-0896
 		case hb::shared::game::offering_kind::citizenship:
 			return "npc.offering.citizenship";
 		case hb::shared::game::offering_kind::engagement:

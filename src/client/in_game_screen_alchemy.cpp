@@ -38,8 +38,8 @@ namespace hb::client
 		{
 			return;
 		}
-		m_alchemy_bowl_guid = open->bowl_guid;
-		m_alchemy.bowl_guid = open->bowl_guid;
+		m_alchemy_bowl_row_id = open->bowl_row_id;
+		m_alchemy.bowl_row_id = open->bowl_row_id;
 		m_alchemy.probe = net::brew_probe_answer::nothing;
 		m_alchemy.probe_recipe_id = 0;
 		m_alchemy_probe_wait = -1.0;
@@ -55,7 +55,7 @@ namespace hb::client
 		}
 #ifdef DEF_CLAUDE_TESTING
 		journal_record(journal_channel::state_player, "alchemy_open",
-		               [&](journal_fields& fields) { fields.add("bowl", open->bowl_guid); });
+		               [&](journal_fields& fields) { fields.add("bowl", open->bowl_row_id); });
 #endif
 	}
 
@@ -158,15 +158,15 @@ namespace hb::client
 			m_connection.queue(net::brew_cancel_request{}.serialize()); // closing during a brew, or before it starts, stops it
 		}
 		m_alchemy_brew_pending = false;
-		m_alchemy_bowl_guid = 0;
-		m_alchemy.bowl_guid = 0;
+		m_alchemy_bowl_row_id = 0;
+		m_alchemy.bowl_row_id = 0;
 		m_alchemy_probe_wait = -1.0;
 		++m_alchemy_probe_seq; // a late answer must not land in the next window
 	}
 
 	void in_game_screen::refresh_alchemy_view(double step_seconds)
 	{
-		if (m_alchemy_bowl_guid == 0)
+		if (m_alchemy_bowl_row_id == 0)
 		{
 			return;
 		}
@@ -175,7 +175,7 @@ namespace hb::client
 			close_alchemy_window(); // closed some other way than its own dismiss
 			return;
 		}
-		if (find_owned_item_by_guid(m_alchemy_bowl_guid) == nullptr)
+		if (find_owned_item_by_row_id(m_alchemy_bowl_row_id) == nullptr)
 		{
 			// the bowl left the bag (dropped, sold, traded): the window goes with it (contract C.1)
 			close_alchemy_window();
@@ -201,11 +201,11 @@ namespace hb::client
 		for (const panel_item& item : m_owned_items)
 		{
 			const auto item_id = static_cast<std::uint32_t>(item.item_id);
-			const int free_to_me = holds.free_units_for(item.guid, item.quantity, dialog_id::alchemy);
+			const int free_to_me = holds.free_units_for(item.row_id, item.quantity, dialog_id::alchemy);
 			if (free_to_me > 0 && std::ranges::binary_search(m_alchemy.reagent_item_ids, item_id))
 			{
 				m_alchemy.held[item_id] += free_to_me;
-				m_alchemy.reagent_stacks.push_back(alchemy_view::bag_stack{item.guid, item_id, free_to_me});
+				m_alchemy.reagent_stacks.push_back(alchemy_view::bag_stack{item.row_id, item_id, free_to_me});
 			}
 		}
 		const net::profession_skill_entry* skill = profession_entry(alchemy_profession);
@@ -221,7 +221,7 @@ namespace hb::client
 			{
 				net::brew_probe_request request;
 				request.seq = ++m_alchemy_probe_seq;
-				request.bowl_guid = m_alchemy_bowl_guid;
+				request.bowl_row_id = m_alchemy_bowl_row_id;
 				request.item_ids = m_alchemy_probe_types;
 				m_connection.queue(request.serialize());
 			}
@@ -260,12 +260,12 @@ namespace hb::client
 
 	void in_game_screen::send_brew_request(int count, std::span<const net::brew_slot> slots)
 	{
-		if (!m_networked || m_alchemy_bowl_guid == 0 || slots.empty())
+		if (!m_networked || m_alchemy_bowl_row_id == 0 || slots.empty())
 		{
 			return;
 		}
 		net::brew_request request;
-		request.bowl_guid = m_alchemy_bowl_guid;
+		request.bowl_row_id = m_alchemy_bowl_row_id;
 		request.count = static_cast<std::uint16_t>(std::clamp(count, 1, static_cast<int>(net::cook_count_max)));
 		request.slots.assign(slots.begin(), slots.end());
 		m_connection.queue(request.serialize());

@@ -112,7 +112,7 @@ namespace hb::server
 		constexpr std::int64_t player_character = 9171;
 		constexpr std::int64_t player_account = 9172;
 		constexpr std::uint32_t guide_guid = creature_guid_base + 171;
-		constexpr std::int64_t minted_guid_floor = 471'000;
+		constexpr std::int64_t minted_row_id_floor = 471'000;
 		constexpr int creature_id_scan_end = 1000; // past every authored creature id
 		constexpr int lowest_intelligence = 1;     // below every spell's required_int
 
@@ -124,7 +124,7 @@ namespace hb::server
 			return check.ok();
 		}
 		world_runtime& sim = *rig.sim;
-		static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
+		static_cast<void>(sim.m_item_ids.self_test_seed(minted_row_id_floor));
 		const std::vector<net::archetype_cache_row> roster = sim.archetype_roster();
 		const auto creation = std::ranges::find_if(roster, [](const net::archetype_cache_row& r) { return r.granted_at_creation(); });
 		const auto traveler = std::ranges::find(roster, std::string("traveler"), &net::archetype_cache_row::internal_name);
@@ -274,14 +274,14 @@ namespace hb::server
 		      "paths: a path plan never wears an item, is_equipped or not");
 
 		// 5b. Until the unit completes nothing may leave the character: a drop of a granted row is refused.
-		const std::uint64_t granted_guid = player.inventory.back().guid;
+		const std::uint64_t granted_row_id = player.inventory.back().id;
 		mark = player.conn.queued_bytes().size();
 		net::drop_item_request drop;
-		drop.guid = granted_guid;
+		drop.row_id = granted_row_id;
 		sim.handle_drop(player, drop);
 		const bool drop_refused =
-			player.starter_grants_pending == 2 && std::ranges::any_of(player.inventory, [granted_guid](const net::inventory_item& owned)
-			                                                    { return owned.guid == granted_guid; }) &&
+			player.starter_grants_pending == 2 && std::ranges::any_of(player.inventory, [granted_row_id](const net::inventory_item& owned)
+			                                                    { return owned.id == granted_row_id; }) &&
 			std::ranges::any_of(self_test_queued_messages(player, mark), [](const net::message& sent)
 			                    { return net::peek_message_id(sent) == net::message_id::inventory_update; });
 		check(drop_refused, "paths: a drop while two grants are pending is refused, the item kept and the bag re-sent");
@@ -292,12 +292,12 @@ namespace hb::server
 		// 6. A refused path unit is taken back out of the session.
 		const std::vector<std::uint64_t> held_before_revert = [&player]
 		{
-			std::vector<std::uint64_t> guids;
+			std::vector<std::uint64_t> row_ids;
 			for (const net::inventory_item& owned : player.inventory)
 			{
-				guids.push_back(owned.guid);
+				row_ids.push_back(owned.id);
 			}
-			return guids;
+			return row_ids;
 		}();
 		if (!path_units.empty() && path_units.front().on_refused)
 		{

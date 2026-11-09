@@ -25,7 +25,7 @@
 
 // THE SCRIPT HOST (HB-0395, plan creature_scripting sect. 2-3): owned by the world runtime, it holds the registry
 // and every entity's hook table - one per creature (by guid, built at add_npc and gone at remove_npc), per item
-// instance (by guid), per map (by id) and the one world table - and picks each new creature's modifier.
+// instance (by script key), per map (by id) and the one world table - and picks each new creature's modifier.
 //
 // A creature with no scripts has no table: firing for it is one test of npc::scripted. Tables sit beside the npc,
 // never in it, since self-tests copy an npc by value.
@@ -90,14 +90,14 @@ namespace hb::server::scripts
 
 		// --- items, maps and the world ---
 		// An item instance entering a player's possession, and leaving it.
-		void build_item(std::uint64_t guid, int item_id);
-		void destroy_item(std::uint64_t guid);
-		[[nodiscard]] hook_table* item_table(std::uint64_t guid);
+		void build_item(std::uint64_t item_key, int item_id);
+		void destroy_item(std::uint64_t item_key);
+		[[nodiscard]] hook_table* item_table(std::uint64_t item_key);
 		[[nodiscard]] bool has_item_tables() const { return !m_items.empty(); }
 		// One item instance a player holds, as an items reload hands them over.
 		struct live_item
 		{
-			std::uint64_t guid = 0;
+			std::uint64_t item_key = 0;
 			int item_id = 0;
 		};
 		// After an items reload: the item filter steps again, then every held instance whose script changed is
@@ -116,10 +116,10 @@ namespace hb::server::scripts
 			return creature_hooks(creature, hook_type::id) != nullptr;
 		}
 		template <typename hook_type>
-		[[nodiscard]] bool has_listener(std::uint64_t item_guid)
+		[[nodiscard]] bool has_listener(std::uint64_t item_key)
 		{
 			static_assert(hook_type::family == hook_family::item, "an item hook is asked of an item instance");
-			return item_hooks(item_guid, hook_type::id) != nullptr;
+			return item_hooks(item_key, hook_type::id) != nullptr;
 		}
 		template <typename hook_type>
 		[[nodiscard]] bool has_listener() const
@@ -142,7 +142,7 @@ namespace hb::server::scripts
 		// THE FAST PATH behind fire_hook: the table a hook would fire into, or nullptr - for a creature one test of
 		// npc::scripted and one bit test; a fire point builds no hook struct unless it got a table.
 		[[nodiscard]] hook_table* creature_hooks(const npc& creature, hook_id id);
-		[[nodiscard]] hook_table* item_hooks(std::uint64_t guid, hook_id id);
+		[[nodiscard]] hook_table* item_hooks(std::uint64_t item_key, hook_id id);
 		// A value a subscriber handed back that the game refused (a target that is not prey, a reach past the sight,
 		// a gain the purse cannot hold): counted per hook, never logged per tick.
 		void count_refused_answer(hook_id id) { ++m_refused_answers[static_cast<std::size_t>(id)]; }
@@ -170,7 +170,7 @@ namespace hb::server::scripts
 		// A player hook (hook_catalogue sect. 8): the world table, then the player's map, then the item tables of
 		// what the player has equipped (skipped whole while no item instance has a table).
 		template <typename hook_type>
-		hook_flow fire_player(hook_type& hook, std::int64_t map_id, std::span<const std::uint64_t> equipped_guids)
+		hook_flow fire_player(hook_type& hook, std::int64_t map_id, std::span<const std::uint64_t> equipped_keys)
 		{
 			if (fire_map(hook, map_id) == hook_flow::end_chain)
 			{
@@ -180,9 +180,9 @@ namespace hb::server::scripts
 			{
 				return hook_flow::continue_chain;
 			}
-			for (const std::uint64_t guid : equipped_guids)
+			for (const std::uint64_t item_key : equipped_keys)
 			{
-				hook_table* table = item_table(guid);
+				hook_table* table = item_table(item_key);
 				if (table != nullptr && table->fire(hook) == hook_flow::end_chain)
 				{
 					return hook_flow::end_chain;

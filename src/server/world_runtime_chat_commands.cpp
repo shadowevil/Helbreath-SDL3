@@ -313,6 +313,9 @@ namespace hb::server
 			// HB-0840: the created copy's affix, NULL for none (no key: the audit outlives a retired affix)
 			row.values["affix_id"] =
 				item.affix_id != 0 ? hb::shared::db::value{item.affix_id} : hb::shared::db::value{nullptr};
+			// HB-0898: a copy of the uiid, no key, so the trail survives the item's moves; NULL for a stack
+			row.values["uiid"] = item.uiid != 0 ? hb::shared::db::value{static_cast<std::int64_t>(item.uiid)}
+			                                    : hb::shared::db::value{nullptr};
 			row.condition = {{"log_id", log_id}, {"player_item_id", item.player_item_id}};
 			unit.ops.push_back(std::move(row));
 		}

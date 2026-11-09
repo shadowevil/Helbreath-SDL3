@@ -1176,7 +1176,7 @@ namespace hb::server
 		constexpr int field_half = 4;
 		constexpr int pendant_id = 990'436;    // outside every seeded item id
 		constexpr int summon_row = 990'436;    // outside every seeded item_effects id
-		constexpr std::uint64_t pendant_guid = 990'436;
+		constexpr std::uint64_t pendant_row_id = 990'436;
 		constexpr int pet_id = 5;   // above its tier: summon_pet's values are no min/max band
 		constexpr int pet_tier = 0;
 		constexpr std::uint32_t owner_id = 4071;
@@ -1221,7 +1221,7 @@ namespace hb::server
 		client_session& watcher =
 			sim.self_test_enter_player(watcher_id, watcher_character, field->identity, centre.x + 1, centre.y);
 		net::inventory_item worn;
-		worn.guid = pendant_guid;
+		worn.id = pendant_row_id;
 		worn.item_id = static_cast<decltype(worn.item_id)>(pendant_id);
 		worn.location = location_equipped;
 		owner.inventory.push_back(worn);
@@ -1648,7 +1648,7 @@ namespace hb::server
 		constexpr int field_half = 4;
 		constexpr int staff_id = 990'643;     // outside every seeded item id
 		constexpr int grant_row = 990'643;    // outside every seeded item_effects id
-		constexpr std::uint64_t staff_guid = 990'643;
+		constexpr std::uint64_t staff_row_id = 990'643;
 		constexpr std::uint32_t player_id = 4073;
 		constexpr std::int64_t player_character = 40'713;
 		constexpr double now = 150.0;
@@ -1686,11 +1686,11 @@ namespace hb::server
 		                                                    field->centre.x, field->centre.y);
 		player.known_spells.clear();
 		net::inventory_item held;
-		held.guid = staff_guid;
+		held.id = staff_row_id;
 		held.item_id = static_cast<decltype(held.item_id)>(staff_id);
 		held.location = location_inventory;
 		player.inventory.push_back(held);
-		const auto staff_row = [&player]() -> net::inventory_item& { return *find_inventory_item(player, staff_guid); };
+		const auto staff_row = [&player]() -> net::inventory_item& { return *find_inventory_item(player, staff_row_id); };
 		const auto wear = [&]()
 		{
 			staff_row().location = location_equipped;
@@ -1745,7 +1745,7 @@ namespace hb::server
 		}
 		wear();
 		mark = player.conn.queued_bytes().size();
-		erase_inventory_item(player, staff_guid, item_departure::dropped);
+		erase_inventory_item(player, staff_row_id, item_departure::dropped);
 		sim.settle_spell_grants(now);
 		check(revoked(grants_sent(mark)), "spell grants: the worn staff dropped revokes the spell");
 
@@ -2330,8 +2330,8 @@ namespace hb::server
 		constexpr int field_half = 2;
 		constexpr std::uint32_t player_id = 524;
 		constexpr std::int64_t player_character = 5241;
-		constexpr std::uint64_t scroll_guid = 52401;
-		constexpr std::uint64_t dud_guid = 52402;
+		constexpr std::uint64_t scroll_row_id = 52401;
+		constexpr std::uint64_t dud_row_id = 52402;
 		constexpr std::uint32_t scrolls_held = 2;
 		constexpr double late = 60.0; // past every beat of the cast
 
@@ -2376,27 +2376,27 @@ namespace hb::server
 		sim.m_clients.reserve(1);
 		client_session& player =
 			sim.self_test_enter_player(player_id, player_character, field->identity, centre.x, centre.y);
-		const auto carry = [&player](std::uint64_t guid, int item_id)
+		const auto carry = [&player](std::uint64_t row_id, int item_id)
 		{
 			net::inventory_item row;
-			row.guid = guid;
+			row.id = row_id;
 			row.item_id = static_cast<std::uint32_t>(item_id);
 			row.quantity = scrolls_held;
 			row.location = location_inventory;
 			player.inventory.push_back(row);
 		};
-		carry(scroll_guid, scroll_id);
-		carry(dud_guid, dud_scroll_id);
-		const auto held = [&](std::uint64_t guid) -> std::uint32_t
+		carry(scroll_row_id, scroll_id);
+		carry(dud_row_id, dud_scroll_id);
+		const auto held = [&](std::uint64_t row_id) -> std::uint32_t
 		{
-			const auto found = sim.find_inventory_item(player, guid);
+			const auto found = sim.find_inventory_item(player, row_id);
 			return found != player.inventory.end() ? found->quantity : 0;
 		};
 
 		// A refused cast keeps the scroll: a spell the catalog cannot cast answers cast_failed.
 		player.current_mp = 0;
 		const std::size_t mark = player.conn.queued_bytes().size();
-		sim.handle_use_item(player, net::use_item_request{.guid = dud_guid}, 0.0);
+		sim.handle_use_item(player, net::use_item_request{.row_id = dud_row_id}, 0.0);
 		bool failed = false;
 		for (const net::message& message : self_test_queued_messages(player, mark))
 		{
@@ -2404,18 +2404,18 @@ namespace hb::server
 			failed = failed || (notice.has_value() &&
 			                    notice->code == static_cast<std::uint16_t>(net::notice_code::cast_failed));
 		}
-		check(failed && held(dud_guid) == scrolls_held,
+		check(failed && held(dud_row_id) == scrolls_held,
 		      "recall scroll: a scroll whose spell cannot be cast answers cast_failed and is not spent");
 
 		// The recall scroll: no mana, no wind-up, no learned spell - the reader leaves the field and one scroll goes.
 		const std::int64_t from_map = player.map_id;
 		const int from_x = player.entity.tile_x();
 		const int from_y = player.entity.tile_y();
-		sim.handle_use_item(player, net::use_item_request{.guid = scroll_guid}, 0.0);
+		sim.handle_use_item(player, net::use_item_request{.row_id = scroll_row_id}, 0.0);
 		sim.advance_pending_casts(late);
 		const bool moved = player.map_id != from_map || player.entity.tile_x() != from_x ||
 		                   player.entity.tile_y() != from_y;
-		check(moved && held(scroll_guid) == scrolls_held - 1 && player.current_mp == 0 && !player.cast_armed,
+		check(moved && held(scroll_row_id) == scrolls_held - 1 && player.current_mp == 0 && !player.cast_armed,
 		      "recall scroll: reading it at 0 MP recalls the reader at once and spends one scroll");
 		return check.ok();
 	}

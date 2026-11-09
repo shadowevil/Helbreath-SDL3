@@ -62,7 +62,7 @@ namespace hb::server
 		constexpr std::uint64_t world_bonus = 1;
 		constexpr std::uint64_t map_bonus = 10;
 		constexpr std::uint64_t item_bonus = 100;
-		constexpr std::uint64_t probe_item_guid = 398'001;
+		constexpr std::uint64_t probe_item_row_id = 398'001;
 		constexpr std::int64_t no_such_map = -1;
 		constexpr std::uint32_t player_id = 398;
 		constexpr std::size_t three_slots = 3;
@@ -161,8 +161,8 @@ namespace hb::server
 		      "script chain: no table and an unsubscribed hook call nothing");
 
 		// A player hook: world, then the player's map, then the equipped items.
-		sim.m_scripts.build_item(probe_item_guid, item_id);
-		const std::array equipped = {probe_item_guid};
+		sim.m_scripts.build_item(probe_item_row_id, item_id);
+		const std::array equipped = {probe_item_row_id};
 		const sc::hook_context world_context(sim.m_script_bridge, now);
 		journal.calls.clear();
 		std::uint64_t amount = 0;
@@ -193,10 +193,10 @@ namespace hb::server
 		const std::size_t destroyed_before = journal.destroyed;
 		const std::size_t tables_before = sim.m_scripts.self_test_creature_tables();
 		sim.remove_npc(chain_guid);
-		sim.m_scripts.destroy_item(probe_item_guid);
+		sim.m_scripts.destroy_item(probe_item_row_id);
 		check(journal.destroyed == destroyed_before + three_slots + 1 &&
 		          sim.m_scripts.self_test_creature_tables() + 1 == tables_before &&
-		          sim.m_scripts.item_table(probe_item_guid) == nullptr,
+		          sim.m_scripts.item_table(probe_item_row_id) == nullptr,
 		      "script chain: remove_npc and an item's departure destroy their instances");
 
 		// end_chain ends the chain; a throw disables its script alone.

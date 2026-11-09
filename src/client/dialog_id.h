@@ -44,6 +44,8 @@ namespace hb::client
 		grass_look,      // the debug grass look menu (HB-0823): DEF_CLAUDE_TESTING authoring tool
 		grass_look_discard_confirm, // its "drop the unsaved changes?" Yes/No on picking another preset (HB-0823)
 		alchemy,         // the alchemy cauldron (HB-0834): opened by the server's alchemy_open on a bowl use
+		warehouse,       // the warehouse (HB-0896): opened by the server's warehouse_open at Howard; Character / Shared tabs
+		warehouse_expand_confirm, // its "add N slots for <price>?" Yes/No (HB-0896), registry-opened
 	};
 
 	// A short stable name for logs / diagnostics only - NOT user-facing text (that lives in lang.json).
@@ -119,6 +121,10 @@ namespace hb::client
 			return "grass_look_discard_confirm";
 		case dialog_id::alchemy:
 			return "alchemy";
+		case dialog_id::warehouse:
+			return "warehouse";
+		case dialog_id::warehouse_expand_confirm:
+			return "warehouse_expand_confirm";
 		default:
 			return "unknown";
 		}

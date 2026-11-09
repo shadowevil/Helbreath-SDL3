@@ -38,10 +38,10 @@ namespace hb::server
 		constexpr int helm_item_id = 64292;
 		constexpr int boots_item_id = 64293;
 		constexpr int shield_item_id = 64294;
-		constexpr std::uint64_t body_guid = 919101;
-		constexpr std::uint64_t helm_guid = 919102;
-		constexpr std::uint64_t boots_guid = 919103;
-		constexpr std::uint64_t shield_guid = 919104;
+		constexpr std::uint64_t body_row_id = 919101;
+		constexpr std::uint64_t helm_row_id = 919102;
+		constexpr std::uint64_t boots_row_id = 919103;
+		constexpr std::uint64_t shield_row_id = 919104;
 		constexpr int converting_value = 7;  // a v7 Mana Converting piece
 		constexpr int recovery_step = 7;     // one recovery step is 7%
 		constexpr int top_recovery = 21;     // v3
@@ -128,10 +128,10 @@ namespace hb::server
 		wearer.max_hp = big_pool;
 		wearer.max_mp = big_pool;
 		wearer.max_sp = big_pool;
-		const auto give = [&wearer](std::uint64_t guid, const item_definition& def)
+		const auto give = [&wearer](std::uint64_t row_id, const item_definition& def)
 		{
 			hb::shared::net::inventory_item row;
-			row.guid = guid;
+			row.id = row_id;
 			row.item_id = static_cast<std::uint32_t>(def.id);
 			row.quantity = 1;
 			row.location = location_equipped;
@@ -141,16 +141,16 @@ namespace hb::server
 			wearer.inventory.push_back(row);
 			invalidate_combat_profile(wearer);
 		};
-		const auto held = [&wearer](std::uint64_t guid) -> hb::shared::net::inventory_item&
-		{ return *std::ranges::find(wearer.inventory, guid, &hb::shared::net::inventory_item::guid); };
+		const auto held = [&wearer](std::uint64_t row_id) -> hb::shared::net::inventory_item&
+		{ return *std::ranges::find(wearer.inventory, row_id, &hb::shared::net::inventory_item::id); };
 
 		// --- H.4.1: the profile sums over every worn, unbroken piece, shield and boots included ---
-		give(body_guid, body);
+		give(body_row_id, body);
 		check(sim.combat_profile_of(wearer).damage_to_mana_pct == converting_value,
 		      "mana recovery H.4.1: one v7 Mana Converting piece sums 7");
-		give(helm_guid, helm);
-		give(boots_guid, boots);
-		give(shield_guid, shield);
+		give(helm_row_id, helm);
+		give(boots_row_id, boots);
+		give(shield_row_id, shield);
 		const session_combat_profile& profile = sim.combat_profile_of(wearer);
 		check(profile.damage_to_mana_pct == 2 * converting_value &&
 		          profile.recovery_pct[recovery_hp_index] == top_recovery &&
@@ -160,11 +160,11 @@ namespace hb::server
 		                  "pool alone (got {} / {} {} {})",
 		                  profile.damage_to_mana_pct, profile.recovery_pct[recovery_hp_index],
 		                  profile.recovery_pct[recovery_mp_index], profile.recovery_pct[recovery_sp_index]));
-		held(helm_guid).current_durability = 0;
+		held(helm_row_id).current_durability = 0;
 		invalidate_combat_profile(wearer);
 		check(sim.combat_profile_of(wearer).damage_to_mana_pct == converting_value,
 		      "mana recovery H.4.1: a broken piece adds nothing");
-		held(helm_guid).current_durability = static_cast<std::uint16_t>(piece_durability);
+		held(helm_row_id).current_durability = static_cast<std::uint16_t>(piece_durability);
 		invalidate_combat_profile(wearer);
 
 		// --- H.4.4: the recovery percent of each pool, and what it does to a tick ---
@@ -202,11 +202,11 @@ namespace hb::server
 		check(mp_gained(blow, damage_delivery::melee) == low_cap,
 		      "mana recovery H.4.3: the cap read live (5) converts at 5 with no re-equip");
 		sim.m_combat.damage_to_mana_cap_pct = default_cap;
-		held(helm_guid).current_durability = 0;
+		held(helm_row_id).current_durability = 0;
 		invalidate_combat_profile(wearer);
 		check(mp_gained(blow, damage_delivery::melee) == blow * converting_value / game::percent_whole,
 		      "mana recovery H.4.2: the profile under the cap converts at its own sum (one piece, 7%)");
-		held(helm_guid).current_durability = static_cast<std::uint16_t>(piece_durability);
+		held(helm_row_id).current_durability = static_cast<std::uint16_t>(piece_durability);
 		invalidate_combat_profile(wearer);
 
 		at += between_blows;

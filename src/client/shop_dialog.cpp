@@ -75,13 +75,13 @@ namespace hb::client
 			m_search->update(step_seconds); // caret blink
 		}
 		// leaving the Repair tab (or closing the window) returns the slotted item to its origin
-		if (m_repair_item.guid != 0 && (active_page() != page_repair || wants_close()))
+		if (m_repair_item.row_id != 0 && (active_page() != page_repair || wants_close()))
 		{
 			clear_repair_slot();
 		}
 		// the slotted item stays in the bag, faded, while it waits on the anvil (HB-0834)
 		// the repair slot takes one worn-down item, never a count (an empty slot's 0 holds nothing)
-		const bag_hold repairing{m_repair_item.guid, bag_hold::whole_stack};
+		const bag_hold repairing{m_repair_item.row_id, bag_hold::whole_stack};
 		hold_bag_items(std::span<const bag_hold>(&repairing, 1));
 	}
 
@@ -388,7 +388,7 @@ namespace hb::client
 
 	int shop_dialog::repair_cost() const
 	{
-		if (m_repair_item.guid == 0)
+		if (m_repair_item.row_id == 0)
 		{
 			return 0;
 		}
@@ -399,14 +399,14 @@ namespace hb::client
 
 	void shop_dialog::refresh_repair_slot()
 	{
-		if (m_repair_item.guid == 0 || !m_resolve_repair_item)
+		if (m_repair_item.row_id == 0 || !m_resolve_repair_item)
 		{
 			return;
 		}
 		panel_item item;
 		int cur = 0;
 		int max = 0;
-		if (m_resolve_repair_item(m_repair_item.guid, item, cur, max))
+		if (m_resolve_repair_item(m_repair_item.row_id, item, cur, max))
 		{
 			m_repair_item = item;
 			m_repair_cur = cur;
@@ -652,9 +652,9 @@ namespace hb::client
 			if (m_repair_one.handle_event(incoming, ctx.audio, activated))
 			{
 				// an empty slot has nothing to repair: the press is the button's, the action a no-op
-				if (activated && m_repair_item.guid != 0 && m_on_repair)
+				if (activated && m_repair_item.row_id != 0 && m_on_repair)
 				{
-					m_on_repair(m_repair_item.guid);
+					m_on_repair(m_repair_item.row_id);
 				}
 				return true;
 			}
@@ -748,7 +748,7 @@ namespace hb::client
 			draw_pane_box(target, box, ui_colors::card_fill,
 			              m_repair_hover ? ui_colors::card_border_hover : ui_colors::card_border);
 			font& small_font = ctx.dialog_font_label;
-			if (m_repair_item.guid == 0)
+			if (m_repair_item.row_id == 0)
 			{
 				small_font.draw_text_centered(target, lang::get("shop.repair_hint"), area.x, area.width,
 				                              box.y + box.height + repair_hint_gap, ui_colors::shop_hint);
@@ -832,11 +832,11 @@ namespace hb::client
 		{
 			if (incoming.type == event_type::mouse_move)
 			{
-				m_repair_hover = m_repair_item.guid != 0 && m_repair_box.contains(incoming.x, incoming.y);
+				m_repair_hover = m_repair_item.row_id != 0 && m_repair_box.contains(incoming.x, incoming.y);
 				return false;
 			}
 			if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
-			    m_repair_item.guid != 0 && m_repair_box.contains(incoming.x, incoming.y))
+			    m_repair_item.row_id != 0 && m_repair_box.contains(incoming.x, incoming.y))
 			{
 				clear_repair_slot(); // click the slotted item to return it to its origin
 				return true;
@@ -918,7 +918,7 @@ namespace hb::client
 	{
 		if (active_page() == page_repair)
 		{
-			if (m_repair_hover && m_repair_item.guid != 0)
+			if (m_repair_hover && m_repair_item.row_id != 0)
 			{
 				inventory_panel::render_item_tooltip(target, ctx, tip, m_repair_item);
 			}
@@ -963,22 +963,22 @@ namespace hb::client
 	{
 		if (active_page() == page_repair)
 		{
-			if (bag_item_held_elsewhere(payload.guid))
+			if (bag_item_held_elsewhere(payload.row_id))
 			{
 				if (m_on_held_refused)
 				{
-					m_on_held_refused(payload.guid);
+					m_on_held_refused(payload.row_id);
 				}
 				return true; // another window holds a unit of it: the slot takes nothing
 			}
 			panel_item item;
-			item.guid = payload.guid;
+			item.row_id = payload.row_id;
 			item.display_id = payload.display_id;
 			int cur = 0;
 			int max = 0; // the resolver fills it from the instance (items cache max_durability)
 			if (m_resolve_repair_item)
 			{
-				m_resolve_repair_item(payload.guid, item, cur, max);
+				m_resolve_repair_item(payload.row_id, item, cur, max);
 			}
 			m_repair_item = item;
 			m_repair_cur = cur;
@@ -986,10 +986,10 @@ namespace hb::client
 			return true;
 		}
 		panel_item item;
-		item.guid = payload.guid;
+		item.row_id = payload.row_id;
 		item.display_id = payload.display_id;
 		int sale_value = default_sell_price;
-		if (m_resolve_sell_item && m_resolve_sell_item(payload.guid, item, sale_value) &&
+		if (m_resolve_sell_item && m_resolve_sell_item(payload.row_id, item, sale_value) &&
 		    (!item.sellable || sale_value <= 0))
 		{
 			// worthless to the merchant (a hero item): no confirm reading "free", no sell packet - skip-confirm too
@@ -1003,11 +1003,11 @@ namespace hb::client
 		{
 			if (m_on_sell)
 			{
-				m_on_sell(payload.guid);
+				m_on_sell(payload.row_id);
 			}
 			return true;
 		}
-		open_sell_confirm(item, sale_value, payload.guid);
+		open_sell_confirm(item, sale_value, payload.row_id);
 		return true;
 	}
 
@@ -1024,7 +1024,7 @@ namespace hb::client
 			panel_item item;
 			int cur = 0;
 			int max = 0;
-			if (m_resolve_repair_item(payload.guid, item, cur, max) && (max <= 0 || cur >= max))
+			if (m_resolve_repair_item(payload.row_id, item, cur, max) && (max <= 0 || cur >= max))
 			{
 				if (m_on_repair_not_needed)
 				{
@@ -1036,7 +1036,7 @@ namespace hb::client
 		return accept_drop(payload, 0, 0, ctx);
 	}
 
-	void shop_dialog::open_sell_confirm(const panel_item& item, int sale_value, std::uint64_t guid)
+	void shop_dialog::open_sell_confirm(const panel_item& item, int sale_value, std::uint64_t row_id)
 	{
 		shop_confirm_spec spec;
 		spec.title = std::string(lang::get("shop.sell_title"));
@@ -1046,11 +1046,11 @@ namespace hb::client
 		spec.price = sale_value;
 		spec.show_skip = true;
 		spawn(std::make_unique<shop_confirm_dialog>(std::move(spec),
-		                                            [this, guid](bool confirmed, bool skip)
+		                                            [this, row_id](bool confirmed, bool skip)
 		                                            {
 			                                            if (confirmed && m_on_sell)
 			                                            {
-				                                            m_on_sell(guid);
+				                                            m_on_sell(row_id);
 			                                            }
 			                                            if (skip)
 			                                            {
@@ -1127,7 +1127,7 @@ namespace hb::client
 		// --- the Repair tab: the centre drop slot plus the two footer buttons.
 		if (page == page_repair)
 		{
-			const bool filled = m_repair_item.guid != 0;
+			const bool filled = m_repair_item.row_id != 0;
 			// the slot acts only when filled (a click returns the item); empty it is a drag target, reported disabled
 			add_widget(out, "repair_slot", widget_kind::slot,
 			           filled ? item_text::instance_name(ctx.content, m_repair_item.name, m_repair_item.affix_id)

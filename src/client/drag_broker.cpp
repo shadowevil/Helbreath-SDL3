@@ -19,9 +19,9 @@ namespace hb::client
 		release(owner);
 		for (const bag_hold& wanted : holds)
 		{
-			if (wanted.guid != 0 && wanted.units > 0)
+			if (wanted.row_id != 0 && wanted.units > 0)
 			{
-				m_holds.push_back(hold_entry{owner, wanted.guid, wanted.units});
+				m_holds.push_back(hold_entry{owner, wanted.row_id, wanted.units});
 			}
 		}
 	}
@@ -31,24 +31,24 @@ namespace hb::client
 		std::erase_if(m_holds, [owner](const hold_entry& entry) { return entry.owner == owner; });
 	}
 
-	int bag_reservations::held_units(std::uint64_t guid) const
+	int bag_reservations::held_units(std::uint64_t row_id) const
 	{
-		return units_held(guid, [](dialog_id) { return true; });
+		return units_held(row_id, [](dialog_id) { return true; });
 	}
 
-	int bag_reservations::held_units_by(std::uint64_t guid, dialog_id owner) const
+	int bag_reservations::held_units_by(std::uint64_t row_id, dialog_id owner) const
 	{
-		return units_held(guid, [owner](dialog_id holder) { return holder == owner; });
+		return units_held(row_id, [owner](dialog_id holder) { return holder == owner; });
 	}
 
-	int bag_reservations::free_units(std::uint64_t guid, int stack) const
+	int bag_reservations::free_units(std::uint64_t row_id, int stack) const
 	{
-		return std::max(0, stack - held_units(guid));
+		return std::max(0, stack - held_units(row_id));
 	}
 
-	int bag_reservations::free_units_for(std::uint64_t guid, int stack, dialog_id owner) const
+	int bag_reservations::free_units_for(std::uint64_t row_id, int stack, dialog_id owner) const
 	{
-		const int others = units_held(guid, [owner](dialog_id holder) { return holder != owner; });
+		const int others = units_held(row_id, [owner](dialog_id holder) { return holder != owner; });
 		return std::max(0, stack - others);
 	}
 
@@ -113,7 +113,7 @@ namespace hb::client
 		m_payload = drag_payload{};
 		if (dialog* source = m_manager.find(source_id); source != nullptr)
 		{
-			source->cancel_drag(); // the source clears its own m_drag_guid + snaps any transient icon home
+			source->cancel_drag(); // the source clears its own m_drag_row_id + snaps any transient icon home
 		}
 	}
 

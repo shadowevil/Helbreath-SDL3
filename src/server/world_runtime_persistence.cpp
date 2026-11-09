@@ -1,5 +1,9 @@
 #include "world_runtime.h"
 
+#include "persistence_provenance.h"
+
+#include "schema/models/models.h"
+
 #include "shared/net/timing.h"
 #include "shared/util/log.h"
 #include "shared/util/units.h"
@@ -178,28 +182,28 @@ namespace hb::server
 
 	void world_runtime::take_worn_durability(client_session& session, write_unit& unit)
 	{
-		if (session.worn_item_guids.empty())
+		if (session.worn_item_row_ids.empty())
 		{
 			return;
 		}
 		const std::int64_t stamp = unix_time::to_db(unix_time::now_unix_seconds());
 		for (const hb::shared::net::inventory_item& item : session.inventory)
 		{
-			if (session.worn_item_guids.contains(item.guid))
+			if (session.worn_item_row_ids.contains(item.id))
 			{
 				unit.ops.push_back(item_row_update(
-					item.guid, {{"current_durability", static_cast<std::int64_t>(item.current_durability)},
+					item.id, {{"current_durability", static_cast<std::int64_t>(item.current_durability)},
 					            {"last_updated", stamp}}));
 			}
 		}
-		session.worn_item_guids.clear(); // a guid no longer owned left with its row
+		session.worn_item_row_ids.clear(); // a row id no longer owned left with its row
 	}
 
 	void world_runtime::flush_worn_durability()
 	{
 		for (client_session& session : m_clients)
 		{
-			if (!session.entered || session.worn_item_guids.empty())
+			if (!session.entered || session.worn_item_row_ids.empty())
 			{
 				continue;
 			}
@@ -212,16 +216,12 @@ namespace hb::server
 	bool world_runtime::seed_row_id_sequences(hb::shared::db::database& player, hb::shared::db::database& gamedata)
 	{
 		// MAX + 1, read once before the world serves; the world is the one writer of both tables (user Q5).
-		// HB-0885: an item id is never issued twice while provenance or quarantine remembers it (a sold or dropped
-		// top id is gone from player_items, and ground / buy-back ids are a subset of provenance).
-		const std::int64_t bag_max = player.max_of(std::string(player_items_table), std::string(player_items_key));
-		const std::int64_t provenance_max =
-			player.max_of(std::string(item_provenance_table), std::string(item_uid_column));
-		const std::int64_t quarantine_uid_max =
-			player.max_of(std::string(item_quarantine_table), std::string(item_uid_column));
-		const bool item_maxima_read = bag_max >= 0 && provenance_max >= 0 && quarantine_uid_max >= 0;
-		const std::int64_t item_max =
-			item_maxima_read ? std::max({bag_max, provenance_max, quarantine_uid_max}) : hb::shared::db::database::failed_call;
+		// HB-0898: player_items row ids number only rows; the uiids are their own sequence (seed_uiid_sequence).
+		const std::int64_t item_max = player.max_of(std::string(player_items_table), std::string(player_items_key));
+		if (!seed_uiid_sequence(player))
+		{
+			return false;
+		}
 		if (!m_quarantine_ids.seed(player.max_of(std::string(item_quarantine_table), std::string(item_quarantine_key))) ||
 		    !m_flag_event_ids.seed(player.max_of(std::string(flag_events_table), std::string(flag_events_key))) ||
 		    !m_stack_correction_ids.seed(
@@ -257,15 +257,77 @@ namespace hb::server
 			log::error("world: could not read the highest placed_gameobjects id - the world will not serve");
 			return false;
 		}
-		if (!m_item_guids.seed(item_max) || !m_buyback_ids.seed(buyback_max))
+		if (!m_item_ids.row_ids.seed(item_max) || !m_buyback_ids.seed(buyback_max))
 		{
-			log::error("world: could not read the highest player_items guid / buyback_history id - the world cannot "
+			log::error("world: could not read the highest player_items row / buyback_history id - the world cannot "
 			           "number new rows and will not serve");
 			return false;
 		}
-		log::info("world: new player_items guids from {}, buyback_history ids from {} (MAX + 1)", item_max + 1,
+		log::info("world: new player_items ids from {}, buyback_history ids from {} (MAX + 1)", item_max + 1,
 		          buyback_max + 1);
 		return true;
+	}
+
+	bool world_runtime::seed_uiid_sequence(hb::shared::db::database& player)
+	{
+		// Above every uiid any table or the watermark names: a removed top uiid is never issued again (HB-0898).
+		const std::int64_t provenance_max = player.max_of(std::string(item_provenance_table), std::string(uiid_column));
+		const std::int64_t provenance_id_max =
+			player.max_of(std::string(item_provenance_table), std::string(item_provenance_key));
+		const std::int64_t flag_max = player.max_of(std::string(flag_events_table), std::string(uiid_column));
+		const hb::shared::db::row_set mark =
+			player.select_rows(std::string(hb::shared::schema::models::item_uiid_watermark_table),
+			                   {std::string(reserved_through_column)},
+			                   {{std::string(item_uiid_watermark_key), hb::shared::schema::models::item_uiid_watermark_row_id}});
+		if (provenance_max < 0 || provenance_id_max < 0 || flag_max < 0)
+		{
+			log::error("world: could not read the highest item uiid - the world cannot mint items and will not serve");
+			return false;
+		}
+		const std::int64_t reserved = mark.empty() ? 0 : mark[0].int64(0);
+		const std::int64_t high = std::max({provenance_max, provenance_id_max, flag_max, reserved});
+		if (!m_item_ids.uiids.seed(high))
+		{
+			log::error("world: the highest item uiid ({}) is past the last one - the world will not serve", high);
+			return false;
+		}
+		// The first block is written before any socket opens, so the first mint is already covered.
+		const std::uint32_t first_block = m_item_ids.uiids.reserve_block();
+		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds());
+		const std::int64_t written = player.upsert(
+			std::string(hb::shared::schema::models::item_uiid_watermark_table),
+			{{std::string(item_uiid_watermark_key), hb::shared::schema::models::item_uiid_watermark_row_id},
+			 {std::string(reserved_through_column), static_cast<std::int64_t>(first_block)},
+			 {"reserved_at", now}});
+		if (written < 0)
+		{
+			log::error("world: the item uiid watermark could not be written - the world will not serve");
+			return false;
+		}
+		world_runtime* const runtime = this;
+		m_item_ids.uiids.on_raise([runtime](std::uint32_t reserved_through)
+		{
+			write_unit unit = atomic_unit(unit_uiid_watermark);
+			unit.ops.push_back(uiid_watermark_raise(reserved_through, unix_time::to_db(unix_time::now_unix_seconds())));
+			runtime->m_persistence.enqueue(std::move(unit));
+		});
+		warn_uiid_headroom();
+		log::info("world: new item uiids from {} (reserved through {})", high + 1, first_block);
+		return true;
+	}
+
+	void world_runtime::warn_uiid_headroom() const
+	{
+		const std::uint64_t left = m_item_ids.uiids.remaining();
+		if (left < uiid_sequence::last / uiid_error_divisor)
+		{
+			log::error("world: only {} item uiids are left of {} - whole items stop being minted when they run out", left,
+			           uiid_sequence::last);
+		}
+		else if (left < uiid_sequence::last / uiid_warning_divisor)
+		{
+			log::warning("world: only {} item uiids are left of {}", left, uiid_sequence::last);
+		}
 	}
 
 	creature_save_image world_runtime::save_image_of(const npc& instance)

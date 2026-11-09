@@ -12,7 +12,7 @@ namespace hb::server::chat_commands
 {
 
 	// HB-0593: /removeitem <player> <item> [amount=1] - takes items from an online player, bag and worn rows lowest
-	// guid first (a currency from its stacks). Asking for more than is held takes everything held.
+	// row id first (a currency from its stacks). Asking for more than is held takes everything held.
 	class cmd_remove_item final : public chat_command
 	{
 	public:

@@ -531,7 +531,7 @@ namespace hb::server
 			write_unit unit = atomic_unit(unit_herb_gather);
 			item_identity identity; // HB-0885: picked by this gatherer from this herb
 			identity.creation = {.kind = item_origin_kind::herb_gather, .ref = herb->id, .maker = session.character_id};
-			granted = grant_item(session, *yield, herb->yield_qty, yield->max_durability, m_item_guids,
+			granted = grant_item(session, *yield, herb->yield_qty, yield->max_durability, m_item_ids,
 			                     hb::shared::util::now_unix_seconds(), unit, item_origin::granted, false, 0,
 			                     std::nullopt, identity);
 			ledger_mint(unit, bag_of(session.character_id), yield->id, granted, ledger_source::herb_gather); // HB-0887

@@ -1,0 +1,28 @@
+{
+  "id": "HB-0897",
+  "summary": "Warehouse: mail over-capacity rows on open; bag opens beside the warehouse",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13,
+    4,
+    17
+  ],
+  "author": "user",
+  "created": "2026-11-08T20:15:45Z",
+  "updated": "2026-11-08T21:13:01Z",
+  "links": {
+    "commits": [
+      "d6ea97b2"
+    ],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0896"
+    ]
+  },
+  "body": "Follow-ups to the warehouse (HB-0896), user 2026-11-08.\n\n## Over capacity: mail the rest (replaces contract C.7)\n\n\"If we detect a warehouse overcapacity, mail remaining contents.\"\n- A tab is over capacity when its rows exceed the sum of `slots` up to its bought stage (a stage removed or shrunk in `warehouse_stages`, or overflow rows from a refused store).\n- Detected when a character opens the warehouse. The rows past capacity are the NEWEST (the last in stored order); the oldest stay.\n- They go out as \"Items returned\" system letters (the HB-0893 split: letter room, gold counts as one of five) to the character who opened it - for the Character tab its owner, for the Shared tab the opener.\n- One atomic unit per letter: rows move to the letter (location 3), ledger storage -> letter, provenance hand-off on whole items.\n\n## Inventory overlaps the warehouse\n\nThe bag opens on top of the warehouse dialog at the same position and hides the list. Open it beside the warehouse instead.\n\n## Tests to run after\n\n- Shared tab across two characters of one account (store on A, take on B).\n- Full-warehouse refusal (a store into a full tab is refused with warehouse_full).\n- Over capacity mails the newest rows on open.\n"
+}

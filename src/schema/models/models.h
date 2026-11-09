@@ -116,8 +116,8 @@ namespace hb::shared::schema::models
 
 		// -- column declaration. Each appends a column and makes it the one the modifiers below act on.
 
-		// An integer column is a signed BIGINT (small_unsigned is the one exception); a column that refuses negatives says so
-		// with check("<column> >= 0").
+		// An integer column is a signed BIGINT (small_unsigned and unsigned32 are the exceptions); a column that refuses
+		// negatives says so with check("<column> >= 0").
 		table_builder& integer(std::string name)
 		{
 			return add(std::move(name), schemata::ColumnType::int64);
@@ -128,6 +128,13 @@ namespace hb::shared::schema::models
 		table_builder& small_unsigned(std::string name)
 		{
 			return add(std::move(name), schemata::ColumnType::uint8);
+		}
+
+		// INT UNSIGNED, 0..4294967295, for a value the wire carries as a u32 (an item's uiid, HB-0898). It reads back
+		// through the facade as an int64 like every integer; MySQL refuses a value out of range.
+		table_builder& unsigned32(std::string name)
+		{
+			return add(std::move(name), schemata::ColumnType::uint32);
 		}
 
 		table_builder& real(std::string name)
@@ -384,6 +391,10 @@ namespace hb::shared::schema::models
 		t.integer("created_at");
 		return t.take();
 	}
+
+	// player (HB-0898): the one-row high-water mark of issued item uiids, and its one id.
+	inline constexpr std::string_view item_uiid_watermark_table = "item_uiid_watermark";
+	inline constexpr std::int64_t item_uiid_watermark_row_id = 1;
 
 	// HB-0840: a chance stored as a fraction 0..1 to 1/10000 (0.0001 = 0.01%, the 1999 resolution):
 	// affix_store_entries.roll_chance and item_effects.proc_chance, both DECIMAL(5,4).

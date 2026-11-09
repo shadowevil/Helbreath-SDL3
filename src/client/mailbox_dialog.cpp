@@ -482,9 +482,9 @@ namespace hb::client
 	void mailbox_dialog::sync_write_slots()
 	{
 		m_write_slots.clear();
-		for (const std::uint64_t guid : m_book.draft().item_guids)
+		for (const std::uint64_t row_id : m_book.draft().item_row_ids)
 		{
-			if (const panel_item* item = m_book.bag_item(guid))
+			if (const panel_item* item = m_book.bag_item(row_id))
 			{
 				m_write_slots.push_back(make_slot(*item, false));
 			}
@@ -1099,14 +1099,14 @@ namespace hb::client
 		spawn(std::move(confirm));
 	}
 
-	void mailbox_dialog::take(std::vector<std::uint64_t> guids)
+	void mailbox_dialog::take(std::vector<std::uint64_t> row_ids)
 	{
-		if (guids.empty() || m_selected_letter == 0)
+		if (row_ids.empty() || m_selected_letter == 0)
 		{
 			return;
 		}
 		m_take_letter = m_selected_letter;
-		m_take_queue = std::move(guids);
+		m_take_queue = std::move(row_ids);
 		m_book.request_take(m_take_letter, m_take_queue.front());
 	}
 
@@ -1204,7 +1204,7 @@ namespace hb::client
 				ctx.audio.play_ui_click();
 				if (m_take_queue.empty())
 				{
-					take({slot.gold ? net::mail_take_gold : slot.item.guid});
+					take({slot.gold ? net::mail_take_gold : slot.item.row_id});
 				}
 				return true;
 			}
@@ -1223,7 +1223,7 @@ namespace hb::client
 				std::vector<std::uint64_t> all;
 				for (const slot_view& slot : m_letter_slots)
 				{
-					all.push_back(slot.gold ? net::mail_take_gold : slot.item.guid);
+					all.push_back(slot.gold ? net::mail_take_gold : slot.item.row_id);
 				}
 				take(std::move(all));
 			}
@@ -1488,8 +1488,8 @@ namespace hb::client
 			if (m_write_slots[index].box.contains(incoming.x, incoming.y))
 			{
 				ctx.audio.play_ui_click();
-				std::vector<std::uint64_t>& guids = m_book.draft().item_guids;
-				std::erase(guids, m_write_slots[index].item.guid);
+				std::vector<std::uint64_t>& row_ids = m_book.draft().item_row_ids;
+				std::erase(row_ids, m_write_slots[index].item.row_id);
 				sync_write_slots();
 				m_hover = hover_kind::none;
 				return true;
@@ -1535,7 +1535,7 @@ namespace hb::client
 	bool mailbox_dialog::accept_drop(const drag_payload& payload, int /*local_x*/, int /*local_y*/,
 	                                 screen_context& ctx)
 	{
-		const panel_item* item = m_book.bag_item(payload.guid);
+		const panel_item* item = m_book.bag_item(payload.row_id);
 		if (item == nullptr)
 		{
 			return true; // it left the bag meanwhile: nothing to attach
@@ -1568,14 +1568,14 @@ namespace hb::client
 			show_note(std::string(lang::get(id_soulbound)), true);
 			return true;
 		}
-		std::vector<std::uint64_t>& guids = m_book.draft().item_guids;
-		if (bag_item_held_elsewhere(payload.guid))
+		std::vector<std::uint64_t>& row_ids = m_book.draft().item_row_ids;
+		if (bag_item_held_elsewhere(payload.row_id))
 		{
 			// a letter carries a whole stack and cannot spend units another window holds (HB-0834)
 			show_note(std::string(lang::get(id_held)), true);
 			return true;
 		}
-		if (std::ranges::find(guids, payload.guid) != guids.end())
+		if (std::ranges::find(row_ids, payload.row_id) != row_ids.end())
 		{
 			show_note(std::string(lang::get(id_already)), true);
 			return true;
@@ -1585,7 +1585,7 @@ namespace hb::client
 			show_note(std::string(lang::get(id_full)), true);
 			return true;
 		}
-		guids.push_back(payload.guid);
+		row_ids.push_back(payload.row_id);
 		sync_write_slots();
 		return true;
 	}
@@ -1629,18 +1629,18 @@ namespace hb::client
 
 		// the bag moved: an attachment that left it, or that another window took while this one was closed, leaves
 		// the letter (a hold is exclusive, HB-0834)
-		const std::size_t before = m_book.draft().item_guids.size();
+		const std::size_t before = m_book.draft().item_row_ids.size();
 		m_book.prune_draft();
-		std::erase_if(m_book.draft().item_guids, [this](std::uint64_t guid) { return bag_item_held_elsewhere(guid); });
-		if (m_book.draft().item_guids.size() != before || m_write_slots.size() != before)
+		std::erase_if(m_book.draft().item_row_ids, [this](std::uint64_t row_id) { return bag_item_held_elsewhere(row_id); });
+		if (m_book.draft().item_row_ids.size() != before || m_write_slots.size() != before)
 		{
 			sync_write_slots();
 		}
-		// an attachment is the whole stack (the letter names a guid, no count) and stays in the bag, faded, until sent (HB-0834)
+		// an attachment is the whole stack (the letter names a row_id, no count) and stays in the bag, faded, until sent (HB-0834)
 		std::vector<bag_hold> attached;
-		for (const std::uint64_t guid : m_book.draft().item_guids)
+		for (const std::uint64_t row_id : m_book.draft().item_row_ids)
 		{
-			attached.push_back(bag_hold{guid, bag_hold::whole_stack});
+			attached.push_back(bag_hold{row_id, bag_hold::whole_stack});
 		}
 		hold_bag_items(attached);
 		store_draft();
@@ -1694,7 +1694,7 @@ namespace hb::client
 		const auto add_slot = [&out](std::string id, const slot_view& slot)
 		{
 			add_widget_value(out, std::move(id), widget_kind::slot, slot.item.name, slot.box,
-			                 slot.gold ? std::string("gold") : std::to_string(slot.item.guid));
+			                 slot.gold ? std::string("gold") : std::to_string(slot.item.row_id));
 			out.back().item_id = slot.item.item_id;
 			out.back().quantity = slot.item.quantity;
 		};

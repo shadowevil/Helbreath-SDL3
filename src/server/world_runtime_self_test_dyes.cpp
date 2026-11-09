@@ -40,8 +40,8 @@ namespace hb::server
 			return reply.notices.size() == 1 && reply.notices.front() == static_cast<std::uint16_t>(code);
 		}
 
-		// The color_id a unit set on `guid`, if it set one.
-		std::optional<std::int64_t> colour_written(const std::vector<write_unit>& units, std::uint64_t guid)
+		// The color_id a unit set on `row id`, if it set one.
+		std::optional<std::int64_t> colour_written(const std::vector<write_unit>& units, std::uint64_t row_id)
 		{
 			std::optional<std::int64_t> written;
 			for (const write_unit& unit : units)
@@ -50,10 +50,10 @@ namespace hb::server
 				{
 					const auto key = op.condition.find(std::string(player_items_key));
 					const auto colour = op.values.find("color_id");
-					const bool on_guid = key != op.condition.end() &&
+					const bool on_row_id = key != op.condition.end() &&
 					                     std::holds_alternative<std::int64_t>(key->second) &&
-					                     std::get<std::int64_t>(key->second) == static_cast<std::int64_t>(guid);
-					if (on_guid && colour != op.values.end() && std::holds_alternative<std::int64_t>(colour->second))
+					                     std::get<std::int64_t>(key->second) == static_cast<std::int64_t>(row_id);
+					if (on_row_id && colour != op.values.end() && std::holds_alternative<std::int64_t>(colour->second))
 					{
 						written = std::get<std::int64_t>(colour->second);
 					}
@@ -66,15 +66,15 @@ namespace hb::server
 		{
 			constexpr std::uint64_t tool = 0x0102030405060708;
 			constexpr std::uint64_t target = 0x1112131415161718;
-			constexpr std::size_t request_size = sizeof(std::uint16_t) + 2 * sizeof(std::uint64_t); // id, two guids
+			constexpr std::size_t request_size = sizeof(std::uint16_t) + 2 * sizeof(std::uint64_t); // id, two row ids
 			net::use_item_on_item_request request;
-			request.tool_guid = tool;
-			request.target_guid = target;
+			request.tool_row_id = tool;
+			request.target_row_id = target;
 			const net::message wire = request.serialize();
 			const std::optional<net::use_item_on_item_request> back = net::use_item_on_item_request::deserialize(wire);
 			check(static_cast<int>(net::message_id::use_item_on_item_request) == 0x0209 &&
-			          wire.payload.size() == request_size && back.has_value() && back->tool_guid == tool &&
-			          back->target_guid == target,
+			          wire.payload.size() == request_size && back.has_value() && back->tool_row_id == tool &&
+			          back->target_row_id == target,
 			      "dye wire: use_item_on_item_request 0x0209 round-trips both guids in 18 bytes");
 			net::message trailing = wire;
 			trailing.payload.push_back(0);
@@ -87,21 +87,21 @@ namespace hb::server
 			constexpr std::uint16_t dyed_colour = 9;
 			net::inventory_update update;
 			net::inventory_item row;
-			row.guid = target;
+			row.id = target;
 			row.color_id = dyed_colour;
 			update.items.push_back(row);
 			const net::message update_wire = update.serialize();
 			const std::optional<net::inventory_update> update_back = net::inventory_update::deserialize(update_wire);
 			// HB-0597: 29 + the u16 color_id; HB-0840 then appends the u16 affix_id (F.4) and the i32 unit_value
 			constexpr std::size_t color_at = 29;
-			constexpr std::size_t row_bytes = 37;
+			constexpr std::size_t row_bytes = 41; // HB-0898: + the u32 uiid
 			const std::size_t color_byte = net::inventory_update_header_size + color_at;
 			check(net::inventory_item_wire_size == row_bytes &&
 			          update_wire.payload.size() == net::inventory_update_header_size + net::inventory_item_wire_size &&
 			          update_wire.payload[color_byte] == dyed_colour && update_wire.payload[color_byte + 1] == 0 &&
 			          update_back.has_value() && update_back->items.size() == 1 &&
 			          update_back->items.front().color_id == dyed_colour,
-			      "dye wire: inventory_item carries color_id at byte 29, before the affix block, 37 bytes a row");
+			      "dye wire: inventory_item carries color_id at byte 29, before the affix block, 41 bytes a row");
 		}
 
 		// A characters row with every column the load reads, so load_stored_character reaches the items.
@@ -200,14 +200,15 @@ namespace hb::server
 		client_session& watcher = sim.self_test_enter_player(watcher_object, watcher_character, field->identity,
 		                                                     field->centre.x + 1, field->centre.y);
 		watcher.known_ids.push_back(dyer_object); // the watcher sees the dyer, so a worn dye reaches it
-		const auto hold = [&dyer](std::uint64_t guid, int item_id, std::uint8_t location, std::uint8_t worn_slot)
+		const auto hold = [&sim, &dyer](std::uint64_t row_id, int item_id, std::uint8_t location, std::uint8_t worn_slot)
 		{
 			net::inventory_item row;
-			row.guid = guid;
+			row.id = row_id;
 			row.item_id = static_cast<std::uint32_t>(item_id);
 			row.location = location;
 			row.worn_slot = worn_slot;
 			dyer.inventory.push_back(row);
+			sim.self_test_link_whole(dyer);
 		};
 		const auto back_slot = static_cast<std::uint8_t>(game::equip_position::back);
 		hold(dye_a, dye_item_id, location_inventory, 0);
@@ -216,11 +217,11 @@ namespace hb::server
 		hold(bag_cape, cape_item_id, location_inventory, 0);
 		hold(worn_cape, cape_item_id, location_equipped, back_slot);
 		hold(ring, ring_item_id, location_inventory, 0);
-		const auto held = [&sim, &dyer](std::uint64_t guid)
-		{ return sim.find_inventory_item(dyer, guid) != dyer.inventory.end(); };
-		const auto colour_of = [&sim, &dyer](std::uint64_t guid) -> int
+		const auto held = [&sim, &dyer](std::uint64_t row_id)
+		{ return sim.find_inventory_item(dyer, row_id) != dyer.inventory.end(); };
+		const auto colour_of = [&sim, &dyer](std::uint64_t row_id) -> int
 		{
-			const auto found = sim.find_inventory_item(dyer, guid);
+			const auto found = sim.find_inventory_item(dyer, row_id);
 			return found != dyer.inventory.end() ? static_cast<int>(found->color_id) : -1;
 		};
 		struct call_result
@@ -259,8 +260,8 @@ namespace hb::server
 			const std::size_t watcher_mark = watcher.conn.queued_bytes().size();
 			const std::size_t units_before = sim.m_persistence.self_test_outgoing_units().size();
 			net::use_item_on_item_request request;
-			request.tool_guid = tool;
-			request.target_guid = target;
+			request.tool_row_id = tool;
+			request.target_row_id = target;
 			sim.handle_use_item_on_item(dyer, request, at);
 			call_result result{read_reply(dyer, dyer_mark), read_reply(watcher, watcher_mark), {}};
 			std::vector<write_unit> units = sim.m_persistence.self_test_outgoing_units();
@@ -284,7 +285,7 @@ namespace hb::server
 		// a plain use of a dye is ignored: no notice, no write, the dye kept
 		const std::size_t plain_mark = dyer.conn.queued_bytes().size();
 		const std::size_t plain_units = sim.m_persistence.self_test_outgoing_units().size();
-		sim.handle_use_item(dyer, net::use_item_request{.guid = dye_a}, at);
+		sim.handle_use_item(dyer, net::use_item_request{.row_id = dye_a}, at);
 		check(self_test_queued_messages(dyer, plain_mark).empty() &&
 		          sim.m_persistence.self_test_outgoing_units().size() == plain_units && held(dye_a),
 		      "dyes: a plain use_item_request on a dye is ignored and spends nothing");
@@ -338,6 +339,7 @@ namespace hb::server
 		memory_row_store store;
 		store.apply(character_row(dyer_character, dyer_account));
 		store.apply(item_row_insert(static_cast<std::int64_t>(bag_cape),
+		                            static_cast<item_uiid>(bag_cape + item_id_sequences::self_test_uiid_offset),
 		                            {{"character_id", dyer_character},
 		                             {"item_id", std::int64_t{cape_item_id}},
 		                             {"quantity", std::int64_t{1}},
@@ -366,23 +368,23 @@ namespace hb::server
 	}
 
 	bool world_runtime::self_test_dye_round_trips(world_runtime& sim, client_session& dyer,
-	                                              hb::shared::db::database& world, std::uint64_t dyed_guid,
+	                                              hb::shared::db::database& world, std::uint64_t dyed_row_id,
 	                                              int dyed_item_id, int dye_colour)
 	{
 		hb::shared::util::self_test_checks check;
 		// HB-0603: a dyed copy keeps its colour when its row leaves player_items and is minted again.
 		namespace net = hb::shared::net;
 		namespace game = hb::shared::game;
-		constexpr std::int64_t minted_guid_floor = 913'000;
+		constexpr std::int64_t minted_row_id_floor = 913'000;
 		constexpr std::int64_t buyback_id_floor = 913'000;
 		constexpr std::uint32_t keeper_guid = creature_guid_base + 9131;
 		constexpr std::uint32_t whole_stack = 0; // a drop or sale of quantity 0 takes the whole stack
 		constexpr int sellable_cape_id = 990005;
 		constexpr int sellable_durability = 10;
 		constexpr std::int64_t buyback_purse = 100'000;
-		constexpr std::uint64_t sellable_guid = 0x5020;
+		constexpr std::uint64_t sellable_row_id = 0x5020;
 		constexpr double at = 100.0;
-		static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
+		static_cast<void>(sim.m_item_ids.self_test_seed(minted_row_id_floor));
 		static_cast<void>(sim.m_buyback_ids.seed(buyback_id_floor));
 
 		// the bag copy of `item_id` other than `except`; nullptr when none
@@ -390,7 +392,7 @@ namespace hb::server
 		{
 			for (const net::inventory_item& item : dyer.inventory)
 			{
-				if (static_cast<int>(item.item_id) == item_id && item.location == location_inventory && item.guid != except)
+				if (static_cast<int>(item.item_id) == item_id && item.location == location_inventory && item.id != except)
 				{
 					return &item;
 				}
@@ -424,7 +426,9 @@ namespace hb::server
 		const int tile_x = dyer.entity.tile_x();
 		const int tile_y = dyer.entity.tile_y();
 		std::size_t before = sim.m_persistence.self_test_outgoing_units().size();
-		sim.handle_drop(dyer, net::drop_item_request{.guid = dyed_guid, .quantity = whole_stack});
+		const auto dyed_held = sim.find_inventory_item(dyer, dyed_row_id);
+		const std::uint32_t dyed_uiid = dyed_held != dyer.inventory.end() ? dyed_held->uiid : 0;
+		sim.handle_drop(dyer, net::drop_item_request{.row_id = dyed_row_id, .quantity = whole_stack});
 		const std::vector<write_unit> dropped = units_since(before);
 		const auto on_ground = std::find_if(sim.m_ground_items.begin(), sim.m_ground_items.end(),
 		                                    [&](const ground_item& item)
@@ -432,17 +436,18 @@ namespace hb::server
 			                                    return item.map_id == dyer.map_id && item.x == tile_x && item.y == tile_y &&
 			                                           item.item_id == dyed_item_id;
 		                                    });
-		check(sim.find_inventory_item(dyer, dyed_guid) == dyer.inventory.end() && on_ground != sim.m_ground_items.end() &&
+		check(sim.find_inventory_item(dyer, dyed_row_id) == dyer.inventory.end() && on_ground != sim.m_ground_items.end() &&
 		          on_ground->color_id == dye_colour && written_on(dropped, ground_items_table) == dye_colour,
 		      "dyes: a dropped dyed item lies on the ground with its colour, and the ground_items row carries it");
 		before = sim.m_persistence.self_test_outgoing_units().size();
 		sim.handle_pickup(dyer, net::pickup_request{});
 		const std::vector<write_unit> picked = units_since(before);
-		// HB-0885: a whole item comes back under the guid it was dropped with.
-		const auto picked_copy = sim.find_inventory_item(dyer, dyed_guid);
-		check(picked_copy != dyer.inventory.end() && picked_copy->color_id == dye_colour &&
+		// HB-0898: a whole item comes back as a fresh row linking the uiid it was dropped with.
+		const auto picked_copy = std::ranges::find(dyer.inventory, dyed_uiid, &net::inventory_item::uiid);
+		check(dyed_uiid != 0 && picked_copy != dyer.inventory.end() && picked_copy->id != dyed_row_id &&
+		          picked_copy->color_id == dye_colour &&
 		          written_on(picked, player_items_table) == dye_colour,
-		      "dyes: picking the dyed item up mints a row with its colour under its own guid, in the bag and in "
+		      "dyes: picking the dyed item up mints a row with its colour under the same uiid, in the bag and in "
 		      "player_items");
 
 		// sell + buy-back, at a shop that buys and sells
@@ -471,13 +476,14 @@ namespace hb::server
 		sellable.item_type = static_cast<int>(game::item_type::armor);
 		sim.m_items.self_test_define(sellable);
 		net::inventory_item held;
-		held.guid = sellable_guid;
+		held.id = sellable_row_id;
 		held.item_id = static_cast<std::uint32_t>(sellable_cape_id);
 		held.location = location_inventory;
 		held.current_durability = static_cast<std::uint16_t>(sellable_durability);
 		held.max_durability = static_cast<std::uint16_t>(sellable_durability);
 		held.color_id = static_cast<std::uint16_t>(dye_colour);
 		dyer.inventory.push_back(held);
+		sim.self_test_link_whole(dyer);
 		write_unit purse = atomic_unit(unit_shop_sell);
 		static_cast<void>(sim.grant_gold(dyer, buyback_purse, gold_source::sale, purse));
 		npc keeper = self_test_creature(keeper_guid, dyer.map_id, tile_x - 1, tile_y);
@@ -486,11 +492,11 @@ namespace hb::server
 		dyer.shop_id = static_cast<std::uint32_t>(shop->id);
 
 		before = sim.m_persistence.self_test_outgoing_units().size();
-		sim.handle_shop_sell(dyer, net::shop_sell_request{.npc_guid = keeper_guid, .guid = sellable_guid,
+		sim.handle_shop_sell(dyer, net::shop_sell_request{.npc_guid = keeper_guid, .row_id = sellable_row_id,
 		                                                  .quantity = whole_stack});
 		const std::vector<write_unit> sold = units_since(before);
 		const bool pooled = !dyer.buyback_pool.empty() && dyer.buyback_pool.back().item_id == sellable_cape_id;
-		check(sim.find_inventory_item(dyer, sellable_guid) == dyer.inventory.end() && pooled &&
+		check(sim.find_inventory_item(dyer, sellable_row_id) == dyer.inventory.end() && pooled &&
 		          dyer.buyback_pool.back().color_id == dye_colour &&
 		          written_on(sold, buyback_history_table) == dye_colour,
 		      "dyes: a sold dyed item's buy-back row keeps its colour, in the pool and in buyback_history");

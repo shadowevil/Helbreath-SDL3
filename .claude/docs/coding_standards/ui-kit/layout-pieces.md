@@ -335,3 +335,34 @@ slot) HOLDS them. Holds are per UNIT (user, 2026-11-02): a window holds a guid A
 `pane_viewport_inset` (2) is a scrolling pane's viewport in from its border - `two_pane_style::viewport_inset`'s
 default and any lone pane box (professions, the settings window). `compact_pane_gutter` (6) is the narrow gutter
 (chat panes, mailbox, settings). Never redeclare a `pane_inset` / `pane_gutter`.
+
+## Stage cells and the Burst (HB-0896)
+
+The capacity of an upgradable container as a strip of cells (`ui_stage_cells.h`, engine\ui\widgets): one cell for the
+base and one per stage, each showing its size ("50", "+25"). A bought cell is filled, an unbought one carries the kit
+lock glyph (`ui_icons::lock`) with greyed ink, and the next stage to buy has a gold rim (`ui_colors::stage_cell_*`).
+More than `cells_per_row_max` cells wrap onto another row. The first user is the warehouse (`warehouse_dialog`); a bag
+size or a guild vault reuses it (contracts F.3: the test is future use).
+
+- **API**: `set_stages(slots, bought_stage)` (`slots[0]` = the base), `start_burst(stage)`, `update(step_seconds)`,
+  `owned_shown()` (the capacity read-out, ticking up during a Burst), `count_lit()` (true while that count should read in
+  the title gold), `bursting()`, `static height(cell_count)` (sizes the owner's header band), `draw(target, ctx, area)`
+  (`area.width` is the strip's width; it draws from `area.y`).
+- **The Burst** (`start_burst`, played when the server says a stage was just bought): the cell flashes and pops with
+  three rings, "+N" floats up and fades, the owned count ticks up, then the gold rim moves on to the next cell; 1.8 s
+  (the mockup's timeline, constants named in the header). A re-set during it keeps it playing.
+- **Use it**: the owner keeps one `stage_cells` per container, calls `set_stages` on every snapshot, `start_burst` when
+  the snapshot says a stage was bought, `update` every frame, and draws "Stored N / `owned_shown()`" itself in
+  `ui_colors::gold_title` while `count_lit()`.
+- **Gotchas**: the strip draws no text of its own beyond the sizes; the "Stored N / owned" line and every string are
+  the owner's lang.json keys. Sizes are plain numbers with a leading "+", never language text.
+
+## Compact item row (HB-0896)
+
+`item_row` takes a density: `item_row m_rows{item_row_density::compact};` (the default constructor stays `standard`, so
+every existing caller is unchanged). Compact is the one-line row of a long list (the warehouse): a 24 px icon well in 3 px
+of padding (`item_row::compact_card_height` = 30 px), the name centred on the line in the regular face, and nothing else
+- no type line and no stack count (`show_subtitle` and `show_stack_count` are ignored); the owner draws the count or
+anything else on the right, from `item_row::inner_right(card, item_row_density::compact)`. `text_x` and `inner_right`
+take the density the same way. Chosen by the user, 2026-11-08: compact rows as the mockup, an extra FORMAT of the kit
+piece, never a sibling class.

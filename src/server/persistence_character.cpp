@@ -4,6 +4,7 @@
 #include "persistence_player.h"
 #include "persistence_social.h"
 
+#include "shared/game/item.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
 
@@ -27,6 +28,58 @@ namespace hb::server
 	{
 		using hb::shared::db::row_set;
 		using hb::shared::db::schema_kind;
+
+		// A read with no LIMIT: the facade's limit 0, named where a row order follows it.
+		constexpr int every_row = 0;
+
+		// One cell before another of the same column: NULL first (as MySQL orders it ascending), then by value.
+		[[nodiscard]] bool cell_before(const hb::shared::db::value& a, const hb::shared::db::value& b)
+		{
+			if (a.index() != b.index())
+			{
+				return a.index() < b.index(); // NULL is the first alternative
+			}
+			if (const auto* number = std::get_if<std::int64_t>(&a))
+			{
+				return *number < std::get<std::int64_t>(b);
+			}
+			if (const auto* real = std::get_if<double>(&a))
+			{
+				return *real < std::get<double>(b);
+			}
+			if (const auto* text = std::get_if<std::string>(&a))
+			{
+				return *text < std::get<std::string>(b);
+			}
+			if (const auto* blob = std::get_if<std::vector<std::uint8_t>>(&a))
+			{
+				return *blob < std::get<std::vector<std::uint8_t>>(b);
+			}
+			return false; // both NULL
+		}
+
+		// HB-0897: whether `left` comes before `right` in `order`; a column a row lacks reads as NULL.
+		[[nodiscard]] bool ordered_before(const hb::shared::db::row& left, const hb::shared::db::row& right,
+		                                  const hb::shared::db::row_order& order)
+		{
+			const hb::shared::db::value null_cell{nullptr};
+			for (const hb::shared::db::order_term& term : order)
+			{
+				const auto left_cell = left.find(term.column);
+				const auto right_cell = right.find(term.column);
+				const hb::shared::db::value& a = left_cell != left.end() ? left_cell->second : null_cell;
+				const hb::shared::db::value& b = right_cell != right.end() ? right_cell->second : null_cell;
+				if (cell_before(a, b))
+				{
+					return !term.descending;
+				}
+				if (cell_before(b, a))
+				{
+					return term.descending;
+				}
+			}
+			return false;
+		}
 
 		[[nodiscard]] stored_character_row parse_character_row(const strict_row& stored)
 		{
@@ -62,13 +115,16 @@ namespace hb::server
 			parsed.cur_sp = stored.nullable_integer("cur_sp");
 			parsed.critical_strikes = stored.integer("critical_strikes");
 			parsed.experience = stored.integer("experience");
+			// HB-0896: NOT NULL DEFAULT 0 in the model; a scripted store's row may lack it, which reads as the base
+			parsed.warehouse_stage = std::max<std::int64_t>(0, stored.nullable_integer(warehouse_stage_column).value_or(0));
 			return parsed;
 		}
 
 		[[nodiscard]] stored_item parse_item(const strict_row& stored)
 		{
 			stored_item parsed;
-			parsed.guid = stored.integer("guid");
+			parsed.row_id = stored.integer(player_items_key);
+			parsed.uiid = uiid_of_link(stored.nullable_integer(item_provenance_link)); // HB-0898
 			parsed.item_id = stored.integer("item_id");
 			parsed.quantity = stored.integer("quantity");
 			parsed.location = stored.integer("location");
@@ -101,29 +157,30 @@ namespace hb::server
 			parsed.is_soulbound = stored.integer("is_soulbound") != 0;
 			parsed.color_id = static_cast<std::uint16_t>(stored.integer("color_id")); // HB-0603
 			parsed.affix = read_affix_columns([&stored](std::string_view column) { return stored.nullable_integer(column); });
-			parsed.item_uid = stored.nullable_integer(item_uid_column); // HB-0885
+			parsed.uiid = uiid_of_link(stored.nullable_integer(item_provenance_link)); // HB-0885 / HB-0898
 			return parsed;
 		}
 
-		// HB-0885: every id the character holds (bag guids, the pool's uids), as the entry check reads them.
+		// HB-0885: every uiid the character holds (bag and worn rows, the pool's rows), as the entry check reads them.
 		[[nodiscard]] bool read_held_presence(row_source& source, stored_character& loaded)
 		{
-			std::vector<std::int64_t> uids;
-			std::vector<std::int64_t> buyback_uids;
-			uids.reserve(loaded.items.size() + loaded.buyback.size());
+			std::vector<item_uiid> uiids;
+			uiids.reserve(loaded.items.size() + loaded.buyback.size());
 			for (const stored_item& item : loaded.items)
 			{
-				uids.push_back(item.guid);
+				if (item.uiid != item_uiid::none)
+				{
+					uiids.push_back(item.uiid);
+				}
 			}
 			for (const buyback_pool_row& pooled : loaded.buyback)
 			{
-				if (pooled.item_uid.has_value())
+				if (pooled.uiid != item_uiid::none)
 				{
-					uids.push_back(*pooled.item_uid);
-					buyback_uids.push_back(*pooled.item_uid);
+					uiids.push_back(pooled.uiid);
 				}
 			}
-			return read_item_presence(source, uids, buyback_uids, loaded.presence);
+			return read_item_presence(source, uiids, loaded.presence);
 		}
 
 		// HB-0563: one list's rows, in their stored (key) order, each named by an inner join on characters: one
@@ -165,7 +222,7 @@ namespace hb::server
 				 "hunger", "faction", "engagement", "engagement_changed_at", "archetype_id", "starter_items_granted",
 				 std::string(level_visibility_column),
 				 std::string(map_visibility_column), "criminal_count", "cur_hp", "cur_mp", "cur_sp", "critical_strikes",
-				 "experience", std::string(holder_created_at_column)},
+				 "experience", std::string(holder_created_at_column), std::string(warehouse_stage_column)},
 				{{"id", character_id}});
 			if (!character.has_value())
 			{
@@ -211,7 +268,8 @@ namespace hb::server
 			}
 
 			const auto items = source.select(schema_kind::player, std::string(player_items_table),
-			                                 with_affix_columns({"guid", "item_id", "quantity", "location", "worn_slot",
+			                                 with_affix_columns({std::string(player_items_key), std::string(item_provenance_link),
+			                                                     "item_id", "quantity", "location", "worn_slot",
 			                                                     "pos_x", "pos_y", "pos_z", "current_durability",
 			                                                     "usage_count", "is_soulbound", "color_id", "last_updated"}),
 			                                 by_character);
@@ -278,7 +336,7 @@ namespace hb::server
 			const auto buyback = source.select(
 				schema_kind::gamedata, std::string(buyback_history_table),
 				with_affix_columns({"id", "shop_id", "item_id", "quantity", "sale_value", "current_durability", "sold_at",
-				                    "is_soulbound", "color_id", std::string(item_uid_column)}),
+				                    "is_soulbound", "color_id", std::string(item_provenance_link)}),
 				{{"account_id", account_id}, {"character_id", character_id}});
 			if (!buyback.has_value())
 			{
@@ -402,9 +460,10 @@ namespace hb::server
 
 	std::optional<hb::shared::db::row_set> connection_row_source::select(
 		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-		const hb::shared::db::where& condition)
+		const hb::shared::db::where& condition, const hb::shared::db::row_order& order)
 	{
-		hb::shared::db::row_set rows = m_connection.view(schema).select_rows(table, columns, condition);
+		hb::shared::db::row_set rows =
+			m_connection.view(schema).select_rows(table, columns, condition, every_row, order);
 		// select clears the failure first, so a failure now is this read's own.
 		if (m_connection.last_failure().kind != hb::shared::db::failure_kind::none)
 		{
@@ -426,9 +485,11 @@ namespace hb::server
 
 	std::optional<hb::shared::db::row_set> connection_row_source::select(
 		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-		const hb::shared::db::where& condition, const hb::shared::db::one_of& list)
+		const hb::shared::db::where& condition, const hb::shared::db::one_of& list,
+		const hb::shared::db::row_order& order)
 	{
-		hb::shared::db::row_set rows = m_connection.view(schema).select_rows(table, columns, condition, list);
+		hb::shared::db::row_set rows =
+			m_connection.view(schema).select_rows(table, columns, condition, list, every_row, order);
 		if (m_connection.last_failure().kind != hb::shared::db::failure_kind::none)
 		{
 			return std::nullopt;
@@ -481,14 +542,14 @@ namespace hb::server
 
 	std::optional<hb::shared::db::row_set> database_row_source::select(
 		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-		const hb::shared::db::where& condition)
+		const hb::shared::db::where& condition, const hb::shared::db::row_order& order)
 	{
 		hb::shared::db::database* db = view(schema);
 		if (db == nullptr)
 		{
 			return std::nullopt;
 		}
-		return checked(*db, db->select_rows(table, columns, condition));
+		return checked(*db, db->select_rows(table, columns, condition, every_row, order));
 	}
 
 	std::optional<hb::shared::db::row_set> database_row_source::select(
@@ -504,14 +565,15 @@ namespace hb::server
 
 	std::optional<hb::shared::db::row_set> database_row_source::select(
 		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-		const hb::shared::db::where& condition, const hb::shared::db::one_of& list)
+		const hb::shared::db::where& condition, const hb::shared::db::one_of& list,
+		const hb::shared::db::row_order& order)
 	{
 		hb::shared::db::database* db = view(schema);
 		if (db == nullptr)
 		{
 			return std::nullopt;
 		}
-		return checked(*db, db->select_rows(table, columns, condition, list));
+		return checked(*db, db->select_rows(table, columns, condition, list, every_row, order));
 	}
 
 	std::optional<hb::shared::db::row_set> database_row_source::select_grouped(
@@ -544,6 +606,77 @@ namespace hb::server
 			const stored_character_status status = loaded.status;
 			loaded = stored_character{};
 			loaded.status = status;
+		}
+		return loaded;
+	}
+
+	namespace
+	{
+		// load_stored_warehouse's reads; false when one failed.
+		[[nodiscard]] bool read_warehouse(row_source& source, std::int64_t account_id, stored_warehouse& loaded)
+		{
+			// HB-0897: the stored order is when each row entered (or was last topped up), oldest first; the row
+			// id breaks a tie within a second. The overflow mail takes the tail.
+			const hb::shared::db::row_order warehouse_load_order = {{std::string(stored_at_column)}, {std::string(player_items_key)}};
+			constexpr auto storage = static_cast<std::int64_t>(hb::shared::game::item_location::storage);
+			const auto rows = source.select(
+				schema_kind::player, std::string(player_items_table),
+				with_affix_columns({std::string(player_items_key), std::string(item_provenance_link), "item_id", "quantity",
+				                    "location", "worn_slot", "pos_x", "pos_y", "pos_z",
+				                    "current_durability", "usage_count", "is_soulbound", "color_id", "last_updated",
+				                    "character_id", std::string(stored_at_column)}),
+				{{"account_id", account_id}, {"location", storage}},
+				warehouse_load_order);
+			if (!rows.has_value())
+			{
+				return false;
+			}
+			loaded.rows.reserve(rows->size());
+			std::vector<item_uiid> uiids;
+			uiids.reserve(rows->size());
+			for (const row_set::row_view stored : *rows)
+			{
+				const strict_row row(*rows, stored);
+				loaded.rows.push_back(stored_storage_row{parse_item(row), row.nullable_integer("character_id"),
+				                                         row.nullable_integer(stored_at_column)});
+				if (loaded.rows.back().item.uiid != item_uiid::none)
+				{
+					uiids.push_back(loaded.rows.back().item.uiid);
+				}
+			}
+			const auto account = source.select(schema_kind::player, std::string(accounts_table),
+			                                   {std::string(warehouse_stage_column), std::string(holder_created_at_column)},
+			                                   {{"id", account_id}});
+			if (!account.has_value())
+			{
+				return false;
+			}
+			if (!account->empty())
+			{
+				const strict_row row(*account, (*account)[0]);
+				loaded.shared_stage = std::max<std::int64_t>(0, row.nullable_integer(warehouse_stage_column).value_or(0));
+				loaded.created_at = row.nullable_integer(holder_created_at_column);
+			}
+			return read_item_presence(source, uiids, loaded.presence) &&
+			       read_balances(source, ledger_holder::storage, {account_id}, loaded.ledger);
+		}
+	} // namespace
+
+	stored_warehouse load_stored_warehouse(row_source& source, std::int64_t account_id)
+	{
+		stored_warehouse loaded;
+		try
+		{
+			loaded.loaded = read_warehouse(source, account_id, loaded);
+		}
+		catch (const std::exception& failure)
+		{
+			log::error("warehouse: reading account {} storage failed: {}", account_id, failure.what());
+			loaded.loaded = false;
+		}
+		if (!loaded.loaded)
+		{
+			loaded = stored_warehouse{}; // nothing partial travels
 		}
 		return loaded;
 	}
@@ -616,7 +749,7 @@ namespace hb::server
 
 	std::optional<hb::shared::db::row_set> memory_row_store::select(
 		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-		const hb::shared::db::where& condition)
+		const hb::shared::db::where& condition, const hb::shared::db::row_order& order)
 	{
 		hb::shared::db::row_set found(columns);
 		const std::vector<hb::shared::db::row>* rows = held(schema, table);
@@ -624,12 +757,20 @@ namespace hb::server
 		{
 			return found;
 		}
+		std::vector<const hb::shared::db::row*> picked;
 		for (const hb::shared::db::row& existing : *rows)
 		{
-			if (!matches(existing, condition))
+			if (matches(existing, condition))
 			{
-				continue;
+				picked.push_back(&existing);
 			}
+		}
+		// stored order stands in for the key order; a named order sorts stably over it, as the database would
+		std::ranges::stable_sort(picked, [&order](const hb::shared::db::row* left, const hb::shared::db::row* right)
+		                         { return ordered_before(*left, *right, order); });
+		for (const hb::shared::db::row* chosen : picked)
+		{
+			const hb::shared::db::row& existing = *chosen;
 			std::vector<hb::shared::db::value> cells;
 			cells.reserve(columns.size());
 			for (const std::string& column : columns)
@@ -644,12 +785,13 @@ namespace hb::server
 
 	std::optional<hb::shared::db::row_set> memory_row_store::select(
 		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-		const hb::shared::db::where& condition, const hb::shared::db::one_of& list)
+		const hb::shared::db::where& condition, const hb::shared::db::one_of& list,
+		const hb::shared::db::row_order& order)
 	{
 		// The list column joins the read's columns, so each row can be tested, then leaves it again.
 		std::vector<std::string> with_list = columns;
 		with_list.push_back(list.column);
-		const std::optional<hb::shared::db::row_set> all = select(schema, table, with_list, condition);
+		const std::optional<hb::shared::db::row_set> all = select(schema, table, with_list, condition, order);
 		hb::shared::db::row_set found(columns);
 		if (!all.has_value())
 		{

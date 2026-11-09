@@ -9,7 +9,11 @@
 #include "shared/util/log.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <format>
+#include <limits>
 #include <set>
+#include <string>
 #include <utility>
 #include <unordered_set>
 
@@ -81,6 +85,10 @@ namespace hb::server
 			return false;
 		}
 		sort_buckets_by_order(m_items, &shop_item::sort_order);
+		if (!load_warehouse_stages(world))
+		{
+			return false; // HB-0896: a stage table the warehouse cannot serve refuses the group, as at boot
+		}
 
 		log::info("shops: loaded {} shop(s), {} listing(s)", m_shops.size(), listing_count);
 		return true;
@@ -229,6 +237,102 @@ namespace hb::server
 		static const std::vector<shop_item> none;
 		const auto found = m_items.find(shop_id);
 		return found != m_items.end() ? found->second : none;
+	}
+
+	// --- HB-0896: the warehouse capacity stages ---
+
+	const std::vector<warehouse_stage>& shop_service::warehouse_stages_of(hb::shared::net::warehouse_tab tab) const
+	{
+		return m_warehouse_stages[warehouse_tab_index(tab)];
+	}
+
+	std::string shop_service::warehouse_stages_fault(const std::vector<warehouse_stage>& stages)
+	{
+		namespace net = hb::shared::net;
+		if (stages.size() > net::warehouse_stages_max + 1)
+		{
+			return std::format("{} stages, past the base and {} more", stages.size(), net::warehouse_stages_max);
+		}
+		std::int64_t total = 0;
+		for (std::size_t index = 0; index < stages.size(); ++index)
+		{
+			const warehouse_stage& stage = stages[index];
+			if (stage.stage != static_cast<int>(index))
+			{
+				return std::format("stage {} stands where stage {} belongs (stages run from 0 with no gap)", stage.stage,
+				                   index);
+			}
+			if (stage.slots <= 0 || stage.slots > std::numeric_limits<std::uint16_t>::max())
+			{
+				return std::format("stage {} adds {} slots", stage.stage, stage.slots);
+			}
+			const bool costed = stage.cost_item_id > 0 && stage.cost_quantity > 0;
+			const bool free = stage.cost_item_id == 0 && stage.cost_quantity == 0;
+			if (index == 0 ? !free : !costed)
+			{
+				return std::format("stage {} costs {} of item {} (the base costs nothing, every other stage something)",
+				                   stage.stage, stage.cost_quantity, stage.cost_item_id);
+			}
+			total += stage.slots;
+		}
+		// HB-0896: a full tab may still grow past its stages (a refused store's overflow row, a merge into an over-
+		// capacity tab under C.7); this many rows of the frame stay free for that, so a full tab always opens.
+		constexpr std::int64_t overflow_headroom_rows = 20;
+		const std::int64_t authored_max = static_cast<std::int64_t>(net::warehouse_rows_max) - overflow_headroom_rows;
+		if (total > authored_max)
+		{
+			return std::format("every stage together holds {} rows, past the {} one tab may send less {} kept for "
+			                   "overflow",
+			                   total, net::warehouse_rows_max, overflow_headroom_rows);
+		}
+		return {};
+	}
+
+	bool shop_service::load_warehouse_stages(hb::shared::db::database& world)
+	{
+		namespace net = hb::shared::net;
+		for (std::vector<warehouse_stage>& tab_stages : m_warehouse_stages)
+		{
+			tab_stages.clear();
+		}
+		const hb::shared::db::row_set rows =
+			m_report.read(world, "warehouse_stages", {"id", "tab", "stage", "slots", "cost_item_id", "cost_quantity"}, {});
+		const named_columns columns(rows);
+		for (const hb::shared::db::row_set::row_view row : rows)
+		{
+			const std::int64_t tab = columns.integer(row, "tab");
+			if (tab < 0 || tab > std::numeric_limits<std::uint8_t>::max() || !net::is_warehouse_tab(static_cast<std::uint8_t>(tab)))
+			{
+				log::error("warehouse: stage row {} names tab {} (1 character, 2 shared)", columns.integer(row, "id"), tab);
+				return false;
+			}
+			warehouse_stage stage;
+			stage.stage = static_cast<int>(columns.integer(row, "stage"));
+			stage.slots = static_cast<int>(columns.integer(row, "slots"));
+			stage.cost_item_id = static_cast<int>(columns.integer(row, "cost_item_id")); // NULL reads 0
+			stage.cost_quantity = static_cast<int>(columns.integer(row, "cost_quantity"));
+			m_warehouse_stages[warehouse_tab_index(static_cast<net::warehouse_tab>(tab))].push_back(stage);
+		}
+		bool valid = true;
+		for (std::size_t index = 0; index < m_warehouse_stages.size(); ++index)
+		{
+			std::vector<warehouse_stage>& tab_stages = m_warehouse_stages[index];
+			std::ranges::sort(tab_stages, {}, &warehouse_stage::stage);
+			const std::string fault = warehouse_stages_fault(tab_stages);
+			if (!fault.empty())
+			{
+				log::error("warehouse: tab {} stages refused - {}",
+				           index + static_cast<std::size_t>(net::warehouse_tab::character), fault);
+				valid = false;
+			}
+		}
+		if (valid)
+		{
+			log::info("warehouse: loaded {} character and {} shared stage(s)",
+			          warehouse_stages_of(net::warehouse_tab::character).size(),
+			          warehouse_stages_of(net::warehouse_tab::shared).size());
+		}
+		return valid;
 	}
 
 } // namespace hb::server

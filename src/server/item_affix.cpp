@@ -224,7 +224,7 @@ namespace hb::server
 		add_affix_fields(cleared, std::nullopt);
 		check(cleared.size() == 1 && std::holds_alternative<std::nullptr_t>(cleared.begin()->second),
 		      "affix columns: a plain copy writes affix_id as NULL");
-		check(with_affix_columns({"guid"}) == std::vector<std::string>{"guid", "affix_id"},
+		check(with_affix_columns({"id"}) == std::vector<std::string>{"id", "affix_id"},
 		      "affix columns: a carrier's select names affix_id last");
 		return check.ok();
 	}

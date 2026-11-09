@@ -246,7 +246,7 @@ namespace hb::server
 			return false;
 		}
 		// C.1: never consumed, no cooldown, no statistic; the server keeps no "dialog open" state.
-		if (alchemy_bowl_of(session, item.guid) == nullptr)
+		if (alchemy_bowl_of(session, item.id) == nullptr)
 		{
 			send_action_notice(session, net::notice_code::item_broken);
 			return true;
@@ -256,7 +256,7 @@ namespace hb::server
 			send_brew_notice(session, net::notice_code::placement_requires_profession);
 			return true;
 		}
-		session.conn.queue_message(net::alchemy_open{.bowl_guid = item.guid}.serialize());
+		session.conn.queue_message(net::alchemy_open{.bowl_row_id = item.id}.serialize());
 		return true;
 	}
 
@@ -290,9 +290,9 @@ namespace hb::server
 	}
 
 	const hb::shared::net::inventory_item* world_runtime::alchemy_bowl_of(client_session& session,
-	                                                                     std::uint64_t guid) const
+	                                                                     std::uint64_t row_id) const
 	{
-		const auto held = find_inventory_item(session, guid);
+		const auto held = find_inventory_item(session, row_id);
 		if (held == session.inventory.end() || held->location != location_inventory ||
 		    (held->max_durability > 0 && held->current_durability == 0))
 		{
@@ -348,7 +348,7 @@ namespace hb::server
 	void world_runtime::handle_brew_probe(client_session& session, const hb::shared::net::brew_probe_request& request,
 	                                      double now)
 	{
-		if (session.dead || alchemy_bowl_of(session, request.bowl_guid) == nullptr ||
+		if (session.dead || alchemy_bowl_of(session, request.bowl_row_id) == nullptr ||
 		    learned_profession(session, hb::shared::game::profession_alchemy_id) == nullptr)
 		{
 			return; // gates 1 and 2 drop a probe
@@ -429,7 +429,7 @@ namespace hb::server
 	{
 		namespace game = hb::shared::game;
 		namespace net = hb::shared::net;
-		if (session.dead || request.count == 0 || alchemy_bowl_of(session, request.bowl_guid) == nullptr)
+		if (session.dead || request.count == 0 || alchemy_bowl_of(session, request.bowl_row_id) == nullptr)
 		{
 			return; // gate 1: forged or stale, dropped silently
 		}
@@ -477,7 +477,7 @@ namespace hb::server
 		interrupt_gathering(session); // before the job exists, so the brew is not ended by it
 		cancel_cast(session, std::nullopt, now);
 		const bool known = knows_recipe(session, recipe->id);
-		session.brew = client_session::brew_job{.bowl_guid = request.bowl_guid,
+		session.brew = client_session::brew_job{.bowl_row_id = request.bowl_row_id,
 		                                        .recipe_id = recipe->id,
 		                                        .remaining = known ? static_cast<int>(request.count) : 1, // F.8
 		                                        .finishes_at_seconds = now + seconds_of_ms(recipe->cook_ms)};
@@ -540,7 +540,7 @@ namespace hb::server
 		namespace game = hb::shared::game;
 		namespace net = hb::shared::net;
 		// Gates 1, 2 and 4-6 again: the bag may have changed under the brew.
-		if (alchemy_bowl_of(session, session.brew->bowl_guid) == nullptr)
+		if (alchemy_bowl_of(session, session.brew->bowl_row_id) == nullptr)
 		{
 			stop_brewing(session, net::brew_end_reason::refused, std::nullopt);
 			return;

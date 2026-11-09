@@ -49,7 +49,7 @@ namespace hb::client
 		}
 		cancel_dye_target();          // one pick at a time
 		cancel_placing_object(false);
-		m_fishing_rod_guid = rod.guid;
+		m_fishing_rod_row_id = rod.row_id;
 		m_item_use_state = item_use_state::fishing;
 		m_status_feed.push(status_kind::info, "feed.fishing_aim_hint",
 		                   {item_text::display_name(m_context.content, rod.name)});
@@ -57,8 +57,8 @@ namespace hb::client
 
 	void in_game_screen::end_fishing(bool announce)
 	{
-		// the rod counts as armed by its guid too: a station window takes over the use state without asking us
-		if (m_item_use_state != item_use_state::fishing && m_fishing_rod_guid == 0)
+		// the rod counts as armed by its row_id too: a station window takes over the use state without asking us
+		if (m_item_use_state != item_use_state::fishing && m_fishing_rod_row_id == 0)
 		{
 			return;
 		}
@@ -70,7 +70,7 @@ namespace hb::client
 		{
 			m_item_use_state = item_use_state::none;
 		}
-		m_fishing_rod_guid = 0;
+		m_fishing_rod_row_id = 0;
 		if (announce)
 		{
 			show_local_notice("feed.fishing_stopped", status_kind::info);
@@ -110,7 +110,7 @@ namespace hb::client
 	void in_game_screen::send_fishing_cast(const fishing_verdict& verdict)
 	{
 		net::fishing_cast_request request;
-		request.rod_guid = m_fishing_rod_guid;
+		request.rod_row_id = m_fishing_rod_row_id;
 		request.x = static_cast<std::int16_t>(std::lround(verdict.world_x));
 		request.y = static_cast<std::int16_t>(std::lround(verdict.world_y));
 		m_connection.queue(request.serialize());
@@ -328,11 +328,11 @@ namespace hb::client
 				show_local_notice("feed.fishing_interrupted", status_kind::info);
 			}
 		}
-		if (m_fishing_rod_guid != 0)
+		if (m_fishing_rod_row_id != 0)
 		{
 			// a window or a conversation that opened takes the rod out of the player's hands; so does the rod leaving
 			if (m_item_use_state != item_use_state::fishing || fishing_held_by_window()
-			    || find_owned_item_by_guid(m_fishing_rod_guid) == nullptr)
+			    || find_owned_item_by_row_id(m_fishing_rod_row_id) == nullptr)
 			{
 				end_fishing(false);
 			}

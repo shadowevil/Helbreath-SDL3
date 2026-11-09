@@ -4,6 +4,7 @@
 #include "stack_ledger.h"
 
 #include "shared/db/database.h"
+#include "shared/game/item.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -90,7 +91,9 @@ namespace hb::server
 	// HB-0892: one plain player_items row of a type that was stackable until this boot and is whole now, as stored.
 	struct turned_whole_row
 	{
-		std::int64_t guid = 0;
+		std::int64_t row_id = 0; // player_items.id
+		// HB-0898: its link; none = not yet recorded (S6 mints one and links it)
+		hb::shared::game::item_uiid uiid = hb::shared::game::item_uiid::none;
 		std::int64_t account_id = 0;
 		std::optional<std::int64_t> character_id;
 		std::int64_t item_id = 0;
@@ -106,7 +109,6 @@ namespace hb::server
 		std::int64_t is_soulbound = 0;
 		std::int64_t color_id = 0;
 		std::int64_t obtained_when = 0;
-		bool recorded = false; // it already has its item_provenance row
 	};
 	// Those rows, and the room their holders have: each character's rows outside letters (the bag snapshot's bound),
 	// each letter's attachment slots taken (its gold counts as one) and its holder.
@@ -120,6 +122,20 @@ namespace hb::server
 	// Every plain (unaffixed) player_items row of `types`, and its holders' room. nullopt when a read failed.
 	[[nodiscard]] std::optional<turned_whole_read> read_turned_whole_rows(row_source& source,
 	                                                                     const std::set<std::int64_t>& types);
+	// HB-0898: the plain (unaffixed) rows of a type joining the ledger that still link to provenance: each one folds
+	// into a stack at this boot (unlinked, its provenance at holder_kind 6). An affixed copy stays whole.
+	struct joining_link
+	{
+		std::int64_t row_id = 0; // player_items.id or buyback_history.id
+		hb::shared::game::item_uiid uiid = hb::shared::game::item_uiid::none;
+	};
+	struct joining_links
+	{
+		std::vector<joining_link> bag_rows;  // player_items
+		std::vector<joining_link> pool_rows; // buyback_history
+	};
+	[[nodiscard]] std::optional<joining_links> read_joining_links(row_source& source,
+	                                                             const std::set<std::int64_t>& types);
 	// --- HB-0889: the audit's reads and its record (hb_player ledger_audits; contract sect. 4.10). Every read runs on
 	// the worker in queue order; the database does the summing. ---
 	inline constexpr std::string_view ledger_audits_table = "ledger_audits";

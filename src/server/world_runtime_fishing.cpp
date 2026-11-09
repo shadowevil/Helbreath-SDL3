@@ -25,10 +25,10 @@ namespace hb::server
 {
 
 	const hb::shared::net::inventory_item* world_runtime::fishing_rod_of(const client_session& session,
-	                                                                     std::uint64_t guid) const
+	                                                                     std::uint64_t row_id) const
 	{
-		const auto held = std::ranges::find_if(session.inventory, [guid](const hb::shared::net::inventory_item& item)
-		                                       { return item.guid == guid && item.location == location_inventory; });
+		const auto held = std::ranges::find_if(session.inventory, [row_id](const hb::shared::net::inventory_item& item)
+		                                       { return item.id == row_id && item.location == location_inventory; });
 		if (held == session.inventory.end())
 		{
 			return nullptr;
@@ -284,7 +284,7 @@ namespace hb::server
 		// A negative pixel is off the map: no tile of it is water.
 		const int tile_x = request.x < 0 ? -1 : request.x / game::tile_pixels;
 		const int tile_y = request.y < 0 ? -1 : request.y / game::tile_pixels;
-		const net::inventory_item* rod = fishing_rod_of(session, request.rod_guid);
+		const net::inventory_item* rod = fishing_rod_of(session, request.rod_row_id);
 		if (const std::optional<net::notice_code> refusal = fishing_cast_refusal(session, rod, tile_x, tile_y))
 		{
 			send_action_notice(session, *refusal); // the notice alone, never a fishing_state (user, 2026-10-22)
@@ -316,7 +316,7 @@ namespace hb::server
 		const int mastery = fishing::mastery_percent(skill, skill_max);
 		const int difficulty = fishing_difficulty_of(*fish);
 		session.fishing = client_session::fishing_job{
-			.rod_guid = request.rod_guid,
+			.rod_row_id = request.rod_row_id,
 			.x = request.x,
 			.y = request.y,
 			.fish_item_id = *fish,
@@ -360,7 +360,7 @@ namespace hb::server
 			return;
 		}
 		// The rod may have left the bag, or a window opened, since the last tick.
-		const net::inventory_item* rod = fishing_rod_of(session, session.fishing->rod_guid);
+		const net::inventory_item* rod = fishing_rod_of(session, session.fishing->rod_row_id);
 		if (rod == nullptr || (rod->max_durability != 0 && rod->current_durability == 0) || fishing_busy(session))
 		{
 			interrupt_fishing(session);
@@ -404,7 +404,7 @@ namespace hb::server
 		write_unit unit = atomic_unit(unit_fishing_catch);
 		item_identity identity; // HB-0885: caught by this angler
 		identity.creation = {.kind = item_origin_kind::fishing, .maker = session.character_id};
-		const int caught = grant_item(session, *def, 1, def->max_durability, m_item_guids,
+		const int caught = grant_item(session, *def, 1, def->max_durability, m_item_ids,
 		                              hb::shared::util::now_unix_seconds(), unit, item_origin::granted, false, 0,
 		                              std::nullopt, identity);
 		ledger_mint(unit, bag_of(session.character_id), def->id, caught, ledger_source::fishing); // HB-0887
@@ -415,7 +415,7 @@ namespace hb::server
 		             static_cast<std::uint64_t>(std::max(0, caught)));
 
 		// The rod wears per catch only (user, 2026-10-22); it stays in the bag, broken, at 0.
-		const auto rod = find_inventory_item(session, job.rod_guid);
+		const auto rod = find_inventory_item(session, job.rod_row_id);
 		if (rod != session.inventory.end())
 		{
 			wear_item(session, *rod, game::profession_tool_wear);
@@ -453,7 +453,7 @@ namespace hb::server
 			}
 			// The rod leaving the bag (dropped, sold, mailed, stored), or a station, object window, conversation or shop
 			// opening, reels the line in: one check per tick covers every path.
-			const net::inventory_item* rod = fishing_rod_of(session, session.fishing->rod_guid);
+			const net::inventory_item* rod = fishing_rod_of(session, session.fishing->rod_row_id);
 			if (rod == nullptr || (rod->max_durability != 0 && rod->current_durability == 0) || fishing_busy(session))
 			{
 				interrupt_fishing(session);

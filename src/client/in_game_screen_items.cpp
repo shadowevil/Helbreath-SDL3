@@ -138,18 +138,18 @@ namespace hb::client
 		}
 	}
 
-	const panel_item* in_game_screen::find_owned_item_by_guid(std::uint64_t guid) const
+	const panel_item* in_game_screen::find_owned_item_by_row_id(std::uint64_t row_id) const
 	{
 		for (const panel_item& owned : m_owned_items)
 		{
-			if (owned.guid == guid)
+			if (owned.row_id == row_id)
 			{
 				return &owned;
 			}
 		}
 		for (const panel_item& worn : m_equipped_items)
 		{
-			if (worn.guid == guid)
+			if (worn.row_id == row_id)
 			{
 				return &worn;
 			}
@@ -159,9 +159,9 @@ namespace hb::client
 
 	bool in_game_screen::drop_item_on_player_tile(const drag_payload& payload)
 	{
-		if (m_player_dead)
+		if (m_player_dead || payload.source_kind == drag_source_kind::warehouse_row)
 		{
-			return false; // no dropping while dead (the source snaps the icon back)
+			return false; // no dropping while dead; a stored row is not in the bag (the source leaves it put)
 		}
 		// Drop on the player's tile only when released over the world, not over a window.
 		if (m_dialogs.point_over_any_open_window(m_context))
@@ -173,7 +173,7 @@ namespace hb::client
 			return false; // no server to drop onto (the source snaps the icon back)
 		}
 		// HB-0511: a bound item is refused here, before any prompt, sound or request; GM mode included
-		const panel_item* item = find_owned_item_by_guid(payload.guid);
+		const panel_item* item = find_owned_item_by_row_id(payload.row_id);
 		if (item != nullptr && item_text::is_bound(item->bind_type, item->is_soulbound))
 		{
 			show_notice(hb::shared::net::notice_code::item_bound);
@@ -182,80 +182,80 @@ namespace hb::client
 		// With the drop warning on, the confirm comes first and chains into the amount picker for a stack.
 		if (m_context.game.warn_before_dropping)
 		{
-			m_pending_drop_guid = payload.guid;
+			m_pending_drop_row_id = payload.row_id;
 			m_dialogs.open(dialog_id::drop_confirm);
 			if (auto* confirm = m_dialogs.find_as<yes_no_dialog>(dialog_id::drop_confirm))
 			{
-				rich_text::template_text message = drop_confirm_message(payload.guid);
+				rich_text::template_text message = drop_confirm_message(payload.row_id);
 				confirm->set_message(std::move(message.text), std::move(message.arguments),
 				                     std::move(message.argument_inks));
 			}
 			return true; // handled: the source clears its drag; the modal decides the item's fate
 		}
-		if (refuse_held_item(payload.guid))
+		if (refuse_held_item(payload.row_id))
 		{
 			return false; // a fully held stack drops nothing
 		}
-		if (item_free_quantity(payload.guid) > 1)
+		if (item_free_quantity(payload.row_id) > 1)
 		{
-			m_pending_drop_guid = payload.guid;
-			open_drop_quantity(payload.guid);
+			m_pending_drop_row_id = payload.row_id;
+			open_drop_quantity(payload.row_id);
 			return true;
 		}
-		perform_drop(payload.guid, 1);
+		perform_drop(payload.row_id, 1);
 		return true; // handled: the drag does not snap back
 	}
 
-	void in_game_screen::open_drop_quantity(std::uint64_t guid)
+	void in_game_screen::open_drop_quantity(std::uint64_t row_id)
 	{
 		m_dialogs.open(dialog_id::quantity);
 		if (auto* picker = m_dialogs.find_as<quantity_dialog>(dialog_id::quantity))
 		{
 			picker->set_on_result([this](bool confirmed, int quantity) { on_drop_quantity(confirmed, quantity); });
-			picker->configure(std::string(lang::get("world.quantity_drop_prompt")), item_free_quantity(guid),
+			picker->configure(std::string(lang::get("world.quantity_drop_prompt")), item_free_quantity(row_id),
 			                  std::string(lang::get("world.drop_confirm_yes")));
 		}
 	}
 
-	int in_game_screen::item_bag_quantity(std::uint64_t guid) const
+	int in_game_screen::item_bag_quantity(std::uint64_t row_id) const
 	{
 		// one owned-then-equipped scan (equipped items never stack, but the lookup still covers them)
-		const panel_item* item = find_owned_item_by_guid(guid);
+		const panel_item* item = find_owned_item_by_row_id(row_id);
 		return item != nullptr ? item->quantity : 0;
 	}
 
-	void in_game_screen::perform_drop(std::uint64_t guid, int quantity)
+	void in_game_screen::perform_drop(std::uint64_t row_id, int quantity)
 	{
-		const int free_units = item_free_quantity(guid);
-		if (!m_networked || refuse_held_item(guid) || free_units < 1)
+		const int free_units = item_free_quantity(row_id);
+		if (!m_networked || refuse_held_item(row_id) || free_units < 1)
 		{
 			return;
 		}
 		hb::shared::net::drop_item_request request;
-		request.guid = guid;
+		request.row_id = row_id;
 		// never held units, and never 0: 0 means the whole stack on the wire
 		request.quantity = static_cast<std::uint32_t>(std::clamp(quantity, 1, free_units));
 		m_connection.queue(request.serialize());
 		// HB-0511: the bag changes and the thud plays only once the server's snapshot proves the drop (a refusal
 		// sends a notice and no snapshot, so it stays silent and the item never vanishes)
-		m_pending_drop_sound_guid = guid;
-		m_pending_drop_quantity_before = item_bag_quantity(guid);
+		m_pending_drop_sound_row_id = row_id;
+		m_pending_drop_quantity_before = item_bag_quantity(row_id);
 		m_pending_drop_seconds = pickup_report_window_seconds;
 	}
 
 	void in_game_screen::report_drop()
 	{
-		if (m_pending_drop_sound_guid == 0)
+		if (m_pending_drop_sound_row_id == 0)
 		{
 			return;
 		}
-		const int now_held = item_bag_quantity(m_pending_drop_sound_guid);
+		const int now_held = item_bag_quantity(m_pending_drop_sound_row_id);
 		if (now_held >= m_pending_drop_quantity_before)
 		{
 			return; // a snapshot from something else: the drop is still pending
 		}
 		// the thud and dust come from the ground_item_appeared the server sends for it (play_drop_landing)
-		m_pending_drop_sound_guid = 0;
+		m_pending_drop_sound_row_id = 0;
 		m_pending_drop_seconds = 0.0;
 	}
 
@@ -275,11 +275,11 @@ namespace hb::client
 
 	void in_game_screen::on_drop_quantity(bool confirmed, int quantity)
 	{
-		if (confirmed && m_pending_drop_guid != 0 && quantity > 0)
+		if (confirmed && m_pending_drop_row_id != 0 && quantity > 0)
 		{
-			perform_drop(m_pending_drop_guid, quantity);
+			perform_drop(m_pending_drop_row_id, quantity);
 		}
-		m_pending_drop_guid = 0;
+		m_pending_drop_row_id = 0;
 	}
 
 	void in_game_screen::on_drop_confirm(bool confirmed, bool dont_ask_again)
@@ -292,27 +292,27 @@ namespace hb::client
 				m_context.persist_game_settings();
 			}
 		}
-		if (!confirmed || m_pending_drop_guid == 0)
+		if (!confirmed || m_pending_drop_row_id == 0)
 		{
-			m_pending_drop_guid = 0;
+			m_pending_drop_row_id = 0;
 			return;
 		}
-		// a confirmed STACK now goes to the amount picker (which keeps m_pending_drop_guid for on_drop_quantity);
+		// a confirmed STACK now goes to the amount picker (which keeps m_pending_drop_row_id for on_drop_quantity);
 		// a single confirmed item drops at once.
-		if (item_free_quantity(m_pending_drop_guid) > 1)
+		if (item_free_quantity(m_pending_drop_row_id) > 1)
 		{
-			open_drop_quantity(m_pending_drop_guid);
-			return; // leave m_pending_drop_guid set - the amount picker resolves it
+			open_drop_quantity(m_pending_drop_row_id);
+			return; // leave m_pending_drop_row_id set - the amount picker resolves it
 		}
-		perform_drop(m_pending_drop_guid, 1);
-		m_pending_drop_guid = 0;
+		perform_drop(m_pending_drop_row_id, 1);
+		m_pending_drop_row_id = 0;
 	}
 
-	rich_text::template_text in_game_screen::drop_confirm_message(std::uint64_t guid) const
+	rich_text::template_text in_game_screen::drop_confirm_message(std::uint64_t row_id) const
 	{
 		// name the item in the prompt when we can, by the name the tooltip shows (item_text::display_name); the
 		// raw internal name is the fallback. Else a generic prompt.
-		const panel_item* item = find_owned_item_by_guid(guid);
+		const panel_item* item = find_owned_item_by_row_id(row_id);
 		if (item != nullptr && !item->name.empty())
 		{
 			// the name is an argument: server content, inserted as data and never parsed; HB-0840: the copy's
@@ -328,7 +328,7 @@ namespace hb::client
 		return rich_text::template_text{std::string(lang::get("world.drop_confirm_generic")), {}, {}};
 	}
 
-	void in_game_screen::send_inventory_move(std::uint64_t guid, int pos_x, int pos_y, int pos_z)
+	void in_game_screen::send_inventory_move(std::uint64_t row_id, int pos_x, int pos_y, int pos_z)
 	{
 		if (m_player_dead)
 		{
@@ -339,23 +339,23 @@ namespace hb::client
 			return; // local test: the drag is kept in memory only, nothing to persist to
 		}
 		hb::shared::net::inventory_move_request request;
-		request.guid = guid;
+		request.row_id = row_id;
 		request.pos_x = static_cast<std::int16_t>(pos_x);
 		request.pos_y = static_cast<std::int16_t>(pos_y);
 		request.pos_z = static_cast<std::uint16_t>(std::clamp(pos_z, 0, hb::shared::net::inventory_pos_z_max));
 		m_connection.queue(request.serialize());
 	}
 
-	void in_game_screen::send_equip(std::uint64_t guid, std::uint8_t target_slot)
+	void in_game_screen::send_equip(std::uint64_t row_id, std::uint8_t target_slot)
 	{
-		if (m_player_dead || !m_networked || refuse_held_item(guid, true))
+		if (m_player_dead || !m_networked || refuse_held_item(row_id, true))
 		{
 			return; // no equipping while dead, nor one a window holds
 		}
 		// Gender gate: block a wrong-sex equip before it leaves the bag; the server enforces it too.
 		for (const panel_item& item : m_owned_items)
 		{
-			if (item.guid == guid && !game::sex_can_wear(item.sex_restriction, m_player.look().sex))
+			if (item.row_id == row_id && !game::sex_can_wear(item.sex_restriction, m_player.look().sex))
 			{
 				hb::log::info("equip blocked: item '{}' is sex-restricted ({}) - wearer sex {}", item.name,
 				              item.sex_restriction, static_cast<int>(m_player.look().sex));
@@ -366,7 +366,7 @@ namespace hb::client
 		}
 		// Faction gate (HB-0463): the other side's item is refused up front; the server enforces it too.
 		// GM mode wears any side's item (HB-0492), as the server allows.
-		if (const panel_item* item = find_owned_item_by_guid(guid);
+		if (const panel_item* item = find_owned_item_by_row_id(row_id);
 		    item != nullptr && !m_self_gm_mode && !game::faction_can_use(item->faction_restriction, static_cast<int>(m_player.get_faction())))
 		{
 			show_notice(hb::shared::net::notice_code::item_wrong_faction);
@@ -374,7 +374,7 @@ namespace hb::client
 		}
 		// broken gate: a 0-durability item is unusable until repaired (.claude/design/plans/completed/shop-dialog.md) - block it
 		// up front like the sex restriction; the server enforces the same rule as the backstop.
-		if (const panel_item* item = find_owned_item_by_guid(guid);
+		if (const panel_item* item = find_owned_item_by_row_id(row_id);
 		    item != nullptr && item->max_durability > 0 && item->current_durability == 0)
 		{
 			hb::log::info("equip blocked: item '{}' is broken (0/{} durability)", item->name, item->max_durability);
@@ -383,7 +383,7 @@ namespace hb::client
 		}
 		// HB-0775 requirement gate: the shared rule on full stats, so the player hears the server's own refusal at
 		// once; the server decides and answers with the same notice
-		if (const panel_item* item = find_owned_item_by_guid(guid); item != nullptr)
+		if (const panel_item* item = find_owned_item_by_row_id(row_id); item != nullptr)
 		{
 			if (const game::requirement_check check = game::check_requirements(own_full_stats(), item->requirements);
 			    !check.met())
@@ -394,7 +394,7 @@ namespace hb::client
 			}
 		}
 		hb::shared::net::equip_request request;
-		request.guid = guid;
+		request.row_id = row_id;
 		request.target_slot = target_slot;
 		m_connection.queue(request.serialize());
 		// Interface feedback for OUR OWN equip only - never for a remote player's. entity_equipment_updated
@@ -402,29 +402,29 @@ namespace hb::client
 		m_context.audio.play(sound_bindings::event("item_equip"));
 	}
 
-	void in_game_screen::send_unequip(std::uint64_t guid)
+	void in_game_screen::send_unequip(std::uint64_t row_id)
 	{
 		if (m_player_dead || !m_networked)
 		{
 			return; // no unequipping while dead
 		}
 		hb::shared::net::unequip_request request;
-		request.guid = guid;
+		request.row_id = row_id;
 		m_connection.queue(request.serialize());
 		m_context.audio.play(sound_bindings::event("item_place")); // ours only, as above
 	}
 
-	int in_game_screen::item_free_quantity(std::uint64_t guid)
+	int in_game_screen::item_free_quantity(std::uint64_t row_id)
 	{
-		return m_dialogs.broker().reservations().free_units(guid, item_bag_quantity(guid));
+		return m_dialogs.broker().reservations().free_units(row_id, item_bag_quantity(row_id));
 	}
 
-	bool in_game_screen::refuse_held_item(std::uint64_t guid, bool any_unit)
+	bool in_game_screen::refuse_held_item(std::uint64_t row_id, bool any_unit)
 	{
 		// a count-taking action refuses only a stack with no free unit (a partly held one acts on its free units,
 		// item_free_quantity); an action on the item itself (equip, dye) refuses at the first held unit
 		const bag_reservations& holds = m_dialogs.broker().reservations();
-		if (any_unit ? !holds.reserved(guid) : !holds.disabled(guid, item_bag_quantity(guid)))
+		if (any_unit ? !holds.reserved(row_id) : !holds.disabled(row_id, item_bag_quantity(row_id)))
 		{
 			return false;
 		}
@@ -432,29 +432,29 @@ namespace hb::client
 		return true;
 	}
 
-	void in_game_screen::send_use_item(std::uint64_t guid)
+	void in_game_screen::send_use_item(std::uint64_t row_id)
 	{
-		if (m_player_dead || !m_networked || refuse_held_item(guid))
+		if (m_player_dead || !m_networked || refuse_held_item(row_id))
 		{
 			return; // no using items while dead, nor one a window holds
 		}
 		// broken gate: a 0-durability item cannot be used until repaired (consumables are indestructible
 		// today, so this future-proofs a wearable-with-use); the server enforces the same rule.
-		if (const panel_item* item = find_owned_item_by_guid(guid);
+		if (const panel_item* item = find_owned_item_by_row_id(row_id);
 		    item != nullptr && item->max_durability > 0 && item->current_durability == 0)
 		{
 			show_notice(hb::shared::net::notice_code::item_broken);
 			return;
 		}
 		// HB-0597: a dye is not used on its own; it arms a pick of the item it colours
-		if (const panel_item* item = find_owned_item_by_guid(guid); item != nullptr && is_dye(*item))
+		if (const panel_item* item = find_owned_item_by_row_id(row_id); item != nullptr && is_dye(*item))
 		{
 			begin_dye_target(*item);
 			return;
 		}
 		// HB-0660: a placeable (the cooking kit) is not used on its own; it arms the ghost, and the click places it.
 		// HB-0715: nor is a fishing rod; it arms a cast, and a click on water casts it
-		if (const panel_item* item = find_owned_item_by_guid(guid); item != nullptr)
+		if (const panel_item* item = find_owned_item_by_row_id(row_id); item != nullptr)
 		{
 			if (is_fishing_rod(item->item_sub_type))
 			{
@@ -470,38 +470,38 @@ namespace hb::client
 			}
 		}
 		hb::shared::net::use_item_request request;
-		request.guid = guid;
+		request.row_id = row_id;
 		m_connection.queue(request.serialize());
-		m_last_use_guid = guid; // an on_cooldown reply names this item (HB-0480)
+		m_last_use_row_id = row_id; // an on_cooldown reply names this item (HB-0480)
 		m_last_use_seconds = item_use_report_window_seconds;
 		// Consuming plays the character's gulp, for every consumable but a recipe note, which is read (HB-0834). It
 		// waits for the server: a spent use re-sends the bag with less of that item, a refused one (a ward already
 		// held, a cooldown) leaves it whole and the entry expires.
-		const panel_item* item = find_owned_item_by_guid(guid);
+		const panel_item* item = find_owned_item_by_row_id(row_id);
 		if (item != nullptr && item->item_type == static_cast<int>(game::item_type::consumable)
 		    && effect_of_kind(*item, game::item_effect::learn_recipe) == nullptr)
 		{
-			m_pending_use_gulps.push_back(pending_use_gulp{guid, use_gulp_wait_seconds});
+			m_pending_use_gulps.push_back(pending_use_gulp{row_id, use_gulp_wait_seconds});
 		}
 	}
 
 	void in_game_screen::play_confirmed_use_gulps(const std::vector<panel_item>& bag_before)
 	{
-		// Units each item lost since the last snapshot (computed on first sight of its guid). One gulp per unit lost,
+		// Units each item lost since the last snapshot (computed on first sight of its row_id). One gulp per unit lost,
 		// at most one per pending use, oldest first; a refused use leaves its entry to expire and takes no unit.
 		std::unordered_map<std::uint64_t, int> units_left;
 		std::erase_if(m_pending_use_gulps, [&](const pending_use_gulp& use)
 		{
-			auto found = units_left.find(use.guid);
+			auto found = units_left.find(use.row_id);
 			if (found == units_left.end())
 			{
 				int before = 0;
 				for (const panel_item& held : bag_before)
 				{
-					before += held.guid == use.guid ? held.quantity : 0;
+					before += held.row_id == use.row_id ? held.quantity : 0;
 				}
-				const panel_item* now = find_owned_item_by_guid(use.guid);
-				found = units_left.emplace(use.guid, before - (now != nullptr ? now->quantity : 0)).first;
+				const panel_item* now = find_owned_item_by_row_id(use.row_id);
+				found = units_left.emplace(use.row_id, before - (now != nullptr ? now->quantity : 0)).first;
 			}
 			if (found->second <= 0)
 			{
@@ -531,17 +531,17 @@ namespace hb::client
 
 	void in_game_screen::cancel_dye_target()
 	{
-		if (m_dye_tool_guid == 0)
+		if (m_dye_tool_row_id == 0)
 		{
 			return;
 		}
-		m_dye_tool_guid = 0;
+		m_dye_tool_row_id = 0;
 		show_local_notice("feed.dye_cancelled", status_kind::info);
 	}
 
 	void in_game_screen::begin_dye_target(const panel_item& dye)
 	{
-		m_dye_tool_guid = dye.guid;
+		m_dye_tool_row_id = dye.row_id;
 		m_status_feed.push(status_kind::info, "feed.dye_pick_target", {item_text::display_name(m_context.content, dye.name)});
 	}
 
@@ -587,26 +587,26 @@ namespace hb::client
 		return 0;
 	}
 
-	void in_game_screen::pick_dye_target(std::uint64_t target_guid)
+	void in_game_screen::pick_dye_target(std::uint64_t target_row_id)
 	{
 		// a local refusal keeps the pick armed for another try; the server checks the same again
-		if (refuse_held_item(target_guid, true))
+		if (refuse_held_item(target_row_id, true))
 		{
 			return;
 		}
-		if (target_guid == m_dye_tool_guid)
+		if (target_row_id == m_dye_tool_row_id)
 		{
 			show_notice(hb::shared::net::notice_code::dye_target_missing);
 			return;
 		}
-		const panel_item* target = find_owned_item_by_guid(target_guid);
+		const panel_item* target = find_owned_item_by_row_id(target_row_id);
 		if (target == nullptr || !target->is_dyable)
 		{
 			show_notice(hb::shared::net::notice_code::item_not_dyable);
 			return;
 		}
 		// the same colour again spends a dye for nothing (Clear on an undyed item included)
-		if (const panel_item* dye = find_owned_item_by_guid(m_dye_tool_guid); dye != nullptr)
+		if (const panel_item* dye = find_owned_item_by_row_id(m_dye_tool_row_id); dye != nullptr)
 		{
 			const hb::shared::net::item_effect_cache_row* effect = effect_of_kind(*dye, game::item_effect::dye_item);
 			if (effect != nullptr && static_cast<int>(target->color_id) == effect->value_min)
@@ -617,13 +617,13 @@ namespace hb::client
 		}
 		if (m_player_dead || !m_networked)
 		{
-			m_dye_tool_guid = 0;
+			m_dye_tool_row_id = 0;
 			return;
 		}
 		hb::shared::net::use_item_on_item_request request;
-		request.tool_guid = m_dye_tool_guid;
-		request.target_guid = target_guid;
+		request.tool_row_id = m_dye_tool_row_id;
+		request.target_row_id = target_row_id;
 		m_connection.queue(request.serialize());
-		m_dye_tool_guid = 0;
+		m_dye_tool_row_id = 0;
 	}
 } // namespace hb::client

@@ -59,15 +59,15 @@ namespace hb::server
 			constexpr std::int32_t wire_unit_value = 77;
 			const net::item_affix_block block{.affix_id = wire_affix_id};
 			constexpr std::size_t pre_affix_row = 31;
-			constexpr std::size_t affixed_row = 37; // F.4: + u16 affix_id + i32 unit_value
+			constexpr std::size_t affixed_row = 41; // F.4: + u16 affix_id + i32 unit_value; HB-0898: + u32 uiid
 			check(net::item_affix_block_wire_size == sizeof(std::uint16_t) &&
 			          net::inventory_item_pre_affix_wire_size == pre_affix_row &&
 			          net::inventory_item_wire_size == affixed_row,
-			      "affix wire: the affix block is a u16 affix_id and an inventory row is 37 bytes");
+			      "affix wire: the affix block is a u16 affix_id and an inventory row is 41 bytes");
 
 			net::inventory_update update;
 			net::inventory_item row;
-			row.guid = 1;
+			row.id = 1;
 			row.affix = block;
 			row.unit_value = wire_unit_value;
 			update.items.push_back(row);
@@ -344,9 +344,9 @@ namespace hb::server
 		{
 			for (const net::inventory_item& owned : player.inventory)
 			{
-				if (static_cast<int>(owned.item_id) == blade_id && player.item_affixes.contains(owned.guid))
+				if (static_cast<int>(owned.item_id) == blade_id && player.item_affixes.contains(owned.id))
 				{
-					return player.item_affixes.at(owned.guid);
+					return player.item_affixes.at(owned.id);
 				}
 			}
 			return std::nullopt;
@@ -358,12 +358,12 @@ namespace hb::server
 		{
 			return check.ok();
 		}
-		const auto blade_guid = static_cast<std::uint64_t>(rows[0].guid);
-		sim.handle_drop(player, net::drop_item_request{.guid = blade_guid, .quantity = 1});
+		const auto blade_row_id = static_cast<std::uint64_t>(rows[0].row_id);
+		sim.handle_drop(player, net::drop_item_request{.row_id = blade_row_id, .quantity = 1});
 		const auto on_ground = std::ranges::find_if(sim.m_ground_items, [](const ground_item& lying)
 		                                            { return lying.item_id == blade_id; });
 		const bool dropped = on_ground != sim.m_ground_items.end() && on_ground->affix == minted &&
-		                     !held_roll().has_value() && !player.item_affixes.contains(blade_guid);
+		                     !held_roll().has_value() && !player.item_affixes.contains(blade_row_id);
 		sim.handle_pickup(player, net::pickup_request{});
 		const std::optional<game::item_affix_roll> picked = held_roll();
 		const auto picked_row = std::ranges::find_if(player.inventory, [](const net::inventory_item& owned)
@@ -381,7 +381,7 @@ namespace hb::server
 		player.shop_id = static_cast<std::uint32_t>(sell_shop_id);
 		net::shop_sell_request sell;
 		sell.npc_guid = keeper_guid;
-		sell.guid = picked_row->guid;
+		sell.row_id = picked_row->id;
 		sell.quantity = 1;
 		sim.handle_shop_sell(player, sell);
 		sim.self_test_land_shop_sales(); // HB-0885: the sale landed, so its credit is spendable
@@ -562,9 +562,9 @@ namespace hb::server
 		std::vector<item_row_change> venom_rows;
 		const affix_grant venom_grant{.affix = &rig.items.affixes().at(venom_id)};
 		static_cast<void>(sim.give_affixed_item(player_character, venom_blade_id, 1, false, venom_grant, venom_rows));
-		const std::uint64_t venom_guid = venom_rows.empty() ? 0 : static_cast<std::uint64_t>(venom_rows[0].guid);
-		sim.handle_equip(player, net::equip_request{.guid = venom_guid});
-		auto venom_row = find_inventory_item(player, venom_guid);
+		const std::uint64_t venom_row_id = venom_rows.empty() ? 0 : static_cast<std::uint64_t>(venom_rows[0].row_id);
+		sim.handle_equip(player, net::equip_request{.row_id = venom_row_id});
+		auto venom_row = find_inventory_item(player, venom_row_id);
 		const bool armed = venom_row != player.inventory.end() && venom_row->location == location_equipped;
 		if (armed)
 		{
@@ -580,7 +580,7 @@ namespace hb::server
 		swing.attack_type = attack_type_basic;
 		swing.rolled_type = attack_type_basic;
 		swing.reach_tiles = one_tile;
-		swing.weapon_guid = venom_guid;
+		swing.weapon_row_id = venom_row_id;
 		// a certain hit draws no hit roll, so the creature's dodge never turns the blow aside
 		const int seeded_chance_max = sim.m_combat.physical.chance_max_pct;
 		const int seeded_chance_min = sim.m_combat.physical.chance_min_pct;
@@ -589,7 +589,7 @@ namespace hb::server
 		sim.land_player_swing(player, swing, at);
 		sim.m_combat.physical.chance_min_pct = seeded_chance_min;
 		sim.m_combat.physical.chance_max_pct = seeded_chance_max;
-		venom_row = find_inventory_item(player, venom_guid);
+		venom_row = find_inventory_item(player, venom_row_id);
 		const bool broke = venom_row != player.inventory.end() && venom_row->current_durability == 0 &&
 		                   venom_row->location != location_equipped;
 		const bool target_poisoned = std::ranges::any_of(target.statuses, [poison](const active_status& live)
@@ -662,7 +662,7 @@ namespace hb::server
 		std::vector<item_row_change> sturdy_rows;
 		const int sturdy_granted = sim.give_item(player_character, sturdy_id, 1, false, sturdy_rows);
 		const auto sturdy_row = sturdy_rows.size() == 1
-		                            ? find_inventory_item(player, static_cast<std::uint64_t>(sturdy_rows[0].guid))
+		                            ? find_inventory_item(player, static_cast<std::uint64_t>(sturdy_rows[0].row_id))
 		                            : player.inventory.end();
 		check(sturdy_def != nullptr && sturdy_def->base_max_durability == blade_durability &&
 		          sturdy_def->max_durability == sturdy_max && sturdy_granted == 1 &&
@@ -675,7 +675,7 @@ namespace hb::server
 		// --- an affixed row is never "the stack": a top-up joins the plain row ---
 		constexpr int stacking_id = 908413;
 		constexpr int stack_cap_units = 10;
-		constexpr std::uint64_t affixed_guid = 0x7F001001;
+		constexpr std::uint64_t affixed_row_id = 0x7F001001;
 		constexpr std::uint64_t plain_guid = 0x7F001002;
 		item_definition stacking;
 		stacking.id = stacking_id;
@@ -683,29 +683,29 @@ namespace hb::server
 		stacking.item_type = static_cast<int>(game::item_type::consumable);
 		stacking.max_stack = stack_cap_units;
 		rig.items.self_test_define(stacking);
-		const auto stack_row = [](std::uint64_t guid)
+		const auto stack_row = [](std::uint64_t row_id)
 		{
 			net::inventory_item row;
-			row.guid = guid;
+			row.id = row_id;
 			row.item_id = static_cast<std::uint32_t>(stacking_id);
 			row.quantity = 1;
 			row.location = location_inventory;
 			return row;
 		};
-		player.inventory.push_back(stack_row(affixed_guid));
+		player.inventory.push_back(stack_row(affixed_row_id));
 		player.inventory.push_back(stack_row(plain_guid));
-		player.item_affixes[affixed_guid] = sharp_roll;
+		player.item_affixes[affixed_row_id] = sharp_roll;
 		const net::inventory_item* stack = bag_stack_of(player, stacking_id);
 		write_unit stack_unit;
-		const int topped = grant_item(player, stacking, 1, 0, sim.m_item_guids, hb::shared::util::now_unix_seconds(),
+		const int topped = grant_item(player, stacking, 1, 0, sim.m_item_ids, hb::shared::util::now_unix_seconds(),
 		                              stack_unit, item_origin::granted);
-		const auto quantity_of = [&player](std::uint64_t guid)
+		const auto quantity_of = [&player](std::uint64_t row_id)
 		{
-			const auto found = find_inventory_item(player, guid);
+			const auto found = find_inventory_item(player, row_id);
 			return found != player.inventory.end() ? static_cast<int>(found->quantity) : -1;
 		};
-		check(stack != nullptr && stack->guid == plain_guid && topped == 1 && quantity_of(plain_guid) == 2 &&
-		          quantity_of(affixed_guid) == 1,
+		check(stack != nullptr && stack->id == plain_guid && topped == 1 && quantity_of(plain_guid) == 2 &&
+		          quantity_of(affixed_row_id) == 1,
 		      "affix stacks: bag_stack_of and a grant's top-up pass over an affixed row to the plain one");
 
 		// --- F.8: the affix's row is deleted and a reload drops it: the copy is the base item and stacks again ---
@@ -717,10 +717,10 @@ namespace hb::server
 		rig.items.forget_affix(sharp_id);
 		sim.drop_removed_affixes();
 		write_unit reverted_unit;
-		const int reverted_topped = grant_item(player, stacking, 1, 0, sim.m_item_guids,
+		const int reverted_topped = grant_item(player, stacking, 1, 0, sim.m_item_ids,
 		                                       hb::shared::util::now_unix_seconds(), reverted_unit, item_origin::granted);
-		check(!player.item_affixes.contains(affixed_guid) && !sim.live_affix(sharp_roll).has_value() &&
-		          reverted_topped == 1 && quantity_of(affixed_guid) == 2,
+		check(!player.item_affixes.contains(affixed_row_id) && !sim.live_affix(sharp_roll).has_value() &&
+		          reverted_topped == 1 && quantity_of(affixed_row_id) == 2,
 		      "affix removal: a reload that drops an affix reverts its copy to the base item, which stacks again");
 
 		// --- F.8 on the sweep: an affix row deleted in hb_world reverts its copy on the next check, the items group
@@ -756,7 +756,7 @@ namespace hb::server
 		const int gone_granted = sim.give_affixed_item(player_character, blade_id, 1, false,
 		                                               affix_grant{.affix = &rig.items.affixes().at(gone.id)}, gone_rows);
 		const bool gone_held = gone_granted == 1 && gone_rows.size() == 1;
-		const auto gone_guid = gone_held ? static_cast<std::uint64_t>(gone_rows[0].guid) : 0;
+		const auto gone_row_id = gone_held ? static_cast<std::uint64_t>(gone_rows[0].row_id) : 0;
 		const bool gone_deleted = world.remove("affixes", {{"id", gone_id}}) == 1;
 		content_fingerprints settled{};
 		for (const content_group group : all_content_groups)
@@ -767,9 +767,9 @@ namespace hb::server
 		sim.m_inventory_refresh_owed = false;
 		sim.apply_affix_rows(swept);
 		const bool items_unchanged = !swept.groups[content_group_index(content_group::items)].changed;
-		const bool reverted_on_sweep = swept.trusted && !player.item_affixes.contains(gone_guid) &&
+		const bool reverted_on_sweep = swept.trusted && !player.item_affixes.contains(gone_row_id) &&
 		                               rig.items.affix_of(gone.id) == nullptr && sim.m_inventory_refresh_owed;
-		sell.guid = gone_guid;
+		sell.row_id = gone_row_id;
 		sim.handle_shop_sell(player, sell);
 		const hb::shared::db::value sold_item{static_cast<std::int64_t>(blade_id)};
 		bool null_sale = false;
@@ -886,15 +886,30 @@ namespace hb::server
 			return false;
 		}
 
-		// a dead and a live copy in each carrier
+		// a dead and a live copy in each carrier. HB-0898: an affixed bag row is whole, so it links its provenance
+		// row, written first (the key is checked per statement).
+		constexpr std::int64_t probe_uiid_base = 898000;
+		std::int64_t next_probe_uiid = probe_uiid_base;
 		const auto bag_row = [&](std::int64_t affix)
 		{
+			const std::int64_t uiid = ++next_probe_uiid;
+			const std::int64_t provenance =
+				player.insert(std::string(item_provenance_table),
+				              {{std::string(item_provenance_key), uiid},
+				               {std::string(uiid_column), uiid},
+				               {"item_id", item_id},
+				               {std::string(holder_kind_column), static_cast<std::int64_t>(item_holder::player_items)}});
+			if (provenance == database::failed_call)
+			{
+				return database::failed_call;
+			}
 			return player.insert(std::string(player_items_table), {{"account_id", account_id},
 			                                                       {"character_id", character_id},
 			                                                       {"item_id", item_id},
 			                                                       {"obtained_when", probe_seconds},
 			                                                       {"last_updated", probe_seconds},
-			                                                       {std::string(affix_id_column), affix}});
+			                                                       {std::string(affix_id_column), affix},
+			                                                       {std::string(item_provenance_link), uiid}});
 		};
 		const auto ground_row = [&](std::int64_t affix)
 		{

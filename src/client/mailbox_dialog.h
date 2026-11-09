@@ -201,7 +201,7 @@ namespace hb::client
 		bool handle_inbox(const event& incoming, screen_context& ctx);
 		void reply();
 		void delete_selected();
-		void take(std::vector<std::uint64_t> guids);
+		void take(std::vector<std::uint64_t> row_ids);
 		void advance_takes(const mail_book::answer& said);
 
 		// --- the Write tab ---

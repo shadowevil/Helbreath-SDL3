@@ -92,19 +92,19 @@ namespace hb::client
 			m_can_repair = can_repair && can_sell; // a buy-only shop (can_sell 0) also hides Repair
 		}
 
-		// The owner sends the real request: sell gets the dropped bag guid, buy_back the sold-pool index, buy the
+		// The owner sends the real request: sell gets the dropped bag row_id, buy_back the sold-pool index, buy the
 		// ware index + quantity; skip_change reports the "skip this dialog" tick for the owner to persist.
-		void set_sell_handler(std::function<void(std::uint64_t guid)> handler) { m_on_sell = std::move(handler); }
+		void set_sell_handler(std::function<void(std::uint64_t row_id)> handler) { m_on_sell = std::move(handler); }
 		// A drop the merchant would never pay for (sale value 0): refused before any confirm or packet (HB-0525)
 		void set_sell_refused_handler(std::function<void()> handler) { m_on_sell_refused = std::move(handler); }
 		// An item another window holds units of cannot take the repair slot (HB-0834); the owner says so
-		void set_held_refusal_handler(std::function<void(std::uint64_t guid)> handler) { m_on_held_refused = std::move(handler); }
+		void set_held_refusal_handler(std::function<void(std::uint64_t row_id)> handler) { m_on_held_refused = std::move(handler); }
 		// A bag double-click on an item with nothing to repair (full or no durability); the owner says so
 		void set_repair_not_needed_handler(std::function<void()> handler) { m_on_repair_not_needed = std::move(handler); }
 		void set_buyback_handler(std::function<void(int sold_index)> handler) { m_on_buyback = std::move(handler); }
 		void set_buy_handler(std::function<void(int stock_index, int quantity)> handler) { m_on_buy = std::move(handler); }
 		void set_skip_change_handler(std::function<void(bool skip)> handler) { m_on_skip_change = std::move(handler); }
-		// Resolves a dropped bag guid to the real item + its sale value, so the sell confirm shows the true icon /
+		// Resolves a dropped bag row_id to the real item + its sale value, so the sell confirm shows the true icon /
 		// name / price. Returns false (or unset) => the confirm falls back to the drag payload + the flat sell price.
 		void set_sell_item_resolver(std::function<bool(std::uint64_t, panel_item&, int&)> resolver)
 		{
@@ -116,7 +116,7 @@ namespace hb::client
 		{
 			m_resolve_repair_item = std::move(resolver);
 		}
-		void set_repair_handler(std::function<void(std::uint64_t guid)> handler) { m_on_repair = std::move(handler); }
+		void set_repair_handler(std::function<void(std::uint64_t row_id)> handler) { m_on_repair = std::move(handler); }
 		void set_repair_all_handler(std::function<void()> handler) { m_on_repair_all = std::move(handler); }
 		// the total gold to repair every damaged item, shown beside the "Repair All" button (red when unaffordable)
 		void set_repair_all_cost(int cost) { m_repair_all_cost = cost; }
@@ -267,7 +267,7 @@ namespace hb::client
 		// case-insensitive substring test for the live name search
 		[[nodiscard]] static bool contains_ci(std::string_view haystack, std::string_view needle);
 
-		void open_sell_confirm(const panel_item& item, int sale_value, std::uint64_t guid);
+		void open_sell_confirm(const panel_item& item, int sale_value, std::uint64_t row_id);
 		void open_buyback_confirm(int sold_index);
 		[[nodiscard]] rect buyback_slot_rect(const rect& footer) const;
 
@@ -304,7 +304,7 @@ namespace hb::client
 		bool m_can_sell = true;
 		bool m_can_repair = false;
 
-		// Repair tab: one drop slot (m_repair_item.guid != 0 while filled), emptied when the tab is left or the
+		// Repair tab: one drop slot (m_repair_item.row_id != 0 while filled), emptied when the tab is left or the
 		// window closes
 		panel_item m_repair_item;
 		int m_repair_cur = 0;

@@ -571,7 +571,7 @@ namespace hb::server
 				const std::uint16_t durability_before = item.current_durability;
 				// HB-0840 (F.3, F.8): a copy re-reads its affix, price and maximum from the current catalog; a row whose
 				// affix was dropped clears its block here
-				const bool refreshed = session.item_affixes.contains(item.guid) || item.affix.affix_id != 0
+				const bool refreshed = session.item_affixes.contains(item.id) || item.affix.affix_id != 0
 				                           ? resolve_item_affix(session, item)
 				                           : refresh_item_durability(item, def->max_durability);
 				if (refreshed)
@@ -579,7 +579,7 @@ namespace hb::server
 					changed = true;
 					if (item.current_durability != durability_before)
 					{
-						session.worn_item_guids.insert(item.guid); // the durability flush writes the new value
+						session.worn_item_row_ids.insert(item.id); // the durability flush writes the new value
 					}
 				}
 			}
@@ -638,7 +638,8 @@ namespace hb::server
 				continue;
 			}
 			const bool shows_old_rows = stale.conversations || (stale.item_shops && session.shop_id != 0) ||
-			                            (stale.spell_shops && session.spell_shop_id != 0);
+			                            (stale.spell_shops && session.spell_shop_id != 0) ||
+			                            (stale.item_shops && session.warehouse_offering_id != 0); // HB-0896: its stages
 			if (shows_old_rows)
 			{
 				end_npc_interaction(session, true);

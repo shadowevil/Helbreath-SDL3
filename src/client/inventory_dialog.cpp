@@ -36,7 +36,7 @@ namespace hb::client
 	void inventory_dialog::set_items(std::span<const panel_item> items)
 	{
 		// a dragged item's position is transient (not yet persisted), so it survives the per-frame re-feed
-		if (m_drag_guid == 0)
+		if (m_drag_row_id == 0)
 		{
 			m_items.assign(items.begin(), items.end());
 			return;
@@ -47,7 +47,7 @@ namespace hb::client
 		bool found = false;
 		for (const panel_item& item : m_items)
 		{
-			if (item.guid == m_drag_guid)
+			if (item.row_id == m_drag_row_id)
 			{
 				drag_x = item.pos_x;
 				drag_y = item.pos_y;
@@ -61,7 +61,7 @@ namespace hb::client
 		{
 			for (panel_item& item : m_items)
 			{
-				if (item.guid == m_drag_guid)
+				if (item.row_id == m_drag_row_id)
 				{
 					item.pos_x = drag_x;
 					item.pos_y = drag_y;
@@ -130,7 +130,7 @@ namespace hb::client
 		}
 		for (panel_item& item : m_items)
 		{
-			if (item.guid == m_drag_guid)
+			if (item.row_id == m_drag_row_id)
 			{
 				continue; // a held item tracks the cursor freely; it is clamped on release
 			}
@@ -144,7 +144,7 @@ namespace hb::client
 			item.pos_x = pos_x;
 			item.pos_y = pos_y;
 			const auto sent = std::find_if(m_sent_corrections.begin(), m_sent_corrections.end(),
-			                               [&](const sent_correction& c) { return c.guid == item.guid; });
+			                               [&](const sent_correction& c) { return c.row_id == item.row_id; });
 			if (sent != m_sent_corrections.end() && sent->pos_x == pos_x && sent->pos_y == pos_y)
 			{
 				continue; // already asked the server to save this; the owner's copy catches up on its reply
@@ -156,11 +156,11 @@ namespace hb::client
 			}
 			else
 			{
-				m_sent_corrections.push_back(sent_correction{item.guid, pos_x, pos_y});
+				m_sent_corrections.push_back(sent_correction{item.row_id, pos_x, pos_y});
 			}
 			if (m_on_move)
 			{
-				m_on_move(item.guid, pos_x, pos_y, item.pos_z);
+				m_on_move(item.row_id, pos_x, pos_y, item.pos_z);
 			}
 		}
 	}
@@ -189,7 +189,7 @@ namespace hb::client
 			                  frame, item_art::color_of_copy(ctx.content, item.item_id, item.color_id, item.affix_id));
 		sprite& inventory_icons = *art.art;
 		// held by a window (HB-0834): half see-through, as the 1999 bag drew a disabled item (PutTransSprite2)
-		const bool reserved = bag_item_disabled(item.guid, item.quantity);
+		const bool reserved = bag_item_disabled(item.row_id, item.quantity);
 		const bool broken = item.max_durability > 0 && item.current_durability == 0;
 		if (broken || reserved)
 		{
@@ -223,9 +223,9 @@ namespace hb::client
 		const int icon_w = f.design_width != 0 ? f.design_width : f.width;
 		const int icon_h = f.design_height != 0 ? f.design_height : f.height;
 		// the units no window holds (HB-0834); a fully held, faded stack keeps showing its whole count
-		const int shown = bag_item_disabled(item.guid, item.quantity)
+		const int shown = bag_item_disabled(item.row_id, item.quantity)
 		                      ? item.quantity
-		                      : bag_item_free_units(item.guid, item.quantity);
+		                      : bag_item_free_units(item.row_id, item.quantity);
 		const std::string count = item_text::grouped_number(shown); // 100000 -> "100,000" (gold, big stacks)
 		// drawn inside the dialog's UI scale AND post-scaled, so the atlas density is their PRODUCT (fonts-and-text.md);
 		// the kit stack count takes the post-scale and draws the kit shadow
@@ -265,7 +265,7 @@ namespace hb::client
 		order.reserve(m_items.size());
 		for (std::size_t i = 0; i < m_items.size(); ++i)
 		{
-			if (m_drag_guid != 0 && m_items[i].guid == m_drag_guid)
+			if (m_drag_row_id != 0 && m_items[i].row_id == m_drag_row_id)
 			{
 				continue; // the dragged icon draws unclipped in the overlay, on top of everything
 			}
@@ -283,7 +283,7 @@ namespace hb::client
 		for (const std::size_t idx : order)
 		{
 			const panel_item& item = m_items[idx];
-			draw_pack_item(target, ctx, item, m_drag_guid == 0 && item.guid == m_hover_guid);
+			draw_pack_item(target, ctx, item, m_drag_row_id == 0 && item.row_id == m_hover_row_id);
 		}
 		// every count above every icon: a count belongs to its stack, never to whatever overlaps it
 		for (const std::size_t idx : order)
@@ -303,14 +303,23 @@ namespace hb::client
 	}
 
 	bool inventory_dialog::accept_drop(const drag_payload& payload, int /*local_x*/, int /*local_y*/,
-	                                   screen_context& /*ctx*/)
+	                                   screen_context& ctx)
 	{
-		// a worn item from the Character window: unequip it (the server returns it to its stored slot; guid only)
+		// a stored row from the warehouse: take it into the bag (the server picks the position and answers)
+		if (payload.source_kind == drag_source_kind::warehouse_row)
+		{
+			if (m_on_warehouse_take)
+			{
+				m_on_warehouse_take(payload.row_id, ctx.shift_down);
+			}
+			return true;
+		}
+		// a worn item from the Character window: unequip it (the server returns it to its stored slot; row_id only)
 		if (payload.source_kind == drag_source_kind::equip_slot)
 		{
 			if (m_on_unequip)
 			{
-				m_on_unequip(payload.guid);
+				m_on_unequip(payload.row_id);
 			}
 			return true;
 		}
@@ -320,13 +329,13 @@ namespace hb::client
 	void inventory_dialog::cancel_drag()
 	{
 		// the broker hard-cancelled the drag (a modal stole focus, or closing): snap home, nothing was committed
-		if (m_drag_guid == 0)
+		if (m_drag_row_id == 0)
 		{
 			return;
 		}
 		for (panel_item& item : m_items)
 		{
-			if (item.guid == m_drag_guid)
+			if (item.row_id == m_drag_row_id)
 			{
 				item.pos_x = m_drag_origin_x;
 				item.pos_y = m_drag_origin_y;
@@ -334,7 +343,7 @@ namespace hb::client
 				break;
 			}
 		}
-		m_drag_guid = 0;
+		m_drag_row_id = 0;
 		m_item_moved = false;
 		m_item_raised = false;
 	}
@@ -342,15 +351,15 @@ namespace hb::client
 	void inventory_dialog::render_cursor_overlay(renderer& target, screen_context& ctx, const tooltip_style::scope& tip)
 	{
 		// the held item's tooltip, drawn by the manager at this window's UI scale about the cursor - the shared look.
-		inventory_panel::render_held_tooltip(target, ctx, tip, m_items, m_drag_guid);
+		inventory_panel::render_held_tooltip(target, ctx, tip, m_items, m_drag_row_id);
 		// with nothing held, the bag item under the cursor shows its tooltip (HB-0493)
-		if (m_drag_guid != 0 || m_hover_guid == 0)
+		if (m_drag_row_id != 0 || m_hover_row_id == 0)
 		{
 			return;
 		}
 		for (const panel_item& item : m_items)
 		{
-			if (item.guid == m_hover_guid)
+			if (item.row_id == m_hover_row_id)
 			{
 				inventory_panel::render_item_tooltip(target, ctx, tip, item);
 				return;
@@ -387,7 +396,7 @@ namespace hb::client
 				if (rel_x >= -item_hit_margin && rel_x < missing_icon_size + item_hit_margin &&
 				    rel_y >= -item_hit_margin && rel_y < missing_icon_size + item_hit_margin)
 				{
-					return item.guid;
+					return item.row_id;
 				}
 				continue;
 			}
@@ -403,7 +412,7 @@ namespace hb::client
 			}
 			if (m_item_masks.hit_test(frame, rel_x, rel_y, item_hit_margin))
 			{
-				return item.guid;
+				return item.row_id;
 			}
 		}
 		return 0;
@@ -430,9 +439,9 @@ namespace hb::client
 		if (incoming.button == mouse_button::right)
 		{
 			// right-click closes; abort a live drag FIRST, or the broker keeps drawing an icon for a destroyed bag
-			if (m_drag_guid != 0)
+			if (m_drag_row_id != 0)
 			{
-				cancel_item_drag(); // clears the broker + our cancel_drag() snaps the item home + clears m_drag_guid
+				cancel_item_drag(); // clears the broker + our cancel_drag() snaps the item home + clears m_drag_row_id
 			}
 			request_close();
 			return true;
@@ -448,7 +457,7 @@ namespace hb::client
 		{
 			return false; // empty panel area: let the base drag the whole window
 		}
-		const bool double_click = m_double_click_timer > 0.0 && m_double_click_guid == hit &&
+		const bool double_click = m_double_click_timer > 0.0 && m_double_click_row_id == hit &&
 		                          std::abs(incoming.x - m_double_click_x) <= item_double_click_slop &&
 		                          std::abs(incoming.y - m_double_click_y) <= item_double_click_slop;
 		if (double_click)
@@ -459,11 +468,11 @@ namespace hb::client
 			{
 				use_or_equip(hit, ctx);
 			}
-			m_drag_guid = 0; // do not also start a drag from this press
+			m_drag_row_id = 0; // do not also start a drag from this press
 			return true;
 		}
 		m_double_click_timer = item_double_click_window;
-		m_double_click_guid = hit;
+		m_double_click_row_id = hit;
 		m_double_click_x = incoming.x;
 		m_double_click_y = incoming.y;
 		if (item_disabled(hit))
@@ -488,13 +497,13 @@ namespace hb::client
 		return false;
 	}
 
-	void inventory_dialog::use_or_equip(std::uint64_t guid, screen_context& ctx)
+	void inventory_dialog::use_or_equip(std::uint64_t row_id, screen_context& ctx)
 	{
 		// one gesture for the original's right-click-to-use and double-click-to-equip
 		constexpr int consumable = static_cast<int>(hb::shared::game::item_type::consumable);
 		for (const panel_item& item : m_items)
 		{
-			if (item.guid != guid)
+			if (item.row_id != row_id)
 			{
 				continue;
 			}
@@ -505,37 +514,37 @@ namespace hb::client
 			{
 				if (m_on_use)
 				{
-					m_on_use(guid); // the owner sends the use_item_request
+					m_on_use(row_id); // the owner sends the use_item_request
 				}
 			}
 			else if (item.equip_position != 0)
 			{
 				if (m_on_equip)
 				{
-					m_on_equip(guid); // the owner sends the equip request
+					m_on_equip(row_id); // the owner sends the equip request
 				}
 			}
 			break;
 		}
 	}
 
-	bool inventory_dialog::item_disabled(std::uint64_t guid) const
+	bool inventory_dialog::item_disabled(std::uint64_t row_id) const
 	{
-		const auto found = std::ranges::find(m_items, guid, &panel_item::guid);
-		return found != m_items.end() && bag_item_disabled(guid, found->quantity);
+		const auto found = std::ranges::find(m_items, row_id, &panel_item::row_id);
+		return found != m_items.end() && bag_item_disabled(row_id, found->quantity);
 	}
 
-	void inventory_dialog::begin_grab(std::uint64_t guid, int local_x, int local_y)
+	void inventory_dialog::begin_grab(std::uint64_t row_id, int local_x, int local_y)
 	{
-		m_drag_guid = guid;
-		m_hover_guid = guid;
+		m_drag_row_id = row_id;
+		m_hover_row_id = row_id;
 		m_item_moved = false;
 		m_item_raised = false;
 		int max_other_z = 0;
 		panel_item* grabbed = nullptr;
 		for (panel_item& item : m_items)
 		{
-			if (item.guid == guid)
+			if (item.row_id == row_id)
 			{
 				grabbed = &item;
 			}
@@ -566,7 +575,7 @@ namespace hb::client
 	drag_payload inventory_dialog::make_payload(const panel_item& item) const
 	{
 		drag_payload payload;
-		payload.guid = item.guid;
+		payload.row_id = item.row_id;
 		payload.display_id = item.display_id;
 		payload.item_id = item.item_id;
 		payload.color_id = item.color_id;
@@ -578,7 +587,7 @@ namespace hb::client
 		return payload;
 	}
 
-	bool inventory_dialog::offer_double_click(std::uint64_t guid)
+	bool inventory_dialog::offer_double_click(std::uint64_t row_id)
 	{
 		if (!m_on_double_click)
 		{
@@ -586,7 +595,7 @@ namespace hb::client
 		}
 		for (const panel_item& item : m_items)
 		{
-			if (item.guid == guid)
+			if (item.row_id == row_id)
 			{
 				return m_on_double_click(make_payload(item));
 			}
@@ -597,19 +606,19 @@ namespace hb::client
 	void inventory_dialog::refresh_hover(const event& incoming, screen_context& ctx)
 	{
 		// the item's own rect decides, so art overflowing the panel edge still hovers
-		m_hover_guid = item_at(incoming.x - m_panel.x, incoming.y - m_panel.y, ctx);
+		m_hover_row_id = item_at(incoming.x - m_panel.x, incoming.y - m_panel.y, ctx);
 	}
 
 	bool inventory_dialog::handle_mouse_move(const event& incoming, screen_context& ctx)
 	{
-		if (m_drag_guid == 0)
+		if (m_drag_row_id == 0)
 		{
 			refresh_hover(incoming, ctx);
 			return false;
 		}
 		for (panel_item& item : m_items)
 		{
-			if (item.guid != m_drag_guid)
+			if (item.row_id != m_drag_row_id)
 			{
 				continue;
 			}
@@ -629,7 +638,7 @@ namespace hb::client
 
 	bool inventory_dialog::handle_mouse_up(const event& incoming, screen_context& ctx)
 	{
-		if (m_drag_guid == 0 || incoming.button != mouse_button::left)
+		if (m_drag_row_id == 0 || incoming.button != mouse_button::left)
 		{
 			return false;
 		}
@@ -640,7 +649,7 @@ namespace hb::client
 		const bool on_panel = m_panel.contains(incoming.x, incoming.y);
 		for (panel_item& item : m_items)
 		{
-			if (item.guid != m_drag_guid)
+			if (item.row_id != m_drag_row_id)
 			{
 				continue;
 			}
@@ -653,7 +662,7 @@ namespace hb::client
 				clamp_to_panel(item, item.pos_x, item.pos_y); // a drop near the edge lands inside the margin
 				if (m_on_move)
 				{
-					m_on_move(item.guid, item.pos_x, item.pos_y, item.pos_z); // reposition in the bag
+					m_on_move(item.row_id, item.pos_x, item.pos_y, item.pos_z); // reposition in the bag
 				}
 			}
 			else
@@ -664,7 +673,7 @@ namespace hb::client
 			}
 			break;
 		}
-		m_drag_guid = 0;
+		m_drag_row_id = 0;
 		m_item_moved = false;
 		m_item_raised = false;
 		refresh_hover(incoming, ctx); // the drag swallowed every move, so the hover still points at the dragged item
@@ -708,7 +717,7 @@ namespace hb::client
 			widget.slot = static_cast<int>(i);
 			widget.item_id = item.item_id;
 			widget.quantity = item.quantity;
-			if (bag_item_disabled(item.guid, item.quantity))
+			if (bag_item_disabled(item.row_id, item.quantity))
 			{
 				widget.value = std::string(reserved_widget_value); // held by a window: faded, refused to every other use
 			}

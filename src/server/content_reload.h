@@ -35,7 +35,7 @@ namespace hb::server
 		             // drop_lists and drop_list_entries (+ items.value, their tie break; HB-0875)
 		spells,      // spells, outcomes, damage types, the status catalog
 		dialogue,    // npc offerings, greetings, talk nodes and choices
-		shops,       // shops, shop_items
+		shops,       // shops, shop_items, warehouse_stages (HB-0896)
 		spell_shops, // spell_shops, spell_shop_spells
 		gameobjects, // gameobjects, gameobject_use_rules, gameobject_dialog, gameobject_resource_rules, drop_tables,
 		             // drop_table_entries, gameobject_footprints (HB-0330, HB-0659, HB-0334);

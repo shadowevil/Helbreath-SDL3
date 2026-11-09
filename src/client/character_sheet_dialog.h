@@ -41,7 +41,7 @@ namespace hb::client
 		// the worn item under a screen point, slot OR doll, or 0 (a drag source, and an armed dye's target; HB-0597)
 		[[nodiscard]] std::uint64_t worn_item_at(int local_x, int local_y, screen_context& ctx) const;
 		void set_unequip_handler(std::function<void(std::uint64_t)> handler) { m_on_unequip = std::move(handler); }
-		// (guid, target_slot): target_slot names the finger a ring was dropped on, 0 lets the server choose
+		// (row_id, target_slot): target_slot names the finger a ring was dropped on, 0 lets the server choose
 		void set_equip_handler(std::function<void(std::uint64_t, std::uint8_t)> handler)
 		{
 			m_on_equip = std::move(handler);
@@ -171,7 +171,7 @@ namespace hb::client
 		                           const tooltip_style::scope& tip) override; // equip-slot tooltip
 		[[nodiscard]] bool page_has_open_popup(int page) const override;
 		// keep events mid-drag, and while an attribute stud's middle-button hold repeats
-		[[nodiscard]] bool page_is_capturing() const override { return m_drag_guid != 0 || m_attributes_page.capturing(); }
+		[[nodiscard]] bool page_is_capturing() const override { return m_drag_row_id != 0 || m_attributes_page.capturing(); }
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
 		void cancel_page_press() override;
 		void update(double step_seconds) override;
@@ -182,7 +182,7 @@ namespace hb::client
 		void clear_hover() override
 		{
 			m_hover_slot = -1; // occluded: drop the slot + doll hover
-			m_hover_worn_guid = 0;
+			m_hover_worn_row_id = 0;
 			m_hover_defense = false;
 			m_professions.clear_hover();
 		}
@@ -223,7 +223,7 @@ namespace hb::client
 			int draw_x = 0;
 			int draw_y = 0;
 			int order = 0;
-			std::uint64_t guid = 0;
+			std::uint64_t row_id = 0;
 			int display_id = 0;         // for its tint mask (HB-0441)
 			appearance::item_color color; // its tint and palette usage (HB-0450, HB-0569)
 		};
@@ -331,7 +331,7 @@ namespace hb::client
 		// doll_item_at share it so the placement math lives in one place.
 		[[nodiscard]] int equip_overlay_pos(const panel_item& item, int sex, int anchor_x, int anchor_y, int& draw_x,
 		                                    int& draw_y) const;
-		void begin_equip_drag(std::uint64_t guid, screen_context& ctx); // promote an armed press to a brokered drag
+		void begin_equip_drag(std::uint64_t row_id, screen_context& ctx); // promote an armed press to a brokered drag
 		void ensure_stats_init(); // set the two category dropdowns' option lists once
 		doll_metrics draw_doll(renderer& target, screen_context& ctx, int anchor_x, int anchor_y);
 		// The item a slot shows: the piece whose worn slot draws in that cell (see display_cell)
@@ -391,14 +391,14 @@ namespace hb::client
 		sheet_stats m_stats{};
 
 		int m_hover_slot = -1;           // the equip slot box under the cursor (-1 = none), for the slot wash
-		std::uint64_t m_hover_worn_guid = 0; // the worn item under the cursor (slot OR doll), lit on both
+		std::uint64_t m_hover_worn_row_id = 0; // the worn item under the cursor (slot OR doll), lit on both
 		bool m_hover_defense = false; // the cursor is on the Defense row (tested in dialog space, like the slots)
 		std::array<rect, 2> m_defense_rects{}; // each column's visible Defense row this frame (empty when off-screen)
 
 		// drag-source state: a press on a worn item ARMS a drag; the cursor passing a small threshold promotes it
-		// (so a stationary press stays a candidate double-click-to-unequip). m_drag_guid != 0 = a live drag.
-		std::uint64_t m_drag_guid = 0;   // a worn item being dragged off (0 = none)
-		std::uint64_t m_armed_guid = 0;  // a worn item under a press, not yet past the drag threshold (0 = none)
+		// (so a stationary press stays a candidate double-click-to-unequip). m_drag_row_id != 0 = a live drag.
+		std::uint64_t m_drag_row_id = 0;   // a worn item being dragged off (0 = none)
+		std::uint64_t m_armed_row_id = 0;  // a worn item under a press, not yet past the drag threshold (0 = none)
 		int m_drag_press_x = 0;
 		int m_drag_press_y = 0;
 

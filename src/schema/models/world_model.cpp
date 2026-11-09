@@ -1205,14 +1205,16 @@ namespace hb::shared::schema::models
 				t.integer("id").key().rowid();
 				t.integer("creature_id");
 				// offering_kind (shared/game/dialogue.h): 1 talk, 2 shop, 3 quest, 4 repair, 5 spell_shop, 6 citizenship,
-				// 7 engagement (the civilian / combatant switch), 8 path_choice (HB-0629), 9 profession_trainer (HB-0645).
-				t.integer("kind").check("kind BETWEEN 1 AND 9");
+				// 7 engagement (the civilian / combatant switch), 8 path_choice (HB-0629), 9 profession_trainer (HB-0645),
+				// 10 warehouse (HB-0896; no typed reference: the tabs are the player's own).
+				t.integer("kind").check("kind BETWEEN 1 AND 10");
 				// Each widening retires the old range so a live schema drops it: 1..5 (HB-0515), 1..6 (HB-0519),
-				// 1..7 (HB-0629), 1..8 (HB-0645).
+				// 1..7 (HB-0629), 1..8 (HB-0645), 1..9 (HB-0896).
 				t.retire_check("kind BETWEEN 1 AND 5");
 				t.retire_check("kind BETWEEN 1 AND 6");
 				t.retire_check("kind BETWEEN 1 AND 7");
 				t.retire_check("kind BETWEEN 1 AND 8");
+				t.retire_check("kind BETWEEN 1 AND 9");
 				// One typed reference per kind, set on its own kind's rows and NULL on every other (the six CHECKs
 				// below).
 				t.integer("talk_node_id").null();
@@ -1241,6 +1243,29 @@ namespace hb::shared::schema::models
 				t.table_check("ck_npc_offerings_shop_on_shop", "kind <> 2 OR shop_id IS NOT NULL");
 				t.table_check("ck_npc_offerings_spell_shop_on_spell_shop", "kind <> 5 OR spell_shop_id IS NOT NULL");
 				t.table_check("ck_npc_offerings_profession_on_trainer", "kind <> 9 OR profession_id IS NOT NULL");
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0896: the warehouse's capacity ladder. Per tab, stage 0 is the base size (no cost); each later stage is
+				// bought in order and adds `slots` rows to the tab. The stages of a tab are contiguous from 0 (the server
+				// refuses a gap at boot).
+				table_builder t("warehouse_stages");
+				t.integer("id").key().rowid();
+				// warehouse_tab: 1 character, 2 shared.
+				t.integer("tab").check("tab BETWEEN 1 AND 2");
+				t.integer("stage").check("stage BETWEEN 0 AND 32");
+				// The slots this stage adds (stage 0: the base size); a tab's capacity is the sum up to its bought stage.
+				t.integer("slots").check("slots > 0");
+				// What stepping up to this stage costs: `cost_quantity` of the item. NULL exactly on stage 0.
+				t.integer("cost_item_id").null();
+				t.integer("cost_quantity").null().check("cost_quantity IS NULL OR cost_quantity > 0");
+				t.references("cost_item_id", "items", "id", schemata::ReferentialAction::no_action);
+				t.unique_index("UX_warehouse_stages_tab_stage", {"tab", "stage"});
+				t.index("idx_warehouse_stages_cost_item_id", {"cost_item_id"});
+				t.table_check("ck_warehouse_stages_cost_off_base",
+				              "(stage = 0) = (cost_item_id IS NULL AND cost_quantity IS NULL) AND "
+				              "(cost_item_id IS NULL) = (cost_quantity IS NULL)");
 				model.add_table(t.take());
 			}
 

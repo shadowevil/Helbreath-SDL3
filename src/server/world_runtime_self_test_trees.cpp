@@ -57,14 +57,14 @@ namespace hb::server
 		constexpr std::uint32_t partner_id = 0x7F000751;
 		constexpr std::int64_t player_character = 90'750;
 		constexpr std::int64_t partner_character = 90'751;
-		constexpr std::int64_t minted_guid_floor = 750'000;
+		constexpr std::int64_t minted_row_id_floor = 750'000;
 		constexpr std::uint16_t test_profession = 251;  // outside every seeded professions id
 		constexpr int hatchet_id = 990'750;             // outside every seeded item id
 		constexpr int war_axe_id = 990'751;
 		constexpr int log_id = 990'752;
-		constexpr std::uint64_t hatchet_guid = 990'750;
-		constexpr std::uint64_t war_axe_guid = 990'751;
-		constexpr std::uint64_t partner_hatchet_guid = 990'752;
+		constexpr std::uint64_t hatchet_row_id = 990'750;
+		constexpr std::uint64_t war_axe_row_id = 990'751;
+		constexpr std::uint64_t partner_hatchet_row_id = 990'752;
 		constexpr std::int64_t tree_type = 990'750;     // outside every seeded gameobjects id
 		constexpr std::int64_t log_table = 990'750;
 		constexpr std::uint16_t tree_display = 1;       // any art id: nothing draws in a test
@@ -131,7 +131,7 @@ namespace hb::server
 			}
 		}
 
-		static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
+		static_cast<void>(sim.m_item_ids.self_test_seed(minted_row_id_floor));
 		sim.m_now_seconds = now;
 		sim.m_clients.reserve(2); // held by reference below
 		sim.m_profession_roster.push_back(profession_definition{.id = test_profession,
@@ -274,10 +274,10 @@ namespace hb::server
 			                             { return item.item_id == log_id && item.map_id == map_id &&
 			                                      item.x == who.entity.tile_x() && item.y == who.entity.tile_y(); });
 		};
-		const auto give = [](client_session& who, std::uint64_t guid, int item_id, int location)
+		const auto give = [](client_session& who, std::uint64_t row_id, int item_id, int location)
 		{
 			net::inventory_item held;
-			held.guid = guid;
+			held.id = row_id;
 			held.item_id = static_cast<decltype(held.item_id)>(item_id);
 			held.location = static_cast<decltype(held.location)>(location);
 			held.max_durability = static_cast<std::uint16_t>(hatchet_durability);
@@ -291,13 +291,13 @@ namespace hb::server
 		sim.handle_resource_strike(player, strike, now, impact_delay);
 		check(notice_sent(player, mark, net::notice_code::profession_tool_required) && tree_state()->log_strikes == 0,
 		      "trees: no tool equipped is refused with profession_tool_required");
-		give(player, war_axe_guid, war_axe_id, location_equipped);
+		give(player, war_axe_row_id, war_axe_id, location_equipped);
 		mark = player.conn.queued_bytes().size();
 		sim.handle_resource_strike(player, strike, now, impact_delay);
 		check(notice_sent(player, mark, net::notice_code::profession_tool_required) && tree_state()->log_strikes == 0,
 		      "trees: another one-handed axe (no Wood Gathering) is refused with profession_tool_required");
-		find_inventory_item(player, war_axe_guid)->location = location_inventory;
-		give(player, hatchet_guid, hatchet_id, location_equipped);
+		find_inventory_item(player, war_axe_row_id)->location = location_inventory;
+		give(player, hatchet_row_id, hatchet_id, location_equipped);
 		mark = player.conn.queued_bytes().size();
 		sim.handle_resource_strike(player, strike, now, impact_delay);
 		check(notice_sent(player, mark, net::notice_code::profession_not_learned) && tree_state()->log_strikes == 0,
@@ -332,7 +332,7 @@ namespace hb::server
 		          tree_state()->hits_left == logs_at_start && logs_under(player) == 0,
 		      "trees: the strikes before the log lands show damage 0, spend no log and drop nothing");
 		check(always_trained, "trees: every landed strike raises the skill");
-		check(find_inventory_item(player, hatchet_guid)->current_durability ==
+		check(find_inventory_item(player, hatchet_row_id)->current_durability ==
 		          hatchet_durability - (strikes_needed - 1) / game::profession_strikes_per_wear * game::profession_tool_wear,
 		      "trees: the Hatchet wears one durability every second landed strike");
 		mark = player.conn.queued_bytes().size();
@@ -438,7 +438,7 @@ namespace hb::server
 		const int partner_x = tree_x + 1;
 		client_session& partner =
 			sim.self_test_enter_player(partner_id, partner_character, field->identity, partner_x, tree_y);
-		give(partner, partner_hatchet_guid, hatchet_id, location_equipped);
+		give(partner, partner_hatchet_row_id, hatchet_id, location_equipped);
 		sim.load_character_professions(partner, {stored_profession{test_profession, game::profession_skill_max, 0}});
 		tree_state()->log_draw = 0;
 		const int partner_needs = game::wood_strikes_per_log(game::profession_skill_max, 0);

@@ -136,7 +136,7 @@ namespace hb::server
 		constexpr std::uint32_t target_guid = creature_guid_base + 163;
 		constexpr std::uint32_t brute_guid = creature_guid_base + 164;
 		constexpr int sword_item_id = 990163;
-		constexpr std::uint64_t sword_guid = 0x6301;
+		constexpr std::uint64_t sword_row_id = 0x6301;
 		constexpr int sword_damage = 5;
 		constexpr int sword_durability = 1000;
 		constexpr int trained_mastery_id = 6; // hb_world masteries 'staff_and_wand' (0050): any seeded id trains
@@ -189,7 +189,7 @@ namespace hb::server
 		player.max_hp = sturdy_hp;
 		player.current_hp = sturdy_hp;
 		net::inventory_item sword_row;
-		sword_row.guid = sword_guid;
+		sword_row.id = sword_row_id;
 		sword_row.item_id = static_cast<std::uint32_t>(sword.id);
 		sword_row.quantity = 1;
 		sword_row.location = location_equipped;
@@ -212,9 +212,9 @@ namespace hb::server
 		const auto target = [&sim]() -> npc& { return *sim.find_npc(target_guid); };
 		const auto brute = [&sim]() -> npc& { return *sim.find_npc(brute_guid); };
 
-		const auto durability = [&player, sword_guid]()
+		const auto durability = [&player, sword_row_id]()
 		{
-			const auto row = std::ranges::find(player.inventory, sword_guid, &net::inventory_item::guid);
+			const auto row = std::ranges::find(player.inventory, sword_row_id, &net::inventory_item::id);
 			return row == player.inventory.end() ? -1 : static_cast<int>(row->current_durability);
 		};
 		const auto mastery_points = [&player, progress_per_level, trained_mastery_id]()
@@ -380,11 +380,11 @@ namespace hb::server
 			"a weapon swapped mid-swing",
 			[&]()
 			{
-				std::ranges::find(player.inventory, sword_guid, &net::inventory_item::guid)->location = location_inventory;
+				std::ranges::find(player.inventory, sword_row_id, &net::inventory_item::id)->location = location_inventory;
 			},
 			[&]()
 			{
-				std::ranges::find(player.inventory, sword_guid, &net::inventory_item::guid)->location = location_equipped;
+				std::ranges::find(player.inventory, sword_row_id, &net::inventory_item::id)->location = location_equipped;
 			});
 		// A peace swing plays and lands nothing.
 		at += between_swings;

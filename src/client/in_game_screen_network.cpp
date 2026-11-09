@@ -1458,7 +1458,8 @@ namespace hb::client
 							const hb::shared::net::item_cache_row* def =
 								m_context.content.item_of(static_cast<std::uint16_t>(owned.item_id));
 							panel_item entry;
-							entry.guid = owned.guid;
+							entry.row_id = owned.id;
+							entry.uiid = owned.uiid;
 							entry.item_id = static_cast<int>(owned.item_id);
 							entry.location = owned.location;
 							entry.pos_x = owned.pos_x;
@@ -1501,12 +1502,12 @@ namespace hb::client
 						play_confirmed_use_gulps(bag_before);
 						report_bag_gains(bag_before);
 						report_drop();
-						if (m_dye_tool_guid != 0 && find_owned_item_by_guid(m_dye_tool_guid) == nullptr)
+						if (m_dye_tool_row_id != 0 && find_owned_item_by_row_id(m_dye_tool_row_id) == nullptr)
 						{
-							m_dye_tool_guid = 0; // the dye was spent or moved away: the pick ends
+							m_dye_tool_row_id = 0; // the dye was spent or moved away: the pick ends
 						}
 						if (m_item_use_state == item_use_state::placing_object
-						    && find_owned_item_by_guid(m_placing_item_guid) == nullptr)
+						    && find_owned_item_by_row_id(m_placing_item_row_id) == nullptr)
 						{
 							cancel_placing_object(false); // the kit left the bag: nothing to place
 						}
@@ -1550,7 +1551,7 @@ namespace hb::client
 							{
 								for (panel_item& candidate : *list)
 								{
-									if (candidate.guid == changed.guid)
+									if (candidate.row_id == changed.row_id)
 									{
 										target = &candidate;
 										break;
@@ -1563,7 +1564,7 @@ namespace hb::client
 							}
 							if (target == nullptr)
 							{
-								hb::log::debug("item_durability_update: unknown guid {}; skipped", changed.guid);
+								hb::log::debug("item_durability_update: unknown row_id {}; skipped", changed.row_id);
 								continue;
 							}
 							target->current_durability = static_cast<int>(changed.current_durability);
@@ -1628,6 +1629,11 @@ namespace hb::client
 						{
 							end_spell_study(false);
 						}
+						// ...and the warehouse (HB-0896): its guid clears inside, so the close is not a second leave
+						if (m_warehouse_npc_guid == end->npc_guid)
+						{
+							close_warehouse();
+						}
 						// ...and the path window (HB-0629): the guid clears first, so the close is not a second leave
 						if (m_path_npc_guid == end->npc_guid)
 						{
@@ -1666,6 +1672,26 @@ namespace hb::client
 					{
 						begin_spell_study(*open);
 					}
+				}
+				else if (id == hb::shared::net::message_id::warehouse_open)
+				{
+					// the picked Warehouse offering was honoured: both tabs' snapshots and the stage tables (HB-0896)
+					if (const auto open = hb::shared::net::warehouse_open::deserialize(incoming))
+					{
+						handle_warehouse_open(*open);
+					}
+				}
+				else if (id == hb::shared::net::message_id::warehouse_tab_update)
+				{
+					// one tab's fresh snapshot after a store, take or expansion
+					if (const auto update = hb::shared::net::warehouse_tab_update::deserialize(incoming))
+					{
+						handle_warehouse_tab_update(*update);
+					}
+				}
+				else if (id == hb::shared::net::message_id::warehouse_closed)
+				{
+					close_warehouse(); // the interaction ended (walked away, conversation closed)
 				}
 				else if (id == hb::shared::net::message_id::shop_open)
 				{

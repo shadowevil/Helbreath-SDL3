@@ -20,7 +20,7 @@ namespace hb::server
 	enum class ledger_holder : std::int64_t
 	{
 		bag = 1,          // characters.id: location 0 + 1 rows
-		storage = 2,      // accounts.id: location 2 rows (no world path yet)
+		storage = 2,      // accounts.id: every location 2 row of the account, both warehouse tabs (HB-0896)
 		letter = 3,       // mail_letters.id: its location 3 rows, and mail_letters.gold
 		ground_pile = 4,  // ground_items.ground_instance_id
 		buyback = 5,      // buyback_history.id
@@ -81,6 +81,8 @@ namespace hb::server
 		mail_send = 5,
 		mail_take = 6,
 		tax = 7,
+		store = 8, // HB-0896: bag -> warehouse
+		take = 9,  // HB-0896: warehouse -> bag
 	};
 
 	// stack_corrections.check_point.

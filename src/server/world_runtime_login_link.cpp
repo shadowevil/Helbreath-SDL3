@@ -412,6 +412,9 @@ namespace hb::server
 		if (response.presence == hb::shared::net::character_presence::absent)
 		{
 			m_character_last_write.erase(character_id); // settled: nothing of it is in flight
+			// HB-0896: "absent" lets the delete go ahead, and its cascade takes this character's warehouse rows while
+			// another character of the account may hold them in memory
+			forget_warehouse_character(static_cast<std::int64_t>(request.account_id), character_id);
 		}
 		log::info("presence: character {} (account {}) is {} after its barrier [query {}]", request.character_id,
 		          request.account_id,

@@ -131,8 +131,8 @@ CROSS_SCHEMA_KEYS = [
 	("X24", "gamedata", "rock_respawns", "map_id", "world", "maps", "id", "CASCADE"),
 	("X25", "player", "character_jail", "map_id", "world", "maps", "id", "NO ACTION"),
 	("X26", "player", "character_recipes", "recipe_id", "world", "recipes", "id", "CASCADE"),
-	("X27", "gamedata", "ground_items", "item_uid", "player", "item_provenance", "item_uid", "NO ACTION"),
-	("X28", "gamedata", "buyback_history", "item_uid", "player", "item_provenance", "item_uid", "NO ACTION"),
+	("X27", "gamedata", "ground_items", "item_provenance_id", "player", "item_provenance", "id", "NO ACTION"),
+	("X28", "gamedata", "buyback_history", "item_provenance_id", "player", "item_provenance", "id", "NO ACTION"),
 	("X29", "gamedata", "special_ability_timers", "character_id", "player", "characters", "id", "CASCADE"),
 	("X30", "player", "stack_balances", "item_id", "world", "items", "id", "CASCADE"),
 	("X31", "player", "stack_ledger_types", "item_id", "world", "items", "id", "CASCADE"),
@@ -780,7 +780,16 @@ def steps(args, state) -> int:
 		assert_served(as_run(pair.login_exit, pair.login_log), login_listening, "login server, live upgrade")
 		say("      an ordinary boot upgrades the live schemas: no DEV opt-in needed")
 	else:
-		refusal = vs.get_verify_first_error(pair.world_log + "\n" + pair.login_log) or ""
+		# The owner's refusal, from either log: the other server only logs its wait for that schema running out, which
+		# can come first in the text (HB-0898: login refuses player at once, the world's wait ERROR is 300 s later).
+		# A refusal runs over several lines (the ways through, DEV opt-in included), read up to the next log line.
+		logs = pair.world_log + "\n" + pair.login_log
+		start = logs.find("schema refused")
+		if start >= 0:
+			end = logs.find("\n[", start)
+			refusal = logs[start:end if end >= 0 else len(logs)]
+		else:
+			refusal = vs.get_verify_first_error(logs) or ""
 		if "destructive" not in refusal:
 			fail(f"the live upgrade was refused, and not as destructive: {refusal}")
 		say(f"      an ordinary boot refuses (destructive): {refusal[:140]}")

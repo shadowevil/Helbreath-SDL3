@@ -56,7 +56,7 @@ namespace hb::server
 		item.affix = {};
 		item.unit_value = 0;
 		int max_durability = def->max_durability;
-		if (const auto found = session.item_affixes.find(item.guid); found != session.item_affixes.end())
+		if (const auto found = session.item_affixes.find(item.id); found != session.item_affixes.end())
 		{
 			const item_affix_copy copy = affix_copy_of(*def, found->second);
 			item.affix = copy.block;
@@ -68,9 +68,9 @@ namespace hb::server
 	}
 
 	std::optional<hb::shared::game::item_affix_roll> world_runtime::item_affix_of(const client_session& session,
-	                                                                              std::uint64_t guid)
+	                                                                              std::uint64_t row_id)
 	{
-		const auto found = session.item_affixes.find(guid);
+		const auto found = session.item_affixes.find(row_id);
 		if (found == session.item_affixes.end())
 		{
 			return std::nullopt;
@@ -207,6 +207,27 @@ namespace hb::server
 				item.affix.reset();
 				++reverted;
 			}
+		}
+		// HB-0896: warehouse rows carry their roll beside the row; the snapshot resolves the block when it is sent
+		for (auto& [account_id, held] : m_warehouses)
+		{
+			held.for_each_list([&](std::vector<warehouse_row>& rows, std::optional<std::int64_t>)
+			{
+				for (warehouse_row& row : rows)
+				{
+					if (gone(row.affix))
+					{
+						row.affix.reset();
+						// as a letter's copy above: the affix's raised maximum goes with it, wear clamped under it
+						if (const item_definition* def = m_items.definition_of(static_cast<int>(row.item.item_id)))
+						{
+							row.item.max_durability = static_cast<std::uint16_t>(def->max_durability);
+							row.item.current_durability = std::min(row.item.current_durability, row.item.max_durability);
+						}
+						++reverted;
+					}
+				}
+			});
 		}
 		if (reverted > 0)
 		{

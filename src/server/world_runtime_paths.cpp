@@ -152,11 +152,11 @@ namespace hb::server
 		starter_grant_record record;
 		const hb::shared::util::unix_seconds now = hb::shared::util::now_unix_seconds();
 		const std::int64_t stamp = hb::shared::util::to_db(now);
-		// Every guid held before the grant, and each one minted since as it is recorded: a row not in it is new.
+		// Every row id held before the grant, and each one minted since as it is recorded: a row not in it is new.
 		std::unordered_set<std::uint64_t> seen;
 		for (const hb::shared::net::inventory_item& owned : session.inventory)
 		{
-			seen.insert(owned.guid);
+			seen.insert(owned.id);
 		}
 		// HB-0887: the creation set and a chosen path mint under their own reasons
 		const ledger_source reason =
@@ -168,30 +168,30 @@ namespace hb::server
 				// grant_item tops up the same row bag_stack_of names (the first bag row of the id); the units recorded
 				// are what it reports adding
 				const hb::shared::net::inventory_item* held = bag_stack_of(session, item.def->id);
-				const auto held_guid = held != nullptr ? static_cast<std::int64_t>(held->guid) : std::int64_t{0};
-				const int added = grant_item(session, *item.def, item.topped_up, item.def->max_durability, m_item_guids, now,
+				const auto held_row_id = held != nullptr ? static_cast<std::int64_t>(held->id) : std::int64_t{0};
+				const int added = grant_item(session, *item.def, item.topped_up, item.def->max_durability, m_item_ids, now,
 				                             unit, item_origin::granted, false, 0, std::nullopt, identity);
 				if (held != nullptr && added > 0)
 				{
-					record.topped_up.push_back({held_guid, added});
+					record.topped_up.push_back({held_row_id, added});
 				}
 				ledger_mint(unit, bag_of(session.character_id), item.def->id, added, reason);
 			}
 			if (item.minted > 0)
 			{
 				const int minted = mint_item_rows(session, *item.def, item.minted, item.new_rows, item.def->max_durability,
-				                                  m_item_guids, now, unit, item_origin::granted, false, 0, std::nullopt,
+				                                  m_item_ids, now, unit, item_origin::granted, false, 0, std::nullopt,
 				                                  identity);
 				ledger_mint(unit, bag_of(session.character_id), item.def->id, minted, reason);
 			}
 			bool worn = false;
 			for (hb::shared::net::inventory_item& owned : session.inventory)
 			{
-				if (!seen.insert(owned.guid).second)
+				if (!seen.insert(owned.id).second)
 				{
 					continue;
 				}
-				record.minted_guids.push_back(owned.guid);
+				record.minted_row_ids.push_back(owned.id);
 				if (!item.wear || worn)
 				{
 					continue;
@@ -208,7 +208,7 @@ namespace hb::server
 				const bool slot_free = target != game::equip_position::none &&
 				                       std::ranges::none_of(session.inventory, [&](const hb::shared::net::inventory_item& other)
 				{
-					if (other.guid == owned.guid || other.location != location_equipped)
+					if (other.id == owned.id || other.location != location_equipped)
 					{
 						return false;
 					}
@@ -220,7 +220,7 @@ namespace hb::server
 				});
 				if (!slot_free || !game::sex_can_wear(item.def->sex_restriction, session.entity.look().sex) ||
 				    !item_serves_faction(session, *item.def) || !item_may_wear_another(session, *item.def) ||
-				    !item_may_wear_ability(session, *item.def, owned.guid, target, item.def->item_sub_type))
+				    !item_may_wear_ability(session, *item.def, owned.id, target, item.def->item_sub_type))
 				{
 					log::warning("paths: character {} could not wear '{}' from archetype '{}' - left in the bag",
 					             session.character_id, item.def->item_name, set.internal_name);
@@ -230,13 +230,13 @@ namespace hb::server
 				owned.worn_slot = static_cast<std::uint8_t>(target);
 				session.grants_stale = true; // a granting starter item grants its spell (HB-0643)
 				session.special_items_stale = true; // HB-0857 / HB-0863: the settle tells its state and re-cuts max HP
-				unit.ops.push_back(item_row_update(owned.guid, {{"location", static_cast<std::int64_t>(location_equipped)},
+				unit.ops.push_back(item_row_update(owned.id, {{"location", static_cast<std::int64_t>(location_equipped)},
 				                                                {"worn_slot", static_cast<std::int64_t>(target)},
 				                                                {"last_updated", stamp}}));
 				if (item.def->bind_type == static_cast<int>(game::item_bind::soulbound_on_equip))
 				{
 					owned.is_soulbound = 1;
-					unit.ops.push_back(item_row_update(owned.guid, {{"is_soulbound", std::int64_t{1}}}));
+					unit.ops.push_back(item_row_update(owned.id, {{"is_soulbound", std::int64_t{1}}}));
 				}
 			}
 		}
@@ -271,18 +271,18 @@ namespace hb::server
 			return; // gone: the next entry reads the database, which holds none of it
 		}
 		bool worn_removed = false;
-		for (const std::uint64_t guid : record.minted_guids)
+		for (const std::uint64_t row_id : record.minted_row_ids)
 		{
-			if (const auto held = find_inventory_item(*session, guid); held != session->inventory.end())
+			if (const auto held = find_inventory_item(*session, row_id); held != session->inventory.end())
 			{
 				worn_removed = worn_removed || held->location == location_equipped;
-				session->item_usage_counts.erase(guid);
-				erase_inventory_item(*session, guid, item_departure::removed);
+				session->item_usage_counts.erase(row_id);
+				erase_inventory_item(*session, row_id, item_departure::removed);
 			}
 		}
 		for (const item_row_change& change : record.topped_up)
 		{
-			const auto held = find_inventory_item(*session, static_cast<std::uint64_t>(change.guid));
+			const auto held = find_inventory_item(*session, static_cast<std::uint64_t>(change.row_id));
 			if (held != session->inventory.end())
 			{
 				held->quantity = static_cast<std::uint32_t>(
@@ -347,7 +347,7 @@ namespace hb::server
 		enqueue_player_unit(session.character_id, std::move(unit));
 		hold_items_until_grant_settles(session);
 		log::info("paths: character {} granted the creation set ({} item row(s), {} spell(s))", session.character_id,
-		          record.minted_guids.size(), record.spell_ids.size());
+		          record.minted_row_ids.size(), record.spell_ids.size());
 	}
 
 	void world_runtime::send_path_choice_result(client_session& session, hb::shared::net::path_choice_outcome outcome,
@@ -430,7 +430,7 @@ namespace hb::server
 			listed_spells += listed_spells.empty() ? std::to_string(id) : std::format(",{}", id);
 		}
 		log::info("paths: character {} chose '{}' (archetype {}): {} item row(s), spells [{}]", session.character_id,
-		          chosen->internal_name, chosen->id, record.minted_guids.size() + record.topped_up.size(), listed_spells);
+		          chosen->internal_name, chosen->id, record.minted_row_ids.size() + record.topped_up.size(), listed_spells);
 	}
 
 } // namespace hb::server

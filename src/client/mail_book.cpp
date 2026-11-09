@@ -14,7 +14,7 @@ namespace hb::client
 		subject.clear();
 		body.clear();
 		gold = 0;
-		item_guids.clear();
+		item_row_ids.clear();
 		as_gm = false;
 		++revision;
 	}
@@ -93,7 +93,7 @@ namespace hb::client
 				if (reason == mail_reason::ok)
 				{
 					m_held_take = std::move(said);
-					m_held_guid = took.item_guid;
+					m_held_row_id = took.item_row_id;
 					return;
 				}
 			}
@@ -107,10 +107,10 @@ namespace hb::client
 		m_held_take.reset();
 		if (resent != nullptr)
 		{
-			const bool gold = m_held_guid == hb::shared::net::mail_take_gold;
+			const bool gold = m_held_row_id == hb::shared::net::mail_take_gold;
 			said.partial = gold ? resent->gold > 0
 			                    : std::ranges::any_of(resent->items, [this](const panel_item& item)
-			                                          { return item.guid == m_held_guid; });
+			                                          { return item.row_id == m_held_row_id; });
 		}
 		publish(std::move(said));
 	}
@@ -139,10 +139,10 @@ namespace hb::client
 
 	void mail_book::prune_draft()
 	{
-		const auto gone = [this](std::uint64_t guid) { return bag_item(guid) == nullptr; };
-		const auto before = m_draft.item_guids.size();
-		std::erase_if(m_draft.item_guids, gone);
-		if (m_draft.item_guids.size() != before)
+		const auto gone = [this](std::uint64_t row_id) { return bag_item(row_id) == nullptr; };
+		const auto before = m_draft.item_row_ids.size();
+		std::erase_if(m_draft.item_row_ids, gone);
+		if (m_draft.item_row_ids.size() != before)
 		{
 			++m_draft.revision;
 		}
@@ -210,11 +210,11 @@ namespace hb::client
 		}
 	}
 
-	void mail_book::request_take(std::uint64_t letter_id, std::uint64_t item_guid)
+	void mail_book::request_take(std::uint64_t letter_id, std::uint64_t item_row_id)
 	{
-		if (m_on_take && m_on_take(letter_id, item_guid))
+		if (m_on_take && m_on_take(letter_id, item_row_id))
 		{
-			m_pending_takes.push_back(pending_take{letter_id, item_guid});
+			m_pending_takes.push_back(pending_take{letter_id, item_row_id});
 		}
 	}
 

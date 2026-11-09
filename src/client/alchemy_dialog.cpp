@@ -119,9 +119,9 @@ namespace hb::client
 		// each point's units are spread over the bag stacks of its type, in bag order
 		// a matched recipe brews its count, so it holds quantity x count (an uneven mix brews once)
 		m_holds.clear();
-		if (m_view.bowl_guid != 0)
+		if (m_view.bowl_row_id != 0)
 		{
-			m_holds.push_back(bag_hold{m_view.bowl_guid, bag_hold::whole_stack}); // the bowl fades and does nothing while open
+			m_holds.push_back(bag_hold{m_view.bowl_row_id, bag_hold::whole_stack}); // the bowl fades and does nothing while open
 		}
 		const int brews = exact_match() != nullptr ? m_count.value() : count_min;
 		for (const slot_content& slot : m_slots)
@@ -134,7 +134,7 @@ namespace hb::client
 					continue;
 				}
 				const int taken = std::min(remaining, stack.units);
-				m_holds.push_back(bag_hold{stack.guid, taken});
+				m_holds.push_back(bag_hold{stack.row_id, taken});
 				remaining -= taken;
 			}
 		}

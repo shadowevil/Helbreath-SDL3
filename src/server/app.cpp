@@ -373,7 +373,7 @@ namespace hb::server
 			check(world_runtime::self_test_ranged_falloff_and_reach(),
 			      "ranged: falloff 100/99/82/50% at 0/1/7.5/15 tiles, the clamp, the reach circle, the delay and the wire");
 			check(world_runtime::self_test_item_faction_ammo_sets(world, maps),
-			      "item rules: faction locks on equip/pickup/buy, ammo by sub-type (lowest guid), hero set bonus");
+			      "item rules: faction locks on equip/pickup/buy, ammo by sub-type (lowest row), hero set bonus");
 			check(world_runtime::self_test_ranged_shot(world, maps),
 			      "ranged shot: one arrow spent from the first stack, the damage at the delay, a long critical, no "
 			      "ammo, the Ctrl gate, peace as a melee swing, and an arrow wasted on the dead");
@@ -599,9 +599,20 @@ namespace hb::server
 			check(world_runtime::self_test_mail(world, maps),
 			      "mail: wire, gate, send refusals, atomic send and its revert, open, take, delete-return, expiry, GM and "
 			      "system mail, the 30 and the 100, load and arrivals, buckets");
+			check(world_runtime::self_test_warehouse_wire(),
+			      "warehouse wire: ids, notices, layouts and refusals, the stage table's rules, the move causes");
+			check(world_runtime::self_test_warehouse(world, maps),
+			      "warehouse: entry keeps storage out of the bag, storage read, open, store, merge, full, revert, expand, "
+			      "take, bag full, the Shared tab across two characters, ledger, leave");
+			check(world_runtime::self_test_warehouse_overflow(world, maps),
+			      "warehouse overflow: the newest rows past capacity mailed at an open, the letter split, the ledger, a "
+			      "refused letter put back");
 			check(world_runtime::self_test_provenance(world, maps),
 			      "item provenance: id kept through drop/pickup and sale/buy-back, mint provenance, the hand-off "
 			      "compare-and-swap, dupe quarantine and flags, one-copy repair, deleted holder, destruction, entry check");
+			check(world_runtime::self_test_item_uiid(world, maps),
+			      "item uiid: the stack rule's guard, the sequences apart and their end, the boot sweep, S6 folding a type "
+			      "into the ledger, the wire's uiid fields");
 			check(world_runtime::self_test_ledger(world, maps),
 			      "stack ledger: drop and pickup postings, grace and enforce corrections, the overdraft refusal, a refused "
 			      "unit taken back, the world-entry opening");

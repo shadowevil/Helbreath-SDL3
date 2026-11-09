@@ -13,13 +13,14 @@ namespace hb::client
 	{
 		bag_slot,   // dragged out of the inventory's free-float bag
 		equip_slot, // dragged off a character-sheet equip slot or the paper-doll figure
+		warehouse_row, // dragged out of a warehouse list (HB-0896): dropped on the bag it is a take
 	};
 
 	// The item held on the cursor: filled by the source dialog, carried across windows by the drag_broker,
 	// and handed to the drop target that accepts it on release (or the world-drop seam).
 	struct drag_payload
 	{
-		std::uint64_t guid = 0; // durable item-instance id (all the unequip / move / drop senders need)
+		std::uint64_t row_id = 0; // durable item-instance id (all the unequip / move / drop senders need)
 		std::uint16_t display_id = 0; // catalog display id (kept for a future re-resolve of the icon)
 		int item_id = 0;              // gameplay definition id: the icon's tint (HB-0450)
 		std::uint16_t color_id = 0;   // HB-0597: this copy's dye (0 = the definition's tint)

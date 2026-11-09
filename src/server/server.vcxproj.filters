@@ -331,6 +331,9 @@
     <ClCompile Include="world_runtime_self_test_provenance.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_item_uiid.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_chat_commands.cpp">
       <Filter>helbreath\chat</Filter>
     </ClCompile>
@@ -623,6 +626,12 @@
     </ClCompile>
     <ClCompile Include="world_runtime_shops.cpp">
       <Filter>helbreath\shops</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_warehouse.cpp">
+      <Filter>helbreath\shops</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_warehouse.cpp">
+      <Filter>helbreath\self_test</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_spawns.cpp">
       <Filter>helbreath\creatures</Filter>

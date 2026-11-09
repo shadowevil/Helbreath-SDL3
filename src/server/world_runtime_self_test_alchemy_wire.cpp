@@ -86,7 +86,7 @@ namespace hb::server
 		          rejuvenate_pair == std::pair<int, int>{40, 60},
 		      "effect_wire_values: kind 24 folds status_effect_id, kind 25 recipe_id, kind 23 passes its band");
 
-		const net::alchemy_open open_out{.bowl_guid = 0x0102030405060708ULL};
+		const net::alchemy_open open_out{.bowl_row_id = 0x0102030405060708ULL};
 		const net::message open_wire = open_out.serialize();
 		check(open_wire.payload.size() == net::message_id_size + open_bytes &&
 		          net::alchemy_open::deserialize(open_wire) == open_out && exact<net::alchemy_open>(open_wire),
@@ -144,15 +144,15 @@ namespace hb::server
 		          !net::known_recipes::deserialize(seven_inputs).has_value(),
 		      "known_recipes: an input_count of 0 or above the six-slot cap refuses the message");
 
-		const net::brew_probe_request probe_out{.seq = 200, .bowl_guid = 99, .item_ids = {5, 6, 7}};
+		const net::brew_probe_request probe_out{.seq = 200, .bowl_row_id = 99, .item_ids = {5, 6, 7}};
 		const net::message probe_wire = probe_out.serialize();
 		check(probe_wire.payload.size() == net::message_id_size + 1 + 8 + 1 + 3 * 4 &&
 		          net::brew_probe_request::deserialize(probe_wire) == probe_out &&
 		          exact<net::brew_probe_request>(probe_wire) &&
 		          net::brew_probe_request::deserialize(net::brew_probe_request{}.serialize()).has_value(),
 		      "brew_probe_request: 1 + 8 + 1 + 4 per type; round-trips, an empty set is valid, a trailing byte is refused");
-		const net::message repeated_probe = net::brew_probe_request{.seq = 1, .bowl_guid = 1, .item_ids = {5, 6, 5}}.serialize();
-		net::message oversize_probe = net::brew_probe_request{.seq = 1, .bowl_guid = 1, .item_ids = {1, 2, 3, 4, 5, 6}}.serialize();
+		const net::message repeated_probe = net::brew_probe_request{.seq = 1, .bowl_row_id = 1, .item_ids = {5, 6, 5}}.serialize();
+		net::message oversize_probe = net::brew_probe_request{.seq = 1, .bowl_row_id = 1, .item_ids = {1, 2, 3, 4, 5, 6}}.serialize();
 		oversize_probe.payload[net::message_id_size + 1 + 8] = static_cast<std::uint8_t>(net::brew_slot_count_max + 1);
 		oversize_probe.payload.insert(oversize_probe.payload.end(), {0, 0, 0, 7});
 		check(!net::brew_probe_request::deserialize(repeated_probe).has_value() &&
@@ -165,14 +165,14 @@ namespace hb::server
 		          net::brew_probe_result::deserialize(result_wire) == result_out && exact<net::brew_probe_result>(result_wire),
 		      "brew_probe_result: 6 bytes, round-trips, a trailing byte is refused");
 
-		const net::brew_request brew_out{.bowl_guid = 77,
+		const net::brew_request brew_out{.bowl_row_id = 77,
 		                                 .count = 999,
 		                                 .slots = {{.item_id = 10, .qty = 1}, {.item_id = 11, .qty = 999}}};
 		const net::message brew_wire = brew_out.serialize();
 		check(brew_wire.payload.size() == net::message_id_size + 8 + 2 + 1 + 2 * 6 &&
 		          net::brew_request::deserialize(brew_wire) == brew_out && exact<net::brew_request>(brew_wire),
 		      "brew_request: 8 + 2 + 1 + 6 per slot; round-trips, a trailing byte is refused");
-		const net::brew_request base{.bowl_guid = 1, .count = 1, .slots = {{.item_id = 10, .qty = 1}}};
+		const net::brew_request base{.bowl_row_id = 1, .count = 1, .slots = {{.item_id = 10, .qty = 1}}};
 		net::brew_request zero_count = base;
 		zero_count.count = 0;
 		net::brew_request big_count = base;

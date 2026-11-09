@@ -89,11 +89,11 @@ namespace hb::server
 		{
 			// HB-0885: a whole copy the verdict holds is no ingredient
 			if (item.location != location_inventory || static_cast<std::int64_t>(item.item_id) != item_id ||
-			    item_frozen(static_cast<std::int64_t>(item.guid)))
+			    item_frozen(uiid_of(item)))
 			{
 				continue;
 			}
-			int& counted = session.item_affixes.contains(item.guid) ? held : stacked;
+			int& counted = session.item_affixes.contains(item.id) ? held : stacked;
 			counted += static_cast<int>(item.quantity);
 		}
 		// HB-0887: never more of a stack than the ledger holds
@@ -163,7 +163,7 @@ namespace hb::server
 					{
 						return item.location == location_inventory &&
 						       static_cast<std::int64_t>(item.item_id) == input.item_id &&
-						       !item_frozen(static_cast<std::int64_t>(item.guid));
+						       !item_frozen(uiid_of(item));
 					});
 				if (stack == session.inventory.end())
 				{
@@ -171,8 +171,8 @@ namespace hb::server
 				}
 				const int taken = std::min(left, static_cast<int>(stack->quantity));
 				const bool used_up = taken >= static_cast<int>(stack->quantity);
-				const auto uid = static_cast<std::int64_t>(stack->guid);
-				const bool affixed = session.item_affixes.contains(stack->guid);
+				const item_uiid uiid = uiid_of(*stack);
+				const bool affixed = session.item_affixes.contains(stack->id);
 				keep_or_remove_owned_stack(session, stack, static_cast<int>(stack->quantity) - taken, stamp, unit);
 				if (!affixed)
 				{
@@ -183,7 +183,7 @@ namespace hb::server
 				if (used_up && def != nullptr)
 				{
 					// HB-0885: a whole ingredient is gone for good
-					queue_whole_item_destroyed(unit, uid, *def, affixed, item_holder::player_items);
+					queue_whole_item_destroyed(unit, uiid, *def, affixed, item_holder::player_items);
 				}
 				left -= taken;
 			}
@@ -200,7 +200,7 @@ namespace hb::server
 			const item_definition* def = m_items.definition_of(static_cast<int>(output.item_id));
 			if (def != nullptr)
 			{
-				const int made = grant_item(session, *def, output.qty, def->max_durability, m_item_guids, stamp, unit,
+				const int made = grant_item(session, *def, output.qty, def->max_durability, m_item_ids, stamp, unit,
 				                            item_origin::granted, false, 0, std::nullopt, identity);
 				m_statistics.add(session.character_id, statistic_table::crafted, output.item_id,
 				                 static_cast<std::uint64_t>(std::max(0, made))); // HB-0794

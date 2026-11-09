@@ -199,6 +199,7 @@ namespace hb::server
 		session.entity.set_engagement(
 			static_cast<hb::shared::game::engagement>(static_cast<std::uint8_t>(row.engagement)));
 		session.engagement_changed_at = row.engagement_changed_at;
+		session.warehouse_stage = static_cast<int>(std::min<std::int64_t>(row.warehouse_stage, warehouse_stage_ceiling));
 		// A count, never a flag (was is_criminal until the standards wave). A traveler is never a criminal (user,
 		// 2026-10-07): a stored count on one is dropped, said once, and saved as 0 with the character.
 		const bool traveler = player_faction == hb::shared::game::faction::traveler;
@@ -257,7 +258,7 @@ namespace hb::server
 		// served (the cross-db reference contract).
 		session.inventory.clear();
 		session.item_usage_counts.clear();
-		session.worn_item_guids.clear();
+		session.worn_item_row_ids.clear();
 		session.durability_unsent.clear();
 		// The load's own repairs (a NULL durability made concrete, a broken piece taken off), queued write-behind.
 		write_unit fixups = atomic_unit(unit_enter_fixup);
@@ -275,6 +276,10 @@ namespace hb::server
 			{
 				continue; // a letter's attachment (HB-0605): the inbox load holds it, never the bag
 			}
+			if (item_row.location == static_cast<std::int64_t>(hb::shared::game::item_location::storage))
+			{
+				continue; // HB-0896: a warehouse row; the account's warehouse load holds it, never the bag
+			}
 			const int item_id = static_cast<int>(item_row.item_id);
 			const item_definition* def = m_items.definition_of(item_id);
 			if (def == nullptr)
@@ -285,7 +290,8 @@ namespace hb::server
 			}
 			// The wire carries per-instance state only; the client resolves the definition from its items cache.
 			hb::shared::net::inventory_item item;
-			item.guid = static_cast<std::uint64_t>(item_row.guid);
+			item.id = static_cast<std::uint64_t>(item_row.row_id);
+			item.uiid = static_cast<std::uint32_t>(item_row.uiid); // HB-0898: 0 for a stack
 			item.item_id = static_cast<std::uint32_t>(item_id);
 			item.quantity = static_cast<std::uint32_t>(item_row.quantity);
 			item.location = static_cast<std::uint8_t>(item_row.location);
@@ -301,7 +307,7 @@ namespace hb::server
 					session, item, static_cast<hb::shared::game::equip_position>(def->equip_position), 0);
 				item.worn_slot = static_cast<std::uint8_t>(settled);
 				fixups.ops.push_back(
-					item_row_update(item.guid, {{"worn_slot", static_cast<std::int64_t>(item.worn_slot)}}));
+					item_row_update(item.id, {{"worn_slot", static_cast<std::int64_t>(item.worn_slot)}}));
 			}
 			item.pos_x = static_cast<std::int16_t>(item_row.pos_x);
 			item.pos_y = static_cast<std::int16_t>(item_row.pos_y);
@@ -318,7 +324,7 @@ namespace hb::server
 			else if (def->max_durability > 0)
 			{
 				fixups.ops.push_back(
-					item_row_update(item.guid, {{"current_durability", static_cast<std::int64_t>(durability)}}));
+					item_row_update(item.id, {{"current_durability", static_cast<std::int64_t>(durability)}}));
 			}
 			durability = std::clamp(durability, 0, def->max_durability);
 			item.current_durability = static_cast<std::uint16_t>(durability);
@@ -330,20 +336,20 @@ namespace hb::server
 				// F.8: the affix's row is gone, so the copy is the base item, and is written back as one
 				hb::shared::db::fields reverted;
 				add_affix_fields(reverted, std::nullopt);
-				fixups.ops.push_back(item_row_update(item.guid, std::move(reverted)));
+				fixups.ops.push_back(item_row_update(item.id, std::move(reverted)));
 			}
 			else if (item_row.affix.has_value())
 			{
 				// HB-0840: the stored affix, read against the CURRENT catalog (an edit moves the copy)
-				session.item_affixes[item.guid] = *item_row.affix;
+				session.item_affixes[item.id] = *item_row.affix;
 				if (item.quantity > static_cast<std::uint32_t>(affix_copy_quantity))
 				{
 					// an affixed copy is one unit; a larger row is a fault, clamped and written back
-					log::warning("inventory: character {} item guid {} holds {} affixed units - clamped to {}",
-					             claimed->character_id, item.guid, item.quantity, affix_copy_quantity);
+					log::warning("inventory: character {} item row {} holds {} affixed units - clamped to {}",
+					             claimed->character_id, item.id, item.quantity, affix_copy_quantity);
 					item.quantity = static_cast<std::uint32_t>(affix_copy_quantity);
 					fixups.ops.push_back(
-						item_row_update(item.guid, {{"quantity", static_cast<std::int64_t>(affix_copy_quantity)}}));
+						item_row_update(item.id, {{"quantity", static_cast<std::int64_t>(affix_copy_quantity)}}));
 				}
 				const std::optional<int> stored_before = stored_durability.has_value()
 				                                             ? std::optional<int>(static_cast<int>(*stored_durability))
@@ -359,7 +365,7 @@ namespace hb::server
 			const int usage_count = static_cast<int>(item_row.usage_count);
 			if (usage_count != 0)
 			{
-				session.item_usage_counts[item.guid] = usage_count;
+				session.item_usage_counts[item.id] = usage_count;
 			}
 			enlist_inventory_item(session, item, item_origin::loaded);
 			// A broken item is never worn (user, 2026-09-08). Only the database can hold one equipped, so it is
@@ -369,13 +375,13 @@ namespace hb::server
 			{
 				unequip_item(session, loaded, unequip_cause::load_fixup);
 				fixups.ops.push_back(item_row_update(
-					loaded.guid,
+					loaded.id,
 					{{"location", static_cast<std::int64_t>(location_inventory)},
 					 {"worn_slot", std::int64_t{0}},
 					 {"last_updated", fixup_stamp}}));
-				log::info("durability: character {} entered wearing BROKEN item guid {} - auto-unequipped on "
+				log::info("durability: character {} entered wearing BROKEN item row {} - auto-unequipped on "
 				          "load (a broken item is never worn)",
-				          claimed->character_id, loaded.guid);
+				          claimed->character_id, loaded.id);
 			}
 		}
 		// Play cannot pass the snapshot's bound (every grant asks rows_free); only rows written outside the game can.
@@ -703,6 +709,7 @@ namespace hb::server
 					}
 					unload_inventory(*client); // after the save, which reads the bag
 					ledger_forget_session(*client); // HB-0887: dropped once its queued writes have landed
+					leave_warehouse(*client);       // HB-0896: the Shared tab freed; the last of the account drops it
 				}
 				const bool was_entered = client->entered;
 				client->entered = false; // gone: off the tile it held
@@ -898,6 +905,18 @@ namespace hb::server
 			break;
 		case message_id::spell_shop_open_request:
 			route_request<spell_shop_open_request, &world_runtime::handle_spell_shop_open>(session, incoming);
+			break;
+		case message_id::warehouse_open_request:
+			route_request<warehouse_open_request, &world_runtime::handle_warehouse_open>(session, incoming);
+			break;
+		case message_id::warehouse_store_request:
+			route_request<warehouse_store_request, &world_runtime::handle_warehouse_store>(session, incoming);
+			break;
+		case message_id::warehouse_take_request:
+			route_request<warehouse_take_request, &world_runtime::handle_warehouse_take>(session, incoming);
+			break;
+		case message_id::warehouse_expand_request:
+			route_request<warehouse_expand_request, &world_runtime::handle_warehouse_expand>(session, incoming);
 			break;
 		case message_id::spell_learn_request:
 			route_request<spell_learn_request, &world_runtime::handle_spell_learn>(session, incoming);

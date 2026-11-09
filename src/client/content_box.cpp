@@ -4,12 +4,14 @@
 #include "ui_slots.h"
 #include "font.h"
 #include "rich_text.h" // the hover hint is rich text, laid out once per hint
+#include "screen.h" // screen_context - the costed button reads its dialog label face
 #include "nine_slice_batch.h" // the kit button, built whole and drawn in one call
 #include "font_cache.h" // the glyph-atlas size cache: a shrunk header title takes its atlas from here
 #include "sound_manager.h" // the kit button's click
 #include "sprite.h"
 #include "tooltip_style.h" // the hint tooltip shares the item tooltip's chrome
 #include "ui_colors.h"
+#include "ui_gold_price.h" // the price a costed kit button carries
 #include "ui_icons.h"
 
 #include "agent_widget.h" // gated internally by DEF_CLAUDE_TESTING (kit_button records itself)
@@ -570,9 +572,10 @@ namespace hb::client
 
 		// a kit button's label centred on its frame, in `ink`
 		void draw_kit_button_label(renderer& target, font& label_font, const rect& area, std::string_view label,
-		                           const color& ink)
+		                           const color& ink, bool centred = true)
 		{
-			const int tx = area.x + (area.width - label_font.measure_text(label)) / 2;
+			const int tx = centred ? area.x + (area.width - label_font.measure_text(label)) / 2
+			                       : area.x + button_label_air; // a costed button keeps its label at the left
 			const int ty = area.y + (area.height - label_font.get_line_height()) / 2;
 			label_font.draw_text_shadowed(target, label, tx, ty, ink, ui_colors::button_label_shadow);
 		}
@@ -1119,16 +1122,54 @@ namespace hb::client
 
 	void kit_button::render(renderer& target, sprite& buttons, font& label_font, std::string_view label) const
 	{
+		draw_frame_and_label(target, buttons, label_font, label, true);
+	}
+
+	void kit_button::draw_frame_and_label(renderer& target, sprite& buttons, font& label_font, std::string_view label,
+	                                      bool label_centred) const
+	{
 #ifdef DEF_CLAUDE_TESTING
 		agent_kit_record(widget_kind::button, label, m_bounds, m_enabled);
 #endif
+		ui_widgets::widget_state state = ui_widgets::widget_state::normal;
 		if (!m_enabled)
 		{
-			draw_kit_button_disabled(target, buttons, label_font, m_bounds, label);
-			return;
+			state = ui_widgets::widget_state::disabled;
 		}
-		draw_kit_button(target, buttons, label_font, m_bounds, label, m_focused || m_press.hot(),
-		                m_latched || m_press.pressed());
+		else if (m_latched || m_press.pressed())
+		{
+			state = ui_widgets::widget_state::pressed;
+		}
+		else if (m_focused || m_press.hot())
+		{
+			state = ui_widgets::widget_state::hover;
+		}
+		draw_kit_button_frame(target, buttons, m_bounds, state);
+		draw_kit_button_label(target, label_font, m_bounds, label,
+		                      m_enabled ? ui_colors::button_label : ui_colors::button_label_disabled, label_centred);
+	}
+
+	void kit_button::render_with_cost(renderer& target, screen_context& ctx, sprite& buttons, font& label_font,
+	                                  std::string_view label, const kit_button_cost& cost) const
+	{
+		draw_frame_and_label(target, buttons, label_font, label, !m_enabled);
+		if (!m_enabled)
+		{
+			return; // no offer left: the greyed label alone, centred like any plain button
+		}
+		const int price_width = gold_price::currency_width(ctx, cost.currency_item_id, cost.amount);
+		gold_price::draw_currency(target, ctx, m_bounds.x + m_bounds.width - button_label_air - price_width,
+		                          m_bounds.y + (m_bounds.height - ctx.dialog_font_label.get_line_height()) / 2,
+		                          cost.currency_item_id, cost.amount,
+		                          cost.affordable ? ui_colors::gold_label : ui_colors::requirement_unmet);
+	}
+
+	ui_widgets::button_width kit_button::costed_width(screen_context& ctx, font& label_font, std::string_view label,
+	                                                  const kit_button_cost& cost)
+	{
+		constexpr int label_price_gap = 8; // the least air between the label and the price
+		return fit_button_width(label_font.measure_text(label) + label_price_gap +
+		                        gold_price::currency_width(ctx, cost.currency_item_id, cost.amount));
 	}
 
 	void draw_three_slice_h(renderer& target, sprite& kit, std::size_t left, std::size_t mid,
