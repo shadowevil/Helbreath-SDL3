@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-10-22T05:04:05Z",
-  "updated": "2026-11-09T05:00:13Z",
+  "updated": "2026-11-09T16:08:52Z",
   "links": {
     "commits": [],
     "files": [],
@@ -26,6 +26,11 @@
       "author": "pm",
       "at": "2026-11-03T06:17:30Z",
       "body": "Ticket audit 2026-11-03: the duplicate tile_px constant is fixed (water_surface.h:66 uses water_bake::tile_px); the other items are unverified and their line numbers have moved."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T16:08:52Z",
+      "body": "PM 2026-11-09: four hardening items landed on 8c86a4ec (deep-texture latch, bake error reason, no-throw/no-realloc worker push, cache cap on mask failure; review + re-review PASS). Left: permanent edge foam and the map-edge ripple."
     }
   ]
 }

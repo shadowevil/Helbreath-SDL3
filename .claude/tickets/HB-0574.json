@@ -1,7 +1,7 @@
 {
   "id": "HB-0574",
   "summary": "Client sound bindings warn at every launch",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,9 +11,11 @@
   ],
   "author": "pm",
   "created": "2026-10-14T21:45:37Z",
-  "updated": "2026-11-09T05:00:14Z",
+  "updated": "2026-11-09T16:08:52Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "8c86a4ec"
+    ],
     "files": [],
     "tickets": []
   },

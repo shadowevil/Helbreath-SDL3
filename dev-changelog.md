@@ -36,9 +36,15 @@
 ### Client
 **Added**
 - Uniqueness groups (HB-0843): the content cache holds the groups; item tooltips list the copy's groups ("Unique: <group> (N owned / worn)"), replacing the `is_unique` line; notices 29/30/91/92 name the item, group and limit (group 0 a generic line); `mail_reason` 20; system letters (only) resolve `@loc` references with escaped values. lang.json: `world.notice.item_equip_limit_group`, `item_unique_held_group`, `unique_unequipped(_generic)`, `unique_mailed(_generic)`, `item.tooltip.unique_group_owned` / `_worn`, `mail.result.unique_held`, `mail.unique_moved.subject` / `.body` added; `world.notice.special_item_*` and the old `item.tooltip.unique*` removed.
+- Chat-command `player_name` arguments suggest nearby player names and your own (`player_name_candidates`, deduped) (HB-0735).
+- A sound binding naming several sounds keeps them all and picks one at random per play (main-thread `mt19937`); the multi-sound launch warnings are gone (HB-0574).
 - Notice 90 `try_again_later` (`world.notice.try_again_later`) for the DB outage pause (HB-0845).
 - Worn stat bonuses (kinds 52-58) fold into the client's full stats through `add_stat_bonus`, broken pieces excluded; the Character sheet shows `full_attributes`, the Attributes tab keeps base values (HB-0776).
 - Entering a character whose account already has one in the world opens a kit choice popup naming the character in use (raw) with Force logout (bold) and Cancel; Force reruns the entry login and `enter_game_request` with `force_logout = 1`, only on the click. `overlay` gained a two-button `show_choice` state. `session_ended` reason 1 shows `world.logged_in_elsewhere` on the connection-lost dialog; the client never auto-retries. lang.json: `entergame.already_in_game`, `entergame.force_logout`, `entergame.force_cancel`, `world.logged_in_elsewhere` added, `entergame.failed_already_in_game` removed (HB-0900).
+
+**Fixed**
+- A dye's target pick hits items worn in the Character window: the screen point is converted to dialog-local first (`character_sheet_dialog::worn_item_at_screen`) (HB-0684).
+- Water bakes (HB-0717): a failed deep texture latches once for all deep chunks; a bake failure logs its reason; `m_finished` reserves `bakes_in_flight + bake_workers` and the worker's push and error copy cannot throw out of the pool task; the cache cap also evicts when `begin_water_mask` fails. `light_emitters.h` states `halo_radius` is in world px (HB-0749).
 
 ### Project
 **Added**
@@ -49,6 +55,7 @@
 
 **Changed**
 - Agent MCP: registering a held port under another handle returns the existing handle; the default client skips one never seen listening (HB-0695); `hb_widgets` / `hb_entities` descriptions say how to find one thing (HB-0697); compact `hb_probe` drops `draw_stats` unless asked (HB-0698).
+- `forge_schema_check.py` reads a column's own range CHECK rather than a compound rule naming it, and knows `unique_group_id` (HB-0877); `check_lang_keys.py` finds `hbacli` from a worktree through git's common dir, so worktree builds run the raw-key check.
 - `db_snapshot.py` restore refuses `hb_verify_*` names the sweep cannot drop (HB-0599).
 - Footprint editor seed loader names the missing column instead of a bare ValueError (HB-0345).
 - `creature_drops.md` sect. 4.3: the drop-list entry chance is the 1999 valuable-drop gate (HB-0847).

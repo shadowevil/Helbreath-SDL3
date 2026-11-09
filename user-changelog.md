@@ -12,6 +12,9 @@
 - Unique items belong to named groups, and the tooltip says how many of a group you may carry or wear. If you hold more than a group allows when you log in, the extras you are wearing move to your bag, and the extras you are carrying are mailed back to you with a letter saying why.
 - Only one special-ability item can be worn at a time, and the Staff of Resurrection is limited to one per character.
 - When the game cannot save right now, trading, dropping and picking up pause with a "try again in a moment" message instead of risking your items.
+- Dye can be used on items you are wearing, straight from the Character window.
+- Chat commands that ask for a player name suggest the players around you.
+- Sounds with several recorded variants play a random one each time.
 - If your bag holds more than its room allows when you log in, the newest extra items are mailed back to you.
 
 Summary: Summons share their kills with you, an overfull bag mails its newest items back, and GMs gain /kill. (2026-11-09)

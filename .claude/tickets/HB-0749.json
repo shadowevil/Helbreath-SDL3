@@ -1,7 +1,7 @@
 {
   "id": "HB-0749",
   "summary": "light_emitters.h comment says all light radii are in tiles; halo_radius is world px",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "backlog",
@@ -12,9 +12,11 @@
   ],
   "author": "pm",
   "created": "2026-10-25T05:11:55Z",
-  "updated": "2026-11-09T05:00:13Z",
+  "updated": "2026-11-09T16:08:52Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "8c86a4ec"
+    ],
     "files": [
       "src/client/light_emitters.h"
     ],
