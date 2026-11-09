@@ -1,7 +1,7 @@
 {
   "id": "HB-0884",
   "summary": "Frame-time gains: lighting, spell casting, grass blades, animated water",
-  "status": "in_progress",
+  "status": "blocked",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-11-06T04:37:46Z",
-  "updated": "2026-11-09T04:56:40Z",
+  "updated": "2026-11-09T16:10:06Z",
   "links": {
     "commits": [],
     "files": [],
@@ -41,6 +41,11 @@
       "author": "pm",
       "at": "2026-11-09T04:56:40Z",
       "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Park them\": light-draw batching and the first-use pre-bake are parked; the grass press-area rework and the owner-key resolve rewrite still go to the user as before/after images."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T16:10:06Z",
+      "body": "Blocked: parked by the user in the 2026-11-08 sweep (\"park them\"). The remaining items (light-draw batching, first-use pre-bake, crit re-measure, map-object caches) wait until the user picks frame-time work again."
     }
   ]
 }

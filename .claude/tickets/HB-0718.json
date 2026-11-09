@@ -13,7 +13,7 @@
   ],
   "author": "pm",
   "created": "2026-10-22T05:12:31Z",
-  "updated": "2026-11-09T14:14:47Z",
+  "updated": "2026-11-09T16:19:31Z",
   "links": {
     "commits": [],
     "files": [],
@@ -37,6 +37,11 @@
       "author": "pm",
       "at": "2026-11-09T14:14:47Z",
       "body": "PM 2026-11-09: tools pass merged on d3413610 (review PASS). Done: screenshot cap names owners + burst replace, walk_to timeout cancels, frame_times sections filter, journal combat filter + channel list, never-entered logout proof, self-test FAIL lines, playbook notes. Left: pool write_position flags (user's call) and the client-side bridge items (entity HP, facing, dropdown row ids, minimap/window close, place test character)."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T16:19:31Z",
+      "body": "PM 2026-11-09 (HB-0895 run): bag drag picks by item art pixels, not the hb_widgets slot rect, and a press on a transparent pixel drags the inventory window (about 6 tries per item); wanted: a drag-from-slot bridge command aimed at the item's art. hb_batch steps need {\"arguments\":{...}}; flat fields silently go to (0,0) - should refuse."
     }
   ]
 }

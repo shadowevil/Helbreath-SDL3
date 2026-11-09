@@ -1,7 +1,7 @@
 {
   "id": "HB-0895",
   "summary": "Deferred live tests for the stack ledger and item provenance",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "test",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-11-08T15:55:44Z",
-  "updated": "2026-11-08T15:55:44Z",
+  "updated": "2026-11-09T16:19:30Z",
   "links": {
     "commits": [],
     "files": [],
@@ -25,5 +25,12 @@
       "HB-0891"
     ]
   },
-  "body": "Extra live tests for the stack ledger and item provenance work (HB-0890, HB-0892, HB-0893). The core tests passed; these are deferred by the user (2026-11-08). All are mechanical and scriptable on DEV.\n\n## Tests\n\n1. **Shop** - buy and sell with gold and stacked items in a real client; ledger balances and `stack_corrections` stay clean.\n2. **Warehouse** - deposit and withdraw gold and stacks; balances follow, no corrections.\n3. **Boot: a type joins the ledger** - snapshot DEV, add one item type to ledger coverage, reboot, check every holder of that type is settled; restore the snapshot.\n4. **Boot: a type becomes whole items** - same loop; stacks split within each holder's room, overflow goes out as \"Items returned\" letters, the letter limit holds (gold counts as 1 of 5).\n5. **Gold drop on the ground** - needs the bridge to drag stacked gold first (it cannot today); then drop and pick up gold and check the ledger.\n6. **\"inventory move ... unowned item guid\" WARN** - seen after a non-stack ground drop; reproduce and decide whether the client sends an extra move or it is harmless.\n\n## After their fixes land\n\n- HB-0894: a forged NULL-uid buy-back row is caught.\n- HB-0891: a refused save is not trusted afterwards; must pass before enforce is turned on.\n- Enforce mode over ordinary play (so far only exercised against forged gold); turning enforce on stays the user's call.\n"
+  "body": "Extra live tests for the stack ledger and item provenance work (HB-0890, HB-0892, HB-0893). The core tests passed; these are deferred by the user (2026-11-08). All are mechanical and scriptable on DEV.\n\n## Tests\n\n1. **Shop** - buy and sell with gold and stacked items in a real client; ledger balances and `stack_corrections` stay clean.\n2. **Warehouse** - deposit and withdraw gold and stacks; balances follow, no corrections.\n3. **Boot: a type joins the ledger** - snapshot DEV, add one item type to ledger coverage, reboot, check every holder of that type is settled; restore the snapshot.\n4. **Boot: a type becomes whole items** - same loop; stacks split within each holder's room, overflow goes out as \"Items returned\" letters, the letter limit holds (gold counts as 1 of 5).\n5. **Gold drop on the ground** - needs the bridge to drag stacked gold first (it cannot today); then drop and pick up gold and check the ledger.\n6. **\"inventory move ... unowned item guid\" WARN** - seen after a non-stack ground drop; reproduce and decide whether the client sends an extra move or it is harmless.\n\n## After their fixes land\n\n- HB-0894: a forged NULL-uid buy-back row is caught.\n- HB-0891: a refused save is not trusted afterwards; must pass before enforce is turned on.\n- Enforce mode over ordinary play (so far only exercised against forged gold); turning enforce on stays the user's call.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T16:19:30Z",
+      "body": "PM 2026-11-09, live run on integration (DEV through 0220, grace mode), Pool08 / character 38: (1) shop buy/sell gold + stacks VERIFIED, stack_balances matched each step, unsellables refused; (2) warehouse deposit/withdraw gold + stack VERIFIED, bag + holder_kind 2 balances matched player_items; (5) ground gold drop/pickup VERIFIED (drag works via hb_mouse_down/move/up in one hb_batch), 0 stack_corrections before and after; (6) 'unowned item guid' WARN NOT reproduced (dagger and gold drop/pickup). Left: (3) boot - a type joins the ledger and (4) boot - a type becomes whole items; both need a DEV snapshot + ledger-coverage edit + reboot by the PM."
+    }
+  ]
 }

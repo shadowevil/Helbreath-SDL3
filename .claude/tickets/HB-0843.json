@@ -13,7 +13,7 @@
   ],
   "author": "pm",
   "created": "2026-11-03T16:58:58Z",
-  "updated": "2026-11-09T15:58:24Z",
+  "updated": "2026-11-09T16:23:00Z",
   "links": {
     "commits": [
       "c6eb8d1d"
@@ -30,6 +30,11 @@
       "author": "pm",
       "at": "2026-11-09T15:58:23Z",
       "body": "PM 2026-11-09: done on c6eb8d1d (merge f7dab537). Server Opus review FAIL -> 4 fixes (in-flight unit dupe on /reload mail-home, whole-grant counting, placed/rolled affix groups on GM grants, ability-kind load fault) -> re-review PASS; client review PASS. Worktree self-test 4305/4305; integration boot verify PASS on 0220's hash, world self-test PASS, Debug solution builds. Known gaps, by design: a shop copy is checked before its affix rolls and a soulbound extra cannot be mailed (both stay over the limit until corrected; neither duplicates). Live test from a DEV boot still to run."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T16:23:00Z",
+      "body": "PM 2026-11-09 live: tooltip 'Unique: Staff of Resurrection (1 owned)' VERIFIED; equip refusal 'You can wear only 1 of Special ability, so Xelima Rapier stays in your bag.' VERIFIED; second GM grant refused and --force did not lift it (log 'capped at 0 by a unique group') VERIFIED - but the GM chat reply says \"Pool02's bag has no room.\" instead of naming the item and group: FAILED wording, fix queued."
     }
   ]
 }
