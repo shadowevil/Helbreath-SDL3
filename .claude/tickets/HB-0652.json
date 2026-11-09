@@ -1,7 +1,7 @@
 {
   "id": "HB-0652",
   "summary": "Audit 2: duplicated sprite-sheet artwork across all archives",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,9 +11,11 @@
   ],
   "author": "client",
   "created": "2026-10-19T17:32:33Z",
-  "updated": "2026-11-09T19:43:27Z",
+  "updated": "2026-11-09T19:45:55Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "6769bbdb"
+    ],
     "files": [],
     "tickets": [
       "HB-0651"
@@ -35,6 +37,11 @@
       "author": "pm",
       "at": "2026-11-09T04:56:39Z",
       "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Dedupe, then close\": remove the 20 minimap duplicate pairs and the effect copies (burst, garnet_spark, red_cloud; hit/hit_critical), repoint references, then close."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T19:45:54Z",
+      "body": "Deduped 2026-11-09 (6769bbdb): effects.hba removed garnet_spark, red_cloud, hit_critical (+ stale effects_hit_critical manifest); effect records repointed to burst / hit, verified by re-reading effects.json from disk. Minimap pairs A19-A38 already gone: those maps were retired by the new-map-names commit b6191d81. Deployed to bin/client."
     }
   ]
 }

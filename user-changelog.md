@@ -16,6 +16,7 @@
 - The city-hall knights can no longer be attacked; hovering them shows the talk cursor.
 - Dye can be used on items you are wearing, straight from the Character window.
 - Chat commands that ask for a player name suggest the players around you.
+- Chat-command replies show items, spells, creatures and maps by their names in your language.
 - Sounds with several recorded variants play a random one each time.
 - If your bag holds more than its room allows when you log in, the newest extra items are mailed back to you.
 

@@ -1,7 +1,7 @@
 {
   "id": "HB-0902",
   "summary": "Chat-command replies show raw internal item and group names",
-  "status": "in_progress",
+  "status": "in_review",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-11-09T17:02:37Z",
-  "updated": "2026-11-09T18:04:05Z",
+  "updated": "2026-11-09T19:58:54Z",
   "links": {
     "commits": [],
     "files": [],
