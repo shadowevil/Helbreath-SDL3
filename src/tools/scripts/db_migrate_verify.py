@@ -349,6 +349,14 @@ def lint_chain(args, state) -> None:
 
 	state.data_ids["logistics"] = vs.get_verify_data_migration_ids(REPO_ROOT / "stage" / "server" / "db" / "logistics" / "data")
 
+	# HB-0553: the newest world data migration (baseline onward) must state its '-- content sha256:'; the value
+	# is checked against the booted schema in step 3.
+	world_data_dir = REPO_ROOT / "stage" / "server" / "db" / "world" / "data"
+	header_problem = vs.get_verify_world_header_problem(world_data_dir)
+	if header_problem is not None:
+		fail(header_problem)
+	say("      world content hash header present in {0}".format(vs.get_verify_seed_header(world_data_dir).file.name))
+
 	# The frozen chain's bytes: every file must match the manifest, and the manifest must list every file.
 	manifest_path = Path(args.chain_manifest)
 	chain_paths = sorted(chain_hashes)
@@ -511,6 +519,11 @@ def steps(args, state) -> int:
 		if problem is not None:
 			fail(problem)
 		say("      {0:<9} built from the model, stamped {1}, {2} data migration(s) recorded".format(kind, vs.EXPECTED_CHANNEL, len(data_ids[kind])))
+	hash_problem = vs.get_verify_world_hash_problem(REPO_ROOT / "stage" / "server" / "db" / "world" / "data", names.world,
+		TEST_DIR / "worldserver.json")
+	if hash_problem is not None:
+		fail(hash_problem)
+	say("      world content hash equals the newest data migration's header")
 
 	# -----------------------------------------------------------------------------------------------
 	say("[4/10] an unchanged reboot of the pair is a no-op")

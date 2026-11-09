@@ -468,7 +468,10 @@ class fake_bridge(threading.Thread):
                 "logical": [1, 2], "ui_width": 853, "output_size": [192, 108], "window_size": [192, 108],
                 "detail": {"player_tile": [5, 6], "bubble": {"active": False}, "illusion_masks_identity": False,
                            "tile_blocking": {"passable": True, "objects": [], "object_count": 0}},
-                "frame_times": {"window_frames": 600, "sections": {"render": {"p50_us": 900}}}}}
+                "frame_times": {"window_frames": 600, "sections": {"render": {"p50_us": 900}}},
+                "draw_stats": {"world_draws": 12, "ui_draws": 34}}}
+        if cmd == "key":
+            return {"id": rid, "ok": True, "result": {}}
         if cmd == "journal_config":
             return {"id": rid, "ok": True, "result": {
                 "channels": {"audio.sound": False, "client.warnings": True}, "capacity": 4096}}
@@ -762,9 +765,9 @@ stray = rpc("tools/call", {"name": "hb_journal_drain", "arguments": {"entity": 7
 check("hb_journal_drain refuses an unknown key", stray["result"].get("isError") is True
       and "entity" in stray["result"]["content"][0]["text"], stray)
 strict_batch = rpc("tools/call", {"name": "hb_batch", "arguments": {"steps": [
-    {"tool": "hb_ping", "arguments": {}}, {"tool": "hb_journal_drain", "arguments": {"limit": 5}}]}})
+    {"tool": "hb_ping", "arguments": {}}, {"tool": "hb_journal_drain", "arguments": {"count": 5}}]}})
 check("an unknown journal key in a batch is caught up front", strict_batch["result"].get("isError") is True
-      and "'limit' -> 'max'" in strict_batch["result"]["content"][0]["text"], strict_batch)
+      and "'count' -> 'max'" in strict_batch["result"]["content"][0]["text"], strict_batch)
 
 covered = rpc("tools/call", {"name": "hb_probe", "arguments": {"x": 99, "y": 2}})
 text = covered["result"]["content"][0]["text"]
@@ -977,6 +980,37 @@ check("hb_widgets shows an item slot, an empty slot, a hidden slot, a slider and
       "slot 0 item #115 x2" in text and "slot 1 empty" in text
       and "[HIDDEN - scrolled out of view" in text and "track (100,64 120x4) thumb (196,60 8x12)" in text
       and "options [English | Deutsch] selected 0" in text, text)
+flow_schema = next(t for t in agent_mcp.TOOLS if t["name"] == "hb_flow")["inputSchema"]["properties"]["flow"]["description"]
+from hb_driver import mcp_flows  # noqa: E402
+check("hb_flow's schema lists every valid flow (HB-0696)", all(name in flow_schema for name in mcp_flows.flow_names),
+      flow_schema)
+by_prefix = rpc("tools/call", {"name": "hb_widgets", "arguments": {"prefix": "inventory.slot3"}})
+text = by_prefix["result"]["content"][0]["text"]
+check("hb_widgets prefix keeps only matching ids and says it filtered (HB-0693)",
+      "inventory.slot30" in text and "inventory.slot0" not in text and "filtered from" in text, text)
+by_screen = rpc("tools/call", {"name": "hb_widgets", "arguments": {"screen": "nosuchscreen"}})
+check("hb_widgets screen filter with no match lists none",
+      "0 widget(s)" in by_screen["result"]["content"][0]["text"], by_screen)
+terse = rpc("tools/call", {"name": "hb_batch", "arguments": {"terse": True, "steps": [
+    {"tool": "hb_widgets", "arguments": {}},
+    {"tool": "hb_widgets", "arguments": {"prefix": "inventory.slot0"}, "return": True}]}})
+text = terse["result"]["content"][0]["text"]
+check("hb_batch terse drops step output unless the step says return:true (HB-0694)",
+      "step 0 [hb_widgets]: ok" in text and "slot 1 empty" not in text and "inventory.slot0" in text
+      and "batch complete: 2 step(s)" in text, text)
+for spelling in ("Enter", "Return", "ESC", "F5"):
+    rpc("tools/call", {"name": "hb_key", "arguments": {"name": spelling}})
+sent_keys = [r["args"]["name"] for r in bridge.seen if r["cmd"] == "key"][-4:]
+check("hb_key maps Enter/Return/ESC to the client's names and passes F-keys (HB-0696)",
+      sent_keys == ["enter", "enter", "escape", "f5"], sent_keys)
+rpc("tools/call", {"name": "hb_journal_drain", "arguments": {"limit": 7}})
+check("hb_journal_drain accepts limit as max (HB-0696)",
+      [r for r in bridge.seen if r["cmd"] == "journal_query"][-1]["args"].get("max") == 7)
+probe_plain = rpc("tools/call", {"name": "hb_probe", "arguments": {"x": 1, "y": 2}})
+probe_stats = rpc("tools/call", {"name": "hb_probe", "arguments": {"x": 1, "y": 2, "draw_stats": True}})
+check("hb_probe drops draw_stats unless asked (HB-0698)",
+      "draw_stats" not in probe_plain["result"]["content"][0]["text"]
+      and "draw_stats" in probe_stats["result"]["content"][0]["text"])
 scrolled = rpc("tools/call", {"name": "hb_click_widget", "arguments": {"id": "inventory.slot30"}})
 text = scrolled["result"]["content"][0]["text"]
 check("clicking a scrolled-out widget is refused with a scroll hint", scrolled["result"].get("isError") is True
@@ -1037,6 +1071,13 @@ check("hb_cast_at arms the spell, clicks the entity's window point and reports t
       and "spell_hit" in text and "spell book was opened for the arm and closed again" in text, text)
 check("the book is closed again afterwards (it would cover the aim point)", not bridge.book_open)
 check("a client without armed_spell is said to be judged by the journal only", "reports no armed spell" in text, text)
+named_cast = rpc("tools/call", {"name": "hb_cast_at", "arguments": {"name": "Gandalf", "spell": "heal"}})
+check("hb_cast_at resolves a target by name at call time (HB-0706)",
+      not named_cast["result"].get("isError") and "#19" in named_cast["result"]["content"][0]["text"], named_cast)
+stale_cast = rpc("tools/call", {"name": "hb_cast_at", "arguments": {"object_id": 9999, "spell": "heal"}})
+text = stale_cast["result"]["content"][0]["text"]
+check("hb_cast_at on an unknown id names the stale-id cause and the nearest names (HB-0706)",
+      stale_cast["result"].get("isError") is True and "go stale" in text and "gandalf" in text, text)
 bridge.cast_outcome = "refused"
 refused_cast = rpc("tools/call", {"name": "hb_cast_at", "arguments": {"object_id": 19, "spell": "Heal"}})
 text = refused_cast["result"]["content"][0]["text"]
@@ -1177,8 +1218,9 @@ for bad in ({"x": 1, "y": 2, "button": "fourth"}, {"x": 1, "y": 2, "right": True
 print("  -- hb_clients --")
 dup = rpc("tools/call", {"name": "hb_clients", "arguments": {"action": "register", "port": PORT, "client": "twin"}})
 text = dup["result"]["content"][0]["text"]
-check("registering a second handle on a held port names the holder", dup["result"].get("isError") is True
-      and "already held by handle 'c1'" in text, text)
+check("registering a second handle on a held port returns the held handle as success (HB-0695)",
+      not dup["result"].get("isError") and "already registered as 'c1'" in text and "twin" not in text.split("\n")[0],
+      text)
 
 ghost = rpc("tools/call", {"name": "hb_clients", "arguments": {"action": "register", "port": PORT + 6, "client": "ghost"}})
 check("registering a silent port says when it would be dropped",
