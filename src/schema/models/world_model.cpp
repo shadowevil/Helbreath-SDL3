@@ -408,23 +408,27 @@ namespace hb::shared::schema::models
 			}
 
 			{
-				// HB-0659: a named, shared drop table. A roll grants every always_drops entry once, then `rolls` weighted
-				// picks (with replacement) among the other entries. Rocks use one through gameobject_resource_rules.
+				// HB-0659: a named, shared drop table. A roll picks one entry, rarest first (HB-0841). Rocks, trees
+				// and fishing use one through gameobject_resource_rules.
 				table_builder t("drop_tables");
 				t.integer("id").key().rowid();
 				t.text("name").unique().max_length(authored_name_max_length);
-				t.integer("rolls").defaults("1").check(std::format("rolls BETWEEN 1 AND {}", game::drop_table_rolls_max));
+				// Retired (HB-0841), unread: the append-only baselines 0162 / 0201 still write it. Dropped with the next baseline.
+				t.integer("rolls").defaults("1");
 				model.add_table(t.take());
 			}
 
 			{
-				// HB-0659: one item a drop table can grant. always_drops 1 = granted on every roll; 0 = a weighted candidate.
+				// HB-0659: one item a drop table can grant, rolled on its own chance, rarest first (HB-0841).
 				table_builder t("drop_table_entries");
 				// Identity and keys.
 				t.integer("id").key().rowid();
 				t.integer("drop_table_id");
 				t.integer("item_id");
-				// How it is picked.
+				// How it is picked. chance is nullable only until the next baseline (the baselines before it do not state
+				// it; 0219 fills every row). always_drops and weight are retired (HB-0841) and unread, kept because the
+				// append-only baselines still write them; dropped with that baseline.
+				t.decimal("chance", chance_precision, chance_scale).null().check("chance > 0 AND chance <= 1");
 				t.integer("always_drops").defaults("0").flag();
 				t.integer("weight").check("weight >= 1");
 				// How many.
@@ -432,7 +436,7 @@ namespace hb::shared::schema::models
 				t.integer("qty_max");
 				t.references("drop_table_id", "drop_tables", "id", schemata::ReferentialAction::cascade);
 				t.references("item_id", "items", "id", schemata::ReferentialAction::no_action);
-				t.index("idx_drop_table_entries_drop_table_id", {"drop_table_id"});
+				t.unique_index("UX_drop_table_entries_drop_table_id_item_id", {"drop_table_id", "item_id"});
 				t.index("idx_drop_table_entries_item_id", {"item_id"});
 				t.table_check("ck_drop_table_entries_qty_order", "qty_max >= qty_min");
 				model.add_table(t.take());

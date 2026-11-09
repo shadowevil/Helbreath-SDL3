@@ -155,20 +155,14 @@ namespace hb::server
 		gem.item_name = "self_test_gem";
 		gem.max_durability = 0;
 		rig.items.self_test_define(gem);
-		drop_table gem_drops;
-		gem_drops.weighted = {drop_entry{.item_id = gem_item_id, .weight = 1, .qty_min = 1, .qty_max = 1}};
-		gem_drops.total_weight = 1;
-		with_node.self_test_define_drop_table(gem_table, gem_drops);
+		with_node.self_test_define_drop_table(gem_table, {drop_list_entry{.item_id = gem_item_id, .chance = drop_chance_scale, .qty_min = 1, .qty_max = 1}});
 		constexpr std::int64_t ore_table = 990'673;
 		constexpr int ore_item_id = 990'673;
 		item_definition ore;
 		ore.id = ore_item_id;
 		ore.item_name = "self_test_ore";
 		rig.items.self_test_define(ore);
-		drop_table ore_drops;
-		ore_drops.weighted = {drop_entry{.item_id = ore_item_id, .weight = 1, .qty_min = 1, .qty_max = 1}};
-		ore_drops.total_weight = 1;
-		with_node.self_test_define_drop_table(ore_table, ore_drops);
+		with_node.self_test_define_drop_table(ore_table, {drop_list_entry{.item_id = ore_item_id, .chance = drop_chance_scale, .qty_min = 1, .qty_max = 1}});
 		node_definition.resource = gameobject_resource_rule{.profession_id = test_profession,
 		                                                    .required_item_type = pick.item_type,
 		                                                    .required_item_sub_type = pick.item_sub_type,

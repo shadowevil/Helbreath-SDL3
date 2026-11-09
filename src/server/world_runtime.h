@@ -4714,7 +4714,7 @@ namespace hb::server
 		[[nodiscard]] bool catch_table_fits_bag(const client_session& session) const;
 		// The fish's difficulty, 0..100, from its value over the catch table's entries; 0 for an unknown fish.
 		[[nodiscard]] int fishing_difficulty_of(std::int64_t fish_item_id) const;
-		// One weighted pick from the catch table; nullopt when the table is missing or empty.
+		// One rarest-first roll of the catch table; nullopt when the table is missing, empty or every candidate fails.
 		[[nodiscard]] std::optional<std::int64_t> roll_fishing_catch();
 		// The next session-wide event_seq (never 0).
 		[[nodiscard]] static std::uint16_t next_fishing_seq(client_session& session);

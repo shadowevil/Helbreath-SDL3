@@ -260,7 +260,7 @@ namespace hb::server
 			check(map_service::self_test_object_footprints(),
 			      "object footprints: apply, overlap, removal, the cache blob and the boot refusal");
 			check(drop_table_catalog::self_test_roll(),
-			      "drop tables: always-only, weighted-only, mixed, rolls > 1, qty bounds, unknown id and NULL");
+			      "drop tables: the 1.0 entry, the 1.0 pool, rarest first, all failing, qty bounds, unknown id and NULL");
 			check(drop_list_catalog::self_test_roll(),
 			      "drop lists: rarest-first order, value tie break, first success stops, all-fail empty, the 1.0 pool");
 			check(map_service::self_test_catalog_reload(),

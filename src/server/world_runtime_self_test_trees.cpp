@@ -165,9 +165,7 @@ namespace hb::server
 
 		const gameobject_catalog served = maps.gameobjects();
 		gameobject_catalog with_tree = served;
-		drop_table log_drops;
-		log_drops.always = {drop_entry{.item_id = log_id, .weight = 1, .qty_min = 1, .qty_max = 1}};
-		with_tree.self_test_define_drop_table(log_table, log_drops);
+		with_tree.self_test_define_drop_table(log_table, {drop_list_entry{.item_id = log_id, .chance = drop_chance_scale, .qty_min = 1, .qty_max = 1}});
 		constexpr int permille_full = hb::shared::schema::models::drop_chance_permille_max;
 		gameobject_definition tree_definition;
 		tree_definition.display_id = tree_display;
@@ -348,7 +346,7 @@ namespace hb::server
 		{
 			constexpr std::int64_t empty_table = 990'751;
 			gameobject_catalog empty_drops = with_tree;
-			empty_drops.self_test_define_drop_table(empty_table, drop_table{});
+			empty_drops.self_test_define_drop_table(empty_table, {});
 			gameobject_definition barren = tree_definition;
 			barren.resource->yields = {resource_yield{empty_table, permille_full, permille_full}};
 			empty_drops.self_test_define(tree_type, barren);
