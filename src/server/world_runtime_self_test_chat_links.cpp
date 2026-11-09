@@ -184,6 +184,7 @@ namespace hb::server
 		said.channel = net::chat_channel::say;
 		said.text = "see " + game::chat_item_link_token(held_uiid) + " and " + game::chat_item_link_token(forged_uiid) +
 		            game::chat_item_link_token(stored_uiid);
+		sim.m_now_seconds = now;
 		sim.handle_chat(speaker, said, now);
 		const std::vector<net::chat_message> got = heard(listener, listener_mark);
 		check(got.size() == 1 && got[0].text == "see " + game::chat_item_link_token(held_uiid) + " and",
@@ -192,6 +193,41 @@ namespace hb::server
 		          listener.chat_links_seen[0].owner_character_id == speaker_character &&
 		          speaker.chat_links_seen.size() == 1 && outsider.chat_links_seen.empty(),
 		      "chat links: delivery is recorded for the listener and the speaker's own copy, never a non-listener");
+
+		// --- the precache (user, 2026-11-09: 15 s at delivery, 30 min once someone looks) ---
+		const linked_copy_key held_key{speaker_character, held_uiid};
+		const auto precached = sim.m_linked_copy_cache.find(held_key);
+		check(sim.m_linked_copy_cache.size() == 1 && precached != sim.m_linked_copy_cache.end() &&
+		          precached->second.precached &&
+		          precached->second.expires_at_seconds == now + sim.m_chat_tuning.link_precache_seconds &&
+		          precached->second.answer.status == net::chat_item_lookup_status::ok &&
+		          precached->second.answer.item_id == linked_item_id &&
+		          precached->second.answer.current_durability == durability_now,
+		      "chat links: delivery precaches each linked copy from the sender's live copy, for chat.link_precache_seconds");
+		sim.sweep_linked_copy_cache(now + link_cache_sweep_seconds); // past the 15 s with no lookup
+		check(sim.m_linked_copy_cache.empty(), "chat links: a precached copy nobody looked at is dropped by the sweep");
+
+		now += later_seconds;
+		sim.m_now_seconds = now;
+		net::chat_send_request again_said;
+		again_said.channel = net::chat_channel::say;
+		again_said.text = game::chat_item_link_token(held_uiid);
+		sim.handle_chat(speaker, again_said, now);
+		constexpr double hover_after_seconds = 1.0; // inside the precache life
+		const double looked_at = now + hover_after_seconds;
+		const bool looked_ok = status_of(lookup(listener, held_uiid, looked_at)) == net::chat_item_lookup_status::ok;
+		const auto extended = sim.m_linked_copy_cache.find(held_key);
+		check(looked_ok && extended != sim.m_linked_copy_cache.end() && !extended->second.precached &&
+		          extended->second.expires_at_seconds == looked_at + sim.m_chat_tuning.link_cache_seconds,
+		      "chat links: a lookup of a precached copy extends its life to chat.link_cache_seconds");
+		speaker.inventory.front().location = static_cast<std::uint8_t>(game::item_location::storage);
+		sim.refresh_linked_copies(speaker);
+		const bool refreshed_gone = extended->second.answer.status == net::chat_item_lookup_status::gone;
+		speaker.inventory.front().location = static_cast<std::uint8_t>(game::item_location::inventory);
+		sim.refresh_linked_copies(speaker);
+		check(refreshed_gone && extended->second.answer.status == net::chat_item_lookup_status::ok,
+		      "chat links: at logout a cached copy takes the owner's last live state (gone once moved off them)");
+		sim.m_linked_copy_cache.clear(); // the offline tests below start from an empty cache
 
 		// a line of nothing but forged links is refused empty, and records nothing
 		now += later_seconds;

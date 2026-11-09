@@ -403,8 +403,10 @@
 		"rate_period_seconds": 2.0,
 		// Chat lines a player may send at once before the rate limit bites. Range: 1 to 1000. [live]
 		"rate_burst": 3,
-		// How long an offline player's linked chat item, once read from the database, answers hovers before it is read again. Unit: seconds. Range: 1 to 86400. [live]
-		"link_cache_seconds": 1800.0
+		// How long a linked chat item, once hovered or read from the database, answers hovers before it is read again. Unit: seconds. Range: 1 to 86400. [live]
+		"link_cache_seconds": 1800.0,
+		// How long a linked chat item is kept from its sender's live copy when the line is delivered, if nobody hovers it. Unit: seconds. Range: 1 to 3600. [live]
+		"link_precache_seconds": 15.0
 	},
 	// The script framework; each script's own tunables live in scripts/<script>.json.
 	"scripts": {

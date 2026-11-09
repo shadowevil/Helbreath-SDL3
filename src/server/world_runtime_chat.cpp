@@ -206,6 +206,7 @@ namespace hb::server
 				}
 			}
 		}
+		precache_chat_links(speaker, links); // HB-0844: listeners' first lookups answer without a read
 	}
 
 	bool world_runtime::take_chat_token(client_session& session, double now)
@@ -309,6 +310,7 @@ namespace hb::server
 		{
 			record_chat_links(sender, sender.character_id, links);
 		}
+		precache_chat_links(sender, links);
 
 		log_chat_line(sender, net::chat_channel::whisper, text, &recipient);
 		recipient.last_whisperer_id = sender.character_id; // HB-0634: the newest whisper is the one /r answers

@@ -53,11 +53,13 @@ namespace hb::client
 		m_clock += step_seconds;
 		m_send_tokens = std::min(lookup_burst, m_send_tokens + step_seconds * lookup_per_second);
 		m_hover_ticks = std::max(0, m_hover_ticks - 1);
+		send_wanted(); // hover asks (a frame later) share the same gate
 	}
 
 	void chat_link_book::clear()
 	{
 		m_entries.clear();
+		m_wanted.clear();
 		m_hover_uiid = 0;
 		m_hover_ticks = 0;
 		m_send_tokens = lookup_burst;
@@ -123,14 +125,21 @@ namespace hb::client
 		{
 			return; // the viewer's own copy: the bag knows it
 		}
+		static_cast<void>(try_ask(uiid)); // a held, fresh answer is read as it is; an expired one is asked again
+	}
+
+	bool chat_link_book::try_ask(std::uint32_t uiid)
+	{
 		if (m_entries.size() >= entry_limit && !m_entries.contains(uiid))
 		{
-			m_entries.clear();
+			// drop what is settled; an ask still waiting for its answer stays, so it is not asked twice
+			std::erase_if(m_entries, [this](const auto& each)
+			              { return each.second.next_ask_at <= m_clock; });
 		}
 		entry& held_entry = m_entries[uiid];
 		if (m_clock < held_entry.next_ask_at || m_send_tokens < 1.0)
 		{
-			return; // not due, or the shared send gate is empty: the next hover frame tries again
+			return false; // not due, or the shared send gate is empty: tried again next frame
 		}
 		m_send_tokens -= 1.0;
 		held_entry.next_ask_at = m_clock + pending_timeout_seconds;
@@ -141,6 +150,40 @@ namespace hb::client
 		if (m_on_lookup)
 		{
 			m_on_lookup(uiid);
+		}
+		return true;
+	}
+
+	void chat_link_book::want_links_of(std::string_view text)
+	{
+		const std::vector<game::chat_item_link> links = drawn_links(text);
+		// pushed last-first, so this line's first link is at the very front: the newest line resolves first
+		for (auto link = links.rbegin(); link != links.rend(); ++link)
+		{
+			if (std::ranges::find(m_wanted, link->uiid) == m_wanted.end())
+			{
+				m_wanted.push_front(link->uiid);
+			}
+		}
+		while (m_wanted.size() > wanted_limit)
+		{
+			m_wanted.pop_back(); // the oldest lines give way; hovering one still asks
+		}
+	}
+
+	void chat_link_book::send_wanted()
+	{
+		while (!m_wanted.empty() && m_send_tokens >= 1.0)
+		{
+			const std::uint32_t uiid = m_wanted.front();
+			m_wanted.pop_front();
+			const auto known = m_entries.find(uiid);
+			const bool asked = known != m_entries.end() && known->second.next_ask_at > 0.0;
+			if (asked || (m_own_copy && m_own_copy(uiid) != nullptr))
+			{
+				continue; // pending, answered or the viewer's own: never asked twice
+			}
+			static_cast<void>(try_ask(uiid));
 		}
 	}
 

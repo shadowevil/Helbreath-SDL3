@@ -507,6 +507,10 @@ namespace hb::client
 
 	void chat_overlay::append_line(chat_line&& line)
 	{
+		if (!line.notice)
+		{
+			m_links.want_links_of(line.text); // HB-0844: names and tints fill in without a hover
+		}
 		rewrap(line, faces());
 		if (line.arrived_at == 0)
 		{

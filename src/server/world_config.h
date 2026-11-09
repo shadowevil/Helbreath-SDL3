@@ -103,6 +103,9 @@ namespace hb::server
 		// HB-0844: how long an offline owner's linked copy, once read, answers lookups before it is read again (user,
 		// 2026-11-09: "Read from database and cache for 30 minutes")
 		double link_cache_seconds = 1800.0;
+		// HB-0844: how long a linked copy precached at delivery lives if nobody hovers it (user, 2026-11-09: "precache
+		// for 15 seconds, then drop if no one looks at it")
+		double link_precache_seconds = 15.0;
 
 		[[nodiscard]] bool operator==(const chat_tuning&) const = default;
 	};

@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-11-03T17:31:00Z",
-  "updated": "2026-11-09T16:43:52Z",
+  "updated": "2026-11-09T18:29:06Z",
   "links": {
     "commits": [],
     "files": [],
@@ -32,6 +32,11 @@
       "author": "pm",
       "at": "2026-11-09T16:43:52Z",
       "body": "User decisions 2026-11-09 (multiple choice): offline owner - \"Read from database and cache for 30 minutes. Then discard until it is needed to be recached because someone wanted to see it. Keeps it cheap and cost is upfront instead of everytime\"; forged/stale link - strip the link (an emptied line is refused); inserting a link - Shift+click a bag or worn item while the chat box is open. Server half built on dev-58-chatlinks: token [item:<uiid>], lookup 0x0251/0x0252, scope = last 128 links delivered per player, 2 lookups/s."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T18:29:06Z",
+      "body": "User decision 2026-11-09 (link names for other viewers): \"We can precache for 15 seconds, then drop if no one looks at it - if someone looks at it the expire timer extends to 30m like desired\". Reading: when a line with a link is delivered the server precaches the copy's data for 15 s; any lookup extends that entry to chat.link_cache_seconds (30 min); clients look links up on display within the 2/s budget so names fill in without hovering."
     }
   ]
 }

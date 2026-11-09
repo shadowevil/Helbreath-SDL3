@@ -1,7 +1,7 @@
 {
   "id": "HB-0542",
   "summary": "Status visuals (icon frames, HP bar tint) move to status_effects data",
-  "status": "open",
+  "status": "in_progress",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -13,7 +13,7 @@
   ],
   "author": "pm",
   "created": "2026-10-14T15:23:41Z",
-  "updated": "2026-10-21T02:25:17Z",
+  "updated": "2026-11-09T18:04:04Z",
   "links": {
     "commits": [],
     "files": [],

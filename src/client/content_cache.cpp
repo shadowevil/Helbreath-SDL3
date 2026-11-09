@@ -353,7 +353,8 @@ namespace hb::client
 	const std::vector<std::uint8_t>* content_cache::accept_chunk(net::cache_resource resource,
 	                                                              const net::cache_sync_response::entry& entry)
 	{
-		if (entry.chunk_offset == 0 && entry.bytes.size() == entry.total_size)
+		// total_size 0 means "this entry is the whole resource" (the serializer's own rule)
+		if (entry.chunk_offset == 0 && (entry.total_size == 0 || entry.bytes.size() == entry.total_size))
 		{
 			m_pending.erase(resource); // a whole resource supersedes any partial one
 			return &entry.bytes;

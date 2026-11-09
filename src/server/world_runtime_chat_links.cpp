@@ -95,6 +95,7 @@ namespace hb::server
 		if (const std::optional<net::chat_item_lookup_result> reply = chat_item_lookup_answer(session, request.uiid, now))
 		{
 			session.conn.queue_message(reply->serialize());
+			extend_linked_copy(session, request.uiid, now); // someone looked: a precached copy is kept the full time
 			return;
 		}
 		// the scope passed (an answer would have come otherwise), so the record names the owner
@@ -141,8 +142,7 @@ namespace hb::server
 			return lookup_result_of(uiid, *held);
 		}
 		const auto cached = m_linked_copy_cache.find(linked_copy_key{*owner_id, uiid});
-		if (cached != m_linked_copy_cache.end() &&
-		    now - cached->second.read_at_seconds < m_chat_tuning.link_cache_seconds)
+		if (cached != m_linked_copy_cache.end() && now < cached->second.expires_at_seconds)
 		{
 			return cached->second.answer;
 		}
@@ -213,7 +213,8 @@ namespace hb::server
 			answer = linked_copy_answer_of(loaded, uiid);
 			if (!waiting.stale && find_session_by_character(owner) == nullptr)
 			{
-				m_linked_copy_cache[key] = linked_copy_cached{answer, m_now_seconds};
+				m_linked_copy_cache[key] =
+					linked_copy_cached{answer, m_now_seconds + m_chat_tuning.link_cache_seconds};
 			}
 		}
 		for (const std::int64_t asker_id : waiting.askers)
@@ -279,9 +280,61 @@ namespace hb::server
 			return;
 		}
 		m_linked_copy_swept_seconds = now;
-		const double keep_for = m_chat_tuning.link_cache_seconds;
-		std::erase_if(m_linked_copy_cache,
-		              [now, keep_for](const auto& entry) { return now - entry.second.read_at_seconds >= keep_for; });
+		std::erase_if(m_linked_copy_cache, [now](const auto& entry) { return now >= entry.second.expires_at_seconds; });
+	}
+
+	void world_runtime::precache_chat_links(const client_session& speaker, std::span<const std::uint32_t> links)
+	{
+		const double expires = m_now_seconds + m_chat_tuning.link_precache_seconds;
+		for (const std::uint32_t uiid : links)
+		{
+			const hb::shared::net::inventory_item* held = held_linkable_copy(speaker, uiid);
+			if (held == nullptr)
+			{
+				continue; // vouched at send, so only a copy that left within the same line
+			}
+			linked_copy_cached& entry = m_linked_copy_cache[linked_copy_key{speaker.character_id, uiid}];
+			entry.answer = lookup_result_of(uiid, *held);
+			if (entry.expires_at_seconds < expires)
+			{
+				// a new entry, or one past its life; a longer-lived one keeps its life and stays hovered
+				entry.expires_at_seconds = expires;
+				entry.precached = true;
+			}
+		}
+	}
+
+	void world_runtime::extend_linked_copy(const client_session& asker, std::uint32_t uiid, double now)
+	{
+		const std::optional<std::int64_t> owner = linked_owner_of(asker, uiid);
+		if (!owner.has_value())
+		{
+			return;
+		}
+		const auto entry = m_linked_copy_cache.find(linked_copy_key{*owner, uiid});
+		if (entry == m_linked_copy_cache.end() || !entry->second.precached || now >= entry->second.expires_at_seconds)
+		{
+			return; // a read entry keeps the life it was read with
+		}
+		entry->second.precached = false;
+		// never shortens: link_cache_seconds may be set below link_precache_seconds
+		entry->second.expires_at_seconds =
+			std::max(entry->second.expires_at_seconds, now + m_chat_tuning.link_cache_seconds);
+	}
+
+	void world_runtime::refresh_linked_copies(const client_session& owner)
+	{
+		// the key orders by owner first, so the owner's entries are one run of the map
+		for (auto entry = m_linked_copy_cache.lower_bound(linked_copy_key{owner.character_id, 0});
+		     entry != m_linked_copy_cache.end() && entry->first.first == owner.character_id; ++entry)
+		{
+			const std::uint32_t uiid = entry->first.second;
+			const hb::shared::net::inventory_item* held = held_linkable_copy(owner, uiid);
+			hb::shared::net::chat_item_lookup_result gone;
+			gone.uiid = uiid;
+			gone.status = hb::shared::net::chat_item_lookup_status::gone;
+			entry->second.answer = held != nullptr ? lookup_result_of(uiid, *held) : gone;
+		}
 	}
 
 	const hb::shared::net::inventory_item* world_runtime::held_linkable_copy(const client_session& holder,

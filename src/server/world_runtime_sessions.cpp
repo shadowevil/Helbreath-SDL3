@@ -723,6 +723,7 @@ namespace hb::server
 					{
 						despawn_pet(*client); // the pet logs out with its owner
 					}
+					refresh_linked_copies(*client); // HB-0844: cached chat links keep the copy as it left
 					unload_inventory(*client); // after the save, which reads the bag
 					ledger_forget_session(*client); // HB-0887: dropped once its queued writes have landed
 					leave_warehouse(*client);       // HB-0896: the Shared tab freed; the last of the account drops it

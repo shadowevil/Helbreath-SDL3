@@ -7159,8 +7159,15 @@ namespace hb::server
 		                                                                            std::uint32_t uiid) const;
 		// World entry: the owner's cached copies leave, and a read in flight is not cached, so the live copy wins.
 		void evict_linked_copies(std::int64_t owner);
-		// Drops cached copies older than chat.link_cache_seconds; runs at most once per link_cache_sweep_seconds.
+		// Drops cached copies past their life; runs at most once per link_cache_sweep_seconds.
 		void sweep_linked_copy_cache(double now);
+		// Delivery (user, 2026-11-09): each linked copy's answer from the speaker's live copy, cached for
+		// chat.link_precache_seconds unless it already lives longer.
+		void precache_chat_links(const client_session& speaker, std::span<const std::uint32_t> links);
+		// A hover answered while a precached entry lives: its life grows to chat.link_cache_seconds from `now`, once.
+		void extend_linked_copy(const client_session& asker, std::uint32_t uiid, double now);
+		// Logout: the leaving owner's cached copies take their last live state, so an offline hover reads no row.
+		void refresh_linked_copies(const client_session& owner);
 		static constexpr double link_cache_sweep_seconds = 60.0;
 		[[nodiscard]] bool take_item_lookup_token(client_session& session, double now);
 		// The copy with `uiid` that `holder` has in the bag or worn (what a link may name); nullptr when none.
@@ -7674,12 +7681,14 @@ namespace hb::server
 		creature_tuning m_creature_tuning; // the dials across every creature, and the three global factors
 		player_tuning m_player_tuning;     // the arrival grace
 		chat_tuning m_chat_tuning;         // the chat rate limit
-		// HB-0844: offline owners' linked copies by (owner character id, uiid) - the answer and when it was read
-		// (monotonic seconds) - and the reads in flight with the askers waiting on each (a stale one is not cached).
+		// HB-0844: linked copies by (owner character id, uiid) - the answer and when it stops answering (monotonic
+		// seconds): precached at delivery, or read for an offline owner - and the reads in flight with the askers waiting
+		// on each (a stale one is not cached).
 		struct linked_copy_cached
 		{
 			hb::shared::net::chat_item_lookup_result answer;
-			double read_at_seconds = 0.0;
+			double expires_at_seconds = 0.0;
+			bool precached = false; // still on its short delivery life: the first hover grows it to the full one
 		};
 		struct linked_copy_read
 		{

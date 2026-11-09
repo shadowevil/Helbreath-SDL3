@@ -707,8 +707,13 @@ namespace hb::server
 			                           "Chat lines a player may send at once before the rate limit bites."));
 			keys.push_back(number_key("chat.link_cache_seconds", chat.link_cache_seconds, link_cache_low_seconds,
 			                          one_day_seconds, reload_class::live,
-			                          "How long an offline player's linked chat item, once read from the database, "
-			                          "answers hovers before it is read again.",
+			                          "How long a linked chat item, once hovered or read from the database, answers "
+			                          "hovers before it is read again.",
+			                          "seconds"));
+			keys.push_back(number_key("chat.link_precache_seconds", chat.link_precache_seconds, link_cache_low_seconds,
+			                          one_hour_seconds, reload_class::live,
+			                          "How long a linked chat item is kept from its sender's live copy when the line "
+			                          "is delivered, if nobody hovers it.",
 			                          "seconds"));
 
 			keys.push_back(number_key("scripts.state_save_seconds", script_tuning{}.state_save_seconds,
@@ -988,6 +993,7 @@ namespace hb::server
 		built.chat.rate_period_seconds = chat.value("rate_period_seconds", built.chat.rate_period_seconds);
 		built.chat.rate_burst = chat.value("rate_burst", built.chat.rate_burst);
 		built.chat.link_cache_seconds = chat.value("link_cache_seconds", built.chat.link_cache_seconds);
+		built.chat.link_precache_seconds = chat.value("link_precache_seconds", built.chat.link_precache_seconds);
 		built.summons.lifetime_minutes = block("summons").value("lifetime_minutes", built.summons.lifetime_minutes);
 		built.city_hall.switch_cooldown_minutes =
 			block("city_hall").value("switch_cooldown_minutes", built.city_hall.switch_cooldown_minutes);

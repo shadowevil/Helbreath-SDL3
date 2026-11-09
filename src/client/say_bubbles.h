@@ -155,6 +155,7 @@ namespace hb::client
 
 		screen_context& m_context;
 		const chat_link_book* m_links = nullptr;
+		std::uint64_t m_links_revision = 0; // the book's revision the queued speech was wrapped at
 		int m_face_offset = chat_font_offset_default; // the chat font offset the queued speech is wrapped for
 		std::vector<speaker> m_speakers; // only speakers with something to say; emptied ones are dropped
 	};

@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <optional>
 #include <string>
@@ -72,6 +73,9 @@ namespace hb::client
 		                                                      rich_text::allowed_syntax allowed) const;
 		// the items cache the names resolve from (null = links read as the placeholder)
 		const content_cache* m_content = nullptr;
+		// A line with links arrived: queues each link not known yet for one lookup, newest line first, sent through
+		// the shared send gate on later updates so names and tints fill in without a hover.
+		void want_links_of(std::string_view text);
 		// the uiid of the link under local_x on one laid row of a line whose raw text is `text`, 0 = none
 		[[nodiscard]] static std::uint32_t link_at(std::string_view text, const rich_text::block& laid,
 		                                           std::size_t row, int local_x);
@@ -96,6 +100,8 @@ namespace hb::client
 		static constexpr int hover_hold_ticks = 2;
 		// links hovered in one session stay few; past this the memo is dropped
 		static constexpr std::size_t entry_limit = 256;
+		// links waiting for their first lookup; the oldest are dropped past this (chat shows far fewer)
+		static constexpr std::size_t wanted_limit = 64;
 
 		struct entry
 		{
@@ -111,8 +117,13 @@ namespace hb::client
 			std::optional<rich_text::markup_colour> ink;
 		};
 		[[nodiscard]] shown_link shown_of(std::uint32_t uiid) const;
+		// sends one lookup when the entry is due and the gate has a token; false = nothing went out
+		bool try_ask(std::uint32_t uiid);
+		// drains the want queue (front = newest) while the gate has tokens
+		void send_wanted();
 
 		std::unordered_map<std::uint32_t, entry> m_entries;
+		std::deque<std::uint32_t> m_wanted; // uiids to look up, newest line at the front
 		double m_clock = 0.0;
 		double m_send_tokens = lookup_burst; // starts full, as the server's does
 		std::uint64_t m_revision = 0;
