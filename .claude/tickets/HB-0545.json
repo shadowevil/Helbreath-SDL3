@@ -1,7 +1,7 @@
 {
   "id": "HB-0545",
   "summary": "Event and effect bindings (spell charge, flameburst, footprints, arrow sound, cursor frames) move to config",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-10-14T15:23:41Z",
-  "updated": "2026-11-09T04:56:38Z",
+  "updated": "2026-11-09T20:21:32Z",
   "links": {
     "commits": [],
     "files": [],
