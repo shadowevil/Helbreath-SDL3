@@ -475,7 +475,7 @@ namespace hb::client
 		const double feet_x = m_player.tile_x() * tile_pixels + tile_pixels / 2.0;
 		const double feet_y = m_player.tile_y() * tile_pixels + tile_pixels / 2.0;
 		// At ground level, under the caster; the handle is kept so a refusal, death or warp can end it (IS-0011).
-		m_charge_effect = m_effects.spawn_once(spell_charge_effect, feet_x, feet_y, m_context.target,
+		m_charge_effect = m_effects.spawn_once(m_effects.binding(spell_charge_role), feet_x, feet_y, m_context.target,
 		                                       m_context.archives, charge_seconds, true);
 
 		// The wind-up voice at the clip's natural speed (spells.md 4.82); only an abandoned cast cuts it.
@@ -627,7 +627,7 @@ namespace hb::client
 		// The rune circle on someone else's feet, at ground level, paced to the server's window.
 		const double feet_x = caster.sim->tile_x() * tile_pixels + tile_pixels / 2.0;
 		const double feet_y = caster.sim->tile_y() * tile_pixels + tile_pixels / 2.0;
-		caster.charge_effect = m_effects.spawn_once(spell_charge_effect, feet_x, feet_y, m_context.target,
+		caster.charge_effect = m_effects.spawn_once(m_effects.binding(spell_charge_role), feet_x, feet_y, m_context.target,
 		                                            m_context.archives, charge_seconds, true);
 		// the caster's voice, positional like every other character sound (a distant cast is quiet)
 		play_sound_at(*caster.sim, sound_bindings::character(sound_bindings::character_sound::cast,
@@ -699,7 +699,7 @@ namespace hb::client
 		}
 		const double feet_x = wearer->tile_x() * tile_pixels + tile_pixels / 2.0;
 		const double feet_y = wearer->tile_y() * tile_pixels + tile_pixels / 2.0;
-		m_effects.spawn_once(hero_item_flameburst_effect, feet_x, feet_y, m_context.target, m_context.archives);
+		m_effects.spawn_once(m_effects.binding(hero_item_flameburst_role), feet_x, feet_y, m_context.target, m_context.archives);
 	}
 
 	// GM click-teleport art (HB-0678). Deliberately duplicates what the Teleport spell plays (the gm_teleport record

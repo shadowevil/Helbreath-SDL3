@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace hb::client
@@ -94,6 +95,9 @@ namespace hb::client
 		// --- the catalogue -------------------------------------------------------------------------------
 		// Load data/effects.json from the archives (one record per effect). False if the manifest is absent.
 		bool load(asset_archives& archives);
+		// The effect id a code role is bound to (effects.json `bindings`), or empty when unbound. A missing
+		// role logs once and returns empty; spawning an empty id draws nothing.
+		[[nodiscard]] std::string_view binding(std::string_view role);
 		// The effect ids in the manifest, sorted - the spell-book's list (ids are the descriptive names).
 		[[nodiscard]] const std::vector<std::string>& ids() const { return m_ids; }
 		// Ensure an effect's texture is loaded up front, so a per-frame draw is a pure lookup.
@@ -339,6 +343,9 @@ namespace hb::client
 		// texture cache, keyed by effect id; transparent, so a string_view id finds its entry without allocating
 		std::unordered_map<std::string, loaded_effect, lang::string_hash, std::equal_to<>> m_art;
 		std::vector<std::string> m_ids;
+		// effects.json `bindings`: role name -> effect id; roles already reported missing (log once)
+		std::unordered_map<std::string, std::string> m_bindings;
+		std::unordered_set<std::string> m_missing_bindings;
 		std::vector<instance> m_instances;
 		// MONOTONIC, never reused: a recycled id would let a late stop() kill whatever took the slot next.
 		effect_handle m_next_handle = invalid_effect_handle;

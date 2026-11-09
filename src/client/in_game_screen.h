@@ -456,10 +456,11 @@ namespace hb::client
 		// requirements read it, since the server refuses a spirit-gated spell it never told the book about.
 		// How long a resolved cast is kept to anchor its hits onto its beats (beats carry a u16 offset_ms).
 		static constexpr double spell_cast_memory_seconds = 70.0;
+		// Effect roles, bound to effects in effects.json `bindings` (HB-0545).
 		// The rune circle played at the caster's feet for the whole charge; its height is authored on the sheet.
-		static constexpr std::string_view spell_charge_effect = "energy_ball_8";
+		static constexpr std::string_view spell_charge_role = "spell_charge";
 		// The Hero set's flourish (HB-0465), played on the wearer at each attack and successful cast.
-		static constexpr std::string_view hero_item_flameburst_effect = "hero_item_flameburst";
+		static constexpr std::string_view hero_item_flameburst_role = "hero_item_flameburst";
 #ifdef DEF_CLAUDE_TESTING
 		// The closed set of reasons a cast in flight drops a world click (client.warnings / cast_click_ignored).
 		// left click: an aim is already on the wire
