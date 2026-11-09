@@ -1,7 +1,7 @@
 {
   "id": "HB-0839",
   "summary": "Dyes move from shops to alchemy (skill 50) as recipes or discoveries; the colour-clearing dye stays in shops",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "sql",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "user",
   "created": "2026-11-03T06:10:16Z",
-  "updated": "2026-11-09T04:56:37Z",
+  "updated": "2026-11-09T20:44:28Z",
   "links": {
     "commits": [],
     "files": [],
@@ -24,6 +24,16 @@
       "author": "pm",
       "at": "2026-11-09T04:56:37Z",
       "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"All discoveries\". Ingredients: \"Ideally we have a white, black, red, green and blue flower. Alchemy would convert those into the dye\". Flowers come from \"Herb gathering\" (new gatherable nodes); the other colours \"Mix flowers\" (e.g. red + blue = purple, white lightens, black darkens)."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T20:44:10Z",
+      "body": "User decisions 2026-11-09 (multiple choice): white only lightens (no dye_white); new baked flower art with a preview sheet before commit; 1 flower set = 1 dye; the five flowers spawn equally, herbalism rank 1. Plan: 0223 flowers + herbs + gameobjects, 0224 15 discovery recipes (skill 50), 0225 shop removals; ids items 305-309, gameobjects 1206-1210, herbs 28-32 reserved."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T20:44:28Z",
+      "body": "User 2026-11-09: \"Use the placeholder for now\" - the five flowers use the existing placeholder item art; real flower art is a later step."
     }
   ]
 }

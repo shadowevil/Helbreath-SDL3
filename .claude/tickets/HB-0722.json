@@ -1,7 +1,7 @@
 {
   "id": "HB-0722",
   "summary": "Dynamic objects in their own sheets (trees, rocks with masks, animated objects) via a display-id art table",
-  "status": "in_progress",
+  "status": "user_review",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "backlog",
@@ -12,9 +12,11 @@
   ],
   "author": "pm",
   "created": "2026-10-22T20:53:52Z",
-  "updated": "2026-11-09T19:46:31Z",
+  "updated": "2026-11-09T20:55:55Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "b72eb83f"
+    ],
     "files": [],
     "tickets": [
       "HB-0721"
@@ -26,6 +28,11 @@
       "author": "pm",
       "at": "2026-11-09T04:56:39Z",
       "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Minimal table\": display id -> sheet path + first frame; the Forge and footprint editor are untouched."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T20:55:55Z",
+      "body": "Live 2026-11-09 on integration: a tree in aresdencity draws with canopy and shadow; ore rock (adungeonlv1) and gem rocks 1039 (red) / 1040 (green) in dungeonlv2 draw with their tints; the client log shows 'loaded 144 sheet(s) from data/object_art.json' and no object-art warnings. Unverified: wind sway, a felled stump, and the campfire (the test character cannot learn Cooking). Merged 0be37980; waits on the user's in-game approval (done-when)."
     }
   ]
 }

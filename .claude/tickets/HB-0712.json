@@ -1,7 +1,7 @@
 {
   "id": "HB-0712",
   "summary": "Frame-name loader for irregular sprite sheets; minimap 8-slice position names",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -13,9 +13,11 @@
   ],
   "author": "pm",
   "created": "2026-10-21T02:09:36Z",
-  "updated": "2026-11-09T19:42:12Z",
+  "updated": "2026-11-09T20:55:54Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "603ff771"
+    ],
     "files": [],
     "tickets": [
       "HB-0546"
@@ -32,6 +34,11 @@
       "author": "pm",
       "at": "2026-11-09T19:42:12Z",
       "body": "Code merged (minimap 8-slice from the ui_minimap_00 manifest). Live check pending: the warehouse map has no minimap, so it needs a map that has one."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T20:55:54Z",
+      "body": "Live verified 2026-11-09 (default UI scale): the corner minimap 8-slice frame draws intact in aresdencity, adungeonlv1 and dungeonlv2 - all corners and edges, no gaps or stretching."
     }
   ]
 }

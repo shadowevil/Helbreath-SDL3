@@ -1,7 +1,7 @@
 {
   "id": "HB-0735",
   "summary": "Chat command dropdown offers no player names for player_name parameters",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,9 +11,11 @@
   ],
   "author": "pm",
   "created": "2026-10-23T17:54:47Z",
-  "updated": "2026-11-09T16:22:57Z",
+  "updated": "2026-11-09T20:39:21Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "8c86a4ec"
+    ],
     "files": [],
     "tickets": [
       "HB-0734"

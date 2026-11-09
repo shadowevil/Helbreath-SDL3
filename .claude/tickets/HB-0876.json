@@ -1,7 +1,7 @@
 {
   "id": "HB-0876",
   "summary": "City-hall knights cannot be attacked",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,9 +11,11 @@
   ],
   "author": "pm",
   "created": "2026-11-05T05:53:55Z",
-  "updated": "2026-11-09T17:02:32Z",
+  "updated": "2026-11-09T20:39:22Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "3b212d0e"
+    ],
     "files": [],
     "tickets": [],
     "relates_to": [

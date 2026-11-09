@@ -1,7 +1,7 @@
 {
   "id": "HB-0688",
   "summary": "Character sheet opens partly under the HUD at UI scale 100%",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,9 +12,11 @@
   ],
   "author": "test",
   "created": "2026-10-20T17:17:19Z",
-  "updated": "2026-11-09T17:02:32Z",
+  "updated": "2026-11-09T20:39:31Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "066448cc"
+    ],
     "files": [],
     "tickets": []
   },

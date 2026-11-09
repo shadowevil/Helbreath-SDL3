@@ -164,6 +164,10 @@ table) and its sections - read the section you are about to write code in.
   chances: higher value first, then id), each independently against its own authored 0.0-1.0 chance; the first success
   wins, the rest do not roll, all failing gives nothing. Candidates at 1.0 form one pool rolled last that picks one of
   them evenly. No sum-to-1 constraint; tools show each candidate's effective chance.
+- **A crafted item is worth its reagents less 25%** (user rule, 2026-11-09: "Selling items to the shop should be a
+  reagent value total -25% but that should be pre-calculated as a rule when authoring recipes and recipe items"): a
+  recipe output's authored `value` = floor(0.75 x the sum of its inputs' value x quantity), set when the recipe is
+  authored; the shop's buy rate applies on top.
 - **A usable item that asks for a target shows the item-target cursor** (user rule, 2026-10-22: "We should be
   using the target cursor, the same cursor that using an item asks for. That should be a standard for usable
   items"), never the spell cursor; fishing included.

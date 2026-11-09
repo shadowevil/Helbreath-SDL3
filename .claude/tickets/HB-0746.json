@@ -1,7 +1,7 @@
 {
   "id": "HB-0746",
   "summary": "Settings: dropdown options below the dialog edge can't be clicked",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,9 +11,12 @@
   ],
   "author": "pm",
   "created": "2026-10-24T20:10:16Z",
-  "updated": "2026-11-09T16:22:58Z",
+  "updated": "2026-11-09T20:39:32Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "a50a1e4e",
+      "8d44a375"
+    ],
     "files": [],
     "tickets": [
       "HB-0745"

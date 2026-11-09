@@ -15,6 +15,7 @@
 - Link items in chat: Shift+click an item in your bag or one you are wearing while typing, and everyone who sees the message can hover the link to see that item's tooltip, even after you log off.
 - The city-hall knights can no longer be attacked; hovering them shows the talk cursor.
 - Dye can be used on items you are wearing, straight from the Character window.
+- Coloured dyes are no longer sold in shops: gather white, black, red, green and blue flowers and discover how to brew them into dyes with Alchemy (skill 50). Mixing flowers makes the other colours. The dye that clears colour is still on sale.
 - Chat commands that ask for a player name suggest the players around you.
 - Chat-command replies show items, spells, creatures and maps by their names in your language.
 - Sounds with several recorded variants play a random one each time.
