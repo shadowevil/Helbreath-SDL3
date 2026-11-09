@@ -1,7 +1,7 @@
 {
   "id": "HB-0898",
   "summary": "Items get their own 32-bit UID, split from the player_items row key; Debug tooltips show UID",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -13,9 +13,11 @@
   ],
   "author": "user",
   "created": "2026-11-08T20:56:56Z",
-  "updated": "2026-11-08T21:18:18Z",
+  "updated": "2026-11-09T01:01:40Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "af87187b"
+    ],
     "files": [],
     "tickets": [],
     "relates_to": [
