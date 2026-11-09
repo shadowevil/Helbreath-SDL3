@@ -474,10 +474,15 @@ namespace hb::server
 		                                               .magic = session.stats.magic,
 		                                               .spirit = session.stats.spirit,
 		                                               .agility = session.stats.agility};
-		// No item effect or status grants a stat yet (HB-0775): their sums join here when one does.
-		constexpr hb::shared::game::requirement_stats no_gear_bonus{};
+		// HB-0776: worn stat-bonus effects; no status grants a stat yet (HB-0775), its sum joins here when one does.
+		if (session.combat_profile_stale)
+		{
+			session.combat_profile = build_combat_profile(session);
+			session.combat_profile_stale = false;
+		}
+		const hb::shared::game::requirement_stats& gear_bonus = session.combat_profile.gear_stats;
 		constexpr hb::shared::game::requirement_stats no_status_bonus{};
-		return hb::shared::game::full_stats(base, no_gear_bonus, no_status_bonus);
+		return hb::shared::game::full_stats(base, gear_bonus, no_status_bonus);
 	}
 
 	world_runtime::regen_slot world_runtime::regen_slot_of(client_session& session, hb::shared::game::stat_pool pool)

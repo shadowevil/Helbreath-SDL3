@@ -646,6 +646,9 @@ namespace hb::shared::schema::models
 				// retiring the old range so the database drops it.
 				t.integer("kind").check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                                    static_cast<int>(game::item_effect_last)));
+				// The range before the element absorb and stat bonus kinds 47..58 (HB-0488, HB-0776).
+				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
+				                           static_cast<int>(game::item_effect::stamina_recovery_percent)));
 				// The range before the mana and recovery kinds 43..46 (HB-0846).
 				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                           static_cast<int>(game::item_effect::melee_reach_tiles)));
