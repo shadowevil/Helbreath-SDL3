@@ -33,6 +33,7 @@ namespace hb::shared::game
 		ban = 19,          // HB-0886: /ban <player> [--hours N | --days N] [--machine] [--account] <reason>
 		unban = 20,        // HB-0886: /unban <player> [--account] [note]
 		ban_info = 21,     // HB-0886: /baninfo <player> [--account]
+		kill = 22,         // HB-0882: /kill --radius N - kills every creature within N tiles, crediting the GM
 #ifdef DEF_CLAUDE_TESTING
 		// the self-tests' command: no hb_world row ever carries it
 		self_test_probe = 0xFFFF,

@@ -373,7 +373,8 @@ namespace hb::server
 		{
 			// A swing that missed or was blocked was still an attack: the striker is the aggressor of record, so a
 			// defender who kills them back is not branded (review of HB-0770; replaces PM default D7).
-			note_harm_aggression(*target_player, source, true, m_combat.criminal.mutual_combat_window_seconds, now);
+			note_harm_aggression(*target_player, summoner_standing_in(source), true,
+			                     m_combat.criminal.mutual_combat_window_seconds, now);
 			if (result == blow_result::blocked)
 			{
 				apply_shield_wear(*target_player);
@@ -575,12 +576,25 @@ namespace hb::server
 		return source.id != 0 && source.id == victim_id;
 	}
 
+	world_runtime::health_source world_runtime::summoner_standing_in(const health_source& source)
+	{
+		if (source.player != nullptr || source.id == 0 || find_session(source.id) != nullptr)
+		{
+			return source;
+		}
+		const npc* striker = find_npc(source.id);
+		client_session* owner = striker != nullptr && striker->is_summon() ? present_owner_of(*striker) : nullptr;
+		// A dead summoner is not present (PM ruling): nothing is credited or branded to them.
+		return owner != nullptr && !owner->dead ? health_source{owner, source.id} : source;
+	}
+
 	void world_runtime::note_harm_aggression(client_session& victim, const health_source& source, bool harmed,
 	                                         double window_seconds, double now)
 	{
 		// Recorded on harm, not on the swing, and read only by judge_player_kill; a source with no live session
 		// (a creature, a logged-out player) marks nobody.
-		if (!harmed || source.player == nullptr || harm_is_self_inflicted(source, victim.entity.id()))
+		if (!harmed || source.player == nullptr || source.player == &victim ||
+		    harm_is_self_inflicted(source, victim.entity.id()))
 		{
 			return;
 		}
@@ -764,7 +778,8 @@ namespace hb::server
 			statistics_note_harm(source, &victim, 0, hp_before - victim.current_hp, self_inflicted); // HB-0794
 		}
 		// The mutual-combat window, by the rule a harmful status shares (spells.md 4.77).
-		note_harm_aggression(victim, source, harmful, m_combat.criminal.mutual_combat_window_seconds, now);
+		const health_source judged = summoner_standing_in(source); // HB-0431: a summon's harm is its summoner's
+		note_harm_aggression(victim, judged, harmful, m_combat.criminal.mutual_combat_window_seconds, now);
 		if (flinches && !killed)
 		{
 			// A surviving hit staggers the player for the hit animation's length.
@@ -811,10 +826,10 @@ namespace hb::server
 
 		if (killed)
 		{
-			if (source.player != nullptr && !self_inflicted)
+			if (judged.player != nullptr && judged.player != &victim && !self_inflicted)
 			{
 				// Judged before kill_player sheds a count, or a criminal's last count turns a bounty into murder.
-				judge_player_kill(*source.player, victim, now);
+				judge_player_kill(*judged.player, victim, now);
 			}
 			statistics_note_death(victim, source, self_inflicted); // HB-0794: by the killing blow's cause
 			// Every player death passes here (HB-0395).
@@ -978,7 +993,18 @@ namespace hb::server
 		{
 			// The player who made the kill, whether or not the blow pays experience (1999: the attacker is a player):
 			// a status tick, a part-payload splash or a field names them by id only.
-			const client_session* killer = source.player != nullptr ? source.player : find_session(source.id);
+			client_session* killer = source.player != nullptr ? source.player : find_session(source.id);
+			// HB-0431: a summon's kill is its summoner's, in full (experience, statistics, drops, hooks).
+			bool by_summon = false;
+			if (killer == nullptr)
+			{
+				if (const npc* striker = find_npc(source.id); striker != nullptr && striker->is_summon())
+				{
+					killer = present_owner_of(*striker);
+					killer = killer != nullptr && !killer->dead ? killer : nullptr; // a dead summoner is not present
+					by_summon = killer != nullptr;
+				}
+			}
 			const creature_template* tmpl = m_creatures.template_of(victim.creature_id);
 			if (killer != nullptr && tmpl != nullptr && !victim.is_summon())
 			{
@@ -986,11 +1012,11 @@ namespace hb::server
 				m_statistics.add(killer->character_id, statistic::creature_kills);
 				m_statistics.add(killer->character_id, statistic_table::kills_by_creature, victim.creature_id);
 			}
-			if (source.player != nullptr && tmpl != nullptr)
+			if ((source.player != nullptr || by_summon) && tmpl != nullptr)
 			{
 				// A summon pays no experience to anyone (HB-0431, user); its death hooks still fire.
 				const std::uint64_t award = victim.is_summon() ? 0 : creature_experience_award(victim, *tmpl);
-				credit_creature_kill(*source.player, victim, award, now);
+				credit_creature_kill(*killer, victim, award, now);
 			}
 			// The hooks can grow m_npcs, so the corpse is looked up again by id (HB-0875).
 			const std::uint32_t corpse_id = victim.entity.id();

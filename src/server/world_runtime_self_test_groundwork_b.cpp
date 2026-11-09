@@ -517,6 +517,75 @@ namespace hb::server
 		check(stranger_killed && stranger.experience == stranger_before,
 		      "summon experience: another player kills it and gains nothing");
 
+		// HB-0431: a summon's kill is its summoner's, in full: the summoner is paid as for their own blow, the
+		// stranger who owns no summon is not.
+		constexpr int prey_offset = 3; // clear of the tiles above
+		const std::uint32_t prey_a = sim.add_random_creature(
+			rule, *tmpl, game::tile_coord{centre.x + prey_offset, centre.y + prey_offset}, now);
+		const std::uint32_t prey_b = sim.add_random_creature(
+			rule, *tmpl, game::tile_coord{centre.x - prey_offset, centre.y + prey_offset}, now);
+		const npc* conjured_pet = sim.summon_creature(caster, summon, field->identity.id, now, note);
+		const std::uint32_t pet_id = conjured_pet != nullptr ? conjured_pet->entity.id() : 0;
+		// by id: every creature added below can move the list the pointer points into
+		const auto pet_now = [&sim, pet_id]() { return sim.find_npc(pet_id); };
+		const std::uint64_t paid_before = caster.experience;
+		bool pet_killed = false;
+		if (npc* prey = sim.find_npc(prey_a); prey != nullptr && pet_now() != nullptr)
+		{
+			static_cast<void>(sim.apply_health_delta(*prey, -prey->current_hp, sim.struck_by(*pet_now()), nullptr, now,
+			                                         damage_delivery::melee));
+			pet_killed = prey->dead;
+		}
+		const std::uint64_t summoner_gain = caster.experience - paid_before;
+		const std::uint64_t own_before = caster.experience;
+		const bool own_killed = kill_by(caster, prey_b);
+		const std::uint64_t own_gain = caster.experience - own_before;
+		check(pet_killed && own_killed && own_gain > 0 && summoner_gain > 0,
+		      "summon kills: a summon's kill pays its summoner experience, as their own blow does");
+
+		// HB-0431: a summon killing an innocent PLAYER is the summoner's murder, so a summon cannot dodge the PK rules.
+		caster.entity.set_faction(game::faction::aresden); // travelers cannot murder or be murdered: same faction does
+		stranger.entity.set_faction(game::faction::aresden);
+		// A summon's miss or block marks its summoner as the aggressor of record; a dead summoner is not present.
+		const auto marked_by_caster = [&stranger, &caster]()
+		{
+			return std::ranges::any_of(stranger.aggressors, [&caster](const aggression_mark& mark)
+			                           { return mark.aggressor_id == caster.entity.id(); });
+		};
+		stranger.aggressors.clear();
+		constexpr double mark_window_seconds = 30.0; // a window long enough that a recorded mark is still live
+		sim.m_combat.criminal.mutual_combat_window_seconds = mark_window_seconds;
+		if (pet_now() != nullptr)
+		{
+			caster.dead = true;
+			sim.note_blow_unharmed(&stranger, nullptr, sim.struck_by(*pet_now()), blow_result::dodged, now);
+			const bool dead_marks = marked_by_caster();
+			const std::uint64_t dead_before = caster.experience;
+			const std::uint32_t prey_c = sim.add_random_creature(
+				rule, *tmpl, game::tile_coord{centre.x, centre.y + prey_offset}, now);
+			if (npc* prey = sim.find_npc(prey_c); prey != nullptr)
+			{
+				static_cast<void>(sim.apply_health_delta(*prey, -prey->current_hp, sim.struck_by(*pet_now()), nullptr, now,
+				                                         damage_delivery::melee));
+			}
+			const bool dead_paid = caster.experience != dead_before;
+			caster.dead = false;
+			check(!dead_marks && !dead_paid,
+			      "summon kills: a dead summoner is not present - no aggressor mark, no experience");
+			sim.note_blow_unharmed(&stranger, nullptr, sim.struck_by(*pet_now()), blow_result::blocked, now);
+			check(marked_by_caster(), "summon kills: a summon's blocked or missed blow marks its summoner as the aggressor");
+		}
+		const int criminal_before = caster.entity.get_criminal_count();
+		bool stranger_slain = false;
+		if (pet_now() != nullptr)
+		{
+			static_cast<void>(sim.apply_health_delta(stranger, -stranger.current_hp, sim.struck_by(*pet_now()), nullptr, now,
+			                                         damage_delivery::melee));
+			stranger_slain = stranger.dead;
+		}
+		check(stranger_slain && caster.entity.get_criminal_count() > criminal_before,
+		      "summon kills: a summon killing an innocent player brands its summoner as the murderer");
+
 		from = notes.size();
 		static_cast<void>(sim.add_npc(self_test_creature(placed_guid, field->identity.id, centre.x - spot_offset,
 		                                                 centre.y - spot_offset),

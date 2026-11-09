@@ -53,6 +53,7 @@
   <ItemGroup>
     <ClCompile Include="world_runtime_self_test_chat_commands.cpp" />
     <ClCompile Include="world_runtime_self_test_item_commands.cpp" />
+    <ClCompile Include="world_runtime_self_test_small_sweep.cpp" />
     <ClCompile Include="world_runtime_self_test_affix_paths.cpp" />
     <ClCompile Include="world_runtime_self_test_cast_on_attack.cpp" />
     <ClCompile Include="world_runtime_self_test_combat_stats.cpp" />
@@ -99,6 +100,7 @@
     <ClCompile Include="chat_commands\cmd_ability_ready.cpp" />
     <ClCompile Include="chat_commands\cmd_reset.cpp" />
     <ClCompile Include="chat_commands\cmd_ban.cpp" />
+    <ClCompile Include="chat_commands\cmd_kill.cpp" />
     <ClCompile Include="world_runtime_bans.cpp" />
     <ClCompile Include="chat_commands\cmd_set_level.cpp" />
     <ClCompile Include="chat_commands\cmd_set_stats.cpp" />
@@ -246,6 +248,7 @@
     <ClInclude Include="chat_commands\cmd_ability_ready.h" />
     <ClInclude Include="chat_commands\cmd_reset.h" />
     <ClInclude Include="chat_commands\cmd_ban.h" />
+    <ClInclude Include="chat_commands\cmd_kill.h" />
     <ClInclude Include="chat_commands\cmd_set_level.h" />
     <ClInclude Include="chat_commands\cmd_set_stats.h" />
     <ClInclude Include="chat_commands\cmd_learn_spell.h" />

@@ -235,6 +235,9 @@
     <ClCompile Include="world_runtime_self_test_item_commands.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_small_sweep.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_self_test_affix_paths.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
@@ -365,6 +368,9 @@
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
     <ClCompile Include="chat_commands\cmd_ban.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_commands\cmd_kill.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_bans.cpp">
@@ -789,6 +795,9 @@
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
     <ClInclude Include="chat_commands\cmd_ban.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_commands\cmd_kill.h">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
     <ClInclude Include="chat_commands\cmd_set_level.h">

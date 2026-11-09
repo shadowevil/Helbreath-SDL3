@@ -11,6 +11,7 @@
 #include <array>
 #include <charconv>
 #include <cstdint>
+#include <cstdlib>
 #include <optional>
 #include <string_view>
 #include <system_error>
@@ -200,6 +201,50 @@ namespace hb::server
 		}
 		log::info("world control: cleared {} creature(s)", ids.size());
 		return static_cast<int>(ids.size());
+	}
+
+	int world_runtime::kill_creatures_near(std::int64_t character_id, int radius_tiles)
+	{
+		client_session* killer = find_session_by_character(character_id);
+		if (killer == nullptr || radius_tiles < 1)
+		{
+			return 0;
+		}
+		struct in_reach
+		{
+			std::uint32_t id = 0;
+			int distance = 0;
+		};
+		std::vector<in_reach> found;
+		for (const npc& subject : m_npcs)
+		{
+			if (subject.dead || subject.is_summon() || subject.map_id != killer->map_id || refuses_harm(subject))
+			{
+				continue;
+			}
+			const int distance = std::max(std::abs(subject.entity.tile_x() - killer->entity.tile_x()),
+			                              std::abs(subject.entity.tile_y() - killer->entity.tile_y()));
+			if (distance <= radius_tiles)
+			{
+				found.push_back({subject.entity.id(), distance});
+			}
+		}
+		// After the walk: a kill's hooks can grow the list it reads. Each is looked up again by id.
+		int killed = 0;
+		for (const in_reach& entry : found)
+		{
+			npc* victim = find_npc(entry.id);
+			if (victim == nullptr || victim->dead)
+			{
+				continue;
+			}
+			const int remaining = victim->current_hp;
+			const health_outcome outcome =
+				apply_health_delta(*victim, -remaining, struck_by(*killer), nullptr, m_now_seconds, damage_delivery::other);
+			killed += outcome.killed ? 1 : 0;
+		}
+		log::info("world control: character {} killed {} creature(s) within {} tile(s)", character_id, killed, radius_tiles);
+		return killed;
 	}
 
 	bool world_runtime::set_spawn_rate(double percent)

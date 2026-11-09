@@ -544,6 +544,10 @@ namespace hb::server
 			      "spawn command: by id and name, plain and modified, never persisted, each refusal named");
 			check(world_runtime::self_test_item_commands(world, maps),
 			      "item commands: chat_value wire, /createitem limit and force, /removeitem over-ask, query gate, audit");
+			check(world_runtime::self_test_kill_command(world, maps),
+			      "kill command: a bare /kill refused, --radius kills credit the GM, players and invulnerable spared, bad radius refused");
+			check(world_runtime::self_test_bag_overflow(world, maps),
+			      "bag overflow: newest rows past the ceiling mailed in letters of five, uiids kept, a refusal returns them");
 			check(world_runtime::self_test_affix_paths(world, maps),
 			      "affix paths: Agile, Poisonous, copy prices, drop / pickup and sell / buy-back rolls, the wire");
 			check(world_runtime::self_test_dyes(world, maps),

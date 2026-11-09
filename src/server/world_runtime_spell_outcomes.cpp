@@ -677,8 +677,9 @@ namespace hb::server
 		// A harmful status is an attack (spells.md 4.77): marks the caster like damage does. Not for creatures.
 		if (victim_player != nullptr)
 		{
-			note_status_aggression(*victim_player, caster, source, affliction, applied,
-			                       m_combat.criminal.mutual_combat_window_seconds, now);
+			// HB-0431: a summon's affliction marks its summoner
+			note_status_aggression(*victim_player, summoner_standing_in(health_source{caster, source.caster_id}).player,
+			                       source, affliction, applied, m_combat.criminal.mutual_combat_window_seconds, now);
 		}
 		if (applied)
 		{
