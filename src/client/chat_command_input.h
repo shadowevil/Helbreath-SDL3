@@ -36,7 +36,7 @@ namespace hb::client
 		std::string value;
 		bool placeholder = false; // HB-0593: a status line ("loading", "not online"): shown, never filtered or picked
 	};
-	// The source of the cache-backed candidates (item_ref, creature_ref, affix_ref) and the server-backed ones
+	// The source of the cache-backed candidates (item_ref, creature_ref, affix_ref), the nearby players (player_name) and the server-backed ones
 	// (held_item_ref, which reads the player named in `earlier_args` and asks the server under `command_id`); other
 	// kinds return nothing. A parameter's own `choices` need no provider. `earlier_args` are the finished arguments
 	// before the caret's, so their count is the caret's parameter position.

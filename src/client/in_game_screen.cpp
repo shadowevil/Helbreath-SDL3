@@ -237,6 +237,10 @@ namespace hb::client
 			{
 				return affix_ref_candidates(); // HB-0840
 			}
+			if (kind == chat_value_kind::player_name)
+			{
+				return player_name_candidates(); // HB-0735
+			}
 			return kind == chat_value_kind::item_ref ? item_ref_candidates() : creature_ref_candidates();
 		};
 		m_chat.m_on_command_closed = [this]() { m_held_items_cache.clear(); };
@@ -3979,6 +3983,29 @@ namespace hb::client
 		}
 		std::sort(out.begin(), out.end(),
 		          [](const chat_value_candidate& a, const chat_value_candidate& b) { return a.label < b.label; });
+		return out;
+	}
+
+	// HB-0735: the players the client already knows - the ones streamed in near you, and yourself - by character name.
+	std::vector<chat_value_candidate> in_game_screen::player_name_candidates() const
+	{
+		std::vector<chat_value_candidate> out;
+		for (const auto& [object_id, entity] : m_remote_entities)
+		{
+			if (!entity.is_creature && !entity.display_name.empty())
+			{
+				out.push_back(chat_value_candidate{entity.display_name, entity.display_name});
+			}
+		}
+		if (!m_character.empty())
+		{
+			out.push_back(chat_value_candidate{m_character, m_character});
+		}
+		std::sort(out.begin(), out.end(),
+		          [](const chat_value_candidate& a, const chat_value_candidate& b) { return a.label < b.label; });
+		out.erase(std::unique(out.begin(), out.end(),
+		                      [](const chat_value_candidate& a, const chat_value_candidate& b) { return a.value == b.value; }),
+		          out.end());
 		return out;
 	}
 

@@ -3576,6 +3576,7 @@ namespace hb::client
 		                                                                     std::span<const std::string> earlier_args);
 		[[nodiscard]] std::vector<chat_value_candidate> item_ref_candidates() const;
 		[[nodiscard]] std::vector<chat_value_candidate> creature_ref_candidates() const;
+		[[nodiscard]] std::vector<chat_value_candidate> player_name_candidates() const; // HB-0735
 		// HB-0840: --affix lists every affix version, labelled by its shared name and version
 		[[nodiscard]] std::vector<chat_value_candidate> affix_ref_candidates() const;
 		void receive_chat_value_options(const hb::shared::net::chat_value_options& options);

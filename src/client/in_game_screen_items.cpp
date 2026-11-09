@@ -582,7 +582,7 @@ namespace hb::client
 		if (front->id() == dialog_id::character_sheet)
 		{
 			return m_dialogs.find_as<character_sheet_dialog>(dialog_id::character_sheet)
-				->worn_item_at(screen_x, screen_y, m_context);
+				->worn_item_at_screen(screen_x, screen_y, m_context);
 		}
 		return 0;
 	}

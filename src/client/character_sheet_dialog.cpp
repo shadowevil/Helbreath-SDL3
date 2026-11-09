@@ -402,6 +402,14 @@ namespace hb::client
 		return doll_item_at(local_x, local_y, ctx);
 	}
 
+	std::uint64_t character_sheet_dialog::worn_item_at_screen(int screen_x, int screen_y, screen_context& ctx) const
+	{
+		int local_x = 0;
+		int local_y = 0;
+		screen_point_local(ctx, screen_x, screen_y, local_x, local_y);
+		return worn_item_at(local_x, local_y, ctx);
+	}
+
 	// (see .claude/design/decisions/character-window-and-equip.md)
 	void character_sheet_dialog::begin_equip_drag(std::uint64_t row_id, screen_context& ctx)
 	{
