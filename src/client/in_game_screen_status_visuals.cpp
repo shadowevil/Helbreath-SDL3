@@ -639,14 +639,6 @@ namespace hb::client
 				                 key);
 			}
 		}
-		for (const std::string_view key : status_icon_bar::bound_status_names())
-		{
-			if (!m_context.content.has_status_named(key))
-			{
-				hb::log::warning("status icons: '{}' matches no status in the cache - its binding is inert",
-				                 key);
-			}
-		}
 	}
 
 #ifdef DEF_CLAUDE_TESTING

@@ -401,9 +401,6 @@ namespace hb::client::ui_widgets
 	inline constexpr std::size_t minimap_frame_first = 0;
 	inline constexpr std::size_t minimap_marker_frame = minimap_frame_first + eight_slice_parts;
 	inline constexpr std::size_t minimap_coords_first = minimap_marker_frame + 1;
-	// the minimap frame in draw_eight_slice order
-	inline constexpr std::array<std::size_t, eight_slice_parts> minimap_frame_frames =
-	    eight_slice_run(minimap_frame_first);
 	[[nodiscard]] constexpr std::size_t minimap_coords_frame(coords_tab tab_side, three_slice part)
 	{
 		return minimap_coords_first + static_cast<std::size_t>(tab_side) * three_slice_parts +

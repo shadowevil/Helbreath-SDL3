@@ -168,6 +168,7 @@ namespace hb::client
 		// general.hba -> the status icon row above the action bar. A failure leaves the row drawing nothing
 		// (it warns for itself), which costs the icons but never the screen.
 		static_cast<void>(m_status_icons.load());
+		static_cast<void>(m_hud_bar_frames.load(m_context.archives, hp_bar_manifest_entry));
 		// A cast's sounds play at their world point; the spell layer decides when, the screen owns the mixer.
 		spell_player::sound_hooks spell_sounds;
 		spell_sounds.play = [this](std::string_view sound_id, double world_x, double world_y,

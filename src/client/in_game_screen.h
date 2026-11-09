@@ -780,19 +780,24 @@ namespace hb::client
 		static constexpr int bar_number_right_margin = 4;            // gap from the HP/MP value to the bar's right end
 		// the HP bar's status label (HB-0408) sits at the bar's left end, opposite the value
 		static constexpr int bar_label_left_margin = 4;
-		// hb_world status_effects.internal_name of the two statuses that recolour the HP bar
-		static constexpr std::string_view poison_status_name = "poison";
-		static constexpr std::string_view burn_status_name = "burn";
+		// the hud_bar frame a status tint (hp_bar_tint) is laid additively over the red fill; the status rows
+		// carry only the colour, so this one art frame is the overlay's shape (HB-0542)
+		static constexpr std::string_view hp_bar_tint_frame_name = "health_poisoned";
+		static constexpr std::string_view hp_bar_default_fill_name = "health_fill";
+		static constexpr std::string_view hp_bar_manifest_entry = "data/frames/ui_hud_bar_00.json";
+		static constexpr std::uint32_t hp_bar_tint_shift_r = 24;
+		static constexpr std::uint32_t hp_bar_tint_shift_g = 16;
+		static constexpr std::uint32_t hp_bar_tint_shift_b = 8;
+		static constexpr std::uint32_t hp_bar_channel_mask = 0xFFu; // one RGBA channel; the alpha channel is the low one
 		// hb_world status_effects.internal_name whose carrier gets the 'Berserked' plate line (HB-0433)
 		static constexpr std::string_view berserk_status_name = "berserk";
 		static constexpr std::string_view berserk_aura_status_name = "berserk_aura"; // the Berserk modifier's visual-only status
-		// what the HP bar shows; a burn outranks poison (it can kill, poison stops at 1 HP)
-		enum class hp_bar_status
+		// the status row that restyles the HP bar: a tinted row outranks a fill-only one (a burn can kill, poison
+		// stops at 1 HP), so authoring decides the pair; nullptr = the plain bar
+		[[nodiscard]] static bool has_hp_bar_tint(const hb::shared::net::status_effect_cache_row& row)
 		{
-			none,
-			poisoned,
-			burning
-		};
+			return (row.hp_bar_tint & hp_bar_channel_mask) != 0; // alpha 0 = no overlay
+		}
 		// HUD number atlases snap to this quantum of the action-bar scale so a slider drag cannot thrash the cache.
 		static constexpr float hud_number_atlas_scale_quantum = 0.25f;
 
@@ -4086,7 +4091,19 @@ namespace hb::client
 		                     std::string_view text, font_face face, float px, const color& tint,
 		                     bool additive) const;
 		// The local player's running poison / burn, read off the live status list (HB-0408).
-		[[nodiscard]] hp_bar_status current_hp_bar_status() const;
+		[[nodiscard]] const hb::shared::net::status_effect_cache_row* current_hp_bar_status() const;
+		// The HP bar's look for the winning status row: frame indices and the decoded tint, resolved when the row
+		// (or the status cache) changes so the per-frame draw reads integers only.
+		struct hp_bar_look
+		{
+			const hb::shared::net::status_effect_cache_row* row = nullptr; // nullptr = the plain bar
+			std::uint64_t cache_generation = 0;
+			std::size_t fill_frame = 0;
+			std::optional<std::size_t> tint_frame; // empty = no overlay (no tint, or an unknown frame name)
+			color tint{};
+		};
+		[[nodiscard]] const hp_bar_look& refreshed_hp_bar_look();
+		hp_bar_look m_hp_bar_look;
 
 		minimap m_minimap;
 
@@ -4668,6 +4685,7 @@ namespace hb::client
 		// The icon row above the action bar, drawn from m_player_statuses. It lays out in HUD-LOCAL space and
 		// the render maps it through the frame's own hud_transform, so it scales and re-centres with the bar.
 		status_icon_bar m_status_icons{m_context};
+		frame_manifest m_hud_bar_frames; // ui_hud_bar_00.json: the HP bar's fill names, read at entry
 		// Which m_player_statuses_revision the row was last laid out from. The layout is a MEASURE pass over
 		// the live set, so it runs when that set changes rather than every frame.
 		std::uint32_t m_status_icons_revision = 0;

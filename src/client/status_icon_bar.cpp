@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -29,19 +30,6 @@ namespace hb::client
 	namespace loc = hb::shared::game::localization;
 	namespace ts = tooltip_style;
 	namespace units = hb::shared::units;
-
-	bool status_icon_bar::bound_symbol(std::string_view internal_name, std::size_t& symbol_frame)
-	{
-		const auto found = std::find_if(icon_bindings.begin(), icon_bindings.end(),
-		                                [internal_name](const icon_binding& binding)
-		                                { return binding.internal_name == internal_name; });
-		if (found == icon_bindings.end())
-		{
-			return false;
-		}
-		symbol_frame = found->symbol_frame;
-		return true;
-	}
 
 	// reads the aged copy, never the wire snapshot, so every printed time agrees with the pie
 	int status_icon_bar::remaining_ms_of(double remaining_seconds)
@@ -55,22 +43,14 @@ namespace hb::client
 	{
 	}
 
-	std::vector<std::string_view> status_icon_bar::bound_status_names()
-	{
-		std::vector<std::string_view> names;
-		names.reserve(icon_bindings.size());
-		for (const icon_binding& binding : icon_bindings)
-		{
-			names.emplace_back(binding.internal_name);
-		}
-		return names;
-	}
-
 	bool status_icon_bar::load()
 	{
+		// names resolve once here, per screen; a missing manifest leaves every symbol unresolved (plates only)
+		static_cast<void>(m_frames.load(m_context.archives, status_icons::manifest_entry));
+		m_backing_frame = m_frames.resolve(status_icons::backing_name).value_or(0);
 		if (m_sheet.slot_count() > 0)
 		{
-			return true; // an earlier entry this session loaded it
+			return true; // an earlier entry this session loaded the sheet
 		}
 		// drawn at a fraction of its dense bake, so each icon is resampled sharp to its slot's pixels (HB-0295)
 		if (!m_sheet.load_sharp_group(m_context.target, m_context.archives, icon_sheet_group, 0,
@@ -98,7 +78,7 @@ namespace hb::client
 		};
 
 		sprite& sheet = m_sheet[0];
-		const auto plate = sheet.get_frame(status_icons::backing);
+		const auto plate = sheet.get_frame(m_backing_frame);
 		const int icon_w = static_cast<int>(plate.logical_width());
 		const int icon_h = static_cast<int>(plate.logical_height());
 		if (icon_w <= 0 || icon_h <= 0)
@@ -120,7 +100,13 @@ namespace hb::client
 			slot made;
 			made.entry = live;
 			made.positive = row->positive != 0;
-			made.has_symbol = bound_symbol(row->internal_name, made.symbol_frame);
+			// the row's own frame name; empty = the plate alone, unknown = logged once and the plate alone
+			if (!row->icon_frame_name.empty())
+			{
+				const std::optional<std::size_t> symbol = m_frames.resolve(row->icon_frame_name);
+				made.has_symbol = symbol.has_value();
+				made.symbol_frame = symbol.value_or(0);
+			}
 			// the packet's number is authoritative and replaces the aged clock; 0 = no duration, no pie
 			const double fresh_seconds = static_cast<double>(live.remaining_ms) / units::milliseconds_per_second;
 			made.expires_at = received_at + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
@@ -212,7 +198,7 @@ namespace hb::client
 		{
 			// plate and symbol share one rect: every symbol is centred on its cell, so no per-symbol offset
 			const rect dest = to_screen(which.area);
-			sheet.draw_scaled(target, status_icons::backing, dest);
+			sheet.draw_scaled(target, m_backing_frame, dest);
 			if (which.has_symbol)
 			{
 				sheet.draw_scaled(target, which.symbol_frame, dest);

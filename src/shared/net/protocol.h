@@ -2544,6 +2544,11 @@ namespace hb::shared::net
 		// read by nothing server-side
 		std::uint8_t masks_identity = 0; // 1 = every OTHER entity the carrier sees wears the carrier's look,
 		                                 //     and no name is drawn over any of them
+		// APPENDED (HB-0542), last on the row: the status's visuals, authored on the row instead of bound by name in the
+		// client. "" / 0 = none (the plate draws alone; the HP bar is unchanged).
+		std::string icon_frame_name;        // frame NAME in the status icon sheet's manifest (data/frames/status_icons_00.json)
+		std::string hp_bar_fill_frame_name; // frame NAME of the HP bar fill this status swaps in
+		std::uint32_t hp_bar_tint = 0;      // RGBA 0xRRGGBBAA overlay on the HP bar fill; alpha 0 = no overlay
 	};
 
 	// One click-to-use object TYPE as the gameobject_interactions cache carries it (HB-0326): what the client needs for

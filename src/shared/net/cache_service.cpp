@@ -1094,6 +1094,10 @@ namespace hb::shared::net
 			// The same argument a third time (legacy world 0106): a boolean whose neutral value is its type's zero
 			// needs no presence test, and 0 here means "nobody's identity is masked".
 			row.masks_identity = static_cast<std::uint8_t>(cell_int(record, status_column::masks_identity) != 0 ? 1 : 0);
+			// HB-0542: NULL -> "" / 0 = nothing authored (the plate draws alone, the HP bar is unchanged)
+			row.icon_frame_name = cell_text(record, status_column::icon_frame_name);
+			row.hp_bar_fill_frame_name = cell_text(record, status_column::hp_bar_fill_frame_name);
+			row.hp_bar_tint = static_cast<std::uint32_t>(cell_int(record, status_column::hp_bar_tint));
 			return row;
 		}
 
@@ -2129,6 +2133,9 @@ namespace hb::shared::net
 		both.masks_identity = 1;
 		both.magic_protection_pct = 40;
 		both.arrow_protection_pct = 25;
+		both.icon_frame_name = "burning";
+		both.hp_bar_fill_frame_name = "health_poisoned";
+		both.hp_bar_tint = 0xFFFFFFB4u;
 		const std::vector<std::uint8_t> blob = serialize_status_effects_blob({both});
 		// u16 count + u16 id + two length-prefixed strings + u8 positive + i32 physical absorb + u16 protection +
 		// three u8 flags + u16 arrow protection. The strings are what they are seeded as above, so this is an exact number.
@@ -2137,7 +2144,10 @@ namespace hb::shared::net
 		                                   sizeof(std::uint16_t) + both.display_id.size() +
 		                                   sizeof(std::uint8_t) + sizeof(std::int32_t) +
 		                                   sizeof(std::uint16_t) + 3 * sizeof(std::uint8_t) +
-		                                   sizeof(std::uint16_t); // trailing arrow protection
+		                                   sizeof(std::uint16_t) + // arrow protection
+		                                   sizeof(std::uint16_t) + both.icon_frame_name.size() +
+		                                   sizeof(std::uint16_t) + both.hp_bar_fill_frame_name.size() +
+		                                   sizeof(std::uint32_t); // trailing HB-0542 visuals
 		check(blob.size() == expected_bytes,
 		      "status blob: one row is exactly the row byte layout the client must parse");
 		const std::vector<status_effect_cache_row> parsed = parse_status_effects_blob(blob);
@@ -2152,7 +2162,10 @@ namespace hb::shared::net
 			          parsed.front().positive == both.positive &&
 			          parsed.front().physical_absorb_pct == both.physical_absorb_pct &&
 			          parsed.front().magic_protection_pct == both.magic_protection_pct &&
-			          parsed.front().arrow_protection_pct == both.arrow_protection_pct,
+			          parsed.front().arrow_protection_pct == both.arrow_protection_pct &&
+			          parsed.front().icon_frame_name == both.icon_frame_name &&
+			          parsed.front().hp_bar_fill_frame_name == both.hp_bar_fill_frame_name &&
+			          parsed.front().hp_bar_tint == both.hp_bar_tint,
 			      "status blob: every field of the row survives the round trip at its offset");
 		}
 		// A row that sets ONLY masks_identity, so the flag cannot be riding on a neighbour's byte.

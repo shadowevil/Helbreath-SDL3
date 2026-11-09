@@ -803,6 +803,9 @@
     <ClCompile Include="ui_frame_sizes.cpp">
       <Filter>engine\ui</Filter>
     </ClCompile>
+    <ClCompile Include="frame_manifest.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
     <ClCompile Include="tile_atlas.cpp">
       <Filter>engine\tiles</Filter>
     </ClCompile>
@@ -1596,6 +1599,9 @@
       <Filter>engine\ui</Filter>
     </ClInclude>
     <ClInclude Include="ui_frame_sizes.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="frame_manifest.h">
       <Filter>engine\ui</Filter>
     </ClInclude>
     <ClInclude Include="stb_config.h">

@@ -1700,6 +1700,18 @@ namespace hb::shared::schema::models
 					.check("internal_name = lower(internal_name)");
 				// The client display catalog's look for the status, or NULL for none - never '' standing in for it.
 				t.text("display_id").null().check("display_id <> ''");
+				// HB-0542: the status icon's frame in the client's status_icons sheet, NULL = plate draws alone.
+				t.text("icon_frame_name")
+					.null()
+					.max_length(authored_name_max_length)
+					.check("icon_frame_name <> '' AND icon_frame_name = lower(icon_frame_name)");
+				// The health-bar fill art frame the status swaps in, NULL = the default fill.
+				t.text("hp_bar_fill_frame_name")
+					.null()
+					.max_length(authored_name_max_length)
+					.check("hp_bar_fill_frame_name <> '' AND hp_bar_fill_frame_name = lower(hp_bar_fill_frame_name)");
+				// The health-bar overlay colour, RGBA 0xRRGGBBAA, NULL = no overlay.
+				t.unsigned32("hp_bar_tint").null();
 				t.integer("positive").defaults("0").flag();
 				t.integer("exclusive_group").defaults("0");
 				t.integer("max_stacks").defaults("1").check("max_stacks >= 1");

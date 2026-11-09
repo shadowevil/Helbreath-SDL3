@@ -1,8 +1,7 @@
 #pragma once
 
-#include "ui_slots.h" // mastery_icons::frame
-
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 

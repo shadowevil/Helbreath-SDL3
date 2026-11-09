@@ -5265,7 +5265,10 @@ namespace hb::shared::net
 			// the third flag appended too (legacy world 0106): this row links into the world server, so both binaries must come
 			// from one source state or the catalogue silently empties
 			writer.write_u8(row.masks_identity);
-			writer.write_u16(row.arrow_protection_pct); // appended last (HB-0380)
+			writer.write_u16(row.arrow_protection_pct); // appended (HB-0380)
+			writer.write_string(row.icon_frame_name);   // appended last (HB-0542)
+			writer.write_string(row.hp_bar_fill_frame_name);
+			writer.write_u32(row.hp_bar_tint);
 		}
 		return writer.take_bytes();
 	}
@@ -5289,6 +5292,9 @@ namespace hb::shared::net
 			row.inverts_movement = reader.read_u8();
 			row.masks_identity = reader.read_u8();
 			row.arrow_protection_pct = reader.read_u16();
+			row.icon_frame_name = reader.read_string();
+			row.hp_bar_fill_frame_name = reader.read_string();
+			row.hp_bar_tint = reader.read_u32();
 			rows.push_back(std::move(row));
 		}
 		if (!reader.is_valid() || reader.remaining() != 0)

@@ -490,10 +490,14 @@ namespace hb::shared::net
 	{
 		static constexpr auto names = std::to_array<std::string_view>(
 			{"id", "internal_name", "display_id", "positive", "physical_absorb_pct", "disguises_factions",
-			 "inverts_movement", "masks_identity"});
+			 "inverts_movement", "masks_identity", "icon_frame_name", "hp_bar_fill_frame_name", "hp_bar_tint"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 		static constexpr hb::shared::db::column_index internal_name = position_of(names, "internal_name");
 		static constexpr hb::shared::db::column_index display_id = position_of(names, "display_id");
+		static constexpr hb::shared::db::column_index icon_frame_name = position_of(names, "icon_frame_name");
+		static constexpr hb::shared::db::column_index hp_bar_fill_frame_name =
+			position_of(names, "hp_bar_fill_frame_name");
+		static constexpr hb::shared::db::column_index hp_bar_tint = position_of(names, "hp_bar_tint");
 		static constexpr hb::shared::db::column_index positive = position_of(names, "positive");
 		static constexpr hb::shared::db::column_index physical_absorb_pct = position_of(names, "physical_absorb_pct");
 		static constexpr hb::shared::db::column_index disguises_factions = position_of(names, "disguises_factions");
