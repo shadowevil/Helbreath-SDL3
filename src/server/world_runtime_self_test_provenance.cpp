@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "persistence_player.h"
 #include "persistence_provenance.h"
@@ -47,8 +48,8 @@ namespace hb::server
 		constexpr std::int64_t buyback_floor = 88500;
 		constexpr std::int64_t quarantine_floor = 8850;
 		constexpr std::int64_t flag_floor = 8860;
-		constexpr int sword_id = 990851;   // whole equipment (a one-handed weapon)
-		constexpr int trinket_id = 990852; // whole, not equipment
+		constexpr int sword_id = self_test_ids::provenance_sword_id;   // whole equipment (a one-handed weapon)
+		constexpr int trinket_id = self_test_ids::provenance_trinket_id; // whole, not equipment
 		constexpr int sword_value = 100;
 		constexpr int sword_durability = 100;
 		constexpr int shop_id = 98851;
@@ -63,7 +64,7 @@ namespace hb::server
 		constexpr std::int64_t injected_buyback_id = 88599;
 		constexpr std::int64_t injected_ground_id = 0x30FF0001;
 		constexpr std::uint32_t gold_carried = 10000;
-		constexpr int gem_id = 990853; // whole, not equipment, never held at the start
+		constexpr int gem_id = self_test_ids::provenance_gem_id; // whole, not equipment, never held at the start
 		constexpr int split_units = 3;  // a legacy whole row of this many units
 		constexpr int split_sale_value = 31; // not a multiple of split_units: the rounding stays on one row
 		constexpr std::uint64_t split_row_id = 885108;
@@ -898,7 +899,7 @@ namespace hb::server
 
 		// --- 13b. HB-0845 the review's sale: Q arrows held, N more granted but not landed, a sale of Q+N ---
 		{
-			constexpr int arrows_id = 990854;
+			constexpr int arrows_id = self_test_ids::provenance_arrows_id;
 			constexpr int arrows_stack = 100;
 			constexpr int arrows_value = 10;
 			constexpr std::uint64_t arrows_row_id = 885127;

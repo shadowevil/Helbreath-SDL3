@@ -978,6 +978,9 @@
     <ClInclude Include="world_runtime.h">
       <Filter>helbreath</Filter>
     </ClInclude>
+    <ClInclude Include="world_runtime_self_test_ids.h">
+      <Filter>helbreath\self_test</Filter>
+    </ClInclude>
     <ClInclude Include="scripts\all_scripts.h">
       <Filter>helbreath\scripts\registers</Filter>
     </ClInclude>

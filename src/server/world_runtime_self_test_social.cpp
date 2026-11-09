@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "persistence_character.h"
 #include "persistence_player.h"
@@ -42,7 +43,7 @@ namespace hb::server
 		constexpr std::int64_t bob_character = 9202;
 		constexpr std::int64_t carl_character = 9203;
 		constexpr std::int64_t tom_character = 9204;
-		constexpr std::int64_t filler_character_base = 990000; // ids no session holds, to fill a list to its cap
+		constexpr std::int64_t filler_character_base = self_test_ids::social_filler_character_base; // ids no session holds, to fill a list to its cap
 		constexpr std::uint16_t bob_level = 37;
 		constexpr std::uint16_t bob_next_level = 38;
 		constexpr std::int64_t stored_out_of_range = 7;

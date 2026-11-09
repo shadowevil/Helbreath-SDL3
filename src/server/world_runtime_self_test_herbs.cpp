@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "shared/game/direction.h"
 #include "shared/game/gameobject.h"
@@ -44,7 +45,7 @@ namespace hb::server
 		namespace game = hb::shared::game;
 		namespace net = hb::shared::net;
 
-		constexpr std::int64_t pure_map_id = 990'817;
+		constexpr std::int64_t pure_map_id = self_test_ids::herbs_pure_map_id;
 		constexpr std::uint64_t spawner_seed = 815;
 		constexpr std::uint16_t grass_tile_id = 7;
 		constexpr std::uint16_t bare_tile_id = 0;
@@ -446,7 +447,7 @@ namespace hb::server
 				          hard_only.report().cap[herb_group_index(herb_group::flower)] == 0,
 				      "herb tier: a group whose herbs are all filtered out places nothing");
 			}
-			constexpr std::int64_t rated_map = 990'817;
+			constexpr std::int64_t rated_map = self_test_ids::herbs_pure_map_id;
 			constexpr int sample_density = 50;
 			check(!herb_map_rated(herb_map_settings{.map_id = rated_map, .density = sample_density, .difficulty_tier = tier_unrated}) &&
 			          herb_map_rated(herb_map_settings{.map_id = rated_map, .density = sample_density, .difficulty_tier = tier_easy_value}),
@@ -591,11 +592,11 @@ namespace hb::server
 
 		// 8. THE RIG: Herbalism, a herb plant type, its herb and item, a weapon, a field, a player and a viewer.
 		constexpr int field_half = 4;
-		constexpr std::int64_t herb_type = 990'815;
-		constexpr std::int64_t herb_id = 990'815;
-		constexpr int herb_item_id = 990'815;
-		constexpr int weapon_item_id = 990'816;
-		constexpr std::uint64_t weapon_row_id = 990'816;
+		constexpr std::int64_t herb_type = self_test_ids::herbs_herb_type;
+		constexpr std::int64_t herb_id = self_test_ids::herbs_herb_type;
+		constexpr int herb_item_id = self_test_ids::herbs_herb_type;
+		constexpr int weapon_item_id = self_test_ids::herbs_weapon_item_id;
+		constexpr std::uint64_t weapon_row_id = self_test_ids::herbs_weapon_item_id;
 		constexpr int herb_skill = 50;
 		constexpr int herb_yield = 2;
 		constexpr int stack_max = 100;

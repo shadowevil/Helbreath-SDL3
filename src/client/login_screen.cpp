@@ -240,6 +240,7 @@ namespace hb::client
 	void login_screen::begin_cache_sync()
 	{
 		// ask for the server's ledger (HB-0796); update_cache_sync checks it and fetches only what is missing
+		m_context.content.clear_partial_transfers(); // a fresh connection: no half-received resource carries over
 		hb::shared::net::cache_ledger_request ledger_request;
 		ledger_request.locale = std::string(hb::shared::net::cache_default_locale);
 		if (m_cache_request.begin(ledger_request.serialize()))
@@ -305,6 +306,14 @@ namespace hb::client
 			{
 				const auto wanted = m_context.content.reconcile(*ledger, content_cache::ledger_phase::login);
 				m_cache_request.finish(); // server_request has no resend: the sync is a second request
+				m_cache_awaited.clear();
+				if (wanted.has_value())
+				{
+					for (const auto& asked : wanted->resources)
+					{
+						m_cache_awaited.insert(asked.resource);
+					}
+				}
 				if (wanted.has_value() && m_cache_request.begin(wanted->serialize()))
 				{
 					return;
@@ -315,9 +324,22 @@ namespace hb::client
 			if (const auto response = hb::shared::net::cache_sync_response::deserialize(incoming))
 			{
 				m_context.content.apply(*response);
-				enter_character_select();
-				return;
+				for (const auto& entry : response->resources)
+				{
+					// done once whole or refused; a chunked resource stays awaited while its buffer is open
+					if (!m_context.content.has_partial_transfer(
+							static_cast<hb::shared::net::cache_resource>(entry.resource)))
+					{
+						m_cache_awaited.erase(entry.resource);
+					}
+				}
+				continue;
 			}
+		}
+		if (m_fetching_cache && m_cache_request.active() && m_cache_awaited.empty() && !cache_received.empty())
+		{
+			enter_character_select(); // the answer is complete: every asked resource arrived or was refused
+			return;
 		}
 		if (cache_state == server_request::status::failed)
 		{

@@ -2083,10 +2083,6 @@ namespace hb::server
 		// HB-0796: answers with every resource id + hash served for the locale (chat_commands at this session's hash),
 		// and remembers the served locale for the session's cache pushes. Stateless like the sync: before OR after entry.
 		void handle_cache_ledger(client_session& session, const hb::shared::net::cache_ledger_request& request);
-		// HB-0555: one answer as several responses, each under the payload cap; a resource over the cap alone is
-		// logged and left out.
-		[[nodiscard]] static std::vector<hb::shared::net::cache_sync_response> split_cache_sync_response(
-			hb::shared::net::cache_sync_response response);
 		// Clock sync + latency probe: replies with the server's unix time, echoing the client's token so the client
 		// can match the reply and measure the round-trip.
 		void handle_server_time(client_session& session, const hb::shared::net::server_time_request& request);

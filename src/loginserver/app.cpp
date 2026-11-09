@@ -976,8 +976,16 @@ namespace hb::server::login
 			case message_id::cache_sync_request:
 				// char-select cache phase: the client validates its archetype_presets + loc_archetype copies. The
 				// login server is their authority (char-select is pre-world); it answers UNCHANGED or the fresh bytes.
-				respond<cache_sync_request>(client, received, "cache_sync_request",
-				                            [&](const auto& request) { return services.cache.handle(request); });
+				// HB-0557: an answer past the payload cap goes as several responses, a huge resource as chunks
+				route_async_request<cache_sync_request>(
+					received, "cache_sync_request",
+					[&](const auto& request)
+					{
+						for (const cache_sync_response& part : split_cache_sync_response(services.cache.handle(request)))
+						{
+							client.queue_message(part.serialize());
+						}
+					});
 				break;
 			case message_id::account_create_request:
 				respond<account_create_request>(

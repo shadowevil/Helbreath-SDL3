@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "shared/util/log.h"
 #include "shared/util/self_test.h"
@@ -205,7 +206,7 @@ namespace hb::server
 
 		// 3. PLAY TIME AND MAP TIME, on the steady clock at each flush and the close; the remainder carries.
 		{
-			constexpr std::int64_t character = 979'401;
+			constexpr std::int64_t character = self_test_ids::statistics_character;
 			constexpr std::int64_t map_a = 11;
 			constexpr std::int64_t map_b = 12;
 			constexpr std::int64_t start_ms = 1'800'000'000'000;
@@ -286,9 +287,9 @@ namespace hb::server
 		// 5. A FILE THAT CANNOT BE TRUSTED: a broken one moves aside under a free name; an unreadable one is never
 		// written over; one of an earlier character with the same id moves aside.
 		{
-			constexpr std::int64_t broken_character = 979'406;
-			constexpr std::int64_t unreadable_character = 979'405;
-			constexpr std::int64_t reused_character = 979'407;
+			constexpr std::int64_t broken_character = self_test_ids::statistics_broken_character;
+			constexpr std::int64_t unreadable_character = self_test_ids::statistics_unreadable_character;
+			constexpr std::int64_t reused_character = self_test_ids::statistics_reused_character;
 			constexpr std::int64_t reused_created_at = 2'000;
 			constexpr std::int64_t earlier_created_at = 1'000;
 			const std::filesystem::path first_broken = root / std::format("{}.broken.json", broken_character);
@@ -337,8 +338,8 @@ namespace hb::server
 		// 6. THE BOOT SWEEP: a gone character's files go, a live one's stay, a file of another name is left alone;
 		// a read that found no characters deletes nothing.
 		{
-			constexpr std::int64_t live_character = 979'402;
-			constexpr std::int64_t gone_character = 979'403;
+			constexpr std::int64_t live_character = self_test_ids::statistics_live_character;
+			constexpr std::int64_t gone_character = self_test_ids::statistics_gone_character;
 			const std::filesystem::path live_file = root / std::format("{}.json", live_character);
 			const std::filesystem::path gone_file = root / std::format("{}.json", gone_character);
 			const std::filesystem::path gone_broken = root / std::format("{}.broken3.json", gone_character);
@@ -366,11 +367,11 @@ namespace hb::server
 		// 7. THE TAPS ON A LIVE WORLD: a hit, a kill, an item use and a death, then the logout's close.
 		{
 			constexpr int field_half = 2;
-			constexpr std::int64_t character_id = 979'404;
-			constexpr std::uint32_t dummy_guid = creature_guid_base + 979'404;
+			constexpr std::int64_t character_id = self_test_ids::statistics_character_id;
+			constexpr std::uint32_t dummy_guid = creature_guid_base + self_test_ids::statistics_character_id;
 			constexpr std::uint32_t object_id_floor = 7940;
-			constexpr int potion_id = 990'794;
-			constexpr int heal_effect_id = 990'795;
+			constexpr int potion_id = self_test_ids::statistics_potion_id;
+			constexpr int heal_effect_id = self_test_ids::statistics_heal_effect_id;
 			constexpr std::uint64_t potion_row_id = 794'001;
 			constexpr std::int64_t minted_row_id_floor = 795'000;
 			constexpr int blow = 5;
@@ -659,8 +660,8 @@ namespace hb::server
 		// 9. THE VIEW: the file's lifetime plus what was handed over plus what was not, with no file read on the tick;
 		// an unreadable file still shows what this session counted.
 		{
-			constexpr std::int64_t character = 979'408;
-			constexpr std::int64_t unreadable_character = 979'409;
+			constexpr std::int64_t character = self_test_ids::statistics_character_2;
+			constexpr std::int64_t unreadable_character = self_test_ids::statistics_unreadable_character_2;
 			constexpr std::uint64_t stored_kills = 5;
 			constexpr std::uint64_t flushed_kills = 2;
 			constexpr std::uint64_t unflushed_kills = 3;
@@ -732,7 +733,7 @@ namespace hb::server
 		// per interval however often the tab opens, nothing after a close, a refused value, logout ends it.
 		{
 			constexpr int field_half = 2;
-			constexpr std::int64_t character_id = 979'410;
+			constexpr std::int64_t character_id = self_test_ids::statistics_character_id_2;
 			constexpr double opened_at = 100.0;
 			constexpr double spam_offset = 0.5;
 			constexpr int spam_requests = 3;

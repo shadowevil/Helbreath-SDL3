@@ -2930,7 +2930,12 @@ namespace hb::shared::net
 			std::uint16_t resource = 0;      // cache_resource
 			bool changed = false;            // false = the client's copy is current (bytes omitted)
 			std::uint64_t server_hash = 0;   // the authoritative hash (sent either way, for the client's record)
-			std::vector<std::uint8_t> bytes; // the canonical resource bytes (present only when changed)
+			// HB-0557: `bytes` is one CHUNK of the resource, at chunk_offset of total_size bytes (present only when
+			// changed). A resource under the cap is one chunk (offset 0, total = size). On serialize, total_size 0
+			// means "this chunk is the whole resource".
+			std::uint32_t chunk_offset = 0;
+			std::uint32_t total_size = 0;
+			std::vector<std::uint8_t> bytes;
 		};
 
 		std::vector<entry> resources; // <= max_cache_resources
@@ -2938,6 +2943,13 @@ namespace hb::shared::net
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<cache_sync_response> deserialize(const message& received);
 	};
+
+	// A resource larger than this never ships (a malformed total_size is refused past it).
+	inline constexpr std::size_t max_cache_resource_bytes = 4u * 1024u * 1024u;
+
+	// One answer as several responses, each under max_payload_size. A changed resource too big for one response goes
+	// as consecutive chunks, in offset order, each its own response; no other resource's entry sits between them.
+	[[nodiscard]] std::vector<cache_sync_response> split_cache_sync_response(cache_sync_response response);
 
 	// Server -> a connected client: a resource changed on the server; the new bytes refresh it without a handshake
 	struct cache_update

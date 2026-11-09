@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "chat_commands/chat_command_manager.h"
 #include "chat_commands/cmd_teleport.h"
@@ -13,6 +14,7 @@
 #include "shared/game/spell.h"
 #include "shared/game/spell_magnitude.h"
 #include "shared/net/protocol.h"
+#include "shared/util/hash.h"
 #include "shared/util/log.h"
 #include "shared/util/password.h"
 #include "shared/util/self_test.h"
@@ -2969,12 +2971,12 @@ namespace hb::server
 		constexpr int dummy_hp = 1000;
 		constexpr std::int64_t minted_row_id_floor = 463'000;
 		// the test's own items, far above any seeded id
-		constexpr int elvine_cape_id = 990'301;
-		constexpr int aresden_cape_id = 990'302;
-		constexpr int old_arrows_id = 990'303;
-		constexpr int new_arrows_id = 990'304;
-		constexpr int odd_ammo_id = 990'305;
-		constexpr int test_bow_id = 990'306;
+		constexpr int elvine_cape_id = self_test_ids::main_elvine_cape_id;
+		constexpr int aresden_cape_id = self_test_ids::main_aresden_cape_id;
+		constexpr int old_arrows_id = self_test_ids::main_old_arrows_id;
+		constexpr int new_arrows_id = self_test_ids::main_new_arrows_id;
+		constexpr int odd_ammo_id = self_test_ids::main_odd_ammo_id;
+		constexpr int test_bow_id = self_test_ids::main_test_bow_id;
 		constexpr int odd_ammo_sub_type = static_cast<int>(game::item_sub_type::potion); // ammunition, not arrows
 		constexpr std::uint64_t elvine_cape_row_id = 462'001;
 		constexpr std::uint64_t aresden_cape_row_id = 462'002;
@@ -3119,7 +3121,7 @@ namespace hb::server
 
 		// 1c. BINDING (HB-0502): bound items stay, even in GM mode. HB-0843: an owned uniqueness group counts the worn
 		// cape, an equipped one does not limit obtaining, and GM mode obeys both. The Aresden cape is worn here.
-		constexpr int bound_item_id = 990'307;
+		constexpr int bound_item_id = self_test_ids::main_bound_item_id;
 		constexpr std::uint64_t bound_item_row_id = 462'010;
 		constexpr int cape_owned_group = 64'001;
 		constexpr int cape_worn_group = 64'002;
@@ -3184,7 +3186,7 @@ namespace hb::server
 		const bool bound_kept = location_of(bound_item_row_id) == location_inventory;
 		std::erase_if(player.inventory, [](const net::inventory_item& row) { return row.id == bound_item_row_id; });
 		// Soulbound on equip: free in the bag, bound by the first wear.
-		constexpr int on_equip_cape_id = 990'308;
+		constexpr int on_equip_cape_id = self_test_ids::main_on_equip_cape_id;
 		constexpr std::uint64_t on_equip_cape_row_id = 462'011;
 		item_definition on_equip_cape = *rig.items.definition_of(aresden_cape_id);
 		on_equip_cape.id = on_equip_cape_id;
@@ -3399,8 +3401,8 @@ namespace hb::server
 		wear({});
 
 		// 6. ROBE AND PANTS (user rule, 2026-10-12): equipping either takes the other off, both ways.
-		constexpr int robe_id = 990'307;
-		constexpr int pants_id = 990'308;
+		constexpr int robe_id = self_test_ids::main_bound_item_id;
+		constexpr int pants_id = self_test_ids::main_on_equip_cape_id;
 		constexpr std::uint64_t robe_row_id = 462'201;
 		constexpr std::uint64_t pants_row_id = 462'202;
 		item_definition robe;
@@ -3939,7 +3941,7 @@ namespace hb::server
 
 		// BUY-ONLY: no sell, no repair and no buy-back at this vendor.
 		buyback_pool_row pooled;
-		pooled.id = 950601;
+		pooled.id = self_test_ids::main_pooled_id;
 		pooled.item_id = potion_id;
 		pooled.quantity = 1;
 		pooled.sale_value = 1;
@@ -3975,9 +3977,9 @@ namespace hb::server
 		// HB-0537: THE BUY-BACK CAP evicts the oldest (lowest sold_at, then lowest id), each removal in the unit.
 		constexpr std::int64_t first_sale_at = 1000;
 		constexpr std::int64_t later_sale_at = 2000;
-		constexpr std::int64_t tie_low_id = 950700;
-		constexpr std::int64_t tie_high_id = 950701;
-		constexpr std::int64_t newest_id = 950702;
+		constexpr std::int64_t tie_low_id = self_test_ids::main_tie_low_id;
+		constexpr std::int64_t tie_high_id = self_test_ids::main_tie_high_id;
+		constexpr std::int64_t newest_id = self_test_ids::main_newest_id;
 		const auto pooled_at = [](std::int64_t id, std::int64_t sold_at)
 		{
 			buyback_pool_row row;
@@ -4008,7 +4010,7 @@ namespace hb::server
 
 		// HB-0538: EVERY SHOP ITS OWN POOL - another shop's sale is neither shown, trimmed nor bought back here.
 		constexpr int other_shop_id = vendor_shop_id + 1;
-		constexpr std::int64_t other_sale_id = 950703;
+		constexpr std::int64_t other_sale_id = self_test_ids::main_other_sale_id;
 		buyback_pool_row elsewhere = pooled_at(other_sale_id, first_sale_at);
 		elsewhere.shop_id = other_shop_id;
 		player.buyback_pool.push_back(elsewhere);
@@ -6961,7 +6963,7 @@ namespace hb::server
 		whole.resources.push_back(net::cache_sync_response::entry{.resource = unchanged_resource});
 		check(whole.serialize().payload.size() > net::max_payload_size, "cache_sync split: the fixture is over the cap");
 
-		const std::vector<net::cache_sync_response> parts = split_cache_sync_response(whole);
+		const std::vector<net::cache_sync_response> parts = net::split_cache_sync_response(whole);
 		std::vector<std::uint16_t> seen;
 		bool all_under = parts.size() > 1;
 		bool bytes_kept = true;
@@ -6993,15 +6995,64 @@ namespace hb::server
 		check(seen == asked, "cache_sync split: every resource rides exactly once");
 		check(bytes_kept, "cache_sync split: each part round-trips with its bytes intact");
 
-		// a resource over the cap on its own is left out (logged), the rest still go
+		// HB-0557: a resource over the cap on its own rides as ordered chunks and reassembles to the same bytes
+		constexpr std::size_t oversized_bytes = net::max_payload_size * 2 + 777; // three chunks, the last short
+		constexpr std::uint16_t oversized_resource = 1;
+		std::vector<std::uint8_t> original(oversized_bytes);
+		for (std::size_t i = 0; i < original.size(); ++i)
+		{
+			original[i] = static_cast<std::uint8_t>((i * 31 + i / 251) & 0xff);
+		}
+		const std::uint64_t original_hash = hb::shared::util::fnv1a_64(std::span<const std::uint8_t>(original));
 		net::cache_sync_response oversized;
-		oversized.resources.push_back(
-			net::cache_sync_response::entry{.resource = 1, .changed = true, .bytes = std::vector<std::uint8_t>(net::max_payload_size)});
-		oversized.resources.push_back(net::cache_sync_response::entry{.resource = unchanged_resource});
-		const std::vector<net::cache_sync_response> left = split_cache_sync_response(oversized);
-		check(left.size() == 1 && left.front().resources.size() == 1 &&
-		          left.front().resources.front().resource == unchanged_resource,
-		      "cache_sync split: an over-cap resource is dropped by name, the others sent");
+		oversized.resources.push_back(net::cache_sync_response::entry{
+			.resource = unchanged_resource, .changed = false});
+		oversized.resources.push_back(net::cache_sync_response::entry{
+			.resource = oversized_resource, .changed = true, .server_hash = original_hash, .bytes = original});
+		oversized.resources.push_back(net::cache_sync_response::entry{.resource = 2, .changed = true, .bytes = {1, 2, 3}});
+		std::vector<std::uint8_t> rebuilt;
+		std::size_t chunks = 0;
+		bool chunks_in_order = true;
+		bool chunks_alone = true;
+		bool small_whole = false;
+		for (const net::cache_sync_response& part : net::split_cache_sync_response(oversized))
+		{
+			const net::message wire = part.serialize();
+			chunks_alone = chunks_alone && wire.payload.size() <= net::max_payload_size;
+			const std::optional<net::cache_sync_response> back = net::cache_sync_response::deserialize(wire);
+			if (!back.has_value())
+			{
+				chunks_in_order = false;
+				continue;
+			}
+			for (const net::cache_sync_response::entry& entry : back->resources)
+			{
+				if (entry.resource == 2)
+				{
+					small_whole = entry.chunk_offset == 0 && entry.total_size == 3 && entry.bytes.size() == 3;
+				}
+				if (entry.resource != oversized_resource)
+				{
+					continue;
+				}
+				++chunks;
+				chunks_alone = chunks_alone && back->resources.size() == 1;
+				chunks_in_order = chunks_in_order && entry.chunk_offset == rebuilt.size() && entry.total_size == oversized_bytes;
+				rebuilt.insert(rebuilt.end(), entry.bytes.begin(), entry.bytes.end());
+			}
+		}
+		check(chunks == 3 && chunks_in_order && chunks_alone,
+		      "cache_sync chunks: an over-cap resource is three ordered chunks, each its own response under the cap");
+		check(rebuilt == original && hb::shared::util::fnv1a_64(std::span<const std::uint8_t>(rebuilt)) == original_hash,
+		      "cache_sync chunks: the chunks reassemble to the original bytes and hash");
+		check(small_whole, "cache_sync chunks: a resource under the cap is one chunk, offset 0, total = size");
+
+		// a chunk past its resource's end is refused by the parser
+		net::cache_sync_response bad;
+		bad.resources.push_back(net::cache_sync_response::entry{
+			.resource = 3, .changed = true, .chunk_offset = 5, .total_size = 6, .bytes = {1, 2}});
+		check(!net::cache_sync_response::deserialize(bad.serialize()).has_value(),
+		      "cache_sync chunks: a chunk past its total_size is malformed");
 		return check.ok();
 	}
 
@@ -13615,7 +13666,7 @@ namespace hb::server
 		constexpr int short_stack = 40;
 		constexpr int stack_room = potion_stack - short_stack;
 		constexpr int gold_gain = 5000;
-		constexpr int unheld_item_id = 999'999; // a stacking item the bag holds none of
+		constexpr int unheld_item_id = self_test_ids::main_unheld_item_id; // a stacking item the bag holds none of
 		item_definition unheld_stack = potion;
 		unheld_stack.id = unheld_item_id;
 		set_limit(limit);
@@ -16528,7 +16579,7 @@ namespace hb::server
 		      "cast gear: a mana_save row that fires on_item_use is no on_cast save");
 		// HB-0840 F.9: an affixed wand adds its Mana Save affix's own effect row to the type's; in the bag nothing
 		constexpr int mana_save_affix_id = 60843;
-		constexpr int mana_save_effect_id = 908443;
+		constexpr int mana_save_effect_id = self_test_ids::main_mana_save_effect_id;
 		constexpr int affix_save = 7;
 		effect_definition mana_save_effect;
 		mana_save_effect.id = mana_save_effect_id;
@@ -17354,13 +17405,13 @@ namespace hb::server
 		constexpr std::uint32_t player_id = 87;
 		constexpr std::int64_t player_character = 187;
 		// Test-only definitions, numbered clear of any seeded item / effect id.
-		constexpr int ring_id = 990'001;
-		constexpr int suit_id = 990'002;
-		constexpr int helm_id = 990'003;
-		constexpr int boots_id = 990'004;
-		constexpr int necklace_id = 990'005;
-		constexpr int cure_id = 990'006;
-		constexpr int cure_effect_row = 990'001;
+		constexpr int ring_id = self_test_ids::main_ring_id;
+		constexpr int suit_id = self_test_ids::main_suit_id;
+		constexpr int helm_id = self_test_ids::main_helm_id;
+		constexpr int boots_id = self_test_ids::main_boots_id;
+		constexpr int necklace_id = self_test_ids::main_necklace_id;
+		constexpr int cure_id = self_test_ids::main_cure_id;
+		constexpr int cure_effect_row = self_test_ids::main_ring_id;
 		constexpr std::uint64_t first_ring = 3001;
 		constexpr std::uint64_t second_ring = 3002;
 		constexpr std::uint64_t third_ring = 3003;

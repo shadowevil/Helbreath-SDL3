@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "shared/game/affix.h"
 #include "shared/util/self_test.h"
@@ -39,11 +40,11 @@ namespace hb::server
 		constexpr int magic_item_id = 64299;
 		constexpr int pendant_item_id = 64300;
 		constexpr int second_pendant_item_id = 64301;
-		constexpr std::uint64_t fire_row_id = 919701;
-		constexpr std::uint64_t fire_second_row_id = 919702;
-		constexpr std::uint64_t magic_row_id = 919703;
-		constexpr std::uint64_t pendant_row_id = 919704;
-		constexpr std::uint64_t second_pendant_row_id = 919705;
+		constexpr std::uint64_t fire_row_id = self_test_ids::stat_absorb_fire_row_id;
+		constexpr std::uint64_t fire_second_row_id = self_test_ids::stat_absorb_fire_second_row_id;
+		constexpr std::uint64_t magic_row_id = self_test_ids::stat_absorb_magic_row_id;
+		constexpr std::uint64_t pendant_row_id = self_test_ids::stat_absorb_pendant_row_id;
+		constexpr std::uint64_t second_pendant_row_id = self_test_ids::stat_absorb_second_pendant_row_id;
 		constexpr int fire_step = 50;      // two such pieces sum 100, past the cap
 		constexpr int ice_value = 30;
 		constexpr int magic_value = 25;

@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "shared/game/affix.h"
 #include "shared/game/entity_action.h"
@@ -205,9 +206,9 @@ namespace hb::server
 		constexpr int field_half = 4;
 		constexpr std::uint32_t player_id = 0x7F000775;
 		constexpr std::int64_t player_character = 9775;
-		constexpr int sword_item_id = 990775;
-		constexpr int armor_item_id = 990776;
-		constexpr int bow_item_id = 990777;
+		constexpr int sword_item_id = self_test_ids::item_requirements_sword_item_id;
+		constexpr int armor_item_id = self_test_ids::item_requirements_armor_item_id;
+		constexpr int bow_item_id = self_test_ids::item_requirements_bow_item_id;
 		constexpr std::uint64_t sword_row_id = 0x7751;
 		constexpr std::uint64_t armor_row_id = 0x7752;
 		constexpr int heavy_str = 104;

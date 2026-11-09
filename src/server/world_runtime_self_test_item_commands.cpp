@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "persistence_player.h"
 
@@ -509,8 +510,8 @@ namespace hb::server
 		// HB-0840 F.5: /createitem --store / --affix over hand-built rows, ids past anything seeded
 		item_service& items = rig.items;
 		const int stacking_item_id = stacking->id;
-		constexpr int blade_id = 908400;
-		constexpr int storeless_id = 908401;
+		constexpr int blade_id = self_test_ids::item_commands_blade_id;
+		constexpr int storeless_id = self_test_ids::item_commands_storeless_id;
 		constexpr int sharp_id = 60840;
 		constexpr int plate_id = 60841;
 		constexpr int certain_store_id = 60840;
@@ -520,11 +521,11 @@ namespace hb::server
 		constexpr std::uint32_t affixer_object = 0x7F000124;
 		constexpr std::int64_t affixer_character = 9124;
 		constexpr int sharp_bonus = 2;
-		constexpr int sharp_effect_id = 908440;
-		constexpr int plate_effect_id = 908441;
-		constexpr int poisonous_effect_id = 908445;
-		constexpr int agile_effect_id = 908446;
-		constexpr int ancient_effect_id = 908447;
+		constexpr int sharp_effect_id = self_test_ids::item_commands_sharp_effect_id;
+		constexpr int plate_effect_id = self_test_ids::item_commands_plate_effect_id;
+		constexpr int poisonous_effect_id = self_test_ids::item_commands_poisonous_effect_id;
+		constexpr int agile_effect_id = self_test_ids::item_commands_agile_effect_id;
+		constexpr int ancient_effect_id = self_test_ids::item_commands_ancient_effect_id;
 		constexpr int poison_tick = 1;
 
 		// F.9: each test affix acts through its own effect row (ids past anything seeded)
@@ -633,7 +634,7 @@ namespace hb::server
 		          affixer.inventory.size() == static_cast<std::size_t>(bag_limit),
 		      "createitem affix: no flag grants a plain copy (D4: no roll)");
 		// E.2 (user, 2026-11-03): a bow is ranged; Poisonous is melee only, the damage and speed affixes take a bow too
-		constexpr int bow_id = 908403;
+		constexpr int bow_id = self_test_ids::item_commands_bow_id;
 		constexpr int bow_ammo = 1; // any ammo sub-type: the weapon fires something
 		constexpr int bow_poison_id = 60845;
 		constexpr int bow_agile_id = 60846;
@@ -724,7 +725,7 @@ namespace hb::server
 		}
 		constexpr int keen_id = 60842;
 		constexpr int keen_bonus = 2;
-		constexpr int keen_blade_id = 908402;
+		constexpr int keen_blade_id = self_test_ids::item_commands_keen_blade_id;
 		constexpr std::uint32_t wearer_object = 0x7F000125;
 		constexpr std::int64_t wearer_character = 9125;
 		constexpr int wearer_level = 35; // a level cap of 3 (one strike per 10 levels)
@@ -733,7 +734,7 @@ namespace hb::server
 		affix_definition keen = sharp;
 		keen.id = keen_id;
 		keen.internal_name = "hb0840_keen";
-		constexpr int keen_effect_id = 908442;
+		constexpr int keen_effect_id = self_test_ids::item_commands_keen_effect_id;
 		keen.effect_ids[0] = own_effect(keen_effect_id, game::item_effect::critical_strike_capacity, keen_bonus);
 		items.self_test_define_affix(keen);
 		item_definition keen_blade = *weapon;

@@ -1029,46 +1029,10 @@ namespace hb::server
 				entry.bytes = std::move(bytes);
 			}
 		}
-		for (const hb::shared::net::cache_sync_response& part : split_cache_sync_response(std::move(response)))
+		for (const hb::shared::net::cache_sync_response& part : hb::shared::net::split_cache_sync_response(std::move(response)))
 		{
 			session.conn.queue_message(part.serialize());
 		}
-	}
-
-	std::vector<hb::shared::net::cache_sync_response> world_runtime::split_cache_sync_response(
-		hb::shared::net::cache_sync_response response)
-	{
-		// HB-0555: a cold client asks for everything (~75 KB), past the 48 KiB cap, so the answer goes as several
-		// responses under it; the client applies each on its own.
-		using hb::shared::net::cache_sync_response;
-		const std::size_t header_bytes = cache_sync_response{}.serialize().payload.size();
-		std::vector<cache_sync_response> parts;
-		std::size_t part_bytes = 0;
-		for (cache_sync_response::entry& entry : response.resources)
-		{
-			cache_sync_response alone;
-			alone.resources.push_back(std::move(entry));
-			const std::size_t entry_bytes = alone.serialize().payload.size() - header_bytes;
-			if (header_bytes + entry_bytes > hb::shared::net::max_payload_size)
-			{
-				log::error("cache: resource {} is {} byte(s), past the {} byte payload cap on its own - it cannot be "
-				           "sent until the resource is chunked",
-				           alone.resources.front().resource, entry_bytes, hb::shared::net::max_payload_size);
-				continue;
-			}
-			if (parts.empty() || part_bytes + entry_bytes > hb::shared::net::max_payload_size)
-			{
-				parts.emplace_back();
-				part_bytes = header_bytes;
-			}
-			parts.back().resources.push_back(std::move(alone.resources.front()));
-			part_bytes += entry_bytes;
-		}
-		if (parts.empty())
-		{
-			parts.emplace_back(); // nothing to send: still answered, as before
-		}
-		return parts;
 	}
 
 	void world_runtime::handle_server_time(client_session& session,
