@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "persistence_character.h"
 #include "persistence_player.h"
@@ -38,7 +39,8 @@ namespace hb::server
 		constexpr std::uint32_t stored_uiid = 844002;
 		constexpr std::uint32_t forged_uiid = 844999;
 		constexpr std::uint32_t uiid_max = 4294967295U;
-		constexpr std::uint32_t linked_item_id = 990844; // above any seeded row; defined in the rig below
+		// above any seeded row; defined in the rig below
+		constexpr auto linked_item_id = static_cast<std::uint32_t>(self_test_ids::chat_links_linked_item_id);
 		constexpr std::uint16_t linked_affix = 3;
 		constexpr std::uint16_t linked_dye = 5;
 		constexpr std::uint16_t durability_now = 40;

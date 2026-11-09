@@ -195,6 +195,7 @@ namespace hb::server::self_test_ids
 	inline constexpr std::int64_t warehouse_offering_id_2 = 990'897;
 	inline constexpr std::int64_t warehouse_sword_id_2 = 990'971;
 	inline constexpr std::int64_t warehouse_arrows_id_2 = 990'972;
+	inline constexpr std::int64_t chat_links_linked_item_id = 998'440; // HB-0844
 
 	inline constexpr std::array all{
 		guards_staff,
@@ -381,6 +382,7 @@ namespace hb::server::self_test_ids
 		warehouse_offering_id_2,
 		warehouse_sword_id_2,
 		warehouse_arrows_id_2,
+		chat_links_linked_item_id,
 	};
 
 	[[nodiscard]] constexpr bool all_distinct()
