@@ -1147,6 +1147,45 @@ check("pick_burst_images: all when few, first/last/even when many",
       and agent_mcp.pick_burst_images(30) == [0, 10, 19, 29] and agent_mcp.pick_burst_images(5, 1) == [0])
 
 
+print("  -- HB-0718 tooling passes --")
+section_probe = rpc("tools/call", {"name": "hb_probe", "arguments": {"x": 1, "y": 2, "sections": ["render", "nope"]}})
+section_text = section_probe["result"]["content"][0]["text"]
+check("hb_probe sections implies frame_times, keeps only the named sections and lists unknown ones",
+      '"render"' in section_text and "frame_times_unknown_sections" in section_text and "nope" in section_text, section_text)
+none_probe = rpc("tools/call", {"name": "hb_probe", "arguments": {"x": 1, "y": 2, "sections": ["other"]}})
+check("hb_probe sections drops the sections that were not asked for", '"render"' not in none_probe["result"]["content"][0]["text"].split("frame_times_unknown")[0].split('"sections"')[-1],
+      none_probe)
+check("a walk wait that times out cancels the walk by default", "walk cancelled at (5,6)" in timed["result"]["content"][0]["text"], timed)
+kept = rpc("tools/call", {"name": "hb_walk_to", "arguments": {"x": 88, "y": 5, "wait": True, "timeout_ms": 500, "cancel_on_timeout": False}})
+check("cancel_on_timeout:false leaves the walk running", "cancelled" not in kept["result"]["content"][0]["text"], kept)
+mixed = {"events": [{"channel": "visual.damage", "type": "damage_number"},
+                    {"channel": "net.packet", "type": "packet_in", "data": {"message": "attack_event"}},
+                    {"channel": "net.packet", "type": "packet_in", "data": {"message": "motion_notice"}}], "raw": 3}
+check("combat keeps damage numbers and combat packets only", [e["type"] for e in agent_mcp.thin_to_combat(mixed)["events"]]
+      == ["damage_number", "packet_in"] and len(agent_mcp.thin_to_combat(mixed)["events"]) == 2, mixed)
+reuse_dir = os.path.join(SHOT_DIR, "reuse_probe")
+os.makedirs(reuse_dir, exist_ok=True)
+open(os.path.join(reuse_dir, "b_01.png"), "wb").close()
+check("burst_paths numbers around existing files, and reuses them when asked to replace",
+      agent_mcp.burst_paths(os.path.join(reuse_dir, "b.png"), 2)[0].endswith("b_01_1.png")
+      and agent_mcp.burst_paths(os.path.join(reuse_dir, "b.png"), 2, replace=True)[0].endswith("b_01.png"), reuse_dir)
+report = agent_mcp.cap_owner_report(SHOT_DIR)
+check("the cap refusal names who holds the bytes (subfolders and loose files)",
+      "Who holds it:" in report and "reuse_probe/" in report and "(loose files)" in report, report)
+shutil.rmtree(reuse_dir, ignore_errors=True)
+attempts = []
+
+
+def flaky():
+    attempts.append(1)
+    if len(attempts) < 3:
+        raise PermissionError("held")
+    return "ok"
+
+
+check("retry_io retries a held file and then succeeds", agent_mcp.retry_io(flaky) == "ok" and len(attempts) == 3, attempts)
+
+
 class stub_bridge:
     """A bridge that only knows screenshot: writes the fake PNG, for the in-process cap tests."""
     def request(self, cmd, args=None, timeout=None):

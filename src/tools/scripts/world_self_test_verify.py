@@ -67,8 +67,11 @@ def run(args) -> int:
 		log = result.log
 		if log == "":
 			raise VerifyFail(f"no worldserver.log produced in {test_dir}")
-		if "self-test FAIL" in log:
-			raise VerifyFail("one or more self-test checks failed")
+		failed_lines = [line.strip() for line in log.splitlines() if "self-test FAIL" in line]
+		if failed_lines:
+			for line in failed_lines:
+				say(f"      {line}")
+			raise VerifyFail(f"{len(failed_lines)} self-test check(s) failed (listed above; full log: {test_dir / 'worldserver.log'})")
 		if "world self-test PASSED" not in log:
 			raise VerifyFail(f"self-test did not report PASSED (exit {result.exit}); first ERROR: {vs.get_verify_first_error(log)}")
 		if not vs.test_verify_schema_exists(names.world, connection):

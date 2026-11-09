@@ -162,6 +162,12 @@ SCREENSHOT_BURST_INTERVAL_MS = 250
 SCREENSHOT_BURST_INTERVAL_MAX_MS = 10000
 SCREENSHOT_DIR_CAP_BYTES = 20 * 1024 * 1024
 SCREENSHOT_RAW_HEADROOM_BYTES = 6 * 1024 * 1024
+# A capture file is briefly held by the client's worker, a virus scanner or the indexer (Windows: PermissionError);
+# opening, moving or removing it is retried this many times, this far apart, before it counts as a failure.
+SCREENSHOT_IO_RETRIES = 8
+SCREENSHOT_IO_RETRY_S = 0.1
+# How many of the folder's biggest owners (a subfolder, or the loose files) a cap refusal lists.
+SCREENSHOT_OWNER_ROWS = 6
 
 
 def repo_root():
@@ -1016,6 +1022,9 @@ TOOLS = [
 				"y": {"type": "integer"},
 				"space": {"type": "string", "enum": ["logical", "window"], "description": "coordinate space of x,y (default logical)"},
 				"frame_times": {"type": "boolean", "description": "include the client's frame-time report (default false)"},
+				"sections": {"type": "array", "items": {"type": "string"},
+				             "description": "with frame_times: keep only these named sections of the report (e.g. ['render']); "
+				                            "an unknown name is listed in the reply. Implies frame_times"},
 				"full": {"type": "boolean", "description": "include the verbose detail blocks and draw_stats too (default false)"},
 				"draw_stats": {"type": "boolean", "description": "include the renderer's draw-call counters (default false)"},
 			},
@@ -1360,6 +1369,13 @@ TOOLS = [
 				                             "object / entity / creature / attacker / target ids)"},
 				"message_contains": {"type": "string",
 				                     "description": "only events whose message or text field (a packet name, a chat line) contains this"},
+				"combat": {"type": "boolean",
+				           "description": "combat only: visual.damage (damage_number, evade_word) plus the attack_event "
+				                          "and entity_hp packets; 'channels' still overrides the channel set. Channel "
+				                          "names: state.player, state.map, state.entity, state.entity.motion, audio.sound, "
+				                          "visual.damage, visual.effect, render.bubble, perf.frame, net.packet, chat.message, "
+				                          "ui.screen, ui.window, ui.button, client.warnings, client.errors, net.warnings, "
+				                          "net.errors (hb_journal_config lists them live)"},
 			},
 		},
 	},
@@ -1542,6 +1558,9 @@ TOOLS = [
 				"wait": {"type": "boolean", "description": "block until walk_arrived / walk_stopped (default false)"},
 				"timeout_ms": {"type": "integer", "description": "with wait: how long to wait (default 15000, "
 				                                                 "max {})".format(WAIT_FOR_MAX_MS)},
+				"cancel_on_timeout": {"type": "boolean", "description": "with wait: when the wait times out, stop the "
+				                                                        "walk where the player stands (default true), so "
+				                                                        "it cannot carry on unattended; false lets it run"},
 			},
 			"required": ["x", "y"],
 		},
@@ -2108,6 +2127,16 @@ def format_journal(result):
 	return "\n".join(lines)
 
 
+def thin_to_combat(result):
+	"""A journal reply without the packets that are not combat (everything but attack_event / entity_hp messages)."""
+	kept = [event for event in result.get("events") or []
+	        if event.get("channel") != "net.packet" or (event.get("data") or {}).get("message") in COMBAT_PACKET_MESSAGES]
+	thinned = dict(result)
+	thinned["events"] = kept
+	thinned.pop("raw", None)
+	return thinned
+
+
 def condition_query(condition, after_seq):
 	"""The journal_query arguments that find events a wait_for EVENT condition would match."""
 	args = {"after_seq": after_seq, "max": WAIT_MANY_PAGE}
@@ -2361,6 +2390,20 @@ def format_widget_extras(widget):
 	elif widget.get("selected") is not None:
 		extra += "  selected {}".format(widget["selected"])
 	return extra
+
+
+def filter_frame_sections(result, wanted):
+	"""A probe reply whose frame_times.sections holds only the `wanted` names; (reply, names that do not exist)."""
+	report = result["frame_times"]
+	sections = report.get("sections")
+	if not isinstance(sections, dict):
+		return result, []
+	wanted = [str(name) for name in wanted] if isinstance(wanted, list) else [str(wanted)]
+	kept = dict(report)
+	kept["sections"] = {name: value for name, value in sections.items() if name in wanted}
+	filtered = dict(result)
+	filtered["frame_times"] = kept
+	return filtered, [name for name in wanted if name not in sections]
 
 
 def compact_probe(result):
@@ -2710,12 +2753,25 @@ def sweep_late_captures():
 				pass
 
 
+def retry_io(action):
+	"""Run a file action, retrying a PermissionError (a file another process still holds) a few times."""
+	for attempt in range(SCREENSHOT_IO_RETRIES):
+		try:
+			return action()
+		except PermissionError:
+			if attempt == SCREENSHOT_IO_RETRIES - 1:
+				raise
+			time.sleep(SCREENSHOT_IO_RETRY_S)
+
+
 def process_capture(raw_path, out_path, options, client_cropped=False):
 	"""Crop, Lanczos-shrink and re-encode a raw PNG capture into `out_path`. Returns (summary, error).
 	`client_cropped`: the client already cut the region, so the raw capture IS the crop."""
 	try:
-		with Image.open(raw_path) as opened:
-			picture = opened.copy()
+		def read_raw():
+			with Image.open(raw_path) as opened:
+				return opened.copy()
+		picture = retry_io(read_raw)
 	except (OSError, ValueError) as error:
 		return None, "could not read the capture to process it: {}".format(error)
 	full = picture.size
@@ -2767,13 +2823,13 @@ def capture_one(target, options, shot_path):
 			summary = " [{}]".format(detail)
 		else:
 			try:
-				os.replace(raw_path, shot_path)  # only now does the caller's target change
+				retry_io(lambda: os.replace(raw_path, shot_path))  # only now does the caller's target change
 			except OSError as move_error:
 				return None, "", "could not move the capture to {}: {}".format(shot_path, move_error)
 	finally:
 		for leftover in (raw_path, raw_path + SCREENSHOT_FAILED_SUFFIX):
 			try:
-				os.remove(leftover)
+				retry_io(lambda: os.remove(leftover))
 			except OSError:
 				pass
 	return saved, summary, None
@@ -2798,14 +2854,41 @@ def screenshot_cap_bytes():
 		return SCREENSHOT_DIR_CAP_BYTES
 
 
-def burst_paths(shot_path, count):
-	"""The N files of a burst: the chosen path or name with _01, _02, ... before the extension (none existing)."""
+def cap_owner_report(shot_dir):
+	"""Who holds the screenshots folder's bytes, biggest first: each subfolder (an agent's own, via a relative 'path'
+	such as 'test/x.png') and the loose files at the top, with size, file count and age. Text for a refusal."""
+	now = time.time()
+	owners = {}
+	for base, _dirs, names in os.walk(shot_dir):
+		relative = os.path.relpath(base, shot_dir)
+		owner = "(loose files)" if relative == "." else relative.split(os.sep)[0] + "/"
+		for name in names:
+			try:
+				info = os.stat(os.path.join(base, name))
+			except OSError:
+				continue
+			row = owners.setdefault(owner, {"bytes": 0, "files": 0, "newest": 0.0, "biggest": ("", 0)})
+			row["bytes"] += info.st_size
+			row["files"] += 1
+			row["newest"] = max(row["newest"], info.st_mtime)
+			if info.st_size > row["biggest"][1]:
+				row["biggest"] = (name, info.st_size)
+	ranked = sorted(owners.items(), key=lambda item: -item[1]["bytes"])[:SCREENSHOT_OWNER_ROWS]
+	lines = ["  {:<16} {:>6.1f} MB, {} files, newest {:.0f} min old, biggest {} ({:.1f} MB)".format(
+		owner, row["bytes"] / 1048576.0, row["files"], (now - row["newest"]) / 60.0, row["biggest"][0],
+		row["biggest"][1] / 1048576.0) for owner, row in ranked]
+	return "Who holds it:\n" + "\n".join(lines) + "\n(give each agent its own subfolder with path 'role/name.png' so its files can be pruned by owner)"
+
+
+def burst_paths(shot_path, count, replace=False):
+	"""The N files of a burst: the chosen path or name with _01, _02, ... before the extension. By default none
+	existing (a numbered copy); `replace` (an explicit 'path', which the single shot also replaces) reuses the names."""
 	stem, extension = os.path.splitext(shot_path)
 	paths = []
 	for number in range(1, count + 1):
 		candidate = "{}_{:02d}{}".format(stem, number, extension)
 		suffix = 1
-		while os.path.exists(candidate) or candidate in paths:
+		while (os.path.exists(candidate) and not replace) or candidate in paths:
 			candidate = "{}_{:02d}_{}{}".format(stem, number, suffix, extension)
 			suffix += 1
 		paths.append(candidate)
@@ -2833,8 +2916,9 @@ def capture_burst(target, options, shot_path, shot_dir):
 	used = folder_bytes(shot_dir) if capped else 0
 	if capped and used + SCREENSHOT_RAW_HEADROOM_BYTES > cap:
 		return tool_error("hb_screenshot burst REFUSED: {} holds {:.1f} MB of its {:.0f} MB cap, with no room for a "
-		                  "capture - prune it (only your own shots) first".format(shot_dir, used / 1048576.0, cap / 1048576.0))
-	paths = burst_paths(shot_path, count)
+		                  "capture - prune it (only your own shots) first.\n{}".format(
+			shot_dir, used / 1048576.0, cap / 1048576.0, cap_owner_report(shot_dir)))
+	paths = burst_paths(shot_path, count, replace=bool(options["path"]))
 	started = time.monotonic()
 	rows = []
 	written = 0
@@ -2859,8 +2943,8 @@ def capture_burst(target, options, shot_path, shot_dir):
 				pass
 			return tool_error("hb_screenshot burst REFUSED: {} frames of {:.2f} MB would need {:.1f} MB and {} holds "
 			                  "{:.1f} of its {:.0f} MB cap. Use format jpg, a scale or a region, or fewer frames. "
-			                  "(Nothing was kept.)".format(count, size / 1048576.0, size * count / 1048576.0, shot_dir,
-			                                                used / 1048576.0, cap / 1048576.0))
+			                  "(Nothing was kept.)\n{}".format(count, size / 1048576.0, size * count / 1048576.0, shot_dir,
+			                                                  used / 1048576.0, cap / 1048576.0, cap_owner_report(shot_dir)))
 	took_ms = int((time.monotonic() - started) * 1000)
 	text = "{}burst of {}: {} files, {:.2f} MB, {} ms (interval {} ms)\n{}".format(
 		label(target), count, len(rows), written / 1048576.0, took_ms, options["interval_ms"], burst_listing(rows))
@@ -2994,7 +3078,11 @@ def canonical_key_name(name):
 
 
 JOURNAL_DRAIN_KEYS = ("client", "channels", "types", "exclude_types", "max", "limit", "from_ms", "to_ms", "after_seq",
-                      "before_seq", "object_id", "message_contains")
+                      "before_seq", "object_id", "message_contains", "combat")
+# hb_journal_drain combat:true: the damage numbers and the combat packets only (HB-0724). The packet channel is
+# read whole and thinned here, because the client's filter cannot say "this channel, these messages".
+COMBAT_CHANNELS = ["visual.damage", "net.packet"]
+COMBAT_PACKET_MESSAGES = ("attack_event", "entity_hp")
 # Where a caller tends to put a journal argument that belongs under another name.
 JOURNAL_DRAIN_HINTS = {
 	"from": "from_ms", "to": "to_ms", "since": "after_seq", "after": "after_seq", "before": "before_seq",
@@ -3006,7 +3094,7 @@ WORLD_TOOL_KEYS = {
 	"hb_entities": ("client", "kinds", "radius", "max", "on_screen", "raw"),
 	"hb_click_entity": ("client", "object_id", "right", "shift", "ctrl"),
 	"hb_tile_to_screen": ("client", "x", "y", "raw"),
-	"hb_walk_to": ("client", "x", "y", "wait", "timeout_ms"),
+	"hb_walk_to": ("client", "x", "y", "wait", "timeout_ms", "cancel_on_timeout"),
 	"hb_set_time_of_day": ("client", "t01"),
 	"hb_set_audio": ("client", "master_muted", "master", "music", "effects", "persist"),
 	"hb_light_clock": ("client", "seconds"),
@@ -4440,6 +4528,18 @@ def run_cast_at(arguments, target):
 	return {"content": text_content("\n".join(body))}
 
 
+def cancel_walk(target):
+	"""Stop a walk that outlived its wait: order a walk to the tile the player stands on. Text to append to the result."""
+	probe, error = require_bridge(target, "probe_point", {"x": 0, "y": 0})
+	tile = ((probe or {}).get("detail") or {}).get("player_tile") if not error else None
+	if not tile:
+		return " (walk NOT cancelled: the player's tile could not be read{})".format(": " + error if error else "")
+	_stopped, error = require_bridge(target, "walk_to", {"x": int(tile[0]), "y": int(tile[1])})
+	if error:
+		return " (walk NOT cancelled: {})".format(error)
+	return " (walk cancelled at ({},{}))".format(tile[0], tile[1])
+
+
 def run_walk_to(arguments, target):
 	"""walk_to, optionally waiting for this goal's walk_arrived / walk_stopped (registered BEFORE the order)."""
 	x, y = parse_int(arguments["x"]), parse_int(arguments["y"])
@@ -4473,6 +4573,8 @@ def run_walk_to(arguments, target):
 	ended = {"event": matched.get("event")} if result.get("satisfied") else {}
 	waited_ms = int((time.monotonic() - started) * 1000)
 	text = format_walk_to(reply, ended, waited_ms)
+	if not ended and arguments.get("cancel_on_timeout", True):
+		text += cancel_walk(target)
 	# a stop or a timeout is a RESULT, not an error: the text says which
 	return {"content": text_content(label(target) + text)}
 
@@ -4674,9 +4776,13 @@ def dispatch_tool(name, arguments, target=None):
 		for key in ("types", "exclude_types"):
 			if arguments.get(key):
 				args[key] = [str(item) for item in arguments[key]]
+		if arguments.get("combat"):
+			args.setdefault("channels", list(COMBAT_CHANNELS))
 		result, error = require_bridge(target, "journal_query", args)
 		if error:
 			return tool_error(error)
+		if arguments.get("combat"):
+			result = thin_to_combat(result)
 		return {"content": text_content(headed(target, format_journal(result)))}
 
 	if name == "hb_journal_config":
@@ -4764,8 +4870,13 @@ def dispatch_tool(name, arguments, target=None):
 			return tool_error(error)
 		# Compact by default: the client appends its whole frame-time report to EVERY probe (dozens of
 		# lines) and a probe is called many times a run. frame_times:true brings it back.
-		if not arguments.get("frame_times"):
+		wanted_sections = arguments.get("sections")
+		if not (arguments.get("frame_times") or wanted_sections):
 			result = {key: value for key, value in result.items() if key != "frame_times"}
+		elif wanted_sections and isinstance(result.get("frame_times"), dict):
+			result, unknown_sections = filter_frame_sections(result, wanted_sections)
+			if unknown_sections:
+				result["frame_times_unknown_sections"] = unknown_sections
 		# HB-0698: the draw-call counters are ~2 KB a probe; only draw_stats:true or full:true brings them back.
 		if not (arguments.get("draw_stats") or arguments.get("full")):
 			result = {key: value for key, value in result.items() if key != "draw_stats"}

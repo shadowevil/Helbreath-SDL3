@@ -85,6 +85,13 @@ def _checked_name(name):
 	return name
 
 
+def entered_world_ever(name):
+	"""True when the world log holds a 'player entered' record for the character (the whole log, from its start)."""
+	whole_log = server_logs.log_watch(common.world_log_path)
+	whole_log.offset = 0
+	return bool(server_logs.entered_since(whole_log, name))
+
+
 def logout_proof_around(action, proof_file, name, timeout_s=server_logs.logout_save_wait_s, db_config=None):
 	"""Run `action()` (a logout, switch or quit); with `proof_file`, wait for `name`'s logout save in the world
 	log and write the proof there (under .claude/scratch/). The log watch is marked BEFORE the action, and the file
@@ -101,6 +108,12 @@ def logout_proof_around(action, proof_file, name, timeout_s=server_logs.logout_s
 		row = character_row(db_connection(db_config), name)
 		if row is None:
 			raise common.flow_error("no character {!r} in hb_player".format(name))
+		if not server_logs.logout_save(watch.records(), row["id"]) and not entered_world_ever(name):
+			# a character that never entered the world has no logout save to wait for (and no position to protect)
+			result["logout_proof"] = None
+			result["logout_proof_skipped"] = "{!r} never entered the world (no 'player entered' in the world log), so " \
+			                                 "no logout save exists".format(name)
+			return result
 		proof = server_logs.wait_logout_saved(watch, row["id"], timeout_s)
 		common.write_json_file(proof_file, proof)
 		result["logout_proof"] = proof
@@ -199,10 +212,14 @@ def write_position(db, ident, name, map_ref, x, y, direction=None, logout_proof=
 		raise common.flow_error("refused: {!r} entered the world after its logout save: {}".format(
 			name, reentered[-1]["line"]))
 	current = read_position(db, name)
-	logged = (logout_proof["map"], logout_proof["x"], logout_proof["y"], logout_proof["direction"])
-	if (current["map"], current["x"], current["y"], current["direction"]) != logged:
+	# The world log names the map by id ('1'), the row holds an id too, and a caller's proof may carry the name
+	# ('default'): both sides are resolved to the hb_world map id before they are compared.
+	logged_map_id, _ = map_id(db, logout_proof["map"])
+	logged = (logged_map_id, logout_proof["x"], logout_proof["y"], logout_proof["direction"])
+	if (current["map_id"], current["x"], current["y"], current["direction"]) != logged:
 		raise common.flow_error("refused: the row {} does not equal the logged logout save {}".format(
-			(current["map"], current["x"], current["y"], current["direction"]), logged))
+			(current["map"], current["x"], current["y"], current["direction"]),
+			(logout_proof["map"], logout_proof["x"], logout_proof["y"], logout_proof["direction"])))
 	# 3. a snapshot first
 	if snapshot_set:
 		check_snapshot(snapshot_set)
