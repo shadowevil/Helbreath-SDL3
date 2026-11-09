@@ -1,7 +1,7 @@
 {
   "id": "HB-0706",
   "summary": "hb_cast_at fails 72%: stale object ids; resolve target at call time",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -12,9 +12,11 @@
   ],
   "author": "pm",
   "created": "2026-10-20T20:52:24Z",
-  "updated": "2026-10-21T02:25:44Z",
+  "updated": "2026-11-09T05:13:28Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "2072de91"
+    ],
     "files": [],
     "tickets": []
   },

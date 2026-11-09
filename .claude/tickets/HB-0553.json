@@ -1,7 +1,7 @@
 {
   "id": "HB-0553",
   "summary": "db_migrate_verify skips the world content hash header check",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "sql",
   "target_patch": "next",
@@ -13,9 +13,11 @@
   ],
   "author": "pm",
   "created": "2026-10-14T15:57:31Z",
-  "updated": "2026-11-03T06:17:29Z",
+  "updated": "2026-11-09T05:13:29Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "2072de91"
+    ],
     "files": [],
     "tickets": [
       "HB-0468"

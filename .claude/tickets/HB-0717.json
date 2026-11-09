@@ -1,7 +1,7 @@
 {
   "id": "HB-0717",
   "summary": "Water pass follow-ups: failure latches, edge foam, map edge, cache cap",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "backlog",
@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-10-22T05:04:05Z",
-  "updated": "2026-11-03T06:17:30Z",
+  "updated": "2026-11-09T05:00:13Z",
   "links": {
     "commits": [],
     "files": [],

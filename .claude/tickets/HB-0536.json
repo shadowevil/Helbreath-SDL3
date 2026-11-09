@@ -1,7 +1,7 @@
 {
   "id": "HB-0536",
   "summary": "Bag overflow past the ceiling goes to mail (after mail lands)",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-10-14T14:08:22Z",
-  "updated": "2026-11-09T04:56:38Z",
+  "updated": "2026-11-09T05:00:12Z",
   "links": {
     "commits": [],
     "files": [],

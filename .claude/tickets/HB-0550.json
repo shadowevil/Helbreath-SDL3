@@ -1,7 +1,7 @@
 {
   "id": "HB-0550",
   "summary": "Login password queue: per-IP fairness and extra count query",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-10-14T15:51:55Z",
-  "updated": "2026-11-09T04:56:40Z",
+  "updated": "2026-11-09T05:00:11Z",
   "links": {
     "commits": [],
     "files": [

@@ -1,7 +1,7 @@
 {
   "id": "HB-0697",
   "summary": "hb_find: add it, or say in the schemas that hb_widgets / hb_entities do that job",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -12,9 +12,11 @@
   ],
   "author": "user",
   "created": "2026-10-20T19:31:26Z",
-  "updated": "2026-10-21T02:25:42Z",
+  "updated": "2026-11-09T05:13:27Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "2072de91"
+    ],
     "files": [],
     "tickets": []
   },

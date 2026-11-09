@@ -1,7 +1,7 @@
 {
   "id": "HB-0684",
   "summary": "Dye cannot target a worn item in the Character window",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -13,7 +13,7 @@
   ],
   "author": "pm",
   "created": "2026-10-20T15:46:23Z",
-  "updated": "2026-11-03T06:17:31Z",
+  "updated": "2026-11-09T05:00:12Z",
   "links": {
     "commits": [],
     "files": [],

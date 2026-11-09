@@ -1,7 +1,7 @@
 {
   "id": "HB-0439",
   "summary": "Pendant to pet pairing and tier balance (discussion)",
-  "status": "blocked",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -12,9 +12,11 @@
   ],
   "author": "pm",
   "created": "2026-10-09T19:25:02Z",
-  "updated": "2026-11-09T04:56:37Z",
+  "updated": "2026-11-09T05:00:10Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "22405762"
+    ],
     "files": [],
     "tickets": [
       "HB-0434"

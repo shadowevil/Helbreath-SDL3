@@ -1,7 +1,7 @@
 {
   "id": "HB-0847",
   "summary": "Valuable-drop gate before a creature drop rolls an affix store (1999 parity)",
-  "status": "open",
+  "status": "done",
   "severity": "high",
   "owner_area": "server",
   "target_patch": "next",
@@ -13,9 +13,11 @@
   ],
   "author": "pm",
   "created": "2026-11-03T22:21:10Z",
-  "updated": "2026-11-09T04:56:38Z",
+  "updated": "2026-11-09T05:00:10Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "22405762"
+    ],
     "files": [],
     "tickets": [],
     "relates_to": [

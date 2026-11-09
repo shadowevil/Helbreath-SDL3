@@ -13,7 +13,7 @@
   ],
   "author": "pm",
   "created": "2026-10-22T05:12:31Z",
-  "updated": "2026-11-03T06:17:30Z",
+  "updated": "2026-11-09T05:13:24Z",
   "links": {
     "commits": [],
     "files": [],
@@ -27,6 +27,11 @@
       "author": "pm",
       "at": "2026-11-03T06:17:30Z",
       "body": "Ticket audit 2026-11-03: partly out of date - from_ms/to_ms windows now exist on a probe (agent_mcp.py:1285, 1322); the other gaps remain."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T05:13:23Z",
+      "body": "PM audit 2026-11-08 (ticket sweep, tools agent read): already fixed - frame_times from_ms/to_ms, hb_set_god (survival mode), tool argument names in the schemas. Remaining, worked as one tooling pass in wave 2 (no separate tickets):\n- hb_screenshot cap refusal names the owning files (or per-agent subfolders); burst `_1` copies; `.raw_*.png` permission denied.\n- write_position for pool characters: map id -> name, missing created flags.\n- hb_walk_to wait:true timeout cancels the walk.\n- hb_probe frame_times `sections:[...]` filter (HB-0721 item 4).\n- hb_widgets ids for dropdown option rows.\n- hb_journal_drain combat-only filter and channel-name list.\n- hb_entities creature HP; player facing in hb_get_state / probe.\n- hb_flow: logout with proof for a never-entered character; position-read --identity.\n- world_self_test_verify.py prints FAIL lines.\n- bridge: place a test character; close the minimap and windows.\n- locate ambient fish; crops upscale.\n- playbook notes: new tools need a session restart and are not batchable; /to whisper syntax; crop burst timing; hb_set_god in bot test agents' tool lists."
     }
   ]
 }

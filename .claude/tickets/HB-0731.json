@@ -1,7 +1,7 @@
 {
   "id": "HB-0731",
   "summary": "Tell the player when the world and login servers disagree on hb_schema",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "backlog",
@@ -13,9 +13,11 @@
   ],
   "author": "pm",
   "created": "2026-10-23T12:00:32Z",
-  "updated": "2026-11-09T04:56:40Z",
+  "updated": "2026-11-09T05:13:30Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "2072de91"
+    ],
     "files": [],
     "tickets": []
   },
