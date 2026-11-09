@@ -1,7 +1,7 @@
 {
   "id": "HB-0801",
   "summary": "Some poisonous creatures do not show their poison effect",
-  "status": "in_progress",
+  "status": "wont_do",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -13,11 +13,18 @@
   ],
   "author": "user",
   "created": "2026-10-30T21:32:25Z",
-  "updated": "2026-11-09T07:06:21Z",
+  "updated": "2026-11-09T07:35:57Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User 2026-10-30: \"look at why some poisonous creatures don't show their poisonous effect\".\n\nSome creatures that poison do not show their poison effect, while others do. Not yet investigated: whether the poison is applied at all (server) and only the visual is missing (client), or whether those creatures never apply it.\n\nInvestigate first:\n- which creatures carry poison in hb_world, and which of them show the effect in game;\n- for the ones that do not: is the poison status sent on the wire, and does the client draw it (the creature's own poison visual and/or the poisoned player's status effect);\n- compare a working creature against a failing one end to end.\n\nDone when: the cause is named with evidence for each failing creature, and the fix (or follow-up ticket) is identified.\n"
+  "body": "User 2026-10-30: \"look at why some poisonous creatures don't show their poisonous effect\".\n\nSome creatures that poison do not show their poison effect, while others do. Not yet investigated: whether the poison is applied at all (server) and only the visual is missing (client), or whether those creatures never apply it.\n\nInvestigate first:\n- which creatures carry poison in hb_world, and which of them show the effect in game;\n- for the ones that do not: is the poison status sent on the wire, and does the client draw it (the creature's own poison visual and/or the poisoned player's status effect);\n- compare a working creature against a failing one end to end.\n\nDone when: the cause is named with evidence for each failing creature, and the fix (or follow-up ticket) is identified.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T07:35:57Z",
+      "body": "User decision 2026-11-09 (ticket sweep): \"Working as intended\". Finding (server agent, read-only): only two scripts poison - poisonous (poisons the melee attacker, shows poisonous_aura status 19) and venomous (poisons the victim after its own blow, no aura, only the Venomous subtitle); both are per-spawn entity modifiers rolled at creatures.modifier_chance_percent (5-35%), no creature is poisonous by type. Closed."
+    }
+  ]
 }

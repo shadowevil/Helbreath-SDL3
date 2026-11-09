@@ -2,6 +2,7 @@
 
 ### SQL
 **Added**
+- `drop_table_entries.chance` DECIMAL(5,4) (0 < chance <= 1, nullable until the next baseline) with UNIQUE (`drop_table_id`, `item_id`); world migration `0219_drop_table_chances.sql` states all 178 fishing, mining and wood chances, within about 0.4 points of the old odds, the most common entry of each table at 1.0. `drop_tables.rolls`, `drop_table_entries.weight` and `always_drops` are retired and unread (baselines 0162 / 0201 still write them); DEV needs one `--allow-destructive-schema` boot (HB-0841).
 - World migration `0217_gm_kill_command.sql`: chat command 22 `/kill` (GM, role 50) with its required `--radius` flag parameter (uint, 1-40) and five enUS texts (HB-0882).
 
 **Changed**
@@ -17,6 +18,7 @@
 - Bag overflow at entry (`mail_bag_overflow` / `revert_bag_overflow`, end of `finish_mail_load`): rows past the 1.5x slot ceiling, newest first, go out in system letters of up to 5, one atomic unit per letter with `on_refused`; uiids and provenance kept; currency, bound, frozen and ledger-uncovered rows stay (HB-0536).
 
 **Changed**
+- Fishing, mining and wood drop tables roll rarest first through `drop_list_catalog::make_list` / `roll` (one roll code for every drop); a table grants at most one stack (HB-0841).
 - A summon's kill on a creature credits its present, living summoner in full (experience, kill statistics, drops, hooks); a summon's blow, miss or affliction on a player is judged as its summoner's (aggression mark, murder / PK brand) via `summoner_standing_in`; a dead summoner gets neither (HB-0431).
 
 ### Client

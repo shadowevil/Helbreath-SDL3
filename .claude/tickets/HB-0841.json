@@ -1,7 +1,7 @@
 {
   "id": "HB-0841",
   "summary": "Existing drop tables (fishing, resources) move to the rarest-first chance roll rule",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -12,9 +12,11 @@
   ],
   "author": "pm",
   "created": "2026-11-03T12:17:35Z",
-  "updated": "2026-11-09T07:06:20Z",
+  "updated": "2026-11-09T07:42:08Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "d24e1740"
+    ],
     "files": [],
     "tickets": []
   },
