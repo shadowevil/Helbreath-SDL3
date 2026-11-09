@@ -287,8 +287,10 @@ namespace hb::server
 			return 0;
 		}
 		write_unit unit = atomic_unit(unit_world_control_grant);
+		const bag_mark before = mark_bag(*session); // HB-0845: a refused grant leaves the bag
 		const std::int64_t granted = grant_gold(*session, amount, gold_source::granted, unit);
 		ledger_mint(unit, bag_of(character_id), m_items.gold_item_id(), granted, ledger_source::gm_command); // HB-0887
+		undo_bag_on_refusal(unit, *session, before);
 		enqueue_player_unit(session->character_id, std::move(unit));
 		send_inventory_snapshot(*session);
 		return granted;
@@ -432,6 +434,7 @@ namespace hb::server
 			}
 			write_unit unit = atomic_unit(unit_world_control_grant);
 			const hb::shared::util::unix_seconds now = hb::shared::util::now_unix_seconds();
+			const bag_mark marked = mark_bag(*session); // HB-0845: a refused grant leaves the bag
 			if (intake.topped_up > 0)
 			{
 				granted = grant_item(*session, *def, intake.topped_up, def->max_durability, m_item_ids, now, unit,
@@ -441,6 +444,7 @@ namespace hb::server
 			granted += mint_item_rows(*session, *def, intake.minted, intake.new_rows, def->max_durability, m_item_ids,
 			                          now, unit, item_origin::granted, false, 0, std::nullopt, identity);
 			ledger_mint(unit, bag_of(character_id), item_id, granted, ledger_source::gm_command); // HB-0887
+			undo_bag_on_refusal(unit, *session, marked);
 			enqueue_player_unit(session->character_id, std::move(unit));
 			send_inventory_snapshot(*session);
 		}
@@ -469,6 +473,7 @@ namespace hb::server
 		}
 		write_unit unit = atomic_unit(unit_world_control_grant);
 		const hb::shared::util::unix_seconds now = hb::shared::util::now_unix_seconds();
+		const bag_mark marked = mark_bag(*session); // HB-0845: a refused grant leaves the bag
 		constexpr int one_copy = 1;
 		int granted = 0;
 		for (int copy = 0; copy < intake.minted; ++copy)
@@ -488,6 +493,7 @@ namespace hb::server
 			}
 			granted += minted;
 		}
+		undo_bag_on_refusal(unit, *session, marked);
 		enqueue_player_unit(session->character_id, std::move(unit));
 		send_inventory_snapshot(*session);
 		collect_row_changes(before, before_uiids, session->inventory, item_id, rows);
@@ -513,6 +519,7 @@ namespace hb::server
 		const std::unordered_map<std::uint64_t, std::int64_t> before = row_quantities(session->inventory, item_id);
 		const std::unordered_map<std::uint64_t, std::uint32_t> before_uiids = row_uiids(session->inventory, item_id);
 		write_unit unit = atomic_unit(unit_item_remove);
+		const bag_mark marked = mark_bag(*session); // HB-0845: a refused removal gives the rows back
 		std::int64_t removed = 0;
 		bool worn_left = false;
 		if (static_cast<item_type>(def->item_type) == item_type::currency)
@@ -567,6 +574,7 @@ namespace hb::server
 		{
 			return 0;
 		}
+		undo_bag_on_refusal(unit, *session, marked);
 		enqueue_player_unit(session->character_id, std::move(unit));
 		send_inventory_snapshot(*session);
 		if (worn_left)

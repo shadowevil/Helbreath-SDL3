@@ -404,10 +404,12 @@ namespace hb::server
 		write_unit unit = atomic_unit(unit_fishing_catch);
 		item_identity identity; // HB-0885: caught by this angler
 		identity.creation = {.kind = item_origin_kind::fishing, .maker = session.character_id};
+		const bag_mark before = mark_bag(session); // HB-0845: a refused catch leaves the bag
 		const int caught = grant_item(session, *def, 1, def->max_durability, m_item_ids,
 		                              hb::shared::util::now_unix_seconds(), unit, item_origin::granted, false, 0,
 		                              std::nullopt, identity);
 		ledger_mint(unit, bag_of(session.character_id), def->id, caught, ledger_source::fishing); // HB-0887
+		undo_bag_on_refusal(unit, session, before);
 		enqueue_player_unit(session.character_id, std::move(unit));
 		// HB-0794: the fish as a catch and as a gathered item.
 		m_statistics.add(session.character_id, statistic::fishing_catches);

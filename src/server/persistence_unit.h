@@ -95,6 +95,12 @@ namespace hb::server
 		std::int64_t holder_id = 0;
 		std::int64_t item_id = 0;
 		std::int64_t delta = 0;
+		// HB-0891: a reused id's burn records the row's write time before it (nullopt = an opening row), so a refusal
+		// puts the row back with that time, never with now.
+		bool stamp_kept = false;
+		std::optional<std::int64_t> stamp_before;
+		// HB-0891: a settle adopting a kept-time key; its token, cleared by a refusal (0 = none).
+		std::uint64_t stamp_settle = 0;
 	};
 
 	// One or more statements the tick enqueues together. An ATOMIC unit lands whole in one transaction or not
@@ -111,6 +117,11 @@ namespace hb::server
 		persistence_completion on_refused;
 		// HB-0887: the ledger postings in `ops`; on a refusal the worker's ledger hook reverts them before on_refused.
 		std::vector<ledger_delta> ledger;
+		// HB-0845: the characters whose rows it writes (as enqueued), named when a shutdown drops it unsaved.
+		std::vector<std::int64_t> characters;
+		// HB-0845: it adds to a bag and a refusal takes that back, so no item of its characters may leave until it has
+		// landed or been put back (the world holds them behind it; items_may_leave).
+		bool holds_items = false;
 	};
 
 	// HB-0887: the tick's handler for a refused unit's ledger postings.

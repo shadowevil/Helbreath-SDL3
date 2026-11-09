@@ -439,6 +439,12 @@ namespace hb::server
 			send_inventory_snapshot(session); // the client puts the item back
 			return;
 		}
+		if (economy_paused(session, "drop")) // HB-0845
+		{
+			send_action_notice(session, hb::shared::net::notice_code::try_again_later);
+			send_inventory_snapshot(session); // the client puts the item back
+			return;
+		}
 		// Any owned item may be dropped, equipped ones included (the slot is freed implicitly).
 		const auto found = find_inventory_item(session, request.row_id);
 		if (found == session.inventory.end())
@@ -581,6 +587,13 @@ namespace hb::server
 		namespace game = hb::shared::game;
 		const int px = x;
 		const int py = y;
+		// HB-0845: the hand pickup and Possession alike wait while the database is out of reach
+		if (economy_paused(session, "pickup"))
+		{
+			detail = "the database is out of reach";
+			send_action_notice(session, hb::shared::net::notice_code::try_again_later);
+			return false;
+		}
 
 		// re-resolve the TOP (highest z) item on the named tile
 		ground_item* top = nullptr;
@@ -730,11 +743,14 @@ namespace hb::server
 		const std::int64_t taker = session.character_id;
 		unit.on_refused = [runtime, taker, original, bag_before]()
 		{
+			const bag_mark corrected_from = runtime->mark_bag_of(taker);
 			write_unit fix = atomic_unit(unit_pickup);
 			runtime->withdraw_granted_rows(taker, original.item_id, bag_before, fix);
 			runtime->restore_ground_copy(original);
+			runtime->guard_correction(fix, corrected_from); // HB-0845
 			runtime->enqueue_player_unit(taker, std::move(fix));
 		};
+		unit.holds_items = true; // HB-0845: nothing picked up leaves the bag before the pickup lands
 		if (picked_whole && taken > 0)
 		{
 			watch_handoff(unit, picked_uiid); // after the undo: it runs first, then the verdict reads

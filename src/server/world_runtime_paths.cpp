@@ -81,8 +81,26 @@ namespace hb::server
 		{
 			return true;
 		}
-		log::info("paths: character {} {} refused - a starter grant is still being written", session.character_id, what);
+		log::info("items: character {} {} refused - a unit that added to its bag is still being written",
+		          session.character_id, what);
 		return false;
+	}
+
+	void world_runtime::hold_unit_characters(const std::vector<std::int64_t>& characters)
+	{
+#ifdef DEF_CLAUDE_TESTING
+		if (m_self_test_units_settle_at_once)
+		{
+			return;
+		}
+#endif
+		for (const std::int64_t character_id : characters)
+		{
+			if (client_session* session = find_session_by_character(character_id))
+			{
+				hold_items_until_grant_settles(*session);
+			}
+		}
 	}
 
 	void world_runtime::hold_items_until_grant_settles(client_session& session)

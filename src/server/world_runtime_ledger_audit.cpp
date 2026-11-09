@@ -356,7 +356,14 @@ namespace hb::server
 				continue;
 			}
 			const std::int64_t held = m_ledger.balance(stored.key);
+			const std::size_t posted = unit.ledger.size();
 			ledger_apply(unit, holder, sink_account(ledger_sink::holder_gone), static_cast<int>(stored.key.item_id), held);
+			if (unit.ledger.size() > posted)
+			{
+				// HB-0891: the holder side (ledger_apply's first) keeps the row's time if the burn is refused
+				unit.ledger[posted].stamp_kept = true;
+				unit.ledger[posted].stamp_before = stored.updated_at;
+			}
 			++burned;
 			units += held;
 		}

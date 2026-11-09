@@ -625,6 +625,8 @@ namespace hb::server
 		}
 		write_unit opening = atomic_unit(unit_ledger_open);
 		std::erase_if(m_ledger_untrusted, [&storage](const ledger_key& key) { return key.account == storage; });
+		std::erase_if(m_ledger_kept_stamps, [&storage](const auto& kept) { return kept.first.account == storage; });
+		std::erase_if(m_ledger_stamp_settles, [&storage](const auto& settle) { return settle.first.account == storage; });
 		m_ledger_load_generations[storage] = ++m_ledger_load_serial;
 		for (const stored_balance& stored : loaded.ledger)
 		{
@@ -778,6 +780,11 @@ namespace hb::server
 		account_warehouse* held = validate_warehouse_action(session);
 		if (held == nullptr)
 		{
+			return;
+		}
+		if (!items_may_leave(session, "warehouse move") || economy_paused(session, "warehouse move")) // HB-0845
+		{
+			send_action_notice(session, notice_code::try_again_later);
 			return;
 		}
 		const auto refuse = [this, &session, &request](notice_code code, std::string_view why)
@@ -1009,6 +1016,7 @@ namespace hb::server
 		log::warning("warehouse: the database refused a store of character {} (row {}) - the bag and the tab are put "
 		             "back",
 		             undo.character_id, undo.source.item.id);
+		const bag_mark corrected_from = mark_bag_of(undo.character_id);
 		write_unit fix = atomic_unit(unit_warehouse_revert);
 		client_session* session = find_session_by_character(undo.character_id);
 		const auto held = m_warehouses.find(undo.account_id);
@@ -1060,6 +1068,7 @@ namespace hb::server
 				store_overflow(undo, *def, unpaid, fix);
 			}
 		}
+		guard_correction(fix, corrected_from); // HB-0845
 		enqueue_player_unit(undo.character_id, std::move(fix));
 		if (session != nullptr)
 		{
@@ -1124,6 +1133,11 @@ namespace hb::server
 		account_warehouse* held = validate_warehouse_action(session);
 		if (held == nullptr)
 		{
+			return;
+		}
+		if (!items_may_leave(session, "warehouse move") || economy_paused(session, "warehouse move")) // HB-0845
+		{
+			send_action_notice(session, notice_code::try_again_later);
 			return;
 		}
 		const auto refuse = [this, &session, &request](notice_code code, std::string_view why)
@@ -1263,6 +1277,7 @@ namespace hb::server
 		}
 		world_runtime* const runtime = this;
 		unit.on_refused = [runtime, undo = std::move(undo)]() { runtime->revert_warehouse_take(undo); };
+		unit.holds_items = true; // HB-0845: what is taken leaves the bag only once the take has landed
 		if (watched_uiid != item_uiid::none)
 		{
 			watch_handoff(unit, watched_uiid); // after the undo: it runs first, then the verdict reads
@@ -1280,6 +1295,7 @@ namespace hb::server
 		log::warning("warehouse: the database refused a take of character {} (row {}) - the tab and the bag are put "
 		             "back",
 		             undo.character_id, undo.row.item.id);
+		const bag_mark corrected_from = mark_bag_of(undo.character_id);
 		write_unit fix = atomic_unit(unit_warehouse_revert);
 		warehouse_row restored = undo.row;
 		if (undo.whole)
@@ -1342,6 +1358,7 @@ namespace hb::server
 				send_warehouse_tab(*session, held->second, undo.tab, 0);
 			}
 		}
+		guard_correction(fix, corrected_from); // HB-0845
 		enqueue_player_unit(undo.character_id, std::move(fix));
 		if (client_session* session = find_session_by_character(undo.character_id))
 		{
@@ -1359,6 +1376,11 @@ namespace hb::server
 		account_warehouse* held = validate_warehouse_action(session);
 		if (held == nullptr)
 		{
+			return;
+		}
+		if (!items_may_leave(session, "warehouse move") || economy_paused(session, "warehouse move")) // HB-0845
+		{
+			send_action_notice(session, notice_code::try_again_later);
 			return;
 		}
 		const auto refuse = [this, &session, &request](notice_code code, std::uint32_t subject, std::string_view why)
@@ -1506,6 +1528,7 @@ namespace hb::server
 	{
 		log::warning("warehouse: the database refused character {}'s {} tab stage {} - the stage and the cost are put back",
 		             undo.character_id, tab_name(undo.tab), undo.stage_after);
+		const bag_mark corrected_from = mark_bag_of(undo.character_id);
 		write_unit fix = atomic_unit(unit_warehouse_revert);
 		client_session* session = find_session_by_character(undo.character_id);
 		const auto held = m_warehouses.find(undo.account_id);
@@ -1544,6 +1567,7 @@ namespace hb::server
 				           undo.cost_quantity - unpaid, undo.cost_quantity);
 			}
 		}
+		guard_correction(fix, corrected_from); // HB-0845
 		enqueue_player_unit(undo.character_id, std::move(fix));
 		if (session != nullptr)
 		{

@@ -81,6 +81,8 @@ namespace hb::server
 		double oldest_pending_seconds = 0.0;
 		// The last attempt to reach MySQL failed on the connection; cleared by the next commit.
 		bool unreachable = false;
+		// HB-0845: how long `unreachable` has held without a break, as of the last pump; 0 when reachable.
+		double unreachable_seconds = 0.0;
 		std::uint64_t committed_ops = 0;
 		std::uint64_t dropped_ops = 0;
 		std::uint64_t transactions = 0;
@@ -279,6 +281,7 @@ namespace hb::server
 		// --- tick thread only ---
 		std::vector<queued_item> m_outgoing;
 		persistence_stats m_stats;
+		std::optional<std::chrono::steady_clock::time_point> m_unreachable_since; // HB-0845
 		bool m_was_admitting = true;
 		bool m_drained = false;
 		std::chrono::steady_clock::time_point m_last_metrics{};

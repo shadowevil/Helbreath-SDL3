@@ -437,6 +437,7 @@ namespace hb::server
 			quarantine_unlinked_bag_row(session, row_id, fixups);
 		}
 		std::set<item_uiid> adopted_pool_uiids;
+		std::vector<std::int64_t> forged_pool_rows;
 		for (buyback_pool_row& pooled : session.buyback_pool)
 		{
 			const item_definition* def = m_items.definition_of(pooled.item_id);
@@ -444,10 +445,15 @@ namespace hb::server
 			{
 				continue;
 			}
+			if (pooled.uiid == item_uiid::none && m_buyback_legacy_dropped && !whole_adoptable(pooled.item_id))
+			{
+				forged_pool_rows.push_back(pooled.id); // HB-0894: every legacy row is gone now, so this one is forged
+				continue;
+			}
 			if (pooled.uiid == item_uiid::none)
 			{
 				// A row sold before ids were kept: its uiid now, provenance first (the buy-back row's key points at it).
-				// Left open (HB-0892): legacy rows still exist, so a forged row with no id is adopted here too.
+				// HB-0894: only until the migration has deleted every legacy row (m_buyback_legacy_dropped).
 				const std::optional<item_uiid> minted =
 					mint_whole_identity(fixups, pooled.item_id, {}, item_holder::buyback_history, now);
 				if (minted.has_value())
@@ -465,6 +471,10 @@ namespace hb::server
 			{
 				contested.push_back(pooled.uiid);
 			}
+		}
+		for (const std::int64_t row_id : forged_pool_rows)
+		{
+			quarantine_unlinked_pool_row(session, row_id, fixups);
 		}
 		for (const item_uiid uiid : contested)
 		{
@@ -513,6 +523,51 @@ namespace hb::server
 		session.worn_item_row_ids.erase(row_id);
 		session.durability_unsent.erase(row_id);
 		erase_inventory_item(session, row_id, item_departure::removed);
+	}
+
+	void world_runtime::note_buyback_legacy_drop(const hb::shared::db::database& gamedata)
+	{
+		const std::vector<std::string> applied = gamedata.applied_data_migrations();
+		m_buyback_legacy_dropped = std::ranges::any_of(applied, [](const std::string& migration_id)
+		                                                 { return migration_id >= buyback_legacy_drop_migration; });
+		if (!m_buyback_legacy_dropped)
+		{
+			log::info("item provenance: gamedata data migration {} is not applied - a whole buy-back row with no "
+			          "provenance is adopted at entry (HB-0894)",
+			          buyback_legacy_drop_migration);
+		}
+	}
+
+	void world_runtime::quarantine_unlinked_pool_row(client_session& session, std::int64_t row_id, write_unit& fixups)
+	{
+		const auto held = std::ranges::find(session.buyback_pool, row_id, &buyback_pool_row::id);
+		if (held == session.buyback_pool.end())
+		{
+			return;
+		}
+		hb::shared::db::fields copy{{"source_kind", static_cast<std::int64_t>(item_holder::buyback_history)},
+		                            {"source_row_id", held->id},
+		                            {"color_id", static_cast<std::int64_t>(held->color_id)},
+		                            {"quantity", static_cast<std::int64_t>(held->quantity)},
+		                            {"current_durability", held->current_durability.has_value()
+		                                                       ? hb::shared::db::value{static_cast<std::int64_t>(
+		                                                             *held->current_durability)}
+		                                                       : hb::shared::db::value{nullptr}},
+		                            {"is_soulbound", std::int64_t{held->is_soulbound ? 1 : 0}},
+		                            {"shop_id", static_cast<std::int64_t>(held->shop_id)},
+		                            {"sale_value", static_cast<std::int64_t>(held->sale_value)}};
+		add_affix_fields(copy, held->affix);
+		if (!quarantine_extra_units(fixups, std::move(copy), held->item_id, session.account_id, session.character_id))
+		{
+			return; // no uiid left to hold it under: the row stays where it is
+		}
+		write_op removal = buyback_row_remove(held->id);
+		removal.must_match = true;
+		fixups.ops.push_back(std::move(removal));
+		log::warning("item provenance: character {} whole buy-back row {} (item {}) has no provenance - no path made it; "
+		             "quarantined, the holder flagged",
+		             session.character_id, held->id, held->item_id);
+		session.buyback_pool.erase(held);
 	}
 
 	bool world_runtime::quarantine_extra_units(write_unit& unit, hb::shared::db::fields copy, std::int64_t item_id,
@@ -996,10 +1051,12 @@ namespace hb::server
 		world_runtime* const runtime = this;
 		return [runtime, dropper, placed, kept = std::move(kept)]()
 		{
+			const bag_mark corrected_from = runtime->mark_bag_of(dropper);
 			write_unit fix = atomic_unit(unit_drop);
 			runtime->forget_ground_item(placed);
 			runtime->broadcast_ground_item_vanished(placed);
 			runtime->restore_bag_copy(dropper, kept, fix);
+			runtime->guard_correction(fix, corrected_from); // HB-0845
 			runtime->enqueue_player_unit(dropper, std::move(fix));
 		};
 	}
@@ -1051,7 +1108,13 @@ namespace hb::server
 		{
 			m_character_last_write[character] = serial;
 		}
+		unit.characters.insert(unit.characters.end(), characters.begin(), characters.end()); // HB-0845
+		const bool holds = unit.holds_items;
 		m_persistence.enqueue(std::move(unit));
+		if (holds)
+		{
+			hold_unit_characters(characters); // HB-0845: behind the unit
+		}
 	}
 
 } // namespace hb::server

@@ -363,6 +363,25 @@ namespace hb::server
 		check(after_full.size() == static_cast<std::size_t>(nine_passes) + 1 &&
 		          after_full.back().first == nine_passes,
 		      "creature drops: full tiles are passed over - the next drop takes the first tile with room");
+		{
+			// HB-0845: a refused drop unit's piles leave memory (their inserts never landed); the landed ones stay
+			std::optional<write_unit> refused;
+			for (write_unit& unit : rig.writer.self_test_outgoing_units())
+			{
+				if (unit.label == unit_creature_drop)
+				{
+					refused = std::move(unit);
+				}
+			}
+			const bool watched = refused.has_value() && static_cast<bool>(refused->on_refused);
+			if (watched)
+			{
+				sim.undo_ledger_postings(refused->ledger);
+				refused->on_refused();
+			}
+			check(watched && layout().size() == static_cast<std::size_t>(nine_passes),
+			      "creature drops (HB-0845): a refused drop unit's pile leaves the ground; the nine that landed stay");
+		}
 		sim.m_ground.per_tile_max = tile_cap;
 		define(tmpl);
 		clear_drops();

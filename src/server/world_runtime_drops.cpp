@@ -238,6 +238,7 @@ namespace hb::server
 		                .creature_id = static_cast<std::int64_t>(creature.creature_id)};
 		drop_walk& walk = pending.walk;
 		write_unit unit = atomic_unit(unit_creature_drop);
+		const std::uint32_t first_pile = m_next_ground_item_id; // HB-0845: a refused drop leaves the ground
 		const int passes = draw(tmpl->drop_passes_min, tmpl->drop_passes_max);
 		for (int pass = 0; pass < passes; ++pass)
 		{
@@ -257,6 +258,7 @@ namespace hb::server
 		}
 		if (!unit.ops.empty())
 		{
+			undo_piles_on_refusal(unit, first_pile);
 			m_persistence.enqueue(std::move(unit));
 		}
 		const std::size_t placed = walk.placed;
@@ -289,12 +291,14 @@ namespace hb::server
 			// The tiles are judged now: what landed or moved since the death is respected, and the walk goes on
 			// from the cursor the death left. The corpse, the killer and the map's creatures are not needed.
 			write_unit unit = atomic_unit(unit_creature_drop);
+			const std::uint32_t first_pile = m_next_ground_item_id; // HB-0845
 			for (const drop_copy& copy : pending->copies)
 			{
 				static_cast<void>(place_creature_drop(pending->walk, copy, unit));
 			}
 			if (!unit.ops.empty())
 			{
+				undo_piles_on_refusal(unit, first_pile);
 				m_persistence.enqueue(std::move(unit));
 			}
 			if (pending->walk.lost > 0)

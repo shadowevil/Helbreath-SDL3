@@ -531,10 +531,12 @@ namespace hb::server
 			write_unit unit = atomic_unit(unit_herb_gather);
 			item_identity identity; // HB-0885: picked by this gatherer from this herb
 			identity.creation = {.kind = item_origin_kind::herb_gather, .ref = herb->id, .maker = session.character_id};
+			const bag_mark before = mark_bag(session); // HB-0845: a refused pick leaves the bag
 			granted = grant_item(session, *yield, herb->yield_qty, yield->max_durability, m_item_ids,
 			                     hb::shared::util::now_unix_seconds(), unit, item_origin::granted, false, 0,
 			                     std::nullopt, identity);
 			ledger_mint(unit, bag_of(session.character_id), yield->id, granted, ledger_source::herb_gather); // HB-0887
+			undo_bag_on_refusal(unit, session, before);
 			enqueue_player_unit(session.character_id, std::move(unit));
 			// HB-0794: a picked herb is a gathered item.
 			m_statistics.add(session.character_id, statistic_table::gathered, herb->item_id,

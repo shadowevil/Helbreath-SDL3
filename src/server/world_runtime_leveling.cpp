@@ -128,6 +128,7 @@ namespace hb::server
 		unit.ops.push_back(stats_statement(session));
 		bool paid = false;
 		const bool mail_instead = !gold_fits(session, amount);
+		const bag_mark before = mark_bag(session); // HB-0845: a refused unit takes the gold back out of the purse
 		if (!mail_instead)
 		{
 			const std::int64_t level_gold = grant_gold(session, amount, gold_source::granted, unit);
@@ -172,6 +173,7 @@ namespace hb::server
 		}
 		else
 		{
+			undo_bag_on_refusal(unit, session, before);
 			enqueue_player_unit(session.character_id, std::move(unit));
 		}
 		if (!mail_instead && paid)

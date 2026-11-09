@@ -177,7 +177,13 @@ namespace hb::server
 		}
 		// The serial the barriers compare against: a character's last unit queued (sect. 4.5).
 		m_character_last_write[character_id] = ++m_write_serial;
+		unit.characters.push_back(character_id); // HB-0845: named if a shutdown drops it unsaved
+		const bool holds = unit.holds_items;
 		m_persistence.enqueue(std::move(unit));
+		if (holds)
+		{
+			hold_unit_characters({character_id}); // HB-0845: behind the unit
+		}
 	}
 
 	void world_runtime::take_worn_durability(client_session& session, write_unit& unit)

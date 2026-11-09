@@ -72,7 +72,7 @@ namespace hb::server
 		return shape;
 	}
 
-	write_op balance_row_write(const ledger_key& key, std::int64_t quantity, std::int64_t now)
+	write_op balance_row_write(const ledger_key& key, std::int64_t quantity, std::optional<std::int64_t> written_at)
 	{
 		if (quantity <= 0)
 		{
@@ -81,7 +81,8 @@ namespace hb::server
 			                key_condition(key)};
 		}
 		return shaped_row(write_kind::overwrite, balance_row_shape(),
-		                  {static_cast<std::int64_t>(key.account.kind), key.account.id, key.item_id, quantity, now});
+		                  {static_cast<std::int64_t>(key.account.kind), key.account.id, key.item_id, quantity,
+		                   written_at.has_value() ? hb::shared::db::value{*written_at} : hb::shared::db::value{nullptr}});
 	}
 
 	write_op stack_correction_insert(const stack_correction& correction)

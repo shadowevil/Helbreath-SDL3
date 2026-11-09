@@ -261,13 +261,16 @@ namespace hb::server
 			return false;
 		}
 		write_unit unit = atomic_unit(unit_spell_learn);
+		const bag_mark before = mark_bag(session); // HB-0845: a refused learn gives the gold back and forgets the spell
 		queue_gold_debit(*debit, unix_time::now_unix_seconds(), unit);
 		ledger_burn(unit, bag_of(session.character_id), m_items.gold_item_id(), gold_cost, ledger_sink::spell_learn); // HB-0887
 		unit.ops.push_back(spell_row_insert(session.account_id, session.character_id, spell.id));
-		enqueue_player_unit(session.character_id, std::move(unit));
 		apply_gold_debit(session, *debit);
 		statistics_note_gold_spent(session, m_items.gold_item_id(), gold_cost); // HB-0794
 		session.known_spells.push_back(spell.id);
+		undo_bag_on_refusal(unit, session, before);
+		undo_learning_on_refusal(unit, session.character_id, learned_undo{.spells = {spell.id}});
+		enqueue_player_unit(session.character_id, std::move(unit));
 		if (gold_cost > 0)
 		{
 			send_inventory_snapshot(session); // the debit rides inventory_update, ahead of spell_learned
