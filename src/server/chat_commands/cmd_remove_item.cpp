@@ -52,7 +52,8 @@ namespace hb::server::chat_commands
 		{
 			result.created_items.push_back({.player_item_id = row.row_id, .item_id = def->id, .quantity = row.quantity,
 			                                .color_id = def->color_id,
-			                                .direction = chat_command_item_direction::removed});
+			                                .direction = chat_command_item_direction::removed,
+			                                .uiid = row.uiid});
 		}
 		result.code = net::chat_command_notice::ok;
 		if (removed < amount)
