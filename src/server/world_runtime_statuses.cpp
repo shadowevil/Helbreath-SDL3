@@ -931,8 +931,9 @@ namespace hb::server
 
 		// takes_ticks is the carrier's own gate, and damage answers whether it killed (spells.md 4.79): a status
 		// can outlive its carrier's death.
+		// worn_scale_of answers a player's worn Magic-element absorb remainder (HB-0488), asked only when a tick is due.
 		const auto sweep = [&](std::vector<active_status>& statuses, status_carrier carrier, bool takes_ticks,
-		                       auto&& damage)
+		                       auto&& worn_scale_of, auto&& damage)
 		{
 			if (statuses.empty())
 			{
@@ -963,7 +964,8 @@ namespace hb::server
 					if (!magic_scale.has_value())
 					{
 						magic_scale =
-							catalog_protection_scale(m_spells, statuses, hb::shared::game::magic_pass_aspects());
+							catalog_protection_scale(m_spells, statuses, hb::shared::game::magic_pass_aspects()) *
+							worn_scale_of();
 					}
 					const int rolled = m_roll.range(std::min(live.magnitude_min, live.magnitude), live.magnitude);
 					due.push_back({rolled, protection_scaled_damage(rolled, *magic_scale),
@@ -1014,6 +1016,7 @@ namespace hb::server
 			// A graced arrival takes no tick, as a corpse does not: the clocks run, so no backlog lands after.
 			sweep(session.statuses, carrier_of(session),
 			      player_takes_status_ticks(session) && !arrival_protected(session, now),
+			      [&] { return worn_element_scale(session, hb::shared::game::magic_pass_aspects()); },
 			      [&](const due_status_tick& tick, double magic_scale)
 			      {
 				      // The floor is asked of the warded amount.
@@ -1048,6 +1051,7 @@ namespace hb::server
 		// A status keeps its carrier awake, so the awake list and the corpses hold every creature that has one.
 		m_status_ids.assign(m_activity.awake().begin(), m_activity.awake().end());
 		m_status_ids.insert(m_status_ids.end(), m_activity.corpses().begin(), m_activity.corpses().end());
+		constexpr double creature_worn_scale = 1.0; // creatures wear no absorb gear
 		for (const std::uint32_t status_id : m_status_ids)
 		{
 			npc* listed = find_npc(status_id);
@@ -1058,6 +1062,7 @@ namespace hb::server
 			npc& subject = *listed;
 			// creature_takes_status_ticks gates the ticks, not the walk (spells.md 4.79), and ignores movement.
 			sweep(subject.statuses, carrier_of(subject), creature_takes_status_ticks(subject),
+			      [] { return creature_worn_scale; },
 			      [&](const due_status_tick& tick, double magic_scale)
 			      {
 				      const int applied = status_tick_payable(tick.amount, tick.floor_hp, subject.current_hp);

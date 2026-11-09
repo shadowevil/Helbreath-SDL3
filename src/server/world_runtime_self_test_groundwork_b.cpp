@@ -421,6 +421,8 @@ namespace hb::server
 			return check.ok();
 		}
 		world_runtime& sim = *rig.sim;
+		// The rig's default 50% modifier chance made kills random: an absorbing modifier can leave the prey alive
+		sim.m_scripts.set_modifier_chance_percent(0);
 		const game::tile_coord centre = field->centre;
 		const game::map_data* map = maps.map_of(field->identity.id);
 		creature_spawn_def fresh_spawn;

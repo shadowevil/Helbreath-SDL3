@@ -201,6 +201,17 @@ namespace hb::server
 					profile.recovery_pct[recovery_sp_index] += value;
 					break;
 				default:
+					// HB-0488 element absorb and HB-0776 stat bonuses, summed over every worn piece
+					if (const game::damage_type element = game::element_of_absorb_kind(static_cast<game::item_effect>(kind));
+					    element != game::damage_type::none)
+					{
+						profile.element_absorb_pct[*game::element_slot_of(element)] += value;
+					}
+					else
+					{
+						static_cast<void>(
+							game::add_stat_bonus(profile.gear_stats, static_cast<game::item_effect>(kind), value));
+					}
 					break;
 				}
 			};
@@ -261,6 +272,22 @@ namespace hb::server
 			session.combat_profile_stale = false;
 		}
 		return session.combat_profile;
+	}
+
+	double world_runtime::worn_element_scale(client_session& session, const hb::shared::game::aspect_set& carried)
+	{
+		namespace game = hb::shared::game;
+		const session_combat_profile& profile = combat_profile_of(session);
+		double scale = 1.0;
+		for (std::size_t slot = 0; slot < game::all_elements.size(); ++slot)
+		{
+			if (carried.contains(game::all_elements[slot]) && profile.element_absorb_pct[slot] > 0)
+			{
+				scale = fold_protection_scale(scale,
+				                              std::min(profile.element_absorb_pct[slot], m_combat.physical.absorb_cap_pct));
+			}
+		}
+		return scale;
 	}
 
 	void world_runtime::invalidate_combat_profile(client_session& session)

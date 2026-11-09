@@ -566,6 +566,8 @@ namespace hb::server
 			      "special items: ability states, one-ability rule, half-health, chill, break, untouchable, Blood, bonuses, reach");
 			check(world_runtime::self_test_mana_recovery(world, maps),
 			      "mana recovery: profile sums, the converting funnel and its live cap, recovery percent per pool");
+			check(world_runtime::self_test_stat_absorb(world, maps),
+			      "stat absorb: element absorb per kind under the cap, stacking, broken pieces; pendant stats past 200");
 			check(world_runtime::self_test_damage_dice(),
 			      "damage dice: hammer 3d7, giant sword 2d11+3, demon slayer 4d7+2, bell-shaped rolls, STR 72 x1.144");
 			check(world_runtime::self_test_creature_drops(world, maps),

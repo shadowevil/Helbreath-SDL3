@@ -588,7 +588,7 @@ namespace hb::server
 		constexpr int health_recovery_attribute_id = 11;
 		// the sql contract's numbers, held here so a drift on either side fails a test
 		constexpr int contract_class_set = 31;
-		constexpr int contract_last_kind = 46;
+		constexpr int contract_last_kind = 58; // HB-0488 / HB-0776: agility_bonus
 		const auto converting_kind = static_cast<int>(game::item_effect::damage_to_mana);
 		const auto health_kind = static_cast<int>(game::item_effect::health_recovery_percent);
 		const auto mana_kind = static_cast<int>(game::item_effect::mana_recovery_percent);
