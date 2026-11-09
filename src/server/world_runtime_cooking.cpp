@@ -320,6 +320,10 @@ namespace hb::server
 				stop_cooking(session, hb::shared::net::cook_state::cancelled, std::nullopt);
 				continue;
 			}
+			if (!items_may_leave(session, "cook"))
+			{
+				continue; // HB-0845: the inputs wait until the unit that added to the bag has landed or been put back
+			}
 			complete_cook_craft(session, *recipe, now);
 		}
 	}
@@ -343,12 +347,14 @@ namespace hb::server
 		// The inputs go and the output lands as one unit; a failed craft loses the inputs and grants nothing.
 		write_unit unit = atomic_unit(unit_cook);
 		const hb::shared::util::unix_seconds stamp = hb::shared::util::now_unix_seconds();
+		const bag_mark before = mark_bag(session); // HB-0845: a refusal gives the inputs back and takes the output
 		take_recipe_inputs(session, recipe, stamp, unit);
 		if (succeeded)
 		{
 			grant_recipe_outputs(session, recipe, stamp, unit, item_origin_kind::cooking);
 		}
 		m_statistics.add(session.character_id, succeeded ? statistic::crafts_succeeded : statistic::crafts_failed);
+		undo_bag_on_refusal(unit, session, before);
 		enqueue_player_unit(session.character_id, std::move(unit));
 
 		// The skill, by the gap, scaled by the recipe's share (one profession_skills per pass, however many gains).

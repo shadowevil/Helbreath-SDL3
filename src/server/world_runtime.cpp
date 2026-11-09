@@ -151,6 +151,7 @@ namespace hb::server
 		m_statistics.set_sessions_kept(config.statistics.sessions_kept); // HB-0794: the boot value, not only a reload's
 		m_ledger_enforce = config.ledger_enforce; // HB-0887
 		m_ledger_audit_minutes = config.ledger_audit_minutes; // HB-0889
+		m_economy_pause_seconds = config.economy_pause_seconds; // HB-0845
 		// HB-0887: a refused unit's postings leave the mirror; set before the first pump applies a completion
 		world_runtime* const ledger_owner = this;
 		m_persistence.set_ledger_refusal([ledger_owner](const std::vector<ledger_delta>& postings)
@@ -406,6 +407,7 @@ namespace hb::server
 		m_buyback_pool_max = config.buyback_pool_max; // a lower cap trims at the next sale or shop open
 		m_ledger_enforce = config.ledger_enforce;     // HB-0887: the next mismatch follows the new mode
 		m_ledger_audit_minutes = config.ledger_audit_minutes; // HB-0889: from the next cycle
+		m_economy_pause_seconds = config.economy_pause_seconds; // HB-0845: from the next request
 		m_ground = config.ground;
 		if (bag_limit_lowered)
 		{
@@ -782,6 +784,7 @@ namespace hb::server
 		// resume persisted ground items; not regenerable from hb_world, so a wiped gamedata starts clean
 		load_ground_items(gamedata);
 		load_town_treasuries(gamedata);
+		note_buyback_legacy_drop(gamedata); // HB-0894
 		// HB-0887: the ledger after every holder it opens (ground piles, treasuries)
 		if (!load_stack_ledger(player, gamedata))
 		{

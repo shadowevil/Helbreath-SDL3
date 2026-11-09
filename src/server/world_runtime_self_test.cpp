@@ -3835,6 +3835,7 @@ namespace hb::server
 		// of the gold part only.
 		carry(token_stack_b, token_id, tokens_in_b);
 		const std::int64_t treasury_before = sim.m_town_treasuries[game::faction::aresden].gold;
+		const std::int64_t remainder_before = sim.m_town_treasuries[game::faction::aresden].tax_remainder;
 		sim.handle_shop_buy(player, buy);
 		check(potions() == 1 && sim.player_gold(player) == gold_carried - listing_gold &&
 		          sim.player_currency(player, token_id) == tokens_in_a + tokens_in_b - listing_tokens &&
@@ -3842,6 +3843,32 @@ namespace hb::server
 		              treasury_before + game::city_tax_of(listing_gold, rate),
 		      "currency prices: 25000 gold + 25 tokens are taken across two token stacks, and only the gold part is "
 		      "taxed");
+		{
+			// HB-0845: the database refuses that buy - the goods leave, the price and the town's cut come back
+			std::optional<write_unit> refused_buy;
+			for (write_unit& unit : rig.writer.self_test_outgoing_units())
+			{
+				if (unit.label == unit_shop_buy)
+				{
+					refused_buy = std::move(unit);
+				}
+			}
+			const bool watched = refused_buy.has_value() && static_cast<bool>(refused_buy->on_refused);
+			if (watched)
+			{
+				sim.undo_ledger_postings(refused_buy->ledger);
+				refused_buy->on_refused();
+			}
+			check(watched && potions() == 0 && sim.player_gold(player) == gold_carried &&
+			          sim.player_currency(player, token_id) == tokens_in_a + tokens_in_b &&
+			          sim.m_town_treasuries[game::faction::aresden].gold == treasury_before &&
+			          sim.m_town_treasuries[game::faction::aresden].tax_remainder == remainder_before,
+			      "currency prices (HB-0845): a refused buy takes the potion back and returns the gold, both token "
+			      "stacks and the town's cut, its carried remainder too");
+			sim.handle_shop_buy(player, buy); // bought again, landing this time: the tests below start from it
+			check(potions() == 1 && sim.player_gold(player) == gold_carried - listing_gold,
+			      "currency prices (HB-0845): the same buy lands afterwards");
+		}
 
 		// HB-0531: TWO ROWS OF ONE CURRENCY are charged as their sum. 4 + 4 tokens each fit the 5 held, together
 		// they do not: refused before anything moves, gold included.
@@ -11543,6 +11570,7 @@ namespace hb::server
 		                                      std::string{});
 		// HB-0898: whole items mint uiids, so a test that seeds nothing still mints them, far from any row id
 		static_cast<void>(sim->m_item_ids.uiids.seed(item_id_sequences::self_test_uiid_offset));
+		sim->m_self_test_units_settle_at_once = true; // HB-0845: no worker runs the settle barriers here
 	}
 
 	world_runtime::self_test_rig::~self_test_rig() = default;

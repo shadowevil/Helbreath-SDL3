@@ -174,6 +174,11 @@ namespace hb::server
 			send_mail_result(session, net::mail_operation::take, net::mail_reason::not_at_mailbox, request.letter_id, {});
 			return;
 		}
+		if (economy_paused(session, "mail take")) // HB-0845
+		{
+			send_mail_result(session, net::mail_operation::take, net::mail_reason::try_again, request.letter_id, {});
+			return;
+		}
 		take_mail_attachment(session, request);
 	}
 
@@ -209,7 +214,7 @@ namespace hb::server
 			                 request.recipient_name);
 			return;
 		}
-		if (!items_may_leave(session, "mail send"))
+		if (!items_may_leave(session, "mail send") || economy_paused(session, "mail send")) // HB-0845: the pause too
 		{
 			send_mail_result(session, net::mail_operation::send, net::mail_reason::try_again, 0, request.recipient_name);
 			return;
@@ -442,6 +447,7 @@ namespace hb::server
 		const std::uint64_t token = ++m_mail_undo_ids;
 		world_runtime* const runtime = this;
 		unit.on_refused = [runtime, token]() { runtime->revert_mail_take(token); };
+		unit.holds_items = true; // HB-0845: what is taken leaves the bag only once the take has landed
 		if (watched_uiid != item_uiid::none)
 		{
 			watch_handoff(unit, watched_uiid); // after the revert: it runs first, then the verdict reads
@@ -489,6 +495,7 @@ namespace hb::server
 		log::error("mail: the database refused a take of character {} from letter {} - the bag gives it back",
 		           undo.character_id, undo.letter_id);
 		client_session* session = find_session_by_character(undo.character_id);
+		const bag_mark corrected_from = mark_bag_of(undo.character_id);
 		write_unit fix = atomic_unit(unit_mail_take_revert);
 		if (undo.kind == mail_take_kind::row)
 		{
@@ -530,6 +537,7 @@ namespace hb::server
 			}
 		}
 		// The fix first, then the inbox read behind it: the read sees the letter as the fix left it.
+		guard_correction(fix, corrected_from); // HB-0845
 		static_cast<void>(enqueue_mail_unit(std::move(fix), {undo.character_id}, {}, 0));
 		release_mail_parking(undo.character_id);
 		if (session != nullptr)
@@ -1335,6 +1343,7 @@ namespace hb::server
 				}
 			}
 		}
+		const bag_mark corrected_from = mark_bag_of(undo.sender_id);
 		write_unit fix = atomic_unit(unit_mail_send_revert);
 		if (undo.town.has_value() && undo.town_gold > 0)
 		{
@@ -1392,6 +1401,7 @@ namespace hb::server
 			log::error("mail: character {} was refunded {} of {} gold for refused letter {}", undo.sender_id,
 			           undo.refund_gold - unpaid, undo.refund_gold, undo.letter_id);
 		}
+		guard_correction(fix, corrected_from); // HB-0845
 		enqueue_player_unit(undo.sender_id, std::move(fix));
 		release_mail_parking(undo.sender_id);
 		if (sender != nullptr)
@@ -1847,7 +1857,13 @@ namespace hb::server
 			m_character_last_write[character] = serial;
 			m_mail_written[character] = serial;
 		}
+		unit.characters.insert(unit.characters.end(), characters.begin(), characters.end()); // HB-0845
+		const bool holds = unit.holds_items;
 		m_persistence.enqueue(std::move(unit));
+		if (holds)
+		{
+			hold_unit_characters(characters); // HB-0845: behind the unit
+		}
 		if (settle_letter == 0)
 		{
 			return serial;

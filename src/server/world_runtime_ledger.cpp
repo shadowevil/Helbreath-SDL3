@@ -171,13 +171,38 @@ namespace hb::server
 		m_ledger.set_balance(from_key, from_after);
 		m_ledger.set_balance(to_key, to_after);
 		// Side by side, two upserts of one shape go to the database as one statement (R7).
-		unit.ops.push_back(balance_row_write(from_key, from_after, now));
-		unit.ops.push_back(balance_row_write(to_key, to_after, now));
+		unit.ops.push_back(balance_row_write(from_key, from_after, ledger_written_at(from_key, now)));
+		unit.ops.push_back(balance_row_write(to_key, to_after, ledger_written_at(to_key, now)));
 		unit.ledger.push_back({.holder_kind = static_cast<std::int64_t>(from.kind), .holder_id = from.id,
 		                       .item_id = item_id, .delta = from_after - from_before});
 		unit.ledger.push_back({.holder_kind = static_cast<std::int64_t>(to.kind), .holder_id = to.id,
 		                       .item_id = item_id, .delta = to_after - to_before});
 		unit.atomic = true;
+	}
+
+	std::optional<std::int64_t> world_runtime::ledger_written_at(const ledger_key& key, std::int64_t now) const
+	{
+		const auto kept = m_ledger_kept_stamps.find(key);
+		if (kept == m_ledger_kept_stamps.end() || m_ledger_stamp_settles.contains(key))
+		{
+			return now;
+		}
+		return kept->second;
+	}
+
+	void world_runtime::finish_ledger_stamp_settles(const std::vector<std::pair<ledger_key, std::uint64_t>>& settles)
+	{
+		for (const auto& [key, token] : settles)
+		{
+			const auto found = m_ledger_stamp_settles.find(key);
+			if (found == m_ledger_stamp_settles.end() || found->second != token)
+			{
+				continue; // refused (its undo cleared the token) or superseded by a later settle
+			}
+			// landed: the balance is the holder's own now
+			m_ledger_stamp_settles.erase(found);
+			m_ledger_kept_stamps.erase(key);
+		}
 	}
 
 	bool world_runtime::ledger_covers(ledger_account from, int item_id, std::int64_t quantity, std::int64_t cause)
@@ -248,6 +273,9 @@ namespace hb::server
 	void world_runtime::settle_ledger()
 	{
 		std::erase_if(m_ledger_untrusted, [this](const ledger_key& key) { return !m_ledger.is_loaded(key.account); });
+		std::erase_if(m_ledger_kept_stamps, [this](const auto& kept) { return !m_ledger.is_loaded(kept.first.account); });
+		std::erase_if(m_ledger_stamp_settles,
+		              [this](const auto& settle) { return !m_ledger.is_loaded(settle.first.account); });
 		if (m_now_seconds < m_ledger_settle_after)
 		{
 			return; // backing off after a refused settle or rewrite; what is touched waits
@@ -274,6 +302,8 @@ namespace hb::server
 		// HB-0890: an untrusted key is settled once (adopted or found equal), then trusted again. An adopted one is
 		// re-marked if this unit is refused, unless its holder was loaded again since (key -> load generation now).
 		std::map<ledger_key, std::uint64_t> adopted;
+		// HB-0891: a kept-time key this settle adopts -> its token; the barrier behind the unit says whether it landed
+		std::vector<std::pair<ledger_key, std::uint64_t>> stamp_settles;
 		for (const auto& [key, cause] : touched)
 		{
 			if (!m_ledger.is_loaded(key.account))
@@ -288,7 +318,25 @@ namespace hb::server
 			const bool posted = *actual != m_ledger.balance(key);
 			if (posted)
 			{
+				std::uint64_t token = 0;
+				if (m_ledger_kept_stamps.contains(key))
+				{
+					token = ++m_ledger_stamp_serial;
+					m_ledger_stamp_settles[key] = token; // before the correction: its write is stamped now
+					stamp_settles.emplace_back(key, token);
+				}
+				const std::size_t posted_before = unit.ledger.size();
 				correct_ledger(unit, key, *actual, ledger_check_point::stack_change, cause);
+				// HB-0891: the token rides only this correction's own postings on the key, so only its refusal clears it
+				for (std::size_t at = posted_before; token != 0 && at < unit.ledger.size(); ++at)
+				{
+					ledger_delta& posting = unit.ledger[at];
+					if (posting.holder_kind == static_cast<std::int64_t>(key.account.kind) &&
+					    posting.holder_id == key.account.id && posting.item_id == key.item_id)
+					{
+						posting.stamp_settle = token;
+					}
+				}
 				if (key.account.kind == ledger_holder::bag)
 				{
 					characters.push_back(key.account.id);
@@ -314,6 +362,14 @@ namespace hb::server
 			}
 		};
 		enqueue_characters_unit(std::move(unit), characters);
+		if (!stamp_settles.empty())
+		{
+			// The read IS the barrier: it completes after the settle landed, or after its refusal's undo ran.
+			m_persistence.enqueue(read_job{
+				std::string(job_ledger_stamp),
+				[owner, stamp_settles](hb::shared::db::connection&) -> persistence_completion
+				{ return [owner, stamp_settles]() { owner->finish_ledger_stamp_settles(stamp_settles); }; }});
+		}
 	}
 
 	void world_runtime::undo_ledger_postings(const std::vector<ledger_delta>& postings)
@@ -329,6 +385,17 @@ namespace hb::server
 				continue;
 			}
 			m_ledger.set_balance(key, std::max<std::int64_t>(0, m_ledger.balance(key) - posting->delta));
+			// HB-0891: the row is back as the table holds it, its own write time included
+			if (posting->stamp_kept)
+			{
+				m_ledger_kept_stamps[key] = posting->stamp_before;
+			}
+			const auto settling = m_ledger_stamp_settles.find(key);
+			if (posting->stamp_settle != 0 && settling != m_ledger_stamp_settles.end() &&
+			    settling->second == posting->stamp_settle)
+			{
+				m_ledger_stamp_settles.erase(settling); // the adoption did not land: the key keeps its time
+			}
 			rewrite.insert(key);
 			ledger_touch(key.account, static_cast<int>(key.item_id));
 		}
@@ -381,7 +448,7 @@ namespace hb::server
 		}
 		for (const ledger_key& key : keys)
 		{
-			unit.ops.push_back(balance_row_write(key, m_ledger.balance(key), now));
+			unit.ops.push_back(balance_row_write(key, m_ledger.balance(key), ledger_written_at(key, now)));
 			if (key.account.kind == ledger_holder::bag)
 			{
 				characters.push_back(key.account.id);
@@ -598,8 +665,10 @@ namespace hb::server
 		}
 		row.corrected_at = now;
 		// HB-0890: a balance a refused entry opening put back may be a reused id's; the stack is never set to it
-		row.is_enforced =
-			m_ledger_enforce && !m_ledger_untrusted.contains(key) && enforce_stack(unit, key, ledger, entering);
+		// HB-0891: nor a key still holding a refused burn's kept balance - the mark can be cleared by an equal settle, the
+		// kept time only by an adoption that landed, so a reused id's units are never granted into the stack
+		row.is_enforced = m_ledger_enforce && !m_ledger_untrusted.contains(key) && !m_ledger_kept_stamps.contains(key) &&
+		                  enforce_stack(unit, key, ledger, entering);
 		// Not enforced (grace, or the stack could not be set): the ledger adopts what the holder holds now, so the
 		// same key is not corrected again next pass.
 		std::int64_t held_now = actual;
@@ -818,6 +887,10 @@ namespace hb::server
 			reloaded.insert(buyback_of(pooled.id));
 		}
 		std::erase_if(m_ledger_untrusted, [&reloaded](const ledger_key& key) { return reloaded.contains(key.account); });
+		// HB-0891: the table's own times come with the load
+		std::erase_if(m_ledger_kept_stamps, [&reloaded](const auto& kept) { return reloaded.contains(kept.first.account); });
+		std::erase_if(m_ledger_stamp_settles,
+		              [&reloaded](const auto& settle) { return reloaded.contains(settle.first.account); });
 		const std::uint64_t generation = ++m_ledger_load_serial;
 		for (const ledger_account account : reloaded)
 		{

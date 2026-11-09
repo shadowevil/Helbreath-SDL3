@@ -144,6 +144,12 @@ namespace hb::server
 		static constexpr int default_ledger_audit_minutes = 15;
 		static constexpr int ledger_audit_minutes_min = 1;
 		int ledger_audit_minutes = default_ledger_audit_minutes;
+		// HB-0845: persistence.economy_pause_seconds - how long MySQL may stay out of reach before buys, sales, mail,
+		// drops, pickups and warehouse moves answer "try again" (two connection retries of 5 s by default)
+		static constexpr double default_economy_pause_seconds = 10.0;
+		static constexpr double economy_pause_seconds_min = 1.0;
+		static constexpr double economy_pause_seconds_max = 600.0;
+		double economy_pause_seconds = default_economy_pause_seconds;
 		std::size_t max_players = 500;
 	};
 

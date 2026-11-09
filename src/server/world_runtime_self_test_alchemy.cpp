@@ -372,6 +372,29 @@ namespace hb::server
 		check(kept_through_unlearn && learned_profession(player, alchemy_id) != nullptr && relearned_unit.has_value() &&
 		          !inserts_recipe(*relearned_unit, starter_recipe_id),
 		      "alchemy book: an unlearn keeps the book, and a relearn at the trainer duplicates no starter");
+		{
+			// HB-0845: a refused learn forgets the profession (and resends the skills); learned again after
+			sim.handle_profession_unlearn(
+				player, net::profession_unlearn_request{.profession_id = static_cast<std::uint16_t>(alchemy_id)});
+			unit_from = unit_mark();
+			sim.handle_profession_learn(player, learn);
+			const std::optional<write_unit> refused_learn = only_unit(unit_from, unit_profession_learn);
+			const bool learned_then = learned_profession(player, alchemy_id) != nullptr;
+			const bool watched = refused_learn.has_value() && static_cast<bool>(refused_learn->on_refused);
+			const std::size_t refused_mark = mark_now();
+			if (watched)
+			{
+				sim.undo_ledger_postings(refused_learn->ledger);
+				refused_learn->on_refused();
+			}
+			const std::optional<net::profession_skills> resent =
+				first_of(self_test_queued_messages(player, refused_mark), static_cast<net::profession_skills*>(nullptr));
+			check(learned_then && watched && learned_profession(player, alchemy_id) == nullptr && resent.has_value() &&
+			          knows_recipe(player, starter_recipe_id),
+			      "alchemy book (HB-0845): a refused profession learn forgets the profession and resends the skills; "
+			      "starters recorded by an earlier landed learn stay");
+			sim.handle_profession_learn(player, learn);
+		}
 		player.talk_npc_guid = 0;
 		const net::known_recipes book = sim.build_known_recipes(player, alchemy_id, net::recipe_learned_how::sync, 0);
 		const std::vector<std::uint16_t> unknown_skills{1, static_cast<std::uint16_t>(hard_skill),
@@ -561,6 +584,30 @@ namespace hb::server
 		const std::optional<write_unit> discovery_unit = only_unit(unit_from, unit_brew);
 		check(discovery_unit.has_value() && discovery_unit->atomic && inserts_recipe(*discovery_unit, discover_recipe_id),
 		      "alchemy discovery: the recipe row lands in the brew's own atomic unit, with the inputs and the output");
+		{
+			// HB-0845: the database refuses that brew - the recipe is forgotten, the inputs come back, the potion goes.
+			// Memory is put back as it was after the landed brew for the tests below.
+			const std::vector<net::inventory_item> bag_landed = player.inventory;
+			const std::vector<std::int64_t> book_landed = player.known_recipe_ids;
+			const std::int64_t potions_landed = units(potion_id);
+			const std::int64_t herbs_landed = units(herb_a_id);
+			const std::size_t refused_mark = mark_now();
+			const bool watched = discovery_unit.has_value() && static_cast<bool>(discovery_unit->on_refused);
+			if (watched)
+			{
+				sim.undo_ledger_postings(discovery_unit->ledger);
+				discovery_unit->on_refused();
+			}
+			const std::optional<net::known_recipes> resynced =
+				first_of(self_test_queued_messages(player, refused_mark), static_cast<net::known_recipes*>(nullptr));
+			check(watched && !knows_recipe(player, discover_recipe_id) && units(potion_id) == potions_landed - 1 &&
+			          units(herb_a_id) == herbs_landed + 2 && resynced.has_value() &&
+			          resynced->learned_how == net::recipe_learned_how::sync,
+			      "alchemy discovery (HB-0845): a refused discovering brew forgets the recipe, gives the herbs back, "
+			      "takes the potion and resends the book");
+			player.inventory = bag_landed;
+			player.known_recipe_ids = book_landed;
+		}
 
 		// 12. THE BAG CHANGES UNDER A BREW (A.4 gates 1, 5, 6 at completion): refused, nothing consumed.
 		const auto take_out = [&player](std::uint64_t row_id)

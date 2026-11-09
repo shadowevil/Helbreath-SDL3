@@ -923,6 +923,25 @@ namespace hb::server
 		                  "as one atomic unit with its player_items insert",
 		                  catches_in_a_row, fish_row_ids.size()));
 
+		// 12. HB-0845: a refused catch leaves the bag - its row never landed, so memory matches the database
+		{
+			const std::vector<write_unit> landed = catch_units();
+			const bool has_last = !landed.empty() && static_cast<bool>(landed.back().on_refused) && !fish_row_ids.empty();
+			const std::uint64_t refused_row = has_last ? fish_row_ids.back() : 0;
+			if (has_last)
+			{
+				sim.undo_ledger_postings(landed.back().ledger); // the worker's hook, then the unit's own handler
+				landed.back().on_refused();
+			}
+			const bool gone = std::ranges::none_of(player.inventory, [refused_row](const net::inventory_item& item)
+			                                       { return item.id == refused_row; });
+			const bool others_kept = std::ranges::count_if(player.inventory, [](const net::inventory_item& item)
+			                                               { return item.item_id == static_cast<std::uint32_t>(cheap_fish_id); }) ==
+			                         catches_in_a_row - 1;
+			check(has_last && gone && others_kept,
+			      "fishing (HB-0845): a refused catch's row leaves the bag; the catches that landed stay");
+		}
+
 		static_cast<void>(maps.replace_gameobjects(served));
 		return check.ok();
 	}

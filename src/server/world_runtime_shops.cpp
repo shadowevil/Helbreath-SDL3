@@ -576,6 +576,11 @@ namespace hb::server
 	void world_runtime::handle_spell_learn(client_session& session, const hb::shared::net::spell_learn_request& request)
 	{
 		using hb::shared::game::spell_learn_result;
+		if (!items_may_leave(session, "spell learn")) // HB-0845: never paid from gold a unit still to land added
+		{
+			send_action_notice(session, hb::shared::net::notice_code::try_again_later);
+			return;
+		}
 		const spell_shop_definition* shop = validate_spell_shop_action(session, request.npc_guid);
 		const spell_definition* spell = m_spells.definition_of(static_cast<int>(request.spell_id));
 
@@ -627,6 +632,12 @@ namespace hb::server
 		const shop_definition* shop = validate_shop_action(session, request.npc_guid);
 		if (shop == nullptr || !shop->can_buy)
 		{
+			return;
+		}
+		// HB-0845: the price is never paid from units a unit still to land added
+		if (!items_may_leave(session, "buy") || economy_paused(session, "buy"))
+		{
+			send_action_notice(session, hb::shared::net::notice_code::try_again_later);
 			return;
 		}
 		// the ware must be part of THIS shop's listing (a forged item_id for another shop's stock is dropped)
@@ -684,6 +695,7 @@ namespace hb::server
 		}
 		write_unit unit = atomic_unit(unit_shop_buy);
 		const unix_time::unix_seconds now = unix_time::now_unix_seconds();
+		const bag_mark before = mark_bag(session); // HB-0845: a refused buy gives the price back and takes the goods
 		if (!spend_charge(session, charge, unit))
 		{
 			return; // cannot happen after the check above; all or nothing, so a miss charges and grants nothing
@@ -708,6 +720,34 @@ namespace hb::server
 		ledger_mint(unit, bag, def->id, granted, ledger_source::shop_buy);
 		m_statistics.add(session.character_id, statistic::gold_spent_buying,
 		             static_cast<std::uint64_t>(std::max<std::int64_t>(0, cost))); // HB-0794
+		undo_bag_on_refusal(unit, session, before);
+		// the exact share this buy added, in hundredths: its gold and the fraction it carried (credit_city_tax)
+		const std::int64_t tax_hundredths = town.has_value() && cost > 0 && m_city_tax_percent > 0
+		                                        ? cost * m_city_tax_percent
+		                                        : 0;
+		if (tax_hundredths > 0)
+		{
+			// the town's cut never landed either: taken out of the treasury (its remainder too) with the price given back
+			world_runtime* const runtime = this;
+			persistence_completion bag_undo = std::move(unit.on_refused);
+			unit.on_refused = [runtime, town, tax_hundredths, bag_undo]()
+			{
+				if (bag_undo)
+				{
+					bag_undo();
+				}
+				constexpr std::int64_t whole = hb::shared::game::city_tax_percent_whole;
+				town_treasury& held = runtime->m_town_treasuries[*town];
+				// a later trade's carry is kept: only this buy's hundredths come out of the running total
+				const std::int64_t total =
+					std::max<std::int64_t>(0, held.gold * whole + held.tax_remainder - tax_hundredths);
+				held.gold = total / whole;
+				held.tax_remainder = total % whole;
+				write_unit fix = atomic_unit(unit_refusal_fix);
+				runtime->deposit_town_gold(town, 0, fix); // the treasury's absolute value, the cut out again
+				runtime->m_persistence.enqueue(std::move(fix));
+			};
+		}
 		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session);
 		log::info("shop audit: '{}' (character {}) BOUGHT {}x '{}' for {} gold at shop {}", session.name,
@@ -726,6 +766,11 @@ namespace hb::server
 		if (!items_may_leave(session, "sell"))
 		{
 			send_inventory_snapshot(session); // HB-0629: only while a starter grant is written; the item stays
+			return;
+		}
+		if (economy_paused(session, "sell")) // HB-0845
+		{
+			refuse_shop_sell(session, request, hb::shared::net::notice_code::try_again_later, "the database is out of reach");
 			return;
 		}
 		// Every refusal below tells the player and logs which it was (HB-0133).
@@ -968,6 +1013,7 @@ namespace hb::server
 		log::warning("shop: the database refused a sale of character {} (row {}) - the bag, the pool and the gold are "
 		             "put back",
 		             undo.character_id, undo.sold.item.id);
+		const bag_mark corrected_from = mark_bag_of(undo.character_id);
 		write_unit fix = atomic_unit(unit_shop_sell);
 		static_cast<void>(release_sale_credit(undo.escrow_token)); // the credit comes out below, escrow and all
 		if (undo.town.has_value() && undo.town_gold > 0)
@@ -1000,6 +1046,7 @@ namespace hb::server
 			}
 		}
 		restore_bag_copy(undo.character_id, undo.sold, fix);
+		guard_correction(fix, corrected_from); // HB-0845
 		enqueue_player_unit(undo.character_id, std::move(fix));
 		release_mail_parking(undo.character_id);
 	}
@@ -1009,6 +1056,7 @@ namespace hb::server
 		log::warning("shop: the database refused a buy-back of character {} (buy-back row {}) - the pool, the bag and the "
 		             "gold are put back",
 		             undo.character_id, undo.pooled.id);
+		const bag_mark corrected_from = mark_bag_of(undo.character_id);
 		write_unit fix = atomic_unit(unit_shop_buyback);
 		client_session* buyer = find_session_by_character(undo.character_id);
 		// A stack the charge emptied still stands in the table: it goes, and the refund lands on today's stack.
@@ -1045,6 +1093,7 @@ namespace hb::server
 				send_shop_state(*buyer);
 			}
 		}
+		guard_correction(fix, corrected_from); // HB-0845
 		enqueue_player_unit(undo.character_id, std::move(fix));
 	}
 
@@ -1063,6 +1112,11 @@ namespace hb::server
 		if (shop == nullptr || !shop->can_sell)
 		{
 			return; // buy-back belongs to a shop that buys (HB-0506: a buy-only vendor has no buy-back)
+		}
+		if (!items_may_leave(session, "buy-back") || economy_paused(session, "buy-back")) // HB-0845
+		{
+			send_action_notice(session, hb::shared::net::notice_code::try_again_later);
+			return;
 		}
 		// The session's own pool (loaded at entry): a row of another character is simply not in it.
 		const auto pooled = std::find_if(session.buyback_pool.begin(), session.buyback_pool.end(),
@@ -1207,6 +1261,7 @@ namespace hb::server
 		}
 		world_runtime* const runtime = this;
 		unit.on_refused = [runtime, undo = std::move(undo)]() { runtime->revert_shop_buyback(undo); };
+		unit.holds_items = true; // HB-0845: the copy bought back leaves the bag only once the unit has landed
 		if (pooled_whole && granted > 0)
 		{
 			watch_handoff(unit, pooled_uiid); // after the undo: it runs first, then the verdict reads
@@ -1226,6 +1281,11 @@ namespace hb::server
 		if (shop == nullptr || !shop->can_repair)
 		{
 			return; // only the blacksmith repairs (the client hides the tab elsewhere)
+		}
+		if (!items_may_leave(session, "repair")) // HB-0845: never paid from gold a unit still to land added
+		{
+			send_action_notice(session, hb::shared::net::notice_code::try_again_later);
+			return;
 		}
 		const unix_time::unix_seconds stamp = unix_time::now_unix_seconds();
 		const std::int64_t now = unix_time::to_db(stamp); // row stamp, whole Unix seconds

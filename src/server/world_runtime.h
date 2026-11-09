@@ -529,6 +529,7 @@ namespace hb::server
 		static constexpr std::string_view unit_enter_fixup = "world enter fix-up";
 		static constexpr std::string_view unit_item_quarantine = "item quarantine"; // HB-0885
 		static constexpr std::string_view unit_item_repair = "item repair";         // HB-0885
+		static constexpr std::string_view unit_refusal_fix = "refused unit fix";    // HB-0845
 		static constexpr std::string_view unit_ground_adoption = "ground item adoption"; // HB-0885
 		static constexpr std::string_view unit_uiid_watermark = "item uiid watermark"; // HB-0898
 		static constexpr std::string_view job_item_verdict = "item verdict";        // HB-0885
@@ -536,6 +537,7 @@ namespace hb::server
 		static constexpr std::string_view unit_ledger_open = "ledger open";         // HB-0887
 		static constexpr std::string_view unit_ledger_types = "ledger types";       // HB-0887 (S6)
 		static constexpr std::string_view job_ledger_forget = "ledger forget barrier"; // HB-0887
+		static constexpr std::string_view job_ledger_stamp = "ledger kept-time barrier"; // HB-0891
 		static constexpr std::string_view job_ledger_letter_read = "ledger letter read"; // HB-0887
 		static constexpr std::string_view unit_ledger_audit = "ledger audit";            // HB-0889
 		static constexpr std::string_view job_ledger_audit_types = "ledger audit types"; // HB-0889
@@ -2714,6 +2716,76 @@ namespace hb::server
 		// stack is written back in `fix`.
 		void withdraw_granted_rows(std::int64_t character_id, int item_id,
 		                           const std::unordered_map<std::uint64_t, std::int64_t>& before, write_unit& fix);
+		// HB-0845: a bag as a unit found it, so a refusal takes back exactly that unit's change.
+		struct bag_mark
+		{
+			std::int64_t character_id = 0;
+			std::unordered_map<std::uint64_t, bag_copy> rows;
+			bool online = true; // false: no session held the bag (a correction names only parked stacks)
+		};
+		// HB-0845: one row a unit changed: made, taken away (as it was), or kept with its quantity and wear moved.
+		struct bag_row_change
+		{
+			std::uint64_t row_id = 0;
+			bool minted = false;
+			std::optional<bag_copy> removed;
+			std::int64_t quantity_delta = 0;
+			int durability_delta = 0;
+		};
+		[[nodiscard]] bag_mark mark_bag(const client_session& session) const;
+		// HB-0845: what changed in the bag since `before`, row by row.
+		[[nodiscard]] static std::vector<bag_row_change> bag_changes_since(const bag_mark& before,
+		                                                                   const client_session& session);
+		// HB-0845: chains an on_refused onto `unit` that takes the bag's change since `before` back out of memory (a
+		// later change kept) and writes the rows it corrects. Call after the unit's last bag change, before enqueue.
+		void undo_bag_on_refusal(write_unit& unit, const client_session& session, const bag_mark& before);
+		// HB-0845: the refused unit's changes withdrawn: a made row goes, a taken row comes back, a kept row moves back
+		// by the unit's own delta; offline, nothing (the next load reads what the database kept).
+		void withdraw_bag_changes(std::int64_t character_id, const std::vector<bag_row_change>& changes);
+		// HB-0845: mark_bag for a character who may be offline (then a mark with online false).
+		[[nodiscard]] bag_mark mark_bag_of(std::int64_t character_id) const;
+		// HB-0845: a bag row leaves memory with everything keyed to it (taken off first when worn).
+		static void forget_bag_row(client_session& session, std::uint64_t row_id);
+		// HB-0845: one row a correction unit wrote: the units it added and the row as it left it.
+		struct corrected_row
+		{
+			std::uint64_t row_id = 0;
+			bool minted = false;
+			bool removed = false;
+			std::int64_t added = 0;
+			std::int64_t quantity = 0;
+			int durability = 0;
+		};
+		// HB-0845: how often a refused correction's absolute writes are tried again before the rows are logged lost.
+		static constexpr int correction_retries = 3;
+		// HB-0845: a correction unit (the fix a refusal writes) holds its character until it settles. Refused too, what
+		// it added leaves memory (a loss logged at ERROR, never a copy) and what it took away is written again. Call
+		// after its last bag change, before enqueue.
+		void guard_correction(write_unit& fix, const bag_mark& before);
+		void guard_corrected_rows(write_unit& fix, std::int64_t character_id, bool online, std::vector<corrected_row> rows,
+		                          int retries_left);
+		void refuse_correction(std::int64_t character_id, bool online, const std::vector<corrected_row>& rows,
+		                       int retries_left);
+		// HB-0845: whether an economy action waits: the database out of reach past persistence.economy_pause_seconds.
+		// Logs the refusal (`what`); the caller answers "try again" in its own reply.
+		[[nodiscard]] bool economy_paused(const client_session& session, std::string_view what) const;
+		// HB-0845: what a learn or a discovery added to the session (its rows in the same unit).
+		struct learned_undo
+		{
+			std::vector<int> spells;
+			std::vector<std::int64_t> professions;
+			std::vector<std::int64_t> recipes;
+		};
+		// HB-0845: chains an on_refused onto `unit` that forgets `learned` again (after any earlier handler, so a bag
+		// undo gives the charge back first).
+		void undo_learning_on_refusal(write_unit& unit, std::int64_t character_id, learned_undo learned);
+		// HB-0845: the session forgets what the refused unit taught it, and the client is told; offline, nothing.
+		void withdraw_learning(std::int64_t character_id, const learned_undo& learned);
+		// HB-0845: the recipe ids `session` knows now and did not in `before` (both sorted).
+		[[nodiscard]] static std::vector<std::int64_t> recipes_added_since(const std::vector<std::int64_t>& before,
+		                                                                   const client_session& session);
+		// HB-0845: the piles a unit placed from `first_id` on leave memory if it is refused (their inserts never landed).
+		void undo_piles_on_refusal(write_unit& unit, std::uint32_t first_id);
 		// The ground copy as it stood (the same instance id and uiid), streamed again.
 		void restore_ground_copy(const ground_item& original);
 		// A drop's on_refused: the placed ground copy goes, the bag row comes back (both drop paths share it).
@@ -2800,6 +2872,10 @@ namespace hb::server
 		// World entry (HB-0898): a whole bag row with no link no path made: quarantined whole, out of memory, the holder
 		// flagged.
 		void quarantine_unlinked_bag_row(client_session& session, std::uint64_t row_id, write_unit& fixups);
+		// HB-0894: the same for a whole buy-back row with no link, once every legacy one has been deleted.
+		void quarantine_unlinked_pool_row(client_session& session, std::int64_t row_id, write_unit& fixups);
+		// HB-0894: boot - whether the gamedata migration that deletes every legacy unlinked whole buy-back row is applied.
+		void note_buyback_legacy_drop(const hb::shared::db::database& gamedata);
 		// Boot: a whole ground row with no id, of a type that was whole before this boot: forged, quarantined whole.
 		void quarantine_unrecorded_ground_row(write_unit& unit, const ground_item& item);
 
@@ -2839,6 +2915,11 @@ namespace hb::server
 		void undo_ledger_postings(const std::vector<ledger_delta>& postings);
 		// The mirror's balances of `keys` written absolutely, in their own unit; a refusal keeps them for the settle.
 		void enqueue_ledger_rewrite(std::set<ledger_key> keys);
+		// HB-0891: the updated_at a write of `key` carries: its kept time (m_ledger_kept_stamps) unless an adopting
+		// settle of it is queued, else `now`.
+		[[nodiscard]] std::optional<std::int64_t> ledger_written_at(const ledger_key& key, std::int64_t now) const;
+		// HB-0891: a barrier behind an adopting settle: each key whose token is still queued landed, and keeps no time.
+		void finish_ledger_stamp_settles(const std::vector<std::pair<ledger_key, std::uint64_t>>& settles);
 		// What the holder holds of `item_id` in memory; nullopt when the holder is not here to count (offline, unknown).
 		[[nodiscard]] std::optional<std::int64_t> ledger_actual(ledger_account account, int item_id) const;
 		[[nodiscard]] std::optional<std::int64_t> ledger_bag_actual(std::int64_t character_id, int item_id) const;
@@ -5595,6 +5676,10 @@ namespace hb::server
 		// compare-and-swap, a dupe quarantined with both holders flagged, a one-copy refusal repaired, a deleted
 		// holder, equipment kept and the rest deleted on destruction, the entry check.
 		[[nodiscard]] static bool self_test_provenance(hb::shared::db::database& world, map_service& maps);
+		// HB-0845: refused GM grants (a top-up, whole rows, under a later landed unit), gold, a removal, level gold and a
+		// craft and a spell learn leave memory equal to the database; a withdrawal for a character not online writes
+		// nothing.
+		[[nodiscard]] static bool self_test_refusals(hb::shared::db::database& world, map_service& maps);
 		// HB-0898: the stack rule, the uiid sequence, the sweep, S6's fold, the wire's uiid fields
 		[[nodiscard]] static bool self_test_item_uiid(hb::shared::db::database& world, map_service& maps);
 		// HB-0887: drop and pickup postings, the settle in grace and enforce mode, the overdraft refusal, a refused
@@ -6366,10 +6451,13 @@ namespace hb::server
 			return m_archetype_roster;
 		}
 		void load_archetype_roster();
-		// May an item leave this character now? False while a starter grant is pending (logged with `what`).
+		// May an item leave this character now? False while a unit that added to its bag (a starter grant, or any
+		// unit with holds_items) is still to land or be put back (logged with `what`).
 		[[nodiscard]] static bool items_may_leave(const client_session& session, std::string_view what);
 		// Queues the settle behind a grant's unit and counts the session pending until it runs.
 		void hold_items_until_grant_settles(client_session& session);
+		// HB-0845: after a holds_items unit is enqueued, each of its online characters is held behind it.
+		void hold_unit_characters(const std::vector<std::int64_t>& characters);
 		void settle_starter_grant(std::int64_t character_id);
 		// One starter item, planned against the live bag: the units into the held stack, the new rows, and whether
 		// the first new row is to be worn.
@@ -7460,6 +7548,13 @@ namespace hb::server
 		// adopts the stack and is never enforced, until a settle has checked it (re-marked if that settle is refused) or the
 		// holder is loaded again.
 		std::set<ledger_key> m_ledger_untrusted;
+		// HB-0891: keys a refused reused-id burn put back -> the row's own write time (nullopt = an opening row). Every
+		// write of one keeps that time, so the next entry still reads the row as the gone holder's, until a settle that
+		// adopts it lands (its token in m_ledger_stamp_settles while queued; a write meanwhile is stamped now) or the
+		// holder is loaded again or leaves the mirror.
+		std::map<ledger_key, std::optional<std::int64_t>> m_ledger_kept_stamps;
+		std::map<ledger_key, std::uint64_t> m_ledger_stamp_settles;
+		std::uint64_t m_ledger_stamp_serial = 0;
 		// HB-0890: each entry load of a bag and its pool rows takes the next generation; a leave drops the account's.
 		// A refused settle re-marks a key only while its holder's generation is the one it was settled under.
 		std::uint64_t m_ledger_load_serial = 0;
@@ -7473,6 +7568,11 @@ namespace hb::server
 		std::set<std::int64_t> m_whole_since_boot;
 		std::set<std::int64_t> m_ledger_open_fallback;
 		std::set<std::int64_t> m_whole_adopt_fallback;
+		// HB-0894: the gamedata data migration that deletes every legacy whole buy-back row with no link (sold before
+		// ids were kept; DEV test data); ids sort as text, so any later one counts. Until it is applied such a row is
+		// adopted at entry; after, one with no link is forged and quarantined (flag kind 1).
+		static constexpr std::string_view buyback_legacy_drop_migration = "0004_drop_unlinked_whole_buybacks";
+		bool m_buyback_legacy_dropped = false;
 		bool m_ledger_enforce = false;
 		// HB-0889: the audit. Refused ledger writes seen on the tick (a read that overlapped one is read again), the
 		// ledger_audits ids, the cadence (ledger.audit_minutes), and the cycle: what is left to read, the read in
@@ -7480,6 +7580,14 @@ namespace hb::server
 		std::uint64_t m_ledger_refusals = 0;
 		row_id_sequence m_ledger_audit_ids;
 		int m_ledger_audit_minutes = world_config::default_ledger_audit_minutes;
+		// HB-0845: persistence.economy_pause_seconds; and, for the self-test, a stand-in for the worker's offline time
+		double m_economy_pause_seconds = world_config::default_economy_pause_seconds;
+#ifdef DEF_CLAUDE_TESTING
+		std::optional<double> m_forced_offline_seconds;
+		// HB-0845: the rig runs no worker, so a holds_items unit would hold its characters for good; the rig sets this
+		// and a test of the hold clears it.
+		bool m_self_test_units_settle_at_once = false;
+#endif
 		// A cycle always finishes, so the sweep always runs: a type read that fails or overlaps a refusal is tried this
 		// many times, a waiting re-write holds the reads this long, and a read with no completion is given up this late
 		// (its late completion, if any, is ignored by serial).

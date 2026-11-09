@@ -264,6 +264,12 @@ namespace hb::server
 			answer(profession_outcome::path_required);
 			return;
 		}
+		if (!items_may_leave(session, "profession learn")) // HB-0845: never paid from gold a unit still to land added
+		{
+			send_action_notice(session, hb::shared::net::notice_code::try_again_later);
+			answer(profession_outcome::failed);
+			return;
+		}
 		// The debit and the row are one atomic unit: they land together or not at all (as a spell's learn).
 		const std::optional<std::vector<gold_debit_step>> debit =
 			plan_currency_debit(session, m_items.gold_item_id(), definition->learn_cost_gold);
@@ -275,6 +281,9 @@ namespace hb::server
 		}
 		write_unit unit = atomic_unit(unit_profession_learn);
 		const hb::shared::util::unix_seconds now_seconds = hb::shared::util::now_unix_seconds();
+		// HB-0845: a refused learn gives the gold back and forgets the profession and the starters it recorded
+		const bag_mark before = mark_bag(session);
+		const std::vector<std::int64_t> recipes_before = session.known_recipe_ids;
 		queue_gold_debit(*debit, now_seconds, unit);
 		ledger_burn(unit, bag_of(session.character_id), m_items.gold_item_id(), definition->learn_cost_gold,
 		            ledger_sink::profession_learn); // HB-0887
@@ -282,7 +291,6 @@ namespace hb::server
 		                                         hb::shared::util::to_db(now_seconds)));
 		// HB-0834 C.6: the starters land with the learn; a relearn finds them still known (G: unlearn keeps the book).
 		static_cast<void>(record_missing_starters(session, definition->id, unit));
-		enqueue_player_unit(session.character_id, std::move(unit));
 		apply_gold_debit(session, *debit);
 		statistics_note_gold_spent(session, m_items.gold_item_id(), definition->learn_cost_gold); // HB-0794
 		const auto at = std::ranges::upper_bound(session.professions, definition->id, {},
@@ -290,6 +298,11 @@ namespace hb::server
 		session.professions.insert(at, hb::shared::net::profession_skill_entry{
 			                               .profession_id = definition->id,
 			                               .skill = static_cast<std::uint16_t>(game::profession_skill_start)});
+		undo_bag_on_refusal(unit, session, before);
+		undo_learning_on_refusal(unit, session.character_id,
+		                         learned_undo{.professions = {definition->id},
+		                                      .recipes = recipes_added_since(recipes_before, session)});
+		enqueue_player_unit(session.character_id, std::move(unit));
 		if (definition->learn_cost_gold > 0)
 		{
 			send_inventory_snapshot(session); // the debit rides inventory_update, ahead of the result

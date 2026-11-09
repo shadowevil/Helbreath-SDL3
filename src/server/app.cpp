@@ -610,6 +610,8 @@ namespace hb::server
 			check(world_runtime::self_test_provenance(world, maps),
 			      "item provenance: id kept through drop/pickup and sale/buy-back, mint provenance, the hand-off "
 			      "compare-and-swap, dupe quarantine and flags, one-copy repair, deleted holder, destruction, entry check");
+			check(world_runtime::self_test_refusals(world, maps),
+			      "refusals: refused grants, gold, a removal, level gold and a craft leave memory equal to the database");
 			check(world_runtime::self_test_item_uiid(world, maps),
 			      "item uiid: the stack rule's guard, the sequences apart and their end, the boot sweep, S6 folding a type "
 			      "into the ledger, the wire's uiid fields");

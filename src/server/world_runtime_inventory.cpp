@@ -639,6 +639,11 @@ namespace hb::server
 		{
 			return; // a dead player cannot use items - only revive
 		}
+		if (!items_may_leave(session, "use on item")) // HB-0845: never spends a tool a unit still to land added
+		{
+			send_action_notice(session, notice_code::try_again_later);
+			return;
+		}
 		const auto tool = find_inventory_item(session, request.tool_row_id);
 		if (tool == session.inventory.end() || tool->location != location_inventory)
 		{

@@ -3818,6 +3818,10 @@ namespace hb::shared::net
 		warehouse_cannot_afford = 87,
 		warehouse_bag_full = 88,
 		warehouse_not_open = 89,
+		// HB-0845: the world cannot save just now (the database has been out of reach past
+		// persistence.economy_pause_seconds); a buy, sale, buy-back, drop, pickup or warehouse move is refused, nothing
+		// changed. subject_item_id 0, required_value 0.
+		try_again_later = 90,
 	};
 
 	// Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,

@@ -331,6 +331,12 @@
     <ClCompile Include="world_runtime_self_test_provenance.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_refusals.cpp">
+      <Filter>helbreath\items</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_refusals.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_self_test_item_uiid.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>

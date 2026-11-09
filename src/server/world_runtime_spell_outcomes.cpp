@@ -106,6 +106,7 @@ namespace hb::server
 				write_unit conjured = atomic_unit(unit_ground_conjure);
 				item_identity identity;
 				identity.creation = spell_item_creation(pending); // HB-0885
+				const std::uint32_t first_pile = m_next_ground_item_id; // HB-0845: a refused conjure leaves the ground
 				const std::uint32_t placed =
 					spawn_ground_item(pending.map_id, application.tile_x, application.tile_y, *def,
 					                  outcome.quantity, def->max_durability, std::nullopt, conjured, 0, std::nullopt,
@@ -116,6 +117,7 @@ namespace hb::server
 				}
 				if (!conjured.ops.empty())
 				{
+					undo_piles_on_refusal(conjured, first_pile);
 					m_persistence.enqueue(std::move(conjured));
 				}
 				note_victim(placed != 0 ? std::format("{} create_item '{}' x{} on the ground (instance {})",
@@ -1086,10 +1088,12 @@ namespace hb::server
 		write_unit unit = atomic_unit(unit_item_grant);
 		item_identity identity;
 		identity.creation = spell_item_creation(pending); // HB-0885
+		const bag_mark before = mark_bag(*victim_player); // HB-0845: a refused grant leaves the bag
 		const int granted = grant_item(*victim_player, *def, outcome.quantity, def->max_durability, m_item_ids,
 		                               unix_time::now_unix_seconds(), unit, item_origin::granted, false, 0, std::nullopt,
 		                               identity);
 		ledger_mint(unit, bag_of(victim_player->character_id), def->id, granted, ledger_source::spell); // HB-0887
+		undo_bag_on_refusal(unit, *victim_player, before);
 		enqueue_player_unit(victim_player->character_id, std::move(unit));
 		if (granted > 0)
 		{

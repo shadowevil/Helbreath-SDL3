@@ -744,6 +744,13 @@ namespace hb::server
 			                           "How often the stack ledger's server-wide audit and orphan sweep run, also once "
 			                           "at boot. A change applies from the next cycle. Server-only.",
 			                           "minutes"));
+			keys.push_back(number_key("persistence.economy_pause_seconds", world_config::default_economy_pause_seconds,
+			                          world_config::economy_pause_seconds_min, world_config::economy_pause_seconds_max,
+			                          reload_class::live,
+			                          "How long the database may stay out of reach before buying, selling, buy-back, "
+			                          "mail, dropping, picking up and the warehouse answer \"try again\"; they resume as "
+			                          "soon as it answers. Saves are never dropped while it is out. Server-only.",
+			                          "seconds"));
 
 			const statistics_tuning statistics;
 			keys.push_back(number_key("statistics.flush_seconds", statistics.flush_seconds, statistics_flush_low_seconds,
@@ -998,6 +1005,9 @@ namespace hb::server
 		built.ledger_audit_minutes = std::clamp(block("ledger").value("audit_minutes", built.ledger_audit_minutes),
 		                                        world_config::ledger_audit_minutes_min,
 		                                        static_cast<int>(one_day_minutes)); // HB-0889
+		built.economy_pause_seconds =
+			std::clamp(block("persistence").value("economy_pause_seconds", built.economy_pause_seconds),
+			           world_config::economy_pause_seconds_min, world_config::economy_pause_seconds_max); // HB-0845
 		built.max_players = document.value("max_players", built.max_players);
 		return built;
 	}
@@ -1202,6 +1212,7 @@ namespace hb::server
 			       left.shop == right.shop && left.city_tax_percent == right.city_tax_percent &&
 			       left.buyback_pool_max == right.buyback_pool_max && left.ledger_enforce == right.ledger_enforce &&
 			       left.ledger_audit_minutes == right.ledger_audit_minutes &&
+			       left.economy_pause_seconds == right.economy_pause_seconds &&
 			       left.city_hall == right.city_hall &&
 			       left.max_players == right.max_players;
 		}

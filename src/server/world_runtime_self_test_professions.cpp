@@ -429,6 +429,28 @@ namespace hb::server
 			static_cast<void>(roll_and_place(rule));
 			check(gems_on_miner_tile() == before + 1 && ore_on_ground() == 0,
 			      "professions: a hit on the rare tier drops its item under the miner and rolls no common tier (no ore)");
+			{
+				// HB-0845: a refused gather's pile leaves the ground (its insert never landed)
+				const auto gems_then = gems_on_miner_tile();
+				const bool rolled_again = roll_and_place(rule);
+				std::optional<write_unit> refused;
+				for (write_unit& unit : rig.writer.self_test_outgoing_units())
+				{
+					if (unit.label == unit_drop)
+					{
+						refused = std::move(unit);
+					}
+				}
+				const bool placed_again = gems_on_miner_tile() == gems_then + 1;
+				const bool watched = refused.has_value() && static_cast<bool>(refused->on_refused);
+				if (watched)
+				{
+					sim.undo_ledger_postings(refused->ledger);
+					refused->on_refused();
+				}
+				check(rolled_again && placed_again && watched && gems_on_miner_tile() == gems_then,
+				      "professions (HB-0845): a refused gather unit's pile leaves the miner's tile");
+			}
 			gameobject_resource_rule gem_missed = rule;
 			gem_missed.yields.front().chance_at_requirement_permille = 0;
 			gem_missed.yields.front().chance_at_max_permille = 0;
