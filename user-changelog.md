@@ -12,6 +12,7 @@
 - Unique items belong to named groups, and the tooltip says how many of a group you may carry or wear. If you hold more than a group allows when you log in, the extras you are wearing move to your bag, and the extras you are carrying are mailed back to you with a letter saying why.
 - Only one special-ability item can be worn at a time, and the Staff of Resurrection is limited to one per character.
 - When the game cannot save right now, trading, dropping and picking up pause with a "try again in a moment" message instead of risking your items.
+- The city-hall knights can no longer be attacked; hovering them shows the talk cursor.
 - Dye can be used on items you are wearing, straight from the Character window.
 - Chat commands that ask for a player name suggest the players around you.
 - Sounds with several recorded variants play a random one each time.
