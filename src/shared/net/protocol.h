@@ -301,6 +301,8 @@ namespace hb::shared::net
 		warehouse_expand_request = 0x024D, // client: buy the next stage of a tab
 		warehouse_tab_update = 0x024E,     // server -> the OWNER ONLY: one tab's fresh snapshot after a change
 		warehouse_closed = 0x024F,         // server -> the OWNER ONLY: the interaction ended; close the dialog
+		// HB-0900 (layout at the struct). Id MEASURED free on 2026-11-08.
+		session_ended = 0x0250, // server -> the OWNER ONLY, just before the close: why the world ended this session
 #ifdef DEF_CLAUDE_TESTING
 		// Debug-only id. Every id is explicit, so Release keeps every other id unchanged. Compiled on both sides in
 		// Debug builds only.
@@ -863,10 +865,17 @@ namespace hb::shared::net
 		std::optional<client_build_token> build; // HB-0573
 		// HB-0886: the ledger_id the login reply carried, after the build token and only with one
 		std::optional<std::uint64_t> ledger_id;
+		// HB-0900: u8 after ledger_id (only with one; absent = false): log out this account's character in the world
+		// first. Any value but 0 / 1 refuses the request.
+		bool force_logout = false;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<enter_game_request> deserialize(const message& received);
 	};
+
+	// enter_game_request.force_logout on the wire (HB-0900): the only two values a reader accepts.
+	inline constexpr std::uint8_t enter_force_logout_off = 0;
+	inline constexpr std::uint8_t enter_force_logout_on = 1;
 
 	enum class enter_game_result : std::uint8_t
 	{
@@ -875,6 +884,7 @@ namespace hb::shared::net
 		not_owner = 2,        // the account does not own a character by that name
 		position_invalid = 3, // the world rejected the stored spawn position
 		world_full = 4,
+		// HB-0900: a character of this account is in the world (a reservation does not count); the reply names it
 		already_in_game = 5,
 		world_unavailable = 6, // the world server did not answer in time
 		server_error = 7,
@@ -886,7 +896,8 @@ namespace hb::shared::net
 
 	// On ok the client leaves the login server and presents ticket at world_host:world_port; on failure the
 	// host/port/ticket fields are unused. The trailing field is chosen BY RESULT (HB-0886): clock_skew -> u32
-	// server_window, account_suspended -> i64 suspended_until, anything else -> nothing.
+	// server_window, account_suspended -> i64 suspended_until, already_in_game -> fixed in_use_character (HB-0900),
+	// anything else -> nothing.
 	struct enter_game_response
 	{
 		static constexpr message_id id = message_id::enter_game_response;
@@ -896,6 +907,8 @@ namespace hb::shared::net
 		std::uint32_t server_window = 0;
 		// HB-0886: the temporary ban's end, Unix seconds UTC, only with account_suspended
 		std::int64_t suspended_until = 0;
+		// HB-0900: the account's character in the world, RAW as stored, only with already_in_game
+		std::string in_use_character; // <= character_name_size
 		std::string world_host; // <= host_name_size
 		std::uint16_t world_port = 0;
 		std::string ticket;     // ticket_hex_size
@@ -5110,6 +5123,26 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<warehouse_closed> deserialize(const message& received);
 	};
 
+	// Why the world ended a session (HB-0900). Never renumber a value; new reasons append. A reader keeps an unknown
+	// value as-is and shows its generic disconnect.
+	enum class session_end_reason : std::uint8_t
+	{
+		unspecified = 0,         // never sent
+		logged_in_elsewhere = 1, // another login of the account forced this character out
+	};
+
+	// Server -> the OWNER ONLY, queued just before the world closes the session; the close flushes it. 3 bytes: id +
+	// u8 reason. Deserialize refuses trailing bytes.
+	struct session_ended
+	{
+		static constexpr message_id id = message_id::session_ended;
+
+		session_end_reason reason = session_end_reason::unspecified;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<session_ended> deserialize(const message& received);
+	};
+
 	// The server warped the player to another map: load it, reset world state and snap to (x, y). Coords are
 	// already resolved and the object id is unchanged.
 	struct world_warp
@@ -5483,10 +5516,16 @@ namespace hb::shared::net
 		std::string character_name;    // <= character_name_size
 		// HB-0886: the session's connection_ledger row; required (both servers ship in one server_release)
 		std::uint64_t connection_id = 0;
+		// HB-0900: u8 flags after connection_id, required; bit 0 = this. Any other bit set refuses the request.
+		bool force_logout = false;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<preload_request> deserialize(const message& received);
 	};
+
+	// preload_request's flag bits (HB-0900).
+	inline constexpr std::uint8_t preload_flag_force_logout = 0x01;
+	inline constexpr std::uint8_t preload_flags_known = preload_flag_force_logout;
 
 	enum class preload_result : std::uint8_t
 	{
@@ -5495,7 +5534,8 @@ namespace hb::shared::net
 		character_not_found = 2,
 		world_full = 3,
 		server_error = 4,
-		already_in_game = 5, // the character is still in the world on another session (HB-0329)
+		// a character of the account is in the world, a reservation not counted (HB-0329; HB-0900: any of its characters)
+		already_in_game = 5,
 	};
 
 	struct preload_response
@@ -5504,6 +5544,8 @@ namespace hb::shared::net
 
 		std::string ticket; // echoes the request ticket so the login server can correlate
 		preload_result result = preload_result::server_error;
+		// HB-0900: fixed after result, only with already_in_game: the character in the world, RAW
+		std::string in_use_character; // <= character_name_size
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<preload_response> deserialize(const message& received);

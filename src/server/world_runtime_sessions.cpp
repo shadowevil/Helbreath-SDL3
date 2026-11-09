@@ -91,6 +91,14 @@ namespace hb::server
 			response.result = world_enter_result::bad_ticket;
 			return response;
 		}
+		// HB-0900: one character per account; the preload checked it, and this holds it against a claim race
+		if (const client_session* holder = find_session_by_account(claimed->account_id))
+		{
+			log::warning("world enter rejected: account {} already has '{}' in the world [ticket {}]",
+			             claimed->account_id, holder->name, request.ticket);
+			response.result = world_enter_result::bad_ticket;
+			return response;
+		}
 
 		// Occupancy is re-checked at CLAIM time: preload validates terrain only, so two entries could claim one
 		// tile. Same rule as a move (tile_occupied); same-tick claims resolve in processing order.
@@ -627,10 +635,16 @@ namespace hb::server
 		{
 			received.clear();
 			const bool alive = client->conn.pump_receive(received);
-			bool drop = client->ban_kick; // HB-0886: a ban took the account
+			bool drop = client->ban_kick || client->forced_logout; // HB-0886 ban, HB-0900 forced logout
 			if (drop)
 			{
 				received.clear();
+			}
+			if (client->forced_logout)
+			{
+				// flushed by the close below, ahead of the socket closing
+				client->conn.queue_message(
+					hb::shared::net::session_ended{hb::shared::net::session_end_reason::logged_in_elsewhere}.serialize());
 			}
 			if (!client->entered && !client->enter_request_received)
 			{
@@ -1167,6 +1181,22 @@ namespace hb::server
 		for (const client_session& client : m_clients)
 		{
 			if (client.entered && client.character_id == character_id)
+			{
+				return &client;
+			}
+		}
+		return nullptr;
+	}
+
+	const world_runtime::client_session* world_runtime::find_session_by_account(std::int64_t account_id) const
+	{
+		if (account_id == 0)
+		{
+			return nullptr; // a session not yet entered carries 0
+		}
+		for (const client_session& client : m_clients)
+		{
+			if (client.entered && client.account_id == account_id)
 			{
 				return &client;
 			}

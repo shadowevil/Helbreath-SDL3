@@ -230,12 +230,17 @@ namespace hb::server::login
 
 	std::optional<slow_work> account_service::next_slow_work(const hb::shared::net::account_create_request& request)
 	{
-		if (!hb::shared::game::is_valid_name(request.name) || !is_valid_email(request.email) ||
-		    m_player_db.count("accounts", {{"name", request.name}}) != 0)
+		if (!hb::shared::game::is_valid_name(request.name) || !is_valid_email(request.email))
 		{
 			return std::nullopt; // create() refuses these without hashing
 		}
-		return next_hash_work(request.password);
+		// HB-0550: the name read runs only while a hash is still owed; once it is, create() reads the name itself
+		std::optional<slow_work> work = next_hash_work(request.password);
+		if (!work.has_value() || m_player_db.count("accounts", {{"name", request.name}}) != 0)
+		{
+			return std::nullopt;
+		}
+		return work;
 	}
 
 	std::optional<slow_work> account_service::next_slow_work(const hb::shared::net::login_request& request)

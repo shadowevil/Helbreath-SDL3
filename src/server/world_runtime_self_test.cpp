@@ -15660,19 +15660,138 @@ namespace hb::server
 			return check.ok();
 		}
 		world_runtime& sim = *rig.sim;
-		sim.m_clients.reserve(1);
-		static_cast<void>(sim.self_test_enter_player(player_id, player_character, loaded.front(), 0, 0));
+		constexpr std::size_t session_room = 3; // references into m_clients must survive every push below
+		sim.m_clients.reserve(session_room);
+		client_session& online = sim.self_test_enter_player(player_id, player_character, loaded.front(), 0, 0);
+		online.account_id = player_account;
+		online.name = "dupehero";
 
 		net::preload_request request;
 		request.ticket = "dup1";
 		request.account_id = static_cast<std::uint64_t>(player_account);
 		request.character_id = static_cast<std::uint64_t>(player_character);
 		request.character_name = "dupehero";
-		stored_character read;
-		read.status = stored_character_status::loaded;
-		const net::preload_response response = sim.handle_preload(request, now, std::move(read));
-		check(response.result == net::preload_result::already_in_game && response.ticket == request.ticket,
-		      "preload: a character still in the world on another session is refused as already_in_game");
+		const auto preload_of = [&sim](const net::preload_request& asked)
+		{
+			stored_character read;
+			read.status = stored_character_status::loaded;
+			return sim.handle_preload(asked, now, std::move(read));
+		};
+		const net::preload_response response = preload_of(request);
+		check(response.result == net::preload_result::already_in_game && response.ticket == request.ticket &&
+		          response.in_use_character == online.name,
+		      "preload: a character still in the world on another session is refused as already_in_game, named");
+
+		// HB-0900: one character per account
+		constexpr std::int64_t sibling_character = 174;
+		net::preload_request sibling = request;
+		sibling.ticket = "dup2";
+		sibling.character_id = static_cast<std::uint64_t>(sibling_character);
+		sibling.character_name = "dupesibling";
+		const net::preload_response sibling_answer = preload_of(sibling);
+		check(sibling_answer.result == net::preload_result::already_in_game &&
+		          sibling_answer.in_use_character == online.name,
+		      "preload: ANOTHER character of an account in the world is refused, naming the one in the world");
+		net::preload_request stranger = sibling;
+		stranger.ticket = "dup3";
+		stranger.account_id = static_cast<std::uint64_t>(player_account + 1);
+		check(preload_of(stranger).result != net::preload_result::already_in_game,
+		      "preload: another account's character is not held back by this account's session");
+
+		// a forced entry: the account's session is marked, an unclaimed ticket of the account dropped, others kept
+		constexpr std::uint32_t bystander_id = 74;
+		constexpr std::int64_t bystander_character = 175;
+		client_session& bystander =
+			sim.self_test_enter_player(bystander_id, bystander_character, loaded.front(), 1, 0);
+		bystander.account_id = player_account + 2;
+		pending_entry waiting;
+		waiting.ticket = "dup4";
+		waiting.account_id = player_account;
+		waiting.character_id = sibling_character;
+		waiting.character_name = sibling.character_name;
+		waiting.deadline_seconds = now + net::preload_claim_timeout_seconds;
+		sim.m_pending.reserve(std::move(waiting));
+		check(sim.force_logout_account(player_account) == 1 && online.forced_logout && !bystander.forced_logout &&
+		          !sim.m_pending.has_account(player_account),
+		      "forced logout: only the account's session is marked, and its unclaimed reservation is dropped");
+		check(sim.force_logout_account(0) == 0 && !bystander.forced_logout,
+		      "forced logout: account 0 (a session not yet entered) matches nobody");
+
+		// the hold: released once the account is gone, waiting before its deadline, refused after it
+		constexpr double deadline = now + force_logout_wait_seconds;
+		constexpr double before_deadline = deadline - 1.0;
+		constexpr double after_deadline = deadline + 1.0;
+		check(next_held_preload_step(false, before_deadline, deadline) == held_preload_step::release &&
+		          next_held_preload_step(false, after_deadline, deadline) == held_preload_step::release &&
+		          next_held_preload_step(true, before_deadline, deadline) == held_preload_step::wait &&
+		          next_held_preload_step(true, after_deadline, deadline) == held_preload_step::expire,
+		      "forced logout: a held preload is released once the account left, waits before its deadline, expires after");
+
+		// the forced path end to end on a test link: kicked only after its own checks, held, expired, released
+		online.forced_logout = false;
+		constexpr std::uint64_t test_link = 9900;
+		sim.m_peers.push_back(peer_session{net::connection(net::tcp_socket{})});
+		sim.m_peers.back().verified = true;
+		sim.m_peers.back().link_id = test_link;
+		const net::connection& link = sim.m_peers.back().conn;
+		const auto answered = [&link](std::size_t from) -> std::optional<net::preload_response>
+		{
+			const std::vector<std::uint8_t>& bytes = link.queued_bytes();
+			if (bytes.size() <= from + net::frame_header_size)
+			{
+				return std::nullopt;
+			}
+			net::message one;
+			one.payload.assign(bytes.begin() + static_cast<std::ptrdiff_t>(from + net::frame_header_size), bytes.end());
+			return net::preload_response::deserialize(one);
+		};
+		const auto answer_forced = [&sim](const net::preload_request& asked, stored_character_status status)
+		{
+			stored_character read;
+			read.status = status;
+			sim.m_deferred_preloads.insert(asked.ticket);
+			sim.answer_preload(test_link, asked, sim.m_write_serial, 0, std::move(read));
+		};
+		net::preload_request forced = sibling;
+		forced.force_logout = true;
+
+		forced.ticket = "force1";
+		const std::size_t mark_failed = link.queued_bytes().size();
+		answer_forced(forced, stored_character_status::not_found);
+		const std::optional<net::preload_response> failed_answer = answered(mark_failed);
+		check(failed_answer.has_value() && failed_answer->result == net::preload_result::character_not_found &&
+		          !online.forced_logout && sim.m_held_preloads.empty(),
+		      "forced logout: an entry failing its own checks is refused and kicks nobody");
+
+		forced.ticket = "force2";
+		const std::size_t mark_held = link.queued_bytes().size();
+		answer_forced(forced, stored_character_status::loaded);
+		const bool held_once = sim.m_held_preloads.size() == 1 && !sim.m_held_preloads.front().request.force_logout &&
+		                       sim.m_held_preloads.front().request.ticket == forced.ticket;
+		check(online.forced_logout && held_once && link.queued_bytes().size() == mark_held &&
+		          !sim.m_deferred_preloads.contains(forced.ticket),
+		      "forced logout: an entry passing its checks kicks the session and is held unanswered, its re-read plain");
+
+		const double held_deadline = sim.m_held_preloads.empty() ? 0.0 : sim.m_held_preloads.front().deadline_seconds;
+		sim.service_held_preloads(held_deadline - 1.0);
+		check(sim.m_held_preloads.size() == 1 && link.queued_bytes().size() == mark_held,
+		      "forced logout: the hold waits while the kicked session is still in the world");
+		sim.service_held_preloads(held_deadline + 1.0);
+		const std::optional<net::preload_response> expired = answered(mark_held);
+		check(sim.m_held_preloads.empty() && expired.has_value() &&
+		          expired->result == net::preload_result::server_error && expired->ticket == forced.ticket,
+		      "forced logout: a session not gone by force_logout_wait_seconds refuses the entry as server_error");
+
+		forced.ticket = "force3";
+		answer_forced(forced, stored_character_status::loaded);
+		const std::size_t reads_before = rig.writer.self_test_outgoing_reads(job_preload).size();
+		online.entered = false; // the kicked session closed
+		sim.service_held_preloads(now);
+		check(sim.m_held_preloads.empty() && sim.m_deferred_preloads.contains(forced.ticket) &&
+		          rig.writer.self_test_outgoing_reads(job_preload).size() == reads_before + 1,
+		      "forced logout: once the session is gone the held entry takes a fresh barrier read");
+		sim.m_deferred_preloads.erase(forced.ticket);
+		sim.m_peers.clear();
 		return check.ok();
 	}
 

@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,6 +35,12 @@ namespace hb::client
 		void show_busy(std::string_view title, std::string_view text, std::function<void()> on_cancel);
 		void show_message(std::string_view title, std::string_view text,
 		                  std::function<void()> on_dismiss = {});
+		// A question with two answers (HB-0900): `text` is a lang.json template taking `arguments` (data, never
+		// parsed). The primary (bold) button runs `on_primary`, the secondary one (and Escape) `on_secondary`; the
+		// overlay is hidden first. Enter and a click elsewhere do nothing: only a button answers.
+		void show_choice(std::string_view title, std::string_view text, std::span<const std::string> arguments,
+		                 std::string_view primary_label, std::string_view secondary_label,
+		                 std::function<void()> on_primary, std::function<void()> on_secondary);
 		void hide();
 
 		// Whether the overlay is up and swallowing every event; the agent bridge's widget report marks a
@@ -56,6 +63,7 @@ namespace hb::client
 			hidden,
 			busy,
 			message,
+			choice,
 		};
 
 		// The content-box panel: fixed and centred (content_box derives its slice geometry from the area).
@@ -74,7 +82,12 @@ namespace hb::client
 		static constexpr int dot_count = 3;
 		static constexpr char busy_dot = '.';
 
-		void show(state new_state, std::string_view title, std::string_view text, std::function<void()> action);
+		void show(state new_state, std::string_view title, std::string_view text, std::function<void()> action,
+		          std::span<const std::string> arguments = {});
+		// the choice's answer: hides first, then runs the primary or the secondary action
+		void answer(bool primary);
+		// seats the choice's pair on the button row
+		void place_choice_pair();
 		// the button's action: dismiss a message, or give up a wait; hides before the callback runs
 		void activate();
 		// a message always shows OK; a wait shows Cancel once the shared delay has passed and a Cancel exists
@@ -96,6 +109,12 @@ namespace hb::client
 		std::string m_title;
 		rich_text::block m_body; // the body as rich text (a lang.json template), laid out once when shown
 		std::function<void()> m_action;   // the message's dismiss, or the wait's cancel
+		// the choice's two answers: bold primary then regular secondary (xl frames hold a longer label)
+		kit_button m_choice_primary{ui_widgets::button_width::xl, kit_button_role::primary};
+		kit_button m_choice_secondary{ui_widgets::button_width::xl};
+		std::string m_primary_label;
+		std::string m_secondary_label;
+		std::function<void()> m_secondary_action; // the choice's Cancel (m_action is its primary)
 		double m_elapsed = 0.0;
 	};
 

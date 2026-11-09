@@ -520,7 +520,7 @@ namespace hb::server
 			check(world_runtime::self_test_map_respawn(world, maps),
 			      "map respawn: a player's map respawns, an empty one does not, the boot window, the fresh-spawn window");
 			check(world_runtime::self_test_preload_duplicate(world, maps),
-			      "preload: a character still in the world is refused as already_in_game");
+			      "preload: one character per account, named in the refusal; a forced logout marks and holds (HB-0900)");
 			check(world_runtime::self_test_entry_recall(world, maps),
 			      "entry recall: a bad saved position is recalled home, a total failure refused (HB-0483)");
 			check(world_runtime::self_test_entry_recall_round_trip(world, maps),

@@ -54,7 +54,15 @@ namespace hb::client
 		m_button.place(button.x, button.y);
 	}
 
-	void overlay::show(state new_state, std::string_view title, std::string_view text, std::function<void()> action)
+	void overlay::place_choice_pair()
+	{
+		const rect area = panel_area();
+		const int row_y = area.y + area.height - m_border_height - content_gap - m_choice_primary.frame_size().height;
+		kit_button::place_centred_pair(m_choice_primary, m_choice_secondary, area, row_y);
+	}
+
+	void overlay::show(state new_state, std::string_view title, std::string_view text, std::function<void()> action,
+	                   std::span<const std::string> arguments)
 	{
 		// a wait that only changes its stage (Connecting -> Waiting for response) is the same wait: its Cancel
 		// delay keeps counting from the start
@@ -65,7 +73,7 @@ namespace hb::client
 		m_state = new_state;
 		m_title = title;
 		// the panel never resizes while shown, so the wrap happens once here, not per frame
-		m_body = rich_text::layout(rich_text::parse(text, {}, rich_text::all_syntax), body_faces(),
+		m_body = rich_text::layout(rich_text::parse(text, arguments, rich_text::all_syntax), body_faces(),
 		                           panel_width - text_side_margin * 2);
 		m_action = std::move(action);
 	}
@@ -86,13 +94,40 @@ namespace hb::client
 		show(state::message, title, text, std::move(on_dismiss));
 	}
 
+	void overlay::show_choice(std::string_view title, std::string_view text, std::span<const std::string> arguments,
+	                          std::string_view primary_label, std::string_view secondary_label,
+	                          std::function<void()> on_primary, std::function<void()> on_secondary)
+	{
+		show(state::choice, title, text, std::move(on_primary), arguments);
+		m_secondary_action = std::move(on_secondary);
+		m_primary_label = primary_label;
+		m_secondary_label = secondary_label;
+		place_choice_pair();
+	}
+
+	void overlay::answer(bool primary)
+	{
+		// hide() before the callback: the callback may show a new overlay or switch screens
+		const std::function<void()> action = primary ? std::move(m_action) : std::move(m_secondary_action);
+		hide();
+		if (action)
+		{
+			action();
+		}
+	}
+
 	void overlay::hide()
 	{
 		m_state = state::hidden;
 		m_title.clear();
 		m_body = rich_text::block{};
 		m_action = {};
+		m_secondary_action = {};
+		m_primary_label.clear();
+		m_secondary_label.clear();
 		m_button.unplace();
+		m_choice_primary.unplace();
+		m_choice_secondary.unplace();
 	}
 
 	bool overlay::button_visible() const
@@ -120,6 +155,31 @@ namespace hb::client
 		if (m_state == state::hidden)
 		{
 			return false;
+		}
+		if (m_state == state::choice)
+		{
+			place_choice_pair();
+			bool primary_activated = false;
+			bool secondary_activated = false;
+			if (m_choice_primary.handle_event(incoming, m_context.audio, primary_activated))
+			{
+				if (primary_activated)
+				{
+					answer(true);
+				}
+			}
+			else if (m_choice_secondary.handle_event(incoming, m_context.audio, secondary_activated))
+			{
+				if (secondary_activated)
+				{
+					answer(false);
+				}
+			}
+			else if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
+			{
+				answer(false);
+			}
+			return true; // modal: only a button (or Escape = Cancel) answers
 		}
 		const bool shown = button_visible();
 		place_button();
@@ -212,7 +272,14 @@ namespace hb::client
 			                             ui_colors::panel_body, ui_colors::text_shadow);
 		}
 
-		if (button_visible())
+		if (m_state == state::choice)
+		{
+			place_choice_pair();
+			sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
+			m_choice_primary.render(target, buttons, m_context.general_button_faces(), m_primary_label);
+			m_choice_secondary.render(target, buttons, m_context.general_button_faces(), m_secondary_label);
+		}
+		else if (button_visible())
 		{
 			// a message's OK is the action it asks for (bold); a wait's Cancel is the way back (regular)
 			const bool message = m_state == state::message;
@@ -228,12 +295,17 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 	void overlay::agent_widgets(std::vector<agent_widget>& out) const
 	{
-		if (!button_visible())
+		std::vector<agent_widget> mine;
+		if (m_state == state::choice)
+		{
+			add_widget(mine, "overlay.primary", widget_kind::button, m_primary_label, m_choice_primary.bounds());
+			add_widget(mine, "overlay.secondary", widget_kind::button, m_secondary_label, m_choice_secondary.bounds());
+		}
+		else if (!button_visible())
 		{
 			return;
 		}
-		std::vector<agent_widget> mine;
-		if (m_state == state::message)
+		else if (m_state == state::message)
 		{
 			add_widget(mine, "overlay.ok", widget_kind::button, lang::get("overlay.ok"), button_rect());
 		}

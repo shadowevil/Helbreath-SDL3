@@ -317,6 +317,7 @@ namespace hb::server::login
 			pending.preload.character_id = static_cast<std::uint64_t>(prep.character_id);
 			pending.preload.character_name = request.character;
 			pending.preload.connection_id = static_cast<std::uint64_t>(prep.connection_id);
+			pending.preload.force_logout = request.force_logout; // HB-0900: asked only after full re-authentication
 			pending.deadline = unix_time::deadline_after(now, interserver_reply_window);
 			work.enter_game.push_back(std::move(pending));
 		}
@@ -387,18 +388,19 @@ namespace hb::server::login
 		}
 
 		// Maps the world's preload verdict onto the client-facing enter-game result. On success the response
-		// carries the world endpoint + ticket for the client to connect with.
-		[[nodiscard]] hb::shared::net::enter_game_response finish_enter_game(const login_services& services,
-		                                                                            const pending_enter_game& pending,
-		                                                                            hb::shared::net::preload_result verdict)
+		// carries the world endpoint + ticket for the client to connect with; already_in_game names the character.
+		[[nodiscard]] hb::shared::net::enter_game_response finish_enter_game(
+			const login_services& services, const pending_enter_game& pending,
+			const hb::shared::net::preload_response& verdict)
 		{
 			hb::shared::net::enter_game_response response;
-			if (verdict == hb::shared::net::preload_result::ok)
+			if (verdict.result == hb::shared::net::preload_result::ok)
 			{
 				grant_enter_game(response, services, pending);
 				return response;
 			}
-			response.result = refusal_of(verdict);
+			response.result = refusal_of(verdict.result);
+			response.in_use_character = verdict.in_use_character; // HB-0900: written only with already_in_game
 			return response;
 		}
 
@@ -438,7 +440,7 @@ namespace hb::server::login
 				}
 				if (reply.has_value())
 				{
-					client->conn.queue_message(finish_enter_game(services, *entry, reply->result).serialize());
+					client->conn.queue_message(finish_enter_game(services, *entry, *reply).serialize());
 					static_cast<void>(client->conn.flush());
 					entry = work.enter_game.erase(entry);
 					continue;
@@ -609,6 +611,82 @@ namespace hb::server::login
 			return check.ok();
 		}
 
+		// HB-0900: the in-use name and the force flag across both hops, and the refusal of malformed flags.
+		bool self_test_force_logout_wire()
+		{
+			namespace net = hb::shared::net;
+			hb::shared::util::self_test_checks check;
+			constexpr char any_hex_digit = 'b';
+			constexpr std::uint64_t any_ledger_id = 77;
+			constexpr std::uint8_t not_a_bool = 2;
+			constexpr std::uint8_t unknown_flag = 0x02;
+			const std::string in_use = "Wanderer";
+
+			net::preload_response refused;
+			refused.ticket = std::string(net::ticket_hex_size, any_hex_digit);
+			refused.result = net::preload_result::already_in_game;
+			refused.in_use_character = in_use;
+			const std::optional<net::preload_response> refused_read = net::preload_response::deserialize(refused.serialize());
+			check(refused_read.has_value() && refused_read->in_use_character == in_use,
+			      "force logout wire: preload_response already_in_game carries the in-use character");
+			net::preload_response full = refused;
+			full.result = net::preload_result::world_full;
+			check(full.serialize().payload.size() + net::character_name_size == refused.serialize().payload.size(),
+			      "force logout wire: only already_in_game appends the name");
+
+			net::enter_game_response answer;
+			answer.result = net::enter_game_result::already_in_game;
+			answer.in_use_character = in_use;
+			const std::optional<net::enter_game_response> answer_read =
+				net::enter_game_response::deserialize(answer.serialize());
+			check(answer_read.has_value() && answer_read->result == net::enter_game_result::already_in_game &&
+			          answer_read->in_use_character == in_use,
+			      "force logout wire: enter_game_response already_in_game names the character to the client");
+
+			net::enter_game_request ask;
+			ask.account = "account";
+			ask.password = "password";
+			ask.character = "Picked";
+			ask.build = net::make_build_token(net::enter_game_request::id);
+			ask.ledger_id = any_ledger_id;
+			ask.force_logout = true;
+			const std::optional<net::enter_game_request> ask_read = net::enter_game_request::deserialize(ask.serialize());
+			check(ask_read.has_value() && ask_read->force_logout && ask_read->ledger_id == any_ledger_id,
+			      "force logout wire: enter_game_request carries force_logout after ledger_id");
+			net::message no_flag = ask.serialize();
+			no_flag.payload.pop_back();
+			const std::optional<net::enter_game_request> no_flag_read = net::enter_game_request::deserialize(no_flag);
+			check(no_flag_read.has_value() && !no_flag_read->force_logout,
+			      "force logout wire: an enter_game_request without the byte reads as no force");
+			net::message bad_flag = ask.serialize();
+			bad_flag.payload.back() = not_a_bool;
+			check(!net::enter_game_request::deserialize(bad_flag).has_value(),
+			      "force logout wire: a force byte other than 0 / 1 refuses the request");
+
+			net::preload_request preload;
+			preload.ticket = std::string(net::ticket_hex_size, any_hex_digit);
+			preload.character_name = "Picked";
+			preload.force_logout = true;
+			const std::optional<net::preload_request> preload_read = net::preload_request::deserialize(preload.serialize());
+			check(preload_read.has_value() && preload_read->force_logout,
+			      "force logout wire: preload_request carries the force flag");
+			net::message unknown_bit = preload.serialize();
+			unknown_bit.payload.back() |= unknown_flag;
+			check(!net::preload_request::deserialize(unknown_bit).has_value(),
+			      "force logout wire: a preload_request with an unknown flag bit is refused");
+			net::message no_flags = preload.serialize();
+			no_flags.payload.pop_back();
+			check(!net::preload_request::deserialize(no_flags).has_value(),
+			      "force logout wire: the preload flags byte is required");
+
+			net::session_ended ended;
+			ended.reason = net::session_end_reason::logged_in_elsewhere;
+			const std::optional<net::session_ended> ended_read = net::session_ended::deserialize(ended.serialize());
+			check(ended_read.has_value() && ended_read->reason == net::session_end_reason::logged_in_elsewhere,
+			      "force logout wire: session_ended carries its reason");
+			return check.ok();
+		}
+
 		// HB-0329: a character still in the world is told so, not handed the generic failure.
 		bool self_test_preload_refusals()
 		{
@@ -630,7 +708,7 @@ namespace hb::server::login
 				hb::shared::net::preload_response::deserialize(sent.serialize());
 			check(received.has_value() && received->result == preload_result::already_in_game,
 			      "preload refusals: already_in_game survives the login <-> world wire");
-			return check.ok();
+			return check.ok() && self_test_force_logout_wire();
 		}
 
 		// Drives world_link.h's pending_replies and its two pure rules (reply-deadline, client lookup) with no socket
@@ -1023,6 +1101,8 @@ namespace hb::server::login
 
 		// HB-0573: caps the build-refusal warnings an unauthenticated peer can force.
 		hb::shared::net::refusal_log_limiter build_refusal_log;
+		// HB-0550: caps the password-queue refusal warnings a flooding address can force.
+		hb::shared::net::refusal_log_limiter password_refusal_log;
 
 		// HB-0573: the build gate for the six password / enter requests. Returns the refusal when `received` is one of
 		// them and its token is not admitted - build_mismatch, or clock_skew carrying `our_window` - else nullopt. Logs
@@ -1247,9 +1327,19 @@ namespace hb::server::login
 				return;
 			}
 			const std::uint64_t ticket = services.next_password_ticket++;
-			if (!services.passwords.submit(ticket, slow->job))
+			if (!services.passwords.submit(ticket, slow->job, client.conn.peer_address()))
 			{
-				log::warning("login: password queue full ({} pending) - request refused", services.passwords.pending_count());
+				const hb::shared::net::refusal_log_limiter::verdict logged = password_refusal_log.note(
+					std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+				if (logged.suppressed > 0)
+				{
+					log::warning("login: {} further password queue refusal(s) not logged", logged.suppressed);
+				}
+				if (logged.log)
+				{
+					log::warning("login: password queue full ({} pending) or {} at its per-address limit - request refused",
+					             services.passwords.pending_count(), client.conn.peer_address());
+				}
 				refuse_request(client.conn, request);
 				services.accounts.end_request();
 				return;
