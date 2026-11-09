@@ -201,6 +201,8 @@ namespace hb::client
 		std::vector<int> worn_item_ids;
 		// HB-0834: the recipe ids in the local player's private book, ascending; a recipe note's tooltip reads "Known"
 		std::vector<std::uint32_t> known_recipe_ids;
+		// HB-0844: Shift+click on a bag or worn copy offers its uiid to the open chat input; true = a link went in
+		std::function<bool(std::uint32_t uiid)> insert_chat_item_link;
 		bool shift_down = false;
 		bool ctrl_down = false;
 		bool alt_down = false; // held Alt: the critical-attack modifier (Alt + click a target)

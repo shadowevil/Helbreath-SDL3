@@ -240,6 +240,9 @@
     <ClCompile Include="chat_overlay.cpp">
       <Filter>helbreath\hud</Filter>
     </ClCompile>
+    <ClCompile Include="chat_item_links.cpp">
+      <Filter>helbreath\hud</Filter>
+    </ClCompile>
     <ClCompile Include="content_cache.cpp">
       <Filter>helbreath\content</Filter>
     </ClCompile>
@@ -968,6 +971,9 @@
       <Filter>helbreath\dialogs\chat\social</Filter>
     </ClInclude>
     <ClInclude Include="chat_overlay.h">
+      <Filter>helbreath\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_item_links.h">
       <Filter>helbreath\hud</Filter>
     </ClInclude>
     <ClInclude Include="content_cache.h">

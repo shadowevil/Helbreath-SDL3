@@ -145,7 +145,8 @@ namespace hb::client
 		// HB-0481: speech is a player's typed text (bold, italic, emoji); a cast names a server spell, so it is
 		// never parsed and every run of it is bold
 		std::vector<rich_text::span> spans =
-			rich_text::parse(text, {}, cast ? rich_text::no_syntax : rich_text::typed_syntax);
+			!cast && m_links != nullptr ? m_links->parse_text(text, rich_text::typed_syntax)
+			                            : rich_text::parse(text, {}, cast ? rich_text::no_syntax : rich_text::typed_syntax);
 		if (cast)
 		{
 			for (rich_text::span& part : spans)

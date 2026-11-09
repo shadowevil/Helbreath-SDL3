@@ -457,6 +457,15 @@ namespace hb::client
 		{
 			return false; // empty panel area: let the base drag the whole window
 		}
+		if (ctx.shift_down && ctx.insert_chat_item_link)
+		{
+			// HB-0844: Shift+click puts the copy's chat link in the open chat input (a stack has none)
+			const auto linked = std::ranges::find(m_items, hit, &panel_item::row_id);
+			if (linked != m_items.end() && linked->uiid != 0 && ctx.insert_chat_item_link(linked->uiid))
+			{
+				return true;
+			}
+		}
 		const bool double_click = m_double_click_timer > 0.0 && m_double_click_row_id == hit &&
 		                          std::abs(incoming.x - m_double_click_x) <= item_double_click_slop &&
 		                          std::abs(incoming.y - m_double_click_y) <= item_double_click_slop;

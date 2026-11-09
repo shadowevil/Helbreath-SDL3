@@ -71,6 +71,7 @@ namespace hb::server
 		constexpr double shop_rate_high = 10.0;
 		constexpr double experience_base_high = 1.0e9;
 		constexpr double chat_period_low_seconds = 0.1;
+		constexpr double link_cache_low_seconds = 1.0; // 0 would read the database on every hover
 		constexpr double state_save_low_seconds = 5.0; // below it every script state file is rewritten near constantly
 		constexpr double statistics_flush_low_seconds = 5.0; // below it every online statistics is rewritten near constantly
 		constexpr double statistics_sessions_kept_high = 100.0; // each kept session is a whole block in the player's file
@@ -704,6 +705,11 @@ namespace hb::server
 			                          "A player earns back one chat line this often.", "seconds"));
 			keys.push_back(integer_key("chat.rate_burst", chat.rate_burst, 1.0, weight_high, reload_class::live,
 			                           "Chat lines a player may send at once before the rate limit bites."));
+			keys.push_back(number_key("chat.link_cache_seconds", chat.link_cache_seconds, link_cache_low_seconds,
+			                          one_day_seconds, reload_class::live,
+			                          "How long an offline player's linked chat item, once read from the database, "
+			                          "answers hovers before it is read again.",
+			                          "seconds"));
 
 			keys.push_back(number_key("scripts.state_save_seconds", script_tuning{}.state_save_seconds,
 			                          state_save_low_seconds, one_hour_seconds, reload_class::live,
@@ -981,6 +987,7 @@ namespace hb::server
 		const nlohmann::json& chat = block("chat");
 		built.chat.rate_period_seconds = chat.value("rate_period_seconds", built.chat.rate_period_seconds);
 		built.chat.rate_burst = chat.value("rate_burst", built.chat.rate_burst);
+		built.chat.link_cache_seconds = chat.value("link_cache_seconds", built.chat.link_cache_seconds);
 		built.summons.lifetime_minutes = block("summons").value("lifetime_minutes", built.summons.lifetime_minutes);
 		built.city_hall.switch_cooldown_minutes =
 			block("city_hall").value("switch_cooldown_minutes", built.city_hall.switch_cooldown_minutes);

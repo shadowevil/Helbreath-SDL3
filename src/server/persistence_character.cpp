@@ -681,6 +681,44 @@ namespace hb::server
 		return loaded;
 	}
 
+	stored_linked_item load_linked_item(row_source& source, std::int64_t character_id, item_uiid uiid)
+	{
+		stored_linked_item loaded;
+		try
+		{
+			// item_provenance_id is the uiid (HB-0898), so the link names the row; the bag and worn rows are the linkable
+			const auto rows = source.select(
+				schema_kind::player, std::string(player_items_table),
+				with_affix_columns({std::string(player_items_key), std::string(item_provenance_link), "item_id", "quantity",
+				                    "location", "worn_slot", "pos_x", "pos_y", "pos_z", "current_durability",
+				                    "usage_count", "is_soulbound", "color_id", "last_updated"}),
+				{{"character_id", character_id}, {std::string(item_provenance_link), provenance_id_of(uiid)}});
+			if (!rows.has_value())
+			{
+				return loaded;
+			}
+			constexpr auto bag = static_cast<std::int64_t>(hb::shared::game::item_location::inventory);
+			constexpr auto worn = static_cast<std::int64_t>(hb::shared::game::item_location::equipped);
+			for (const row_set::row_view stored : *rows)
+			{
+				stored_item parsed = parse_item(strict_row(*rows, stored));
+				if (parsed.location == bag || parsed.location == worn)
+				{
+					loaded.item = std::move(parsed);
+					break;
+				}
+			}
+			loaded.loaded = true;
+		}
+		catch (const std::exception& failure)
+		{
+			log::error("chat links: reading character {}'s copy {} failed: {}", character_id,
+			           static_cast<std::uint32_t>(uiid), failure.what());
+			loaded = stored_linked_item{};
+		}
+		return loaded;
+	}
+
 	bool memory_row_store::matches(const hb::shared::db::row& row, const hb::shared::db::where& condition)
 	{
 		return std::ranges::all_of(condition,

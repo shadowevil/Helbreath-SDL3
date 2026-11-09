@@ -1,6 +1,7 @@
 #pragma once
 
 #include "chat_command_input.h"
+#include "chat_item_links.h"  // HB-0844: links in chat lines
 #include "events.h"
 #include "chat_history_file.h" // line_channel + the on-disk store
 #include "chat_message_face.h"  // the one message face size
@@ -186,6 +187,20 @@ namespace hb::client
 		// Rebuilds `palette` for the live input's typed line when anything it depends on moved; a no-op otherwise.
 		void refresh_palette(command_palette& palette, const command_palette::faces& face_set,
 		                     const list_popup_metrics& metrics, float scale, int width);
+
+		// --- item links (HB-0844) ---
+
+		[[nodiscard]] chat_link_book& links()
+		{
+			return m_links;
+		}
+		[[nodiscard]] const chat_link_book& links() const
+		{
+			return m_links;
+		}
+		// Shift+click on an item with the input open: puts the copy's [item:<uiid>] token at the caret. false = the
+		// input is closed, the line already has the most distinct links, or the field refused the room.
+		bool insert_item_link(std::uint32_t uiid);
 
 		// --- whispers (HB-0562) ---
 
@@ -833,6 +848,10 @@ namespace hb::client
 		//========================================================================
 
 		void update_hover(int pointer_x, int pointer_y);
+		// HB-0844: the link under the pointer in the log (if any) is the hovered one
+		void update_link_hover(int pointer_x, int pointer_y);
+		// HB-0844: a link's drawn name changed (an answer landed): every line carrying a link is laid out again
+		void relayout_linked_lines();
 		void update_resize_drag(int pointer_x, int pointer_y);
 		void update_scrubber_drag(int pointer_y, int scrollable);
 		void update_fades(double step_seconds, int scrollable);
@@ -926,6 +945,8 @@ namespace hb::client
 		std::string m_whisper_target;
 		std::string m_whisper_chip;
 		whisper_book m_whispers;
+		chat_link_book m_links;
+		std::uint64_t m_links_revision = 0; // the book's revision the linked lines were laid out at
 		double m_last_presence_query = -min_presence_query_seconds; // m_clock_seconds of the last ask
 		// consecutive discrete backspaces on the empty faction line; any other input resets it
 		int m_channel_clear_presses = 0;

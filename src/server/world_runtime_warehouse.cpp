@@ -133,20 +133,7 @@ namespace hb::server
 		// The rows as the load returned them, a new one last: the client orders its own view (user ruling, 2026-11-08).
 		for (const warehouse_row& row : warehouse_rows_of(held, session, tab))
 		{
-			hb::shared::net::inventory_item wire = row.item;
-			wire.affix = {};
-			wire.unit_value = 0;
-			const item_definition* def = m_items.definition_of(static_cast<int>(row.item.item_id));
-			if (def != nullptr && row.affix.has_value())
-			{
-				// HB-0840: the roll read against the current catalog, as resolve_item_affix reads a bag row
-				const item_affix_copy copy = affix_copy_of(*def, *row.affix);
-				wire.affix = copy.block;
-				wire.unit_value = copy.block.affix_id != 0 ? copy.unit_value : 0;
-				wire.max_durability = static_cast<std::uint16_t>(copy.max_durability);
-				wire.current_durability = std::min(wire.current_durability, wire.max_durability);
-			}
-			state.rows.push_back(wire);
+			state.rows.push_back(warehouse_wire_of(row));
 		}
 		return state;
 	}
@@ -525,6 +512,24 @@ namespace hb::server
 		row.usage_count = static_cast<int>(stored.item.usage_count);
 		row.stored_at = stored.stored_at;
 		return row;
+	}
+
+	hb::shared::net::inventory_item world_runtime::warehouse_wire_of(const warehouse_row& row) const
+	{
+		hb::shared::net::inventory_item wire = row.item;
+		wire.affix = {};
+		wire.unit_value = 0;
+		const item_definition* def = m_items.definition_of(static_cast<int>(row.item.item_id));
+		if (def != nullptr && row.affix.has_value())
+		{
+			// HB-0840: the roll read against the current catalog, as resolve_item_affix reads a bag row
+			const item_affix_copy copy = affix_copy_of(*def, *row.affix);
+			wire.affix = copy.block;
+			wire.unit_value = copy.block.affix_id != 0 ? copy.unit_value : 0;
+			wire.max_durability = static_cast<std::uint16_t>(copy.max_durability);
+			wire.current_durability = std::min(wire.current_durability, wire.max_durability);
+		}
+		return wire;
 	}
 
 	void world_runtime::place_in_stored_order(std::vector<warehouse_row>& rows, warehouse_row row)
