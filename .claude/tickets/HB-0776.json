@@ -1,7 +1,7 @@
 {
   "id": "HB-0776",
   "summary": "Stat-bonus item effects; the six angel pendants each raise one stat",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "project",
   "target_patch": "next",
@@ -14,9 +14,12 @@
   ],
   "author": "user",
   "created": "2026-10-29T21:17:02Z",
-  "updated": "2026-11-09T07:06:20Z",
+  "updated": "2026-11-09T15:58:24Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "23382921",
+      "c6eb8d1d"
+    ],
     "files": [],
     "tickets": [
       "HB-0775"
@@ -28,6 +31,11 @@
       "author": "pm",
       "at": "2026-11-09T04:56:37Z",
       "body": "User decision 2026-11-08 (ticket sweep, multiple choice): tier 1-4 pendant variants give \"+5 each\", the same as the base pendant."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T14:49:06Z",
+      "body": "PM 2026-11-09: server + data merged on 23382921 (re-review PASS, integration boot verify + world self-test PASS). Open: client half - own_full_stats() must fold kinds 52-58 through add_stat_bonus so the character sheet shows the +5; queued with the client lang/code work on integration."
     }
   ]
 }

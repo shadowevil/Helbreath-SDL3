@@ -1,7 +1,7 @@
 {
   "id": "HB-0488",
   "summary": "Absorb: per-damage-type % reduction as item modifiers",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -12,9 +12,11 @@
   ],
   "author": "pm",
   "created": "2026-10-13T03:45:14Z",
-  "updated": "2026-11-09T07:06:20Z",
+  "updated": "2026-11-09T14:48:56Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "23382921"
+    ],
     "files": [],
     "tickets": []
   },
