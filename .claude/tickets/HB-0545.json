@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-10-14T15:23:41Z",
-  "updated": "2026-11-03T06:17:28Z",
+  "updated": "2026-11-09T04:56:38Z",
   "links": {
     "commits": [],
     "files": [],
@@ -26,6 +26,11 @@
       "author": "pm",
       "at": "2026-11-03T06:17:28Z",
       "body": "Ticket audit 2026-11-03: still open; the constants moved to in_game_screen.h:449, 451, 643 (spell_charge_effect, hero_item_flameburst_effect, arrow_flight_sound_name)."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:38Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Effects only\": spell-charge and flameburst bindings move into effects.json; footprint and arrow-sound constants stay in code as engine policy."
     }
   ]
 }

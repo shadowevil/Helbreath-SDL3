@@ -12,11 +12,18 @@
   ],
   "author": "pm",
   "created": "2026-10-13T03:45:14Z",
-  "updated": "2026-10-21T02:25:09Z",
+  "updated": "2026-11-09T04:56:36Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User 2026-10-12: absorb = percentage damage reduction per damage type (Physical, Magic, Fire, Earth, Lightning, Ice, ...), carried as ITEM MODIFIERS; not a mastery and not in the mastery list. Pairs with the all-or-nothing resist masteries (skills.md 7.7). First step: check whether items can carry the existing damage-type modifier rows (spell_service / world_runtime_statuses already key modifiers on damage_type) and build on that rather than a second system.\n\n## 2026-10-13 Physical damage (user decision)\n- No physical resist mastery: the six resists stay elemental (all-or-nothing). Physical damage is mitigated by armour, defense, shield block and the item absorb modifiers this ticket defines.\n- Possible later: a \"toughness\" mastery that trains on hits taken and adds a small absorb (e.g. up to 10% at 100), stacking on item absorb. Decide once this ticket defines how absorb stacks.\n"
+  "body": "User 2026-10-12: absorb = percentage damage reduction per damage type (Physical, Magic, Fire, Earth, Lightning, Ice, ...), carried as ITEM MODIFIERS; not a mastery and not in the mastery list. Pairs with the all-or-nothing resist masteries (skills.md 7.7). First step: check whether items can carry the existing damage-type modifier rows (spell_service / world_runtime_statuses already key modifiers on damage_type) and build on that rather than a second system.\n\n## 2026-10-13 Physical damage (user decision)\n- No physical resist mastery: the six resists stay elemental (all-or-nothing). Physical damage is mitigated by armour, defense, shield block and the item absorb modifiers this ticket defines.\n- Possible later: a \"toughness\" mastery that trains on hits taken and adds a small absorb (e.g. up to 10% at 100), stacking on item absorb. Decide once this ticket defines how absorb stacks.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:36Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Item effect per element\": a new item effect kind per element, stacking under a cap like physical absorb; affixes can carry them. Cap: \"Same as physical\" (each element uses physical absorb's cap value)."
+    }
+  ]
 }

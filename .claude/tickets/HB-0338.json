@@ -1,7 +1,7 @@
 {
   "id": "HB-0338",
   "summary": "Admins edit an object's footprint in game (keep the path open, gated)",
-  "status": "open",
+  "status": "wont_do",
   "severity": "medium",
   "owner_area": "project",
   "target_patch": "next",
@@ -13,7 +13,7 @@
   ],
   "author": "user",
   "created": "2026-10-04T19:00:01Z",
-  "updated": "2026-11-03T06:17:27Z",
+  "updated": "2026-11-09T04:56:33Z",
   "links": {
     "commits": [],
     "files": [
@@ -30,6 +30,11 @@
       "author": "pm",
       "at": "2026-11-03T06:17:27Z",
       "body": "Ticket audit 2026-11-03: gap 1 is partly out of date - HB-0478 added a GM eligibility flag and a character role level (player_model.cpp:35-47). The live footprint-edit path (gap 2) is still missing."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:33Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Debug tool is enough\": the Debug Object Editor (HB-0755) plus a carried migration is the footprint workflow. No live admin path. Closed."
     }
   ]
 }

@@ -11,7 +11,7 @@
   ],
   "author": "client",
   "created": "2026-10-19T17:32:33Z",
-  "updated": "2026-11-05T05:50:29Z",
+  "updated": "2026-11-09T04:56:39Z",
   "links": {
     "commits": [],
     "files": [],
@@ -30,6 +30,11 @@
       "author": "pm",
       "at": "2026-11-05T05:50:29Z",
       "body": "User review 2026-11-04: still needs some work; returned to open."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:39Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Dedupe, then close\": remove the 20 minimap duplicate pairs and the effect copies (burst, garnet_spark, red_cloud; hit/hit_critical), repoint references, then close."
     }
   ]
 }

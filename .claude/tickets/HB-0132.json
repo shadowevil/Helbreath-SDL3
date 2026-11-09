@@ -1,7 +1,7 @@
 {
   "id": "HB-0132",
   "summary": "Monsters drop no gold or items",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -12,9 +12,11 @@
   ],
   "author": "test",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-11-03T06:17:27Z",
+  "updated": "2026-11-09T04:56:30Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "dc5a4240"
+    ],
     "files": [
       "src/server/creature_service.cpp:39-40",
       "src/server/creature_service.h:32-33"
@@ -27,6 +29,11 @@
       "author": "pm",
       "at": "2026-11-03T06:17:27Z",
       "body": "Ticket audit 2026-11-03: still open. gold_min/gold_max now load at creature_service.cpp:138-139; world_runtime_combat.cpp ~868 still says gold drops are not granted. Drop tables exist (drop_tables.cpp) but only fishing and resources use them, not creature kills."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:30Z",
+      "body": "PM audit 2026-11-08 (ticket sweep): creature drops landed with HB-0875: the kill path calls roll_creature_drops (world_runtime_combat.cpp ~1001), gold via gold_drop_chance/min/max (world_model.cpp ~297-308); gold_min/gold_max retired. Closed."
     }
   ]
 }

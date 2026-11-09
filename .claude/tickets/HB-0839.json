@@ -12,11 +12,18 @@
   ],
   "author": "user",
   "created": "2026-11-03T06:10:16Z",
-  "updated": "2026-11-03T06:10:16Z",
+  "updated": "2026-11-09T04:56:37Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User request (2026-11-03): \"move the dye's out of the shops, except the one that clears color from an item, into the alchemy at level 50, but make them either recipes or something you have to discover.\"\n\n- Remove every dye listing from the shops except the dye that clears colour (dye_item with color_id 0, \"normal\").\n- Each coloured dye becomes an alchemy brew needing skill 50: either a learnable recipe (recipe note) or a discovery-only brew (found by experimenting). The design choice per dye is still open; decide before building.\n- Needs ingredient choices per colour (herbs / creature parts), a sql migration (shop_items, recipes, recipe_inputs/outputs), Forge resync (forge_drift + forge_schema_check), and the wiki for any new values.\n"
+  "body": "User request (2026-11-03): \"move the dye's out of the shops, except the one that clears color from an item, into the alchemy at level 50, but make them either recipes or something you have to discover.\"\n\n- Remove every dye listing from the shops except the dye that clears colour (dye_item with color_id 0, \"normal\").\n- Each coloured dye becomes an alchemy brew needing skill 50: either a learnable recipe (recipe note) or a discovery-only brew (found by experimenting). The design choice per dye is still open; decide before building.\n- Needs ingredient choices per colour (herbs / creature parts), a sql migration (shop_items, recipes, recipe_inputs/outputs), Forge resync (forge_drift + forge_schema_check), and the wiki for any new values.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:37Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"All discoveries\". Ingredients: \"Ideally we have a white, black, red, green and blue flower. Alchemy would convert those into the dye\". Flowers come from \"Herb gathering\" (new gatherable nodes); the other colours \"Mix flowers\" (e.g. red + blue = purple, white lightens, black darkens)."
+    }
+  ]
 }

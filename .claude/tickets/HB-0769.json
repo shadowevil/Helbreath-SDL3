@@ -11,11 +11,18 @@
   ],
   "author": "user",
   "created": "2026-10-29T02:20:43Z",
-  "updated": "2026-10-29T03:20:05Z",
+  "updated": "2026-11-09T04:56:35Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User, 2026-10-28: \"What I want to know from the Korean version is which items they have that we don't. I want those moved into the items.hba to be ready to author whenever.\"\nSource: working/helbreath_com/extracted (CONTENTS/*Itemcfg.txt, ItemName.cfg; unencrypted_SPRITES/item-*.pak). Phase 1 inventory (read-only), phase 2 import the art into stage/client/data/items.hba.\n"
+  "body": "User, 2026-10-28: \"What I want to know from the Korean version is which items they have that we don't. I want those moved into the items.hba to be ready to author whenever.\"\nSource: working/helbreath_com/extracted (CONTENTS/*Itemcfg.txt, ItemName.cfg; unencrypted_SPRITES/item-*.pak). Phase 1 inventory (read-only), phase 2 import the art into stage/client/data/items.hba.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:35Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Keep blocked\"."
+    }
+  ]
 }

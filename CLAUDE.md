@@ -83,6 +83,9 @@ dispatches, builds, and owns everything the user sees. Briefs: `.claude/agents/{
   concurrency or a migration is never "simple"). The review happens before deploy, boot or commit.
   Model choice: `team_workflow/3.1-one-agent-per-role-and-model.md`; step 4a: `team_workflow/8-lifecycle.md`.
 - **`test` is dispatched AFTER the change is built and deployed.**
+- **Parallel work runs in worktrees off one integration branch; the PM commits in them and merges back** (user
+  rulings, 2026-11-08). DEV boots and live tests run only from the integration branch. Detail:
+  `team_workflow/2-project-manager.md`.
 - **Two coordination pairs, and only two**: client <-> server (packet contract) and server <-> sql (schema
   contract), each agreed BEFORE either side is written; client and SQL have no direct channel. Detail:
   `team_workflow/4-coordination-pairs.md`.

@@ -13,7 +13,7 @@
   ],
   "author": "pm",
   "created": "2026-11-03T22:21:10Z",
-  "updated": "2026-11-03T22:21:10Z",
+  "updated": "2026-11-09T04:56:38Z",
   "links": {
     "commits": [],
     "files": [],
@@ -23,5 +23,12 @@
       "HB-0132"
     ]
   },
-  "body": "With the 1999 store chances (HB-0840 phase G, world 0197), a weapon that rolls on store 1 `weapon_common` gets an affix about 97% of the time, and armour on store 2 about 66% (derived from the chances in 0197). In 1999 the attribute roll only happened after a rare \"valuable drop\" roll in `NpcDeadItemGenerator`: about 1.4% of kills (35.01% first gate x 40% not gold x 10% valuable at reputation 0; HGServer/Game.cpp:48263-48292). Our drop tables have no such gate, so once creature drops land (HB-0132), nearly every dropped weapon of a store-carrying type would be affixed.\n\nDesign review recommendation #1 (2026-11-03): write the gate into the drop contract before HB-0132 lands. The drop source decides WHETHER a store rolls: its own chance column (1999: the valuable-drop chance), then the store's rarest-first roll as now. Not known yet: the drop table shape HB-0132 will use, and whether the gate is per source, per creature tier (1999 gen level) or both.\n\n**Done when:** the drop contract names the gate (column, default, where it is read), a creature drop rolls the store only past it, and a self-test shows a store-carrying weapon dropping unaffixed when the gate fails.\n\nSource: HB-0840 design review, 2026-11-03.\n"
+  "body": "With the 1999 store chances (HB-0840 phase G, world 0197), a weapon that rolls on store 1 `weapon_common` gets an affix about 97% of the time, and armour on store 2 about 66% (derived from the chances in 0197). In 1999 the attribute roll only happened after a rare \"valuable drop\" roll in `NpcDeadItemGenerator`: about 1.4% of kills (35.01% first gate x 40% not gold x 10% valuable at reputation 0; HGServer/Game.cpp:48263-48292). Our drop tables have no such gate, so once creature drops land (HB-0132), nearly every dropped weapon of a store-carrying type would be affixed.\n\nDesign review recommendation #1 (2026-11-03): write the gate into the drop contract before HB-0132 lands. The drop source decides WHETHER a store rolls: its own chance column (1999: the valuable-drop chance), then the store's rarest-first roll as now. Not known yet: the drop table shape HB-0132 will use, and whether the gate is per source, per creature tier (1999 gen level) or both.\n\n**Done when:** the drop contract names the gate (column, default, where it is read), a creature drop rolls the store only past it, and a self-test shows a store-carrying weapon dropping unaffixed when the gate fails.\n\nSource: HB-0840 design review, 2026-11-03.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:38Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Entry chance is the gate\": the drop-list entry chance is the 1999 valuable-drop gate; document it in creature_drops.md and close."
+    }
+  ]
 }

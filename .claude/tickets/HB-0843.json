@@ -13,14 +13,11 @@
   ],
   "author": "pm",
   "created": "2026-11-03T16:58:58Z",
-  "updated": "2026-11-03T17:07:45Z",
+  "updated": "2026-11-09T04:56:31Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": [],
-    "blocks": [
-      "HB-0842"
-    ],
     "relates_to": [
       "HB-0840"
     ]

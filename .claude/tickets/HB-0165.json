@@ -12,7 +12,7 @@
   ],
   "author": "client",
   "created": "2026-09-30T12:47:20Z",
-  "updated": "2026-10-21T02:24:26Z",
+  "updated": "2026-11-09T04:56:41Z",
   "links": {
     "commits": [],
     "files": [],
@@ -21,5 +21,12 @@
       "HB-0154"
     ]
   },
-  "body": "These gains can only come from changing the assets. There is currently **no supported way to re-bake art** (`CLAUDE.md`), so they are recorded, not planned. The user decides.\n\n- **Per-map pre-packed tile atlas.** Maps currently decode 1.4-3x more pixels than they keep.\n- **Minimap level 0 at display size.** Level 0 is 75% of every minimap load.\n- **GPU-compressed textures** in the archive.\n- **A shorter loop for `rain_building_02.ogg`** (294 s long).\n\nInvestigation 2026-09-30 (client agent, no code changed). Report: `working/.claude-working/client/map_entry_investigation.md`. Replica = a scratch copy of the client's load path built with the client's own Debug/Release flags, pinned to performance cores; its Debug numbers match the real client within 5-7% on atlas and minimap over 77 maps.\n\n**User triage 2026-10-14:** All four wins need re-baked art and the baker is retired; blocked until a bake path exists.\n"
+  "body": "These gains can only come from changing the assets. There is currently **no supported way to re-bake art** (`CLAUDE.md`), so they are recorded, not planned. The user decides.\n\n- **Per-map pre-packed tile atlas.** Maps currently decode 1.4-3x more pixels than they keep.\n- **Minimap level 0 at display size.** Level 0 is 75% of every minimap load.\n- **GPU-compressed textures** in the archive.\n- **A shorter loop for `rain_building_02.ogg`** (294 s long).\n\nInvestigation 2026-09-30 (client agent, no code changed). Report: `working/.claude-working/client/map_entry_investigation.md`. Replica = a scratch copy of the client's load path built with the client's own Debug/Release flags, pinned to performance cores; its Debug numbers match the real client within 5-7% on atlas and minimap over 77 maps.\n\n**User triage 2026-10-14:** All four wins need re-baked art and the baker is retired; blocked until a bake path exists.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:41Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Keep blocked\" (blocked-until-an-issue tickets)."
+    }
+  ]
 }

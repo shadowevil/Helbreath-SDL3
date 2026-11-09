@@ -1,7 +1,7 @@
 {
   "id": "HB-0547",
   "summary": "Hardcoded-content minor items (cache fixture item 30, role levels, placeholder skills)",
-  "status": "open",
+  "status": "wont_do",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-10-14T15:23:42Z",
-  "updated": "2026-11-03T06:17:28Z",
+  "updated": "2026-11-09T04:56:32Z",
   "links": {
     "commits": [],
     "files": [],
@@ -25,6 +25,11 @@
       "author": "pm",
       "at": "2026-11-03T06:17:28Z",
       "body": "Ticket audit 2026-11-03: still open; the item-30 fixture is now cache_service.cpp:2352, inside a self-test block (likely test-only, unconfirmed); skills_placeholder.h still exists."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:32Z",
+      "body": "PM audit 2026-11-08 (ticket sweep): N4 is inside the DEF_CLAUDE_TESTING self-test block (cache_service.cpp ~2482); N5 are named constexprs (engine policy); N3 is the intentional skills placeholder tracked by HB-0487/HB-0534. Nothing left. Closed."
     }
   ]
 }

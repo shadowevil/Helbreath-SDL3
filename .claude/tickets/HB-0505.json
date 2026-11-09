@@ -12,7 +12,7 @@
   ],
   "author": "user",
   "created": "2026-10-13T17:59:15Z",
-  "updated": "2026-10-21T02:25:11Z",
+  "updated": "2026-11-09T04:56:36Z",
   "links": {
     "commits": [],
     "files": [],
@@ -20,5 +20,12 @@
       "HB-0502"
     ]
   },
-  "body": "User 2026-10-13 (future): a GM chat command to unbind an item in the GM's own or a player's inventory - clears player_items.is_soulbound on a soulbound_on_equip instance (HB-0502). Not scheduled.\n"
+  "body": "User 2026-10-13 (future): a GM chat command to unbind an item in the GM's own or a player's inventory - clears player_items.is_soulbound on a soulbound_on_equip instance (HB-0502). Not scheduled.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:36Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Leave unscheduled\"."
+    }
+  ]
 }

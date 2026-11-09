@@ -1,7 +1,7 @@
 {
   "id": "HB-0595",
   "summary": "world_runtime_self_test.cpp hits C1128 section limit",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,11 +11,20 @@
   ],
   "author": "pm",
   "created": "2026-10-15T15:14:34Z",
-  "updated": "2026-10-21T02:25:26Z",
+  "updated": "2026-11-09T04:56:31Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "fd2cb79c"
+    ],
     "files": [],
     "tickets": []
   },
-  "body": "Found 2026-10-15 (HB-0591 server agent): world_runtime_self_test.cpp hits MSVC C1128 (too many object-file sections); next test added there fails. Needs /bigobj on the server project or a split of the file.\n"
+  "body": "Found 2026-10-15 (HB-0591 server agent): world_runtime_self_test.cpp hits MSVC C1128 (too many object-file sections); next test added there fails. Needs /bigobj on the server project or a split of the file.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:31Z",
+      "body": "PM audit 2026-11-08 (ticket sweep): world_runtime_self_test.cpp carries /bigobj since fd2cb79c (server.vcxproj ~199-201); the build passes. Closed."
+    }
+  ]
 }

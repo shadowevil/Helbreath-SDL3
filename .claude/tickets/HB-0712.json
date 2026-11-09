@@ -13,7 +13,7 @@
   ],
   "author": "pm",
   "created": "2026-10-21T02:09:36Z",
-  "updated": "2026-10-21T02:25:45Z",
+  "updated": "2026-11-09T04:56:39Z",
   "links": {
     "commits": [],
     "files": [],
@@ -21,5 +21,12 @@
       "HB-0546"
     ]
   },
-  "body": "Follow-up to HB-0546 (user, 2026-10-20: \"We are wanting to handle it via standards, so if something similar is setting a standard, we should do that\").\n\nProposed standard (awaiting the user's go):\n- Family sheets (buttons, content box, hud_bar, hud_controls, minimap, loading_bar, bigmap) keep fixed frame-order conventions and helpers in ui_slots.h; no names at runtime.\n- Irregular sheets (mastery_icons, status_icons, cursor ui_widgets/00, npc_portraits) read their data/frames/<group>_<NN>.json manifest once at load and resolve names to frame indices (allowed by the int-keys rule: names resolved once at load); code asks for frames by name only at setup, runtime stays on integer indices. The hand-written enums in mastery_display.h / status_icon_bar.h go.\n\nAlso: the minimap frame is an 8-slice; name its pieces by position (tl, t, tr, l, r, bl, b, br) in the manifest and the code, matching the content-box convention (user: \"naming each frame by where it sits makes sense\").\n\nNits from the M3 review to fold in: stale include comment at mastery_display.h:3; long lines and a repeated menu_backdrop_frame call at loading_screen.cpp:61-69.\n"
+  "body": "Follow-up to HB-0546 (user, 2026-10-20: \"We are wanting to handle it via standards, so if something similar is setting a standard, we should do that\").\n\nProposed standard (awaiting the user's go):\n- Family sheets (buttons, content box, hud_bar, hud_controls, minimap, loading_bar, bigmap) keep fixed frame-order conventions and helpers in ui_slots.h; no names at runtime.\n- Irregular sheets (mastery_icons, status_icons, cursor ui_widgets/00, npc_portraits) read their data/frames/<group>_<NN>.json manifest once at load and resolve names to frame indices (allowed by the int-keys rule: names resolved once at load); code asks for frames by name only at setup, runtime stays on integer indices. The hand-written enums in mastery_display.h / status_icon_bar.h go.\n\nAlso: the minimap frame is an 8-slice; name its pieces by position (tl, t, tr, l, r, bl, b, br) in the manifest and the code, matching the content-box convention (user: \"naming each frame by where it sits makes sense\").\n\nNits from the M3 review to fold in: stale include comment at mastery_display.h:3; long lines and a repeated menu_backdrop_frame call at loading_screen.cpp:61-69.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:39Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Status icons first\": the name-based frame loader starts with status icons and the minimap 8-slice naming."
+    }
+  ]
 }

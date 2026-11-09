@@ -1,7 +1,7 @@
 {
   "id": "HB-0523",
   "summary": "Show the pet angel in the Character window doll",
-  "status": "open",
+  "status": "blocked",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -13,11 +13,18 @@
   ],
   "author": "user",
   "created": "2026-10-14T00:34:38Z",
-  "updated": "2026-10-21T02:25:14Z",
+  "updated": "2026-11-09T04:56:34Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User 2026-10-13: show the floating pet angel (angelic pendants) in the Character window doll. Deferred.\nProposal (client agent): angel off the right shoulder inside the doll box, idle 4 frames @166ms + ~1px bob, no rings/sparks/glow, only while a pendant is worn, non-interactive (skipped in doll_item_at).\nSize: tutelary_angel1 ~13x33, tutelary_angel6 ~71x60 (wider than the 63px doll). Options: A native small tiers + Lanczos-baked large tiers capped ~40px tall (recommended); B all tiers baked to one size; C native only.\nEffort ~1 day with the bake (sprites/pet_doll/<name> in general.hba).\n"
+  "body": "User 2026-10-13: show the floating pet angel (angelic pendants) in the Character window doll. Deferred.\nProposal (client agent): angel off the right shoulder inside the doll box, idle 4 frames @166ms + ~1px bob, no rings/sparks/glow, only while a pendant is worn, non-interactive (skipped in doll_item_at).\nSize: tutelary_angel1 ~13x33, tutelary_angel6 ~71x60 (wider than the 63px doll). Options: A native small tiers + Lanczos-baked large tiers capped ~40px tall (recommended); B all tiers baked to one size; C native only.\nEffort ~1 day with the bake (sprites/pet_doll/<name> in general.hba).\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:34Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Keep deferred\"."
+    }
+  ]
 }

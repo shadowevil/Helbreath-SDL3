@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-10-14T15:12:58Z",
-  "updated": "2026-10-21T02:25:17Z",
+  "updated": "2026-11-09T04:56:34Z",
   "links": {
     "commits": [],
     "files": [],
@@ -20,5 +20,12 @@
       "HB-0395"
     ]
   },
-  "body": "Split from HB-0395 (creature_scripting.md phase 3), 2026-10-14.\n\nAbaddon gets a per-creature entity script with boss_mode:\n- creature_after_hit: below 50% HP it enrages, once, and shows the subtitle line \"Enraged\". The enrage effect is decided at build time.\n- creature_before_engage: every 6 s it switches to the lowest-HP target within reach.\n- It casts through its declared attacks (attack modules, HB-0405).\n\nIts settings file (thresholds, interval) follows the existing script settings pattern.\n\n2026-10-14, user: 'Abaddon will need a proper rework'. The enrage / lowest-HP-target design above is only the 2026-10-07 starting sketch and is not approved. The rework needs a design pass with the user before any build.\n\n**User triage 2026-10-14:** Blocked until boss work.\n"
+  "body": "Split from HB-0395 (creature_scripting.md phase 3), 2026-10-14.\n\nAbaddon gets a per-creature entity script with boss_mode:\n- creature_after_hit: below 50% HP it enrages, once, and shows the subtitle line \"Enraged\". The enrage effect is decided at build time.\n- creature_before_engage: every 6 s it switches to the lowest-HP target within reach.\n- It casts through its declared attacks (attack modules, HB-0405).\n\nIts settings file (thresholds, interval) follows the existing script settings pattern.\n\n2026-10-14, user: 'Abaddon will need a proper rework'. The enrage / lowest-HP-target design above is only the 2026-10-07 starting sketch and is not approved. The rework needs a design pass with the user before any build.\n\n**User triage 2026-10-14:** Blocked until boss work.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:34Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Hold for design\": Abaddon waits for a design pass with the user."
+    }
+  ]
 }

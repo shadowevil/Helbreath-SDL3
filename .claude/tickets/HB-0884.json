@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-11-06T04:37:46Z",
-  "updated": "2026-11-06T21:33:11Z",
+  "updated": "2026-11-09T04:56:40Z",
   "links": {
     "commits": [],
     "files": [],
@@ -36,6 +36,11 @@
       "author": "pm",
       "at": "2026-11-06T21:33:11Z",
       "body": "Queued after the press map lands (user, 2026-11-06): grass press area rework, a deliberate look change, before/after for user approval first.\n- Press area by the sprite's silhouette box ratio, \"whichever is bigger wins\": height >= width presses with the bottom half of the silhouette; width > height (slimes, crawlers) with the bottom third. Lying bodies (corpses) keep the whole body.\n- Reach: full on those pixels, smooth falloff to nothing at 6 px, the same on every side. Replaces press_reach_scale (1.5x half width) and the 12 px toward-viewer press_front_px for bodies.\n- Before/after: player, slime, corpse in grass."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:40Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Park them\": light-draw batching and the first-use pre-bake are parked; the grass press-area rework and the owner-key resolve rewrite still go to the user as before/after images."
     }
   ]
 }

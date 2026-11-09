@@ -1,7 +1,7 @@
 {
   "id": "HB-0792",
   "summary": "Creature tiering tweaks: spell overrides, Abaddon, reward bands",
-  "status": "open",
+  "status": "blocked",
   "severity": "low",
   "owner_area": "sql",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "user",
   "created": "2026-10-30T04:16:15Z",
-  "updated": "2026-10-30T04:16:15Z",
+  "updated": "2026-11-09T04:56:35Z",
   "links": {
     "commits": [],
     "files": [],
@@ -20,5 +20,12 @@
       "HB-0778"
     ]
   },
-  "body": "Follow-up to HB-0778 (user 2026-10-29: \"mostly done, tweaks will happen later\"). The open items from .claude/design/plans/creature_tiering.md sect. 5: creature spell damage overrides for end-game creatures (in the script or a creature_spell table), then re-run src/tools/scripts/gen_creature_tier_migration.py; strike count, chance and bonus of a spell in the threat; Abaddon's script and spells (Earth Shock Wave, Meteor Strike); whether end-game non-bosses stay at reward 1.125; experience by kill effort (refit the levelling curve if adopted).\n"
+  "body": "Follow-up to HB-0778 (user 2026-10-29: \"mostly done, tweaks will happen later\"). The open items from .claude/design/plans/creature_tiering.md sect. 5: creature spell damage overrides for end-game creatures (in the script or a creature_spell table), then re-run src/tools/scripts/gen_creature_tier_migration.py; strike count, chance and bonus of a spell in the threat; Abaddon's script and spells (Earth Shock Wave, Meteor Strike); whether end-game non-bosses stay at reward 1.125; experience by kill effort (refit the levelling curve if adopted).\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:34Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Hold for design\" (asked together with HB-0539)."
+    }
+  ]
 }

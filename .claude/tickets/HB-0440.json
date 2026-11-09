@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-10-09T19:25:03Z",
-  "updated": "2026-11-03T06:17:28Z",
+  "updated": "2026-11-09T04:56:36Z",
   "links": {
     "commits": [],
     "files": [],
@@ -26,6 +26,11 @@
       "author": "pm",
       "at": "2026-11-03T06:17:28Z",
       "body": "Ticket audit 2026-11-03: a drop system now exists (drop_tables.cpp) for fishing and resources, but creatures still drop nothing (HB-0132). Stays blocked until creature drops land."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:36Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Pick up near owner\": the pet collects ground items near its owner into the owner's bag, with a per-player on/off setting."
     }
   ]
 }

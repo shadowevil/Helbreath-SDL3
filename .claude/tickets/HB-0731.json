@@ -13,11 +13,18 @@
   ],
   "author": "pm",
   "created": "2026-10-23T12:00:32Z",
-  "updated": "2026-10-23T12:00:32Z",
+  "updated": "2026-11-09T04:56:40Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "The world server refuses the login server's link when their hb_schema hashes differ: a stale exe after a shared-definition change. It logs the refusal, but the player only sees the generic \"The world is not available right now\" after clicking Start.\n\nMeasured, 2026-10-23: loginserver.log showed `world link refused: hb_schema mismatch - login 15ebaae0..., world 108c1e78...`. The cause was a login server built before the `item.h` enum change on dev-31 while the world server was rebuilt. Rebuilding the login server fixed it, and the link came back with `hb_schema ... agreed`.\n\nProposed, deferred by the user (\"Defer it for now\"):\n1. **Refusal reason:** the enter-game refusal carries the reason (world down / version mismatch), and the client shows a matching player-safe message. No hashes reach the client; diagnostics stay in the console.\n2. **Status before the attempt:** character select shows the world link state, sent on arrival and on change, and Start is disabled while the link is down.\n3. **Launch check:** `dev_servers.py` asks each server for its hb_schema hash at launch and refuses a mismatched pair, naming the stale exe.\n\nItems 1-2 are a client <-> login packet contract (agree it first); item 3 is project tooling.\n\n**Done when:** a mismatched pair is caught by dev_servers.py before launch, and a player at character select sees the world is unavailable, with the reason, before clicking Start.\n\nSource: PM session, 2026-10-23, the user's question after the \"world is not available\" screen.\n"
+  "body": "The world server refuses the login server's link when their hb_schema hashes differ: a stale exe after a shared-definition change. It logs the refusal, but the player only sees the generic \"The world is not available right now\" after clicking Start.\n\nMeasured, 2026-10-23: loginserver.log showed `world link refused: hb_schema mismatch - login 15ebaae0..., world 108c1e78...`. The cause was a login server built before the `item.h` enum change on dev-31 while the world server was rebuilt. Rebuilding the login server fixed it, and the link came back with `hb_schema ... agreed`.\n\nProposed, deferred by the user (\"Defer it for now\"):\n1. **Refusal reason:** the enter-game refusal carries the reason (world down / version mismatch), and the client shows a matching player-safe message. No hashes reach the client; diagnostics stay in the console.\n2. **Status before the attempt:** character select shows the world link state, sent on arrival and on change, and Start is disabled while the link is down.\n3. **Launch check:** `dev_servers.py` asks each server for its hb_schema hash at launch and refuses a mismatched pair, naming the stale exe.\n\nItems 1-2 are a client <-> login packet contract (agree it first); item 3 is project tooling.\n\n**Done when:** a mismatched pair is caught by dev_servers.py before launch, and a player at character select sees the world is unavailable, with the reason, before clicking Start.\n\nSource: PM session, 2026-10-23, the user's question after the \"world is not available\" screen.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:40Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Launch check only\": dev_servers.py checks hb_schema at launch; items 1-2 stay out of scope."
+    }
+  ]
 }

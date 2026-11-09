@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-10-09T19:25:02Z",
-  "updated": "2026-10-21T02:25:01Z",
+  "updated": "2026-11-09T04:56:37Z",
   "links": {
     "commits": [],
     "files": [],
@@ -20,5 +20,12 @@
       "HB-0434"
     ]
   },
-  "body": "Discussion / balancing, not implementation: which pet each pendant summons, and what each tier is worth.\n\nProposed pairing, by the 1999 angel's stat:\n\n| pet | 1999 stat | pendant |\n|---|---|---|\n| tutelary_angel1 | STR | Pendant of Geburiel |\n| tutelary_angel2 | DEX | Phylactery of Agiliel |\n| tutelary_angel3 | INT | Icon of Jophiel |\n| tutelary_angel4 | MAG | Kamea of Raziel |\n| tutelary_angel5 | (FAI, now Spirit) | Amulet of Ruhiel |\n| tutelary_angel6 | VIT | Talisman of Raphael |\n\nOpen: the pairing itself, per-tier power boost per item, per-tier aura/effect. The items, server and client tickets carry placeholders until this is settled.\n\n**User triage 2026-10-14:** Deferred: only one pendant tier in game; address later.\n"
+  "body": "Discussion / balancing, not implementation: which pet each pendant summons, and what each tier is worth.\n\nProposed pairing, by the 1999 angel's stat:\n\n| pet | 1999 stat | pendant |\n|---|---|---|\n| tutelary_angel1 | STR | Pendant of Geburiel |\n| tutelary_angel2 | DEX | Phylactery of Agiliel |\n| tutelary_angel3 | INT | Icon of Jophiel |\n| tutelary_angel4 | MAG | Kamea of Raziel |\n| tutelary_angel5 | (FAI, now Spirit) | Amulet of Ruhiel |\n| tutelary_angel6 | VIT | Talisman of Raphael |\n\nOpen: the pairing itself, per-tier power boost per item, per-tier aura/effect. The items, server and client tickets carry placeholders until this is settled.\n\n**User triage 2026-10-14:** Deferred: only one pendant tier in game; address later.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:37Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Accept, tiers later\": the proposed STR/DEX/INT/MAG/Spirit/VIT pairing is accepted; per-tier boosts are defined when a second tier exists."
+    }
+  ]
 }

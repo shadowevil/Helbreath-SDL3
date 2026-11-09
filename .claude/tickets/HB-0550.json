@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-10-14T15:51:55Z",
-  "updated": "2026-10-21T02:25:19Z",
+  "updated": "2026-11-09T04:56:40Z",
   "links": {
     "commits": [],
     "files": [
@@ -21,5 +21,12 @@
       "HB-0138"
     ]
   },
-  "body": "Global 16-job password queue has no per-connection/IP fairness; 16 wrong-password connections keep it full and legit logins get server_error. Consider per-IP limit or short wait before refusal. Also accounts next_slow_work(account_create) runs an extra count query each pass. From HB-0138 Opus review findings 2 and 3.\n"
+  "body": "Global 16-job password queue has no per-connection/IP fairness; 16 wrong-password connections keep it full and legit logins get server_error. Consider per-IP limit or short wait before refusal. Also accounts next_slow_work(account_create) runs an extra count query each pass. From HB-0138 Opus review findings 2 and 3.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:40Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Per-IP cap\": cap queued password jobs per IP address."
+    }
+  ]
 }

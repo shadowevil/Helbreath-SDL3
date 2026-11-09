@@ -1,7 +1,7 @@
 {
   "id": "HB-0864",
   "summary": "Drop sources for the 18 special items (1999 tables where known)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "backlog",
@@ -12,14 +12,23 @@
   ],
   "author": "pm",
   "created": "2026-11-04T08:32:23Z",
-  "updated": "2026-11-05T06:05:43Z",
+  "updated": "2026-11-09T04:56:30Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "dc5a4240"
+    ],
     "files": [],
     "tickets": [],
     "relates_to": [
       "HB-0856"
     ]
   },
-  "body": "The 18 special items (HB-0856) ship with no drop source, so they exist only through /createitem. 1999 drop sources found in the frozen source (`.claude/design/plans/special_items_1999.md`): Xelima (Tigerworm, Gargoyle), Medusa (Zombie, Amphis), Ice Elemental (Hellclaw, Tigerworm, Wyvern), Blood (Demon, Tigerworm), Demon Slayer (Demon), Excaliber (Fire-Wyvern, Abaddon), Merien (Unicorn, WereWolf, Stalker, Hellclaw, Clay-Golem, Stone-Golem). None found for Storm Bringer, Dark Executor, Kloness Blade / Esterk. PM ruling 2026-11-04: out of the special items contract, a follow-up.\n\n**Done when:** each item has a drop source authored (1999 where known), with chances under the rarest-first rule.\n\nSource: special items contract Q9, 2026-11-04.\n"
+  "body": "The 18 special items (HB-0856) ship with no drop source, so they exist only through /createitem. 1999 drop sources found in the frozen source (`.claude/design/plans/special_items_1999.md`): Xelima (Tigerworm, Gargoyle), Medusa (Zombie, Amphis), Ice Elemental (Hellclaw, Tigerworm, Wyvern), Blood (Demon, Tigerworm), Demon Slayer (Demon), Excaliber (Fire-Wyvern, Abaddon), Merien (Unicorn, WereWolf, Stalker, Hellclaw, Clay-Golem, Stone-Golem). None found for Storm Bringer, Dark Executor, Kloness Blade / Esterk. PM ruling 2026-11-04: out of the special items contract, a follow-up.\n\n**Done when:** each item has a drop source authored (1999 where known), with chances under the rarest-first rule.\n\nSource: special items contract Q9, 2026-11-04.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:30Z",
+      "body": "PM audit 2026-11-08 (ticket sweep): all 18 special items (287-304) are in 0209_creature_drop_lists.sql drop_list_entries (HB-0875). Closed."
+    }
+  ]
 }

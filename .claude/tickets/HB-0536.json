@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-10-14T14:08:22Z",
-  "updated": "2026-11-03T06:13:37Z",
+  "updated": "2026-11-09T04:56:38Z",
   "links": {
     "commits": [],
     "files": [],
@@ -20,5 +20,12 @@
       "HB-0282"
     ]
   },
-  "body": "User, 2026-10-14 (HB-0282): \"The player should never have more than the bag limit or previous bag limit. IF that were to ever occur, then we should eventually send the item to them in the mail, once that lands.\"\n\nThe 1.5x ceiling is there for a limit that gets lowered (e.g. 200 -> 50): the player keeps their items but cannot pick up any more. Today, a character holding more than the ceiling keeps every row and the server logs it (world_runtime_sessions.cpp load). Once mail exists, the items over the ceiling go to the player's mail on login.\n\n**User triage 2026-10-14:** Blocked until the mail system arrives.\n"
+  "body": "User, 2026-10-14 (HB-0282): \"The player should never have more than the bag limit or previous bag limit. IF that were to ever occur, then we should eventually send the item to them in the mail, once that lands.\"\n\nThe 1.5x ceiling is there for a limit that gets lowered (e.g. 200 -> 50): the player keeps their items but cannot pick up any more. Today, a character holding more than the ceiling keeps every row and the server logs it (world_runtime_sessions.cpp load). Once mail exists, the items over the ceiling go to the player's mail on login.\n\n**User triage 2026-10-14:** Blocked until the mail system arrives.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:38Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Newest past ceiling\": the newest rows past the 1.5x ceiling are mailed, split across letters by the attachment limit. Audit: send_system_mail exists (HB-0605), so this is no longer blocked."
+    }
+  ]
 }

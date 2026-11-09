@@ -11,11 +11,18 @@
   ],
   "author": "pm",
   "created": "2026-10-14T21:45:37Z",
-  "updated": "2026-10-21T02:25:22Z",
+  "updated": "2026-11-09T04:56:38Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "Seen in the HB-0568 demo play test and in the real game: the client logs 5 'sound bindings ... names 2 sounds' warnings at every launch, from its own data.\n"
+  "body": "Seen in the HB-0568 demo play test and in the real game: the client logs 5 'sound bindings ... names 2 sounds' warnings at every launch, from its own data.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:38Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Random pick\": a binding naming two sounds picks one at random each time; the warning goes."
+    }
+  ]
 }
