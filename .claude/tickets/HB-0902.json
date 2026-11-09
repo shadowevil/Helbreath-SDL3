@@ -1,0 +1,25 @@
+{
+  "id": "HB-0902",
+  "summary": "Chat-command replies show raw internal item and group names",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    2,
+    4,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-11-09T17:02:37Z",
+  "updated": "2026-11-09T17:02:56Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0843"
+    ]
+  },
+  "body": "Chat-command replies put server content in as raw internal names. The GM /createitem unique-group refusal reads \"Pool01B already holds the most staff_of_resurrection allowed (staff_of_resurrection, 1 owned).\" while the bag shows \"Staff of Resurrection\" (live, 2026-11-09, HB-0843). This is pre-existing for every reply that names an item: the client does not localize command-reply arguments.\n\nFix direction: reply arguments that name server content travel as typed references (the shared loc_reference grammar, `item=item,<name>` / `group=unique_group,<name>`) and the client resolves them from its cache, raw only when un-localized.\n\n**Done when:** /createitem replies (success, partial, refusal) show the localized item and group names.\n"
+}
