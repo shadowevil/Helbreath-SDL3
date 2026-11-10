@@ -785,6 +785,12 @@ namespace hb::client
 					{
 						++m_bubble_faded;
 						target.end_bubble_fade();
+						// HB-0743: the grass reveals behind exactly the art faded here (draw_player_mask)
+						const auto slot = static_cast<std::size_t>(&item - m_draw_items.data());
+						if (m_bubble_faded_items.empty() || m_bubble_faded_items.back() != slot)
+						{
+							m_bubble_faded_items.push_back(slot);
+						}
 					}
 				};
 				if (item.object->felled && item.object->depleted)
@@ -844,10 +850,7 @@ namespace hb::client
 				}
 				// A retired corpse fades out with its gear, through the same passes as the living body.
 				const std::uint8_t corpse_alpha = corpse_alpha_of(item.fade_elapsed);
-				// Status translucency multiplies with the corpse fade (spells.md 4.50 item 20), so the two compose.
-				const std::uint8_t alpha = static_cast<std::uint8_t>(
-					(static_cast<int>(corpse_alpha) * static_cast<int>(item.status_body_alpha)) /
-					entity_opaque_alpha);
+				const std::uint8_t alpha = entity_body_alpha(item);
 				// the worn list was resolved once in build_draw_items - three passes read it now, and the
 				// depth stamp runs before this one, so it could not be built here any more
 				const std::span<const equipped_visual> worn = worn_of(item);
@@ -944,23 +947,7 @@ namespace hb::client
 					target.begin_draw_bounds();
 				}
 				// The ripple, only where the veil carries one and the Graphics toggle allows it (spells.md 4.80).
-				if (m_context.graphics.invisibility_ripple && item.status_veil_ripple.enabled())
-				{
-					const band_sway ripple_shape{item.status_veil_ripple.pixels, body_ripple_pin_exponent,
-					                             item.status_veil_ripple.speed, item.status_veil_ripple.waves};
-					// measured off the current animation frame, as the statics are, with the same one-tile floor for
-					// art the hit masks cannot resolve
-					const double body_height = std::max(
-						static_cast<double>(tile_pixels),
-						-static_cast<double>(m_hitmask.silhouette_top(*item.entity, !item.is_creature)));
-					draw_body_in_bands(target, ripple_shape, screen_x, screen_y, body_height,
-					                   m_ambient_life_seconds + extra_seconds,
-					                   static_cast<double>(item.entity->id()) * body_ripple_phase_per_id, draw_body_at);
-				}
-				else
-				{
-					draw_body_at(screen_x);
-				}
+				draw_entity_rippled(target, item, screen_x, screen_y, extra_seconds, draw_body_at);
 				compositor.set_worn_glow_light_queued(false, 0); // the body pass is over: no later draw queues a light
 				if (set_shadowed && !m_effects_after_grass)
 				{
@@ -985,6 +972,14 @@ namespace hb::client
 		{
 			draw_over_puffs(target, extra_seconds);
 		}
+	}
+
+	std::uint8_t in_game_screen::entity_body_alpha(const draw_item& item)
+	{
+		// status translucency multiplies with the corpse fade (spells.md 4.50 item 20), so the two compose
+		return static_cast<std::uint8_t>(
+			(static_cast<int>(corpse_alpha_of(item.fade_elapsed)) * static_cast<int>(item.status_body_alpha))
+			/ entity_opaque_alpha);
 	}
 
 	bool in_game_screen::is_effect_art(const draw_item& item)

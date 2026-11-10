@@ -154,5 +154,7 @@ namespace hb::client
 		float press_front_px = 0.0f;
 		// HB-0827: how far above a body's feet line grass in front of it draws (grass_tiles::look_set::feet_cover, world px)
 		float feet_cover_px = grass_feet_cover_default_px;
+		// HB-0743: the local player's stamp row; revealed grass keeps off its body by the body rules at this row
+		float bubble_row = 0.0f;
 	};
 }

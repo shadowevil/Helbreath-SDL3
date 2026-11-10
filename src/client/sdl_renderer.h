@@ -91,6 +91,8 @@ namespace hb::client
 		[[nodiscard]] bool walk_behind_available() const override;
 		[[nodiscard]] bool begin_occluder_stamp() override;
 		void end_occluder_stamp() override;
+		[[nodiscard]] bool begin_player_mask() override;
+		void end_player_mask() override;
 		[[nodiscard]] bool begin_column_depth(const column_depth_rows& columns) override;
 		void end_column_depth() override;
 		[[nodiscard]] bool begin_walk_behind(float subject_row, bubble_reveal reveal) override;
@@ -292,16 +294,19 @@ namespace hb::client
 		static constexpr int water_box_margin_px = 1; // the pass box's outward rounding past the chunks' edges (HB-0884)
 		static constexpr float water_unused_uniform = 0.0f;       // the fish line's spare lane
 		// the grass blades (HB-0742, HB-0745, grass_blades.hlsl): the ground copy at t0, then the stamp and the blades
-		// (Standard), or the stamp, the light layer and the two blade layers (High); area, depth, layer, place, edge, body
-		// lines
-		static constexpr std::uint32_t grass_shader_samplers = 3;
-		static constexpr std::uint32_t grass_resolve_samplers = 5;
+		// (Standard), or the stamp, the light layer and the two blade layers (High), then the bubble's footprint mask
+		// and the player mask (HB-0743); area, depth, layer, place, edge, body lines, then the bubble's four
+		static constexpr std::uint32_t grass_shader_samplers = 5;
+		static constexpr std::uint32_t grass_resolve_samplers = 7;
 		static constexpr std::size_t grass_resolve_bindings = grass_resolve_samplers - 1;
-		static constexpr std::size_t grass_uniform_floats = 24;
+		static constexpr std::size_t grass_header_floats = 24;
+		static constexpr std::size_t grass_uniform_floats = grass_header_floats + bubble_uniform_floats;
 		static constexpr float grass_tone_range = 2.5f; // grass_compute.hlsl tone_range (keep in step)
 		static constexpr float grass_lit = 1.0f;        // the resolve's light flag: multiply by the light layer
 		static constexpr float grass_unlit = 0.0f;
-		static constexpr float grass_unused_uniform = 0.0f; // the body line's spare lanes
+		static constexpr float grass_unused_uniform = 0.0f; // the body line's spare lane
+		static constexpr float grass_player_mask_on = 1.0f; // the body line's z: the player mask holds this frame's
+		static constexpr float grass_player_mask_off = 0.0f;
 		// HB-0808: the edge intrusion's line (grass_blades.hlsl edge), from grass_bake's tunables
 		static constexpr float grass_intrusion_depth = static_cast<float>(grass_bake::intrusion_depth_px);
 		static constexpr float grass_intrusion_noise_rate = static_cast<float>(1.0 / grass_bake::intrusion_noise_cell_px);
@@ -417,6 +422,14 @@ namespace hb::client
 
 		// The bubble's uniform lines in target pixels (the render scale applied), `whole` in the last float.
 		[[nodiscard]] std::array<float, bubble_uniform_floats> bubble_uniforms(float reveal, float whole) const;
+		// HB-0743: the grass's bubble lines (the faint reveal while a bubble is live, else none), and the mask texture it
+		// binds (`fallback` when there is none; the lines then say no mask)
+		[[nodiscard]] std::array<float, bubble_uniform_floats> grass_bubble_uniforms() const;
+		[[nodiscard]] SDL_GPUTexture* grass_mask_binding(SDL_GPUTexture* fallback) const;
+		// HB-0743: the player mask's binding (`fallback` until it exists), and the body line's z: on only while it holds
+		// this frame's under a live bubble
+		[[nodiscard]] SDL_GPUTexture* grass_player_binding(SDL_GPUTexture* fallback) const;
+		[[nodiscard]] float grass_player_flag() const;
 
 		// Grows the open draw-bounds capture by one destination rect; a no-op when none is open.
 		void note_draw_bounds(float x, float y, float width, float height);
@@ -618,6 +631,8 @@ namespace hb::client
 		// High: the pass waiting for end_world_layer, and the late layer every world draw after the blades goes to
 		grass_pass m_grass_high_pass{};
 		bool m_grass_high_pending = false;
+		// HB-0743: the bubble's lines for the pending High pass, taken on the world layer (its render scale)
+		std::array<float, bubble_uniform_floats> m_grass_high_bubble{};
 		SDL_Texture* m_late_target = nullptr;
 		int m_late_w = 0;
 		int m_late_h = 0;
@@ -703,6 +718,11 @@ namespace hb::client
 		stamp_target m_depth;
 		// the occluder stamp (HB-0341): large objects' column rows only, sampled by the walk-behind test
 		stamp_target m_occluder;
+		// the player mask (HB-0743): the art the bubble really faded (r), the local player's silhouette (g) and every other
+		// body's (b), sampled by the grass in a live bubble. RGBA like the stamps: three channels are used, and SDL's
+		// renderer has no smaller 8-bit target format (SDL_pixels.h)
+		stamp_target m_player_mask;
+		bool m_player_mask_live = false; // drawn this frame under a live bubble; reset at the world layer's begin
 
 		// the requested world VIEW size (before the margin); larger than logical when zoomed out
 		int m_world_view_w = 0;

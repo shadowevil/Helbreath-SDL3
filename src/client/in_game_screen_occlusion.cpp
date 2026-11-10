@@ -344,6 +344,7 @@ namespace hb::client
 		m_bubble_covered = 0;
 		m_bubble_samples = 0;
 		m_bubble_faded = 0;
+		m_bubble_faded_items.clear();
 		m_bubble_revealed = 0;
 		m_bubble_amount = 0.0f;
 		m_bubble_shape = see_through_bubble{};

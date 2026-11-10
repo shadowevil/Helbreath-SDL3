@@ -601,6 +601,7 @@
     <None Include="shaders\column_depth.hlsl" />
     <None Include="shaders\walk_behind.hlsl" />
     <None Include="shaders\bubble_fade.hlsl" />
+    <None Include="shaders\bubble_math.hlsli" />
     <None Include="shaders\aa_sample.hlsl" />
     <None Include="shaders\teleport_smoke.hlsl" />
     <None Include="shaders\water_surface.hlsl" />

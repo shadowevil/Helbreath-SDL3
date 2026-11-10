@@ -3040,7 +3040,12 @@ namespace hb::client
 				// HB-0742: the blades over every sprite, each dropped where nearer art holds the depth stamp
 				if (m_grass_live)
 				{
-					m_grass.draw_blades(target, depth_view_tile_y(), depth_tile_bias,
+					draw_player_mask(target, extra_seconds);
+					// HB-0743: the player's stamp row (draw_world_depth's), for the body rules over the player mask
+					const int view_tile_y = depth_view_tile_y();
+					const double player_row = entity_render_center(m_player, extra_seconds, tile_pixels).y / tile_pixels;
+					m_grass.draw_blades(target, view_tile_y, depth_tile_bias,
+					                    static_cast<float>(depth_row_biased(player_row, view_tile_y)),
 					                    m_context.graphics.grass_quality_choice);
 				}
 				if (m_effects_after_grass)

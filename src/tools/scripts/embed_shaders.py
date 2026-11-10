@@ -8,7 +8,8 @@ Each shader's HLSL string and each DXIL / SPIR-V byte array sits between generat
     ...
     // <generated:end NAME>
 
-Only the text between a pair of markers is ever rewritten. The commands are the ones light_shaders.h documents
+Only the text between a pair of markers is ever rewritten. A text region holds its shader with every local
+`#include "file"` expanded in place, so --check without dxc still catches an edit to an included file. The commands are the ones light_shaders.h documents
 (dxil_build_command / spirv_build_command), verbatim, with the profile, entry point, any -D defines and the input
 and output paths filled in. A source with several entry points (a compute file) gets one blob per entry point.
 
@@ -211,12 +212,32 @@ def region_re(name):
 	return re.compile(r"(// <generated:begin %s>\r\n)(.*?)(\r\n\t// <generated:end %s>)" % (re.escape(name), re.escape(name)), re.S)
 
 
+INCLUDE_RE = re.compile(r'^[ \t]*#include[ \t]+"([^"]+)"[ \t]*$', re.M)
+
+
+def read_expanded(path, chain=()):
+	"""A shader's text with every local #include "file" replaced by that file's text (recursively, relative to the
+	including file), so a text region holds the whole source and an edit to an included file makes it stale too."""
+	# one spelling per file, so `a/../b.hlsli` or a case difference still meets the cycle check
+	path = os.path.normcase(os.path.normpath(os.path.abspath(path)))
+	if path in chain:
+		raise SystemExit("include cycle: " + " -> ".join(os.path.basename(p) for p in chain + (path,)))
+	with open(path, "rb") as handle:
+		text = handle.read().decode("ascii").replace("\r\n", "\n")
+
+	def expand(match):
+		included = os.path.join(os.path.dirname(path), match.group(1))
+		body = read_expanded(included, chain + (path,)).rstrip("\n")
+		return "// %s (expanded by embed_shaders.py)\n%s" % (match.group(0).strip(), body)
+
+	return INCLUDE_RE.sub(expand, text)
+
+
 def build_regions(config, dxc, workdir, text_only=False):
 	regions = {}
 	for stem in config["hlsl"]:
 		path = os.path.join(HLSL_DIR, stem + ".hlsl")
-		with open(path, "rb") as handle:
-			regions[stem + "_hlsl"] = format_hlsl(stem, handle.read().decode("ascii"))
+		regions[stem + "_hlsl"] = format_hlsl(stem, read_expanded(path))
 	if text_only:
 		return regions
 	for entry in config["blobs"]:

@@ -97,8 +97,9 @@ namespace hb::client
 		[[nodiscard]] bool prepare(renderer& target, int origin_x, int origin_y, double frame_seconds);
 		// Copies the ground for the blades' colour, then lays the ground tint; straight after the ground is drawn.
 		void draw_ground(renderer& target);
-		// The blades, after the sprites: needs this frame's depth stamp (`view_tile_y`, `depth_bias` its encoding).
-		void draw_blades(renderer& target, int view_tile_y, int depth_bias, grass_quality quality);
+		// The blades, after the sprites: needs this frame's depth stamp (`view_tile_y`, `depth_bias` its encoding;
+		// `bubble_row` the local player's row in it, HB-0743).
+		void draw_blades(renderer& target, int view_tile_y, int depth_bias, float bubble_row, grass_quality quality);
 
 #ifdef DEF_CLAUDE_TESTING
 		[[nodiscard]] const frame_stats& stats() const { return m_stats; }
