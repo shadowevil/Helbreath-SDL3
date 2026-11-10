@@ -458,6 +458,12 @@ namespace hb::client
 		[[nodiscard]] virtual bool begin_occluder_stamp() = 0;
 		virtual void end_occluder_stamp() = 0;
 
+		// HB-0743: the player mask, read by the grass inside a live see-through bubble: red where the art in front was
+		// really faded, green on the local player's body, blue on every other body. Opens only while the bubble is available and faded in; draw
+		// into it only on true, end is always safe.
+		[[nodiscard]] virtual bool begin_player_mask() = 0;
+		virtual void end_player_mask() = 0;
+
 		// Wraps ONE whole silhouette draw into a stamp: each pixel takes the row of the tile column under it,
 		// looked up by x, so the art is never cut. False = stamp the single row as before.
 		[[nodiscard]] virtual bool begin_column_depth(const column_depth_rows& columns) = 0;

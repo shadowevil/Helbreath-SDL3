@@ -1651,6 +1651,9 @@
     <None Include="shaders\bubble_fade.hlsl">
       <Filter>engine\shaders</Filter>
     </None>
+    <None Include="shaders\bubble_math.hlsli">
+      <Filter>engine\shaders</Filter>
+    </None>
     <None Include="shaders\aa_sample.hlsl">
       <Filter>engine\shaders</Filter>
     </None>

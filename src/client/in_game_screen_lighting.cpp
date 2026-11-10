@@ -1109,6 +1109,128 @@ namespace hb::client
 		}
 	}
 
+	// HB-0743: inside a live bubble the grass shows through faded art, and the blades draw after every sprite. Its own
+	// target, nothing else writes it, and the depth stamp is left as it was. R: the sprite pass's own list, in its order,
+	// at each draw's place, shake and fade: red where the fade really ran (m_bubble_faded_items), black for every other
+	// object and every body, so whatever is drawn over faded art clears it. Then, added so nothing covers them: B, every
+	// other body, dropped item and ground-layer object (each above the grass, HB-0745 / HB-0803), and G, the local
+	// player's silhouette (gear included, as the depth stamp has it). Everything is culled to the bubble's grown rect.
+	void in_game_screen::draw_player_mask(renderer& target, double extra_seconds)
+	{
+		constexpr std::uint8_t channel_off = 0;
+		constexpr color player_body{channel_off, opaque_alpha, channel_off, opaque_alpha};
+		constexpr color other_thing{channel_off, channel_off, opaque_alpha, opaque_alpha};
+		// the reveal needs the effects after the grass too (HB-0747), or the revealed blades would cover them
+		if (!m_grass_live || !m_effects_after_grass || m_bubble_amount <= 0.0f
+		    || m_bubble_player_item >= m_draw_items.size() || m_draw_items[m_bubble_player_item].entity != &m_player
+		    || !target.begin_player_mask())
+		{
+			return;
+		}
+		const int origin_x = m_camera.origin_x();
+		const int origin_y = m_camera.origin_y();
+		auto next_faded = m_bubble_faded_items.begin();
+		for (std::size_t slot = 0; slot < m_draw_items.size(); ++slot)
+		{
+			const draw_item& item = m_draw_items[slot];
+			const bool faded = next_faded != m_bubble_faded_items.end() && *next_faded == slot;
+			if (faded)
+			{
+				++next_faded;
+			}
+			// effect art draws after the grass; a dropped item goes into B below
+			if (item.shadow_only || is_effect_art(item) || item.ground != nullptr)
+			{
+				continue;
+			}
+			if (item.object == nullptr)
+			{
+				mask_body(target, item, extra_seconds, color{channel_off, channel_off, channel_off, opaque_alpha},
+				          tint_blend::alpha);
+				continue;
+			}
+			const map_object& object = *item.object;
+			const object_art_extent extent = object_art_extent_of(object.display_id, object.is_stump());
+			const rect art{origin_x + object.tile_x * tile_pixels + extent.left,
+			               origin_y + object.tile_y * tile_pixels + extent.top, extent.width, extent.height};
+			if (!faded && !rects_overlap(art, m_bubble_grown))
+			{
+				continue;
+			}
+			// the sprite pass's anchor (the shake included) and frame
+			const int anchor_x =
+				origin_x + object.tile_x * tile_pixels - object_anchor_offset + object_shake_offset_px(object);
+			const int anchor_y = origin_y + object.tile_y * tile_pixels - object_anchor_offset;
+			if (object.felled && object.depleted)
+			{
+				// the stump a felled tree leaves draws solid under it
+				const object_art_ref stump_ref = object_art_of(object.display_id, true);
+				if (stump_ref.shadows != nullptr)
+				{
+					stump_ref.shadows->draw_silhouette(target, stump_ref.sheet, stump_ref.frame, anchor_x, anchor_y,
+					                                   color{channel_off, channel_off, channel_off, opaque_alpha});
+				}
+			}
+			const object_art_ref art_ref = object_art_of(object.display_id, object.is_stump());
+			if (art_ref.shadows == nullptr)
+			{
+				continue;
+			}
+			// at its own fade (a depleting node), so a half-gone solid node clears only its share
+			const std::uint8_t red = faded ? opaque_alpha : channel_off;
+			art_ref.shadows->draw_silhouette(target, art_ref.sheet,
+			                                 object_frame_now(object, art_ref, m_ambient_life_seconds + extra_seconds),
+			                                 anchor_x, anchor_y, color{red, channel_off, channel_off, object_alpha(object)});
+		}
+		// B: a body, item or ground-layer object drawn before faded art and shown through it keeps the revealed grass off
+		// it too. The ground-layer objects are few and flat, so they go in uncut
+		stamp_ground_layer_objects(target, extra_seconds, other_thing);
+		for (const draw_item& item : m_draw_items)
+		{
+			if (item.ground != nullptr)
+			{
+				stamp_ground_item(target, *item.ground, other_thing);
+			}
+			else if (!item.shadow_only && !is_effect_art(item) && item.object == nullptr && item.entity != &m_player)
+			{
+				mask_body(target, item, extra_seconds, other_thing, tint_blend::additive);
+			}
+		}
+		mask_body(target, m_draw_items[m_bubble_player_item], extra_seconds, player_body, tint_blend::additive);
+		target.end_player_mask();
+	}
+
+	void in_game_screen::mask_body(renderer& target, const draw_item& item, double extra_seconds, const color& tint,
+	                               tint_blend blend)
+	{
+		// the body's box over every frame, grown by a tile for gear past it (a weapon's reach) and by the ripple's shift
+		constexpr int gear_reach_px = tile_pixels;
+		const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
+		const int screen_x = m_camera.to_screen_x(center.x);
+		const int screen_y = m_camera.to_screen_y(center.y);
+		const entity_hitmask::silhouette_box box = m_hitmask.body_bounds(*item.entity, !item.is_creature);
+		if (box.valid)
+		{
+			const int reach = gear_reach_px + static_cast<int>(std::ceil(item.status_veil_ripple.pixels));
+			const rect drawn{screen_x + box.left - reach, screen_y + box.top - reach, box.right - box.left + 2 * reach,
+			                 box.bottom - box.top + 2 * reach};
+			if (!rects_overlap(drawn, m_bubble_grown))
+			{
+				return;
+			}
+		}
+		// at the body's drawn alpha and through its ripple bands, as the sprite pass draws it. The walk-behind cut is left
+		// out on purpose: where a nearer column cuts the body, that column's own art follows in the list and writes R
+		entity_renderer& compositor = item.is_creature ? m_context.creatures : m_context.entities;
+		const color drawn_tint{tint.r, tint.g, tint.b,
+		                       static_cast<std::uint8_t>((static_cast<int>(tint.a) * entity_body_alpha(item)) / opaque_alpha)};
+		const std::span<const equipped_visual> worn = worn_of(item);
+		draw_entity_rippled(target, item, screen_x, screen_y, extra_seconds, [&](const int body_x)
+		{
+			compositor.draw_silhouette(*item.entity, worn, body_x, screen_y, drawn_tint, blend);
+		});
+	}
+
 	int in_game_screen::depth_view_tile_y() const
 	{
 		return static_cast<int>(std::floor(m_camera.to_world_y(0) / tile_pixels));

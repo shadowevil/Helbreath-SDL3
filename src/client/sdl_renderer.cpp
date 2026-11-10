@@ -817,6 +817,10 @@ namespace hb::client
 		{
 			SDL_DestroyTexture(m_occluder.texture);
 		}
+		if (m_player_mask.texture != nullptr)
+		{
+			SDL_DestroyTexture(m_player_mask.texture);
+		}
 		if (m_circle_compose != nullptr)
 		{
 			SDL_DestroyTexture(m_circle_compose);
@@ -902,6 +906,7 @@ namespace hb::client
 			log::warning("set world target failed: {}", SDL_GetError());
 		}
 		m_grass_ground_ready = false; // HB-0742: a copy of last frame's ground colours no blade of this one
+		m_player_mask_live = false;   // HB-0743: last frame's body is not this one's
 		m_grass_high_pending = false;
 		m_late_active = false;
 		m_light_layer_drawn = false;
@@ -1187,6 +1192,25 @@ namespace hb::client
 	void sdl_renderer::end_occluder_stamp()
 	{
 		end_stamp(m_occluder, "occluder stamp");
+	}
+
+	bool sdl_renderer::begin_player_mask()
+	{
+		// the reader's own gate: written only when the grass will read it
+		if (!bubble_available() || m_bubble.amount <= 0.0f)
+		{
+			return false;
+		}
+		// the grass states bind it
+		const std::array readers{&m_grass_state, &m_grass_resolve_state};
+		const bool opened = begin_stamp(m_player_mask, readers, "player mask");
+		m_player_mask_live = opened && m_player_mask.valid;
+		return opened;
+	}
+
+	void sdl_renderer::end_player_mask()
+	{
+		end_stamp(m_player_mask, "player mask");
 	}
 
 	void sdl_renderer::destroy_stamp_reader(SDL_GPURenderState*& reader)
@@ -2444,6 +2468,35 @@ namespace hb::client
 		return press_front_px / static_cast<float>(grass_bake::tile_px) + 1.0f / channel_max_f;
 	}
 
+	std::array<float, sdl_renderer::bubble_uniform_floats> sdl_renderer::grass_bubble_uniforms() const
+	{
+		// the faint reveal: the blades draw after the art the bubble fades, so they show at its fade, never whole
+		constexpr float faint = 0.0f;
+		const bool live = bubble_available() && m_bubble.amount > 0.0f;
+		return bubble_uniforms(live ? m_bubble.amount : 0.0f, faint);
+	}
+
+	SDL_GPUTexture* sdl_renderer::grass_mask_binding(SDL_GPUTexture* fallback) const
+	{
+		SDL_GPUTexture* const mask = gpu_texture_of(m_bubble_mask_texture);
+		return mask != nullptr ? mask : fallback;
+	}
+
+	SDL_GPUTexture* sdl_renderer::grass_player_binding(SDL_GPUTexture* fallback) const
+	{
+		// bound whenever it exists, so a bubble fading in or out never rebuilds the grass state; body.z gates the reads
+		SDL_GPUTexture* const mask = gpu_texture_of(m_player_mask.texture);
+		return mask != nullptr ? mask : fallback;
+	}
+
+	float sdl_renderer::grass_player_flag() const
+	{
+		// the writer's gate (begin_player_mask) and the bubble lines' (grass_bubble_uniforms), so all three agree
+		const bool live = m_player_mask_live && bubble_available() && m_bubble.amount > 0.0f
+		                  && gpu_texture_of(m_player_mask.texture) != nullptr;
+		return live ? grass_player_mask_on : grass_player_mask_off;
+	}
+
 	bool sdl_renderer::draw_grass(const grass_pass& pass)
 	{
 		// this frame's ground copy and depth stamp, on the world layer
@@ -2467,6 +2520,7 @@ namespace hb::client
 				return false;
 			}
 			m_grass_high_pass = pass;
+			m_grass_high_bubble = grass_bubble_uniforms(); // here, at the world layer's render scale
 			m_grass_high_pending = true;
 			return true;
 		}
@@ -2486,30 +2540,36 @@ namespace hb::client
 		{
 			return false;
 		}
-		const std::array<SDL_GPUTexture*, 2> bound{stamp, compute->front()};
+		// no player mask yet: the stamp stands in at its binding, and the body line says so
+		const std::array<SDL_GPUTexture*, grass_shader_samplers - 1> bound{stamp, compute->front(),
+			grass_mask_binding(stamp), grass_player_binding(stamp)};
 		SDL_GPURenderState* const state = grass_state_for(false, bound);
 		if (state == nullptr)
 		{
 			return false;
 		}
-		const std::array<float, grass_uniform_floats> params{
+		std::array<float, grass_uniform_floats> params{
 			1.0f / static_cast<float>(m_world_target_w), 1.0f / static_cast<float>(m_world_target_h),
 			static_cast<float>(pass.origin_y), static_cast<float>(grass_bake::tile_px),
 			pass.view_tile_y, pass.depth_bias, channel_max_f, grass_tone_range,
 			0.0f, 0.0f, 0.0f, 0.0f,
 			0.0f, 0.0f, 0.0f, grass_press_window_rows(pass.press_front_px),
 			static_cast<float>(pass.origin_x), grass_intrusion_depth, grass_intrusion_noise_rate, grass_intrusion_share,
-			pass.feet_cover_px, grass_unused_uniform, grass_unused_uniform, grass_unused_uniform};
+			pass.feet_cover_px, pass.bubble_row, grass_player_flag(), grass_unused_uniform};
+		std::ranges::copy(grass_bubble_uniforms(), params.begin() + grass_header_floats);
 		if (!bind_render_state(state, params, "grass blades"))
 		{
 			m_grass_failed = true;
 			return false;
 		}
-		// the ground copy is the draw's own texture (t0); the shader reads it per texel and drops what it does not draw
+		// the ground copy is the draw's own texture (t0); the shader reads it per texel and drops what it does not draw.
+		// Premultiplied (HB-0743): a blade the bubble reveals shows at its fade, every other one whole as before
+		SDL_SetTextureBlendMode(m_grass_ground, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
 		COUNT_DRAW(m_grass_ground);
 		note_layer_draw();
 		SDL_RenderTexture(m_renderer, m_grass_ground, nullptr, nullptr);
 		SDL_SetGPURenderState(m_renderer, nullptr);
+		SDL_SetTextureBlendMode(m_grass_ground, SDL_BLENDMODE_NONE);
 		m_custom_state_bound = false;
 #ifdef DEF_CLAUDE_TESTING
 		note_grass_stats(*compute, where, start);
@@ -2599,21 +2659,23 @@ namespace hb::client
 		// no light layer this frame: the world is unlit, so the blades are too (the stamp stands in at its binding)
 		const bool lit = m_light_layer_drawn && m_light_target != nullptr;
 		const std::array<SDL_GPUTexture*, grass_resolve_bindings> bound{
-			stamp, lit ? gpu_texture_of(m_light_target) : stamp, compute->front(), compute->back()};
+			stamp, lit ? gpu_texture_of(m_light_target) : stamp, compute->front(), compute->back(),
+			grass_mask_binding(stamp), grass_player_binding(stamp)};
 		SDL_GPURenderState* const state = grass_state_for(true, bound);
 		if (state == nullptr)
 		{
 			return;
 		}
-		const std::array<float, grass_uniform_floats> params{
+		std::array<float, grass_uniform_floats> params{
 			1.0f / static_cast<float>(m_world_target_w), 1.0f / static_cast<float>(m_world_target_h),
 			static_cast<float>(m_grass_high_pass.origin_y), static_cast<float>(grass_bake::tile_px),
 			m_grass_high_pass.view_tile_y, m_grass_high_pass.depth_bias, channel_max_f, grass_tone_range,
 			1.0f / scale_x, where.shift_x, where.shift_y, lit ? grass_lit : grass_unlit,
 			left, top, 1.0f / scale_y, grass_press_window_rows(m_grass_high_pass.press_front_px),
 			static_cast<float>(m_grass_high_pass.origin_x), grass_intrusion_depth, grass_intrusion_noise_rate,
-			grass_intrusion_share, m_grass_high_pass.feet_cover_px, grass_unused_uniform, grass_unused_uniform,
-			grass_unused_uniform};
+			grass_intrusion_share, m_grass_high_pass.feet_cover_px, m_grass_high_pass.bubble_row,
+			grass_player_flag(), grass_unused_uniform};
+		std::ranges::copy(m_grass_high_bubble, params.begin() + grass_header_floats);
 		// in output px: the resolve reads its layers per output pixel
 		SDL_FlushRenderer(m_renderer);
 		SDL_SetRenderLogicalPresentation(m_renderer, m_world_view_w, m_world_view_h, SDL_LOGICAL_PRESENTATION_DISABLED);

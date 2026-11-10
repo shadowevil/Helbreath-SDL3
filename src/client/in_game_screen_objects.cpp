@@ -1018,7 +1018,8 @@ namespace hb::client
 		}
 	}
 
-	void in_game_screen::stamp_ground_layer_objects(renderer& target, double extra_seconds)
+	void in_game_screen::stamp_ground_layer_objects(renderer& target, double extra_seconds,
+	                                                std::optional<color> mask_tint)
 	{
 		// the dropped item's mark (grass_ground_item_mark): blue past coverage, so the rows keep no sprite and no light
 		// is cut, while every blade over the art is dropped; whatever stands on it stamps over the mark afterwards.
@@ -1030,13 +1031,13 @@ namespace hb::client
 			{
 				continue;
 			}
-			const color mark{0, 0, grass_ground_mark_blue(object->display_id), opaque_alpha};
+			const color mark = mask_tint.value_or(color{0, 0, grass_ground_mark_blue(object->display_id), opaque_alpha});
 			const std::size_t frame = object_frame_now(*object, ref, m_ambient_life_seconds + extra_seconds);
 			ref.shadows->draw_silhouette(target, ref.sheet, frame,
 			                             m_camera.origin_x() + object->tile_x * tile_pixels - object_anchor_offset
 			                                 + object_shake_offset_px(*object),
 			                             m_camera.origin_y() + object->tile_y * tile_pixels - object_anchor_offset, mark,
-			                             tint_blend::mark);
+			                             mask_tint ? tint_blend::additive : tint_blend::mark);
 		}
 	}
 

@@ -1828,6 +1828,8 @@ namespace hb::client
 		// HB-0747: effect art (effects, spell layers, status auras and puffs, arrows in flight) draws over the grass;
 		// while grass is live the sprite pass leaves it out and this draws it after the blades, in the same order
 		[[nodiscard]] static bool is_effect_art(const draw_item& item);
+		// An entity's drawn alpha: the corpse fade times its status translucency (the sprite pass and the player mask)
+		[[nodiscard]] static std::uint8_t entity_body_alpha(const draw_item& item);
 		void draw_effect_art(renderer& target, const draw_item& item, double extra_seconds);
 		// `tap_rings`: the walk clicks' rings join the ground layer (no depth-lit pass this frame to draw them)
 		void draw_effects_after_grass(renderer& target, double extra_seconds, bool tap_rings);
@@ -1841,6 +1843,17 @@ namespace hb::client
 		void draw_tree_fireflies(renderer& target, const draw_item& item, double extra_seconds, bool front_pass);
 		// The depth stamp: each item's footprint tinted with its sort row; the ground is derived, not stamped.
 		void draw_world_depth(renderer& target, double extra_seconds);
+		// HB-0743: the renderer's player mask, while the bubble is live: the art the fade really ran on, then the local
+		// player's silhouette. After the sprites (the fade's own pass), before the grass
+		void draw_player_mask(renderer& target, double extra_seconds);
+		// An entity's body pass: through its veil's ripple when it carries one and the Graphics toggle allows it, else
+		// once at screen_x (spells.md 4.80). Shared by the sprite pass and the player mask, so both shift the same bands.
+		template <typename draw_at_x>
+		void draw_entity_rippled(renderer& target, const draw_item& item, int screen_x, int screen_y,
+		                         double extra_seconds, const draw_at_x& draw);
+		// HB-0743: one body into the player mask in `tint`, as the sprite pass draws it, when it reaches the bubble
+		void mask_body(renderer& target, const draw_item& item, double extra_seconds, const color& tint,
+		               tint_blend blend);
 		// The tile row the depth stamp's encoding is relative to: the one at the view's own origin.
 		[[nodiscard]] int depth_view_tile_y() const;
 
@@ -2637,8 +2650,9 @@ namespace hb::client
 		void press_with_ground_item(const ground_item& item);
 		// HB-0745: where a ground item's icon draws (world px, the draw's anchor) and its ground frame; false = no icon
 		[[nodiscard]] bool ground_item_anchor(const ground_item& item, int& frame, int& anchor_x, int& anchor_y);
-		// HB-0745: marks a ground item's icon into the depth stamp (grass_ground_item_mark)
-		void stamp_ground_item(renderer& target, const ground_item& item);
+		// HB-0745: marks a ground item's icon into the depth stamp (grass_ground_item_mark); HB-0743: or, given
+		// `mask_tint`, adds its silhouette in that tint (the player mask's other-thing channel)
+		void stamp_ground_item(renderer& target, const ground_item& item, std::optional<color> mask_tint = {});
 		grass_presses m_grass_presses;
 #ifdef DEF_CLAUDE_TESTING
 		grass_press_overlay m_press_overlay; // HB-0884: Settings > Debug's press map overlay
@@ -2670,8 +2684,9 @@ namespace hb::client
 		// HB-0803: the ground-layer objects (object_draw_layers), drawn straight after the ground and the grass tint,
 		// under everything that stands, in a fixed tile order; they stay out of the sorted list (no shadow, no walk-behind)
 		void draw_ground_layer_objects(renderer& target, double extra_seconds);
-		// marks their art into the depth stamp first, as a dropped item's is, so no blade draws over them
-		void stamp_ground_layer_objects(renderer& target, double extra_seconds);
+		// marks their art into the depth stamp first, as a dropped item's is, so no blade draws over them; HB-0743: or,
+		// given `mask_tint`, adds their silhouettes in that tint (the player mask's other-thing channel)
+		void stamp_ground_layer_objects(renderer& target, double extra_seconds, std::optional<color> mask_tint = {});
 		// the tiles (offsets from the anchor) a ground-layer type's art covers whole, which grow no grass roots: the
 		// stamp hides blades over the art, but a root under a body standing on it would still sprout over the feet.
 		// HB-0808 leaves these whole: near-edge grass roots in the partly covered tiles, and the mark test reveals it
@@ -2840,6 +2855,8 @@ namespace hb::client
 		int m_bubble_covered = 0;          // hidden body samples this frame
 		int m_bubble_samples = 0;          // body samples tested this frame
 		int m_bubble_faded = 0;            // occluders the fade wrapped this frame
+		// HB-0743: their m_draw_items slots, in draw order, as the fade really ran (cleared per frame, capacity kept)
+		std::vector<std::size_t> m_bubble_faded_items;
 		int m_bubble_revealed = 0;         // hidden characters drawn through the bubble this frame
 		// HB-0653: the strike nodes faded last frame, so each one leaves at the lower share (compared, never read)
 		std::vector<const map_object*> m_bubble_faded_resources;
@@ -4727,5 +4744,24 @@ namespace hb::client
 			draw(foot_x + offset);
 			target.pop_clip();
 		}
+	}
+
+	template <typename draw_at_x>
+	void in_game_screen::draw_entity_rippled(renderer& target, const draw_item& item, int screen_x, int screen_y,
+	                                         double extra_seconds, const draw_at_x& draw)
+	{
+		if (!m_context.graphics.invisibility_ripple || !item.status_veil_ripple.enabled())
+		{
+			draw(screen_x);
+			return;
+		}
+		const band_sway ripple_shape{item.status_veil_ripple.pixels, body_ripple_pin_exponent,
+		                             item.status_veil_ripple.speed, item.status_veil_ripple.waves};
+		// measured off the current animation frame, as the statics are, with the same one-tile floor for art the hit
+		// masks cannot resolve
+		const double body_height = std::max(static_cast<double>(tile_pixels),
+		                                    -static_cast<double>(m_hitmask.silhouette_top(*item.entity, !item.is_creature)));
+		draw_body_in_bands(target, ripple_shape, screen_x, screen_y, body_height, m_ambient_life_seconds + extra_seconds,
+		                   static_cast<double>(item.entity->id()) * body_ripple_phase_per_id, draw);
 	}
 } // namespace hb::client
