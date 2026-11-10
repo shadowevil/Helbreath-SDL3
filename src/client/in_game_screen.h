@@ -1647,6 +1647,9 @@ namespace hb::client
 		// Gathers every renderable within the render radius and depth-sorts it into m_draw_items. Call once
 		// per frame BEFORE either consumer below - both read the list, neither builds it.
 		void build_draw_items(double extra_seconds);
+		// The players in m_draw_items handed to the player compositor's pre-pass (prepare_frame), right after the
+		// list is built and before the depth stamp or any pass draws one of them.
+		void prepare_player_bodies(double extra_seconds);
 		// One entity's status auras, as renderables of their own in the entity's band; ground under the body,
 		// overhead over it. `fade_alpha` scales every ring and spark (spells.md 4.79), not the light.
 		void push_status_auras(const hb::shared::game::entity& subject, bool is_player,
@@ -1843,6 +1846,9 @@ namespace hb::client
 		void draw_tree_fireflies(renderer& target, const draw_item& item, double extra_seconds, bool front_pass);
 		// The depth stamp: each item's footprint tinted with its sort row; the ground is derived, not stamped.
 		void draw_world_depth(renderer& target, double extra_seconds);
+		// The 3D bodies' order stamp (renderer begin_order_stamp): after the sprite pass, every item it drew after the
+		// first held body and that is not held itself, in its draw index, its opacity and its bubble fade.
+		void draw_world_order(renderer& target, double extra_seconds);
 		// HB-0743: the renderer's player mask, while the bubble is live: the art the fade really ran on, then the local
 		// player's silhouette. After the sprites (the fade's own pass), before the grass
 		void draw_player_mask(renderer& target, double extra_seconds);
@@ -1882,8 +1888,10 @@ namespace hb::client
 		static void raise_over_large_objects(std::vector<draw_item>& items);
 		// Opens the walk-behind test for a character whose art can meet a nearer column; false = draw as before.
 		// `item_index` is its slot in m_draw_items; `bubble` false keeps the old discard (the depth stamp).
+		// `reveal_out` (optional) takes how a hidden part shows in the bubble, for the output-space composite's own test.
 		[[nodiscard]] bool begin_subject_walk_behind(renderer& target, const world_point& foot, int view_tile_y,
-		                                             std::size_t item_index, bool bubble);
+		                                             std::size_t item_index, bool bubble,
+		                                             bubble_reveal* reveal_out = nullptr);
 		// The row of the occluder's tile column under a view x, clamped to the columns it has.
 		[[nodiscard]] double occluder_column_row(const walk_behind_occluder& occluder, int view_x, int& column) const;
 
@@ -2635,6 +2643,8 @@ namespace hb::client
 		grass_field m_grass; // the grass blades (HB-0742), baked per chunk, swayed and drawn after the sprites
 		bool m_grass_live = false; // this frame draws grass (set at the ground pass, read after the sprites)
 		bool m_effects_after_grass = false; // HB-0747: this frame's effect art waits for the blades (draw_world_sprites)
+		// this frame's 3D bodies draw in the output-space composite (models on, the composite and its stamps up)
+		bool m_output_bodies = false;
 		bool m_smoke_after_grass = false;   // HB-0747: and the teleport smoke with it, cut by the depth stamp
 		// the renderer holds grass GPU resources (a frame prepared grass since they were last let go), and the quality
 		// they were made for: turned off they all go, High to Standard its late layer goes
@@ -2652,7 +2662,8 @@ namespace hb::client
 		[[nodiscard]] bool ground_item_anchor(const ground_item& item, int& frame, int& anchor_x, int& anchor_y);
 		// HB-0745: marks a ground item's icon into the depth stamp (grass_ground_item_mark); HB-0743: or, given
 		// `mask_tint`, adds its silhouette in that tint (the player mask's other-thing channel)
-		void stamp_ground_item(renderer& target, const ground_item& item, std::optional<color> mask_tint = {});
+		void stamp_ground_item(renderer& target, const ground_item& item, std::optional<color> mask_tint = {},
+		                       tint_blend mask_blend = tint_blend::additive);
 		grass_presses m_grass_presses;
 #ifdef DEF_CLAUDE_TESTING
 		grass_press_overlay m_press_overlay; // HB-0884: Settings > Debug's press map overlay
@@ -2857,6 +2868,8 @@ namespace hb::client
 		int m_bubble_faded = 0;            // occluders the fade wrapped this frame
 		// HB-0743: their m_draw_items slots, in draw order, as the fade really ran (cleared per frame, capacity kept)
 		std::vector<std::size_t> m_bubble_faded_items;
+		// this frame's held bodies (draw items whose body the output-space composite draws), ascending
+		std::vector<std::size_t> m_output_held_items;
 		int m_bubble_revealed = 0;         // hidden characters drawn through the bubble this frame
 		// HB-0653: the strike nodes faded last frame, so each one leaves at the lower share (compared, never read)
 		std::vector<const map_object*> m_bubble_faded_resources;
@@ -3959,6 +3972,8 @@ namespace hb::client
 		std::vector<std::unique_ptr<texture>>& m_beam_ladder;
 		// This frame's depth-sorted renderables, shared by the shadow and sprite passes; never read across frames.
 		std::vector<draw_item> m_draw_items;
+		// The players among them, handed to the player compositor's pre-pass (the 3D bodies' atlas); per frame
+		std::vector<entity_renderer::prepared_body> m_model_bodies;
 		// HB-0884: per light emitter, 1 = some caster's shadow is claimed by it this frame (has_shadow_casters)
 		std::vector<std::uint8_t> m_light_has_casters;
 		// HB-0884: the spell layers still waiting out their start_delay that cast a shadow; they claim a light but sort

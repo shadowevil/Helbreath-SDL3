@@ -100,6 +100,8 @@ namespace hb::client
 			set_staff_tags,
 			set_tab_width_cap,
 			close_window,
+			model_atlas,
+			set_player_models,
 			unknown,
 		};
 		static constexpr auto command_names = std::to_array<std::pair<std::string_view, command>>({
@@ -143,6 +145,8 @@ namespace hb::client
 			{"press_bench", command::press_bench},
 			{"set_tab_width_cap", command::set_tab_width_cap},
 			{"close_window", command::close_window},
+			{"model_atlas", command::model_atlas},
+			{"set_player_models", command::set_player_models},
 		});
 
 		// Agent key names -> the client key_code vocabulary (events.h); the same tokens client.json's hotkeys use.
@@ -389,6 +393,12 @@ namespace hb::client
 		static void run_reload_pivots(const json& args, game& active_game, json& result, std::string& error);
 		// LIVE LIGHT RELOAD (light_reload.h) - the same reload the client's own override poll runs.
 		static void run_reload_lights(game& active_game, json& result, std::string& error);
+		// 3D player models: the model pre-pass's showcase written to args.path as a PNG (wave 5)
+		static void run_model_atlas(const json& args, game& active_game, renderer& target, json& result,
+		                            std::string& error);
+		// 3D player models: {on: bool} switches every player body between sprite and model, live (wave 6)
+		static void run_set_player_models(const json& args, game& active_game, const renderer& target, json& result,
+		                                  std::string& error);
 		// refused while no frame is being rendered, so a stale frame can never pass as evidence (HB-0118)
 		void run_screenshot(const json& args, renderer& target, json& result, std::string& error) const;
 		static void run_mouse_move(const json& args, game& active_game, renderer& target, std::string& error);

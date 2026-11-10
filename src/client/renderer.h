@@ -2,8 +2,10 @@
 
 #include "grass_bake.h" // reach_up_px, the world layer's bottom overscan
 #include "grass_gpu.h"  // grass_pass and its records
+#include "model_gpu.h"  // the 3D player models' meshes and cells
 #include "shared/util/claude_testing.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -235,6 +237,44 @@ namespace hb::client
 		virtual ~texture() = default;
 	};
 
+	// One posed model to draw into an atlas cell this frame (player_model_library::resolve builds them).
+	struct model_draw
+	{
+		model_mesh_id mesh = no_model_mesh;
+		std::span<const model_math::mat4> palette; // one skinning matrix per joint; borrowed for the call
+		model_camera camera{};
+		std::array<color, max_model_submeshes> tints{}; // per submesh, multiplied over its texture
+		std::uint32_t visible_submeshes = all_model_submeshes; // bit i draws submesh i (gear hides what it covers)
+		bool flat = false; // plain white: the footprint a silhouette or the depth stamp tints
+	};
+
+	// Where a model_draw landed: its page of the model atlas, its rect there and the feet in that rect (texels), and how
+	// many texels make one world px (the world layer's upscale), so the body draws as a sprite of model_cell_width x
+	// model_cell_height world px with the feet at the entity's anchor, its texels landing 1:1 on the output.
+	struct model_cell
+	{
+		std::size_t page = 0;
+		rect source{};
+		int anchor_x = 0;
+		int anchor_y = 0;
+		float texels_per_pixel = 1.0f;
+	};
+
+	// The order stamp's code for one drawer (model_order.hlsl): its draw index (15 bits, red's low 7 and green), whether
+	// the bubble fades it (red's top bit) and how opaque it drew (blue).
+	inline constexpr std::size_t order_stamp_max_index = 0x7FFF;
+	[[nodiscard]] inline color order_stamp_tint(std::size_t draw_index, bool bubble_faded, std::uint8_t opacity)
+	{
+		constexpr std::size_t low_bits = 8;
+		constexpr std::size_t low_mask = 0xFF;
+		constexpr std::uint8_t faded_bit = 0x80;
+		constexpr std::uint8_t opaque = 0xFF;
+		const std::size_t index = std::min(draw_index, order_stamp_max_index);
+		const auto high = static_cast<std::uint8_t>(index >> low_bits);
+		return color{static_cast<std::uint8_t>(bubble_faded ? (high | faded_bit) : high),
+		             static_cast<std::uint8_t>(index & low_mask), opacity, opaque};
+	}
+
 	// Abstract rendering interface; game code only ever talks to this, never to SDL directly.
 	class renderer
 	{
@@ -358,6 +398,11 @@ namespace hb::client
 		virtual void draw_tinted_scaled_max(const texture& source_texture, const rect& source, float dest_x,
 		                                    float dest_y, float dest_width, float dest_height,
 		                                    const color& tint) = 0;
+
+		// draw_tinted_scaled through any tint_blend (alpha, additive, subtractive, mark), as draw_tinted_blend does 1:1.
+		virtual void draw_tinted_scaled_blend(const texture& source_texture, const rect& source, float dest_x,
+		                                      float dest_y, float dest_width, float dest_height, const color& tint,
+		                                      tint_blend blend) = 0;
 
 		// Same but SCREEN-blended (a + b - a*b); the source MUST be premultiplied (a transparent texel is then 0 and
 		// adds nothing). The HUD stance overlays draw through it.
@@ -521,6 +566,56 @@ namespace hb::client
 		[[nodiscard]] virtual bool begin_water_fish() = 0;
 		virtual void end_water_fish() = 0;
 
+		// --- the 3D player models (wave 5; the GPU renderer on Vulkan only) ---
+		// Whether this backend can draw models at all; false = every body stays a sprite.
+		[[nodiscard]] virtual bool models_available() = 0;
+		// Uploads a whole mesh once; no_model_mesh when the backend cannot.
+		[[nodiscard]] virtual model_mesh_id upload_model_mesh(const model_gpu_mesh& mesh) = 0;
+		// The frame's ONE model pre-pass, before the world layer: draws[i] into its own atlas cell, at the resolution
+		// the last world layer was shown at; the atlas adds pages until every draw has a cell. Returns how many were
+		// drawn (cells[i] filled for each): fewer only when the GPU refuses a page.
+		[[nodiscard]] virtual std::size_t render_model_cells(std::span<const model_draw> draws,
+		                                                     std::span<model_cell> cells) = 0;
+		// A page of the atlas the cells live in, drawn like any sprite sheet (straight alpha; the cells are opaque or
+		// empty); nullptr for a page the pre-pass has not made.
+		[[nodiscard]] virtual const texture* model_atlas(std::size_t page) const = 0;
+
+		// --- the output-space composite (the 3D bodies at the window's resolution) ---
+		// Inside the world layer's sprite pass: every textured draw until end_output_capture is held back and drawn
+		// at end_world_layer over the UPSCALED world, at the output resolution, each pixel hidden as the sprite pass
+		// would have hidden it and lit by the light layer: under what the sprite pass drew after it (the order stamp,
+		// below; `draw_index` is the drawer's place in the sorted list), and where a large object's nearer column
+		// covers it (the walk-behind test at `subject_row`, depth_row_biased; `reveal` how that part shows in the
+		// bubble). `walk_exempt` (a corpse, drawn before every object) skips the walk-behind test. `shift_x/y` (world
+		// px, under one) move every held sprite draw (hair, gear) to the body's unrounded position, so at the output
+		// resolution it glides rather than stepping a whole world px at a time; an atlas cell is drawn there already
+		// and is not moved again. False (draw as before) when unavailable: no world layer, or the shader cannot run.
+		// Must balance; not nestable.
+		[[nodiscard]] virtual bool begin_output_capture(std::size_t draw_index, float subject_row, bubble_reveal reveal,
+		                                                bool walk_exempt, float shift_x, float shift_y) = 0;
+		// Inside a capture: the next held sprite draws move a further (dx, dy) world px, under one (the sprite hair
+		// riding the 3D head's unrounded height); 0, 0 ends it. Reset by begin_output_capture; ignored outside one.
+		virtual void nudge_output_capture(float dx, float dy) = 0;
+		virtual void end_output_capture() = 0;
+		// False once the output-space composite has failed here (latched): the bodies then draw in the sprite pass.
+		[[nodiscard]] virtual bool output_composite_available() const = 0;
+		// After the sprite pass: the order stamp the composite reads. Every item drawn after the first held body (and
+		// not itself held) stamps its silhouette between begin and end in order_stamp_tint(...); a character sets
+		// its walk-behind row first (set_order_subject), anything else clears it. Draw only on true; end is safe.
+		[[nodiscard]] virtual bool begin_order_stamp() = 0;
+		virtual void set_order_subject(bool walk_tested, float subject_row) = 0;
+		virtual void end_order_stamp() = 0;
+		// Inside the world layer, after the sprite pass: the rest of the world's draws go to the late layer, which is
+		// composited over the output-space bodies (grass over their feet, effects over them). True when open.
+		[[nodiscard]] virtual bool open_late_layer() = 0;
+#ifdef DEF_CLAUDE_TESTING
+		// The bridge's model_atlas dump: `draws` rendered as a pre-pass into a private showcase target (the live atlas
+		// is never touched), written as a PNG (waits on the GPU). `drawn` = how many cells were filled.
+		[[nodiscard]] virtual bool save_model_showcase(std::span<const model_draw> draws, std::span<model_cell> cells,
+		                                               const std::filesystem::path& output_path,
+		                                               std::size_t& drawn) = 0;
+#endif
+
 		// --- the grass blades (HB-0742) ---
 		// Whether the grass shader can run here (it needs the depth stamp's shader too); false = no grass at all.
 		[[nodiscard]] virtual bool grass_available() const = 0;
@@ -560,6 +655,18 @@ namespace hb::client
 			int layer_height = 0;
 		};
 		[[nodiscard]] virtual grass_gpu_stats last_grass_gpu_stats() const = 0;
+		// The model atlas and composite, for the bridge: pages made, cells a page holds at the cell size in texels, the
+		// texels per world px, and the last frame's output-space draws and their capture scopes.
+		struct model_output_stats
+		{
+			std::size_t pages = 0;
+			std::size_t cells_per_page = 0;
+			int cell_side = 0;
+			float texels_per_pixel = 1.0f;
+			std::size_t composited_draws = 0;
+			std::size_t capture_scopes = 0;
+		};
+		[[nodiscard]] virtual model_output_stats last_model_output_stats() const = 0;
 		// HB-0884's press map overlay: ask the next draw_grass to copy the map back, and the newest copy that has arrived
 		// (`serial` changes with each): page after page of grass_press_page_px float4s (strength, body strength, push)
 		virtual void want_grass_press_map() = 0;
@@ -646,6 +753,28 @@ namespace hb::client
 
 		[[nodiscard]] virtual std::string_view get_backend_name() const = 0;
 	};
+
+	// One tinted blit in `blend`: the one tint_blend dispatch every sheet draw shares (sprites, the model cells).
+	inline void draw_tinted_blend(renderer& target, const texture& sheet, const rect& source, int x, int y,
+	                              const color& tint, tint_blend blend)
+	{
+		if (blend == tint_blend::additive)
+		{
+			target.draw_tinted_additive(sheet, source, x, y, tint);
+		}
+		else if (blend == tint_blend::subtractive)
+		{
+			target.draw_tinted_subtractive(sheet, source, x, y, tint);
+		}
+		else if (blend == tint_blend::mark)
+		{
+			target.draw_tinted_mark(sheet, source, x, y, tint);
+		}
+		else
+		{
+			target.draw_tinted(sheet, source, x, y, tint);
+		}
+	}
 
 	// RAII for the UI translation scope: the shift holds for the guard's lifetime, so no return path leaks it.
 	class translation_scope

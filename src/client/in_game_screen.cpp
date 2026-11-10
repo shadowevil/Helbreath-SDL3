@@ -19,6 +19,7 @@
 #include "lang.h"
 #include "main_menu_screen.h"
 #include "object_art.h"
+#include "player_model.h" // player_model_self_test (DEF_CLAUDE_TESTING)
 #include "portrait.h"
 #include "renderer.h"
 #include "screen_manager.h"
@@ -264,6 +265,7 @@ namespace hb::client
 		// HB-0796: the cache ledger check, once per process, in its own folder beside the real cache
 		static_cast<void>(content_cache::self_test(m_context.content.directory()));
 		static_cast<void>(item_text::affix_self_test()); // HB-0840: each check logs its own ok / FAIL line
+		static_cast<void>(player_model_self_test(m_context.archives)); // 3D player models: load, bind pose, sampling
 #endif
 		// say never enters the log - it goes over the speaker's head instead, anchored to their entity
 		m_chat.m_on_say = [this](const hb::shared::net::chat_message& line) { m_say.speak(line); };
@@ -2766,8 +2768,13 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_map);
 #endif
-				// HB-0747: with grass live, effect art waits for the blades so it draws over them; it needs the depth cut
-				m_effects_after_grass = m_grass_live && target.walk_behind_available();
+				// HB-0747: with grass live, effect art waits for the blades so it draws over them; it needs the depth cut.
+				// The 3D bodies composite over the upscaled world, so effect art waits for them too (the late layer).
+				const bool walk_behind = target.walk_behind_available();
+				const bool output_bodies = m_context.entities.wants_output_composite() && walk_behind
+				                           && target.output_composite_available();
+				m_output_bodies = output_bodies;
+				m_effects_after_grass = output_bodies || (m_grass_live && walk_behind);
 				// Rain splashes lie at tile level, under the sprites (after the grass when it waits); streaks sort into
 				// the sprite pass.
 				m_weather.set_view_origin(m_camera.to_world_x(0), m_camera.to_world_y(0));
@@ -2973,6 +2980,7 @@ namespace hb::client
 #endif
 				// The depth-sorted list is built once and read by the sprites and the shadow field.
 				build_draw_items(extra_seconds);
+				prepare_player_bodies(extra_seconds);
 				collect_grass_pressers(extra_seconds, frame_seconds);
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_items);
@@ -2998,7 +3006,8 @@ namespace hb::client
 				// the depth OVERLAY draws the buffer itself, so it needs the pass run even on a backend where
 				// no light could ever consume it - that is the whole point of being able to look at it.
 				// HB-0742: the grass reads the stamp too (its depth test and the art its roots stay off)
-				if (depth_lit_wanted || m_context.game.debug_depth_overlay || m_grass_live)
+				// the 3D bodies' composite is cut by it too
+				if (depth_lit_wanted || m_context.game.debug_depth_overlay || m_grass_live || output_bodies)
 				{
 					// Depth first, gated on the begin: a failed begin leaves the world target bound, and stamping onto
 					// it would bleed row colours around the sprites.
@@ -3033,7 +3042,15 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_smoke);
 #endif
+				m_output_held_items.clear();
 				draw_world_sprites(target, extra_seconds);
+				// the 3D bodies composite at end_world_layer: what draws from here (grass, effects) goes to the late
+				// layer composited over them; unopened, it lands under them on the world layer
+				if (output_bodies)
+				{
+					draw_world_order(target, extra_seconds);
+					static_cast<void>(target.open_late_layer());
+				}
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_sprites);
 #endif

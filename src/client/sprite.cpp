@@ -799,22 +799,7 @@ namespace hb::client
 			return;
 		}
 		const rect source{frame->x + region.x, frame->y + region.y, region.width, region.height};
-		if (blend == tint_blend::additive)
-		{
-			target.draw_tinted_additive(*m_sheet, source, x, y, tint);
-			return;
-		}
-		if (blend == tint_blend::subtractive)
-		{
-			target.draw_tinted_subtractive(*m_sheet, source, x, y, tint);
-			return;
-		}
-		if (blend == tint_blend::mark)
-		{
-			target.draw_tinted_mark(*m_sheet, source, x, y, tint);
-			return;
-		}
-		target.draw_tinted(*m_sheet, source, x, y, tint);
+		draw_tinted_blend(target, *m_sheet, source, x, y, tint, blend);
 	}
 
 	hb::shared::sprite_sheet::sprite_frame sprite::get_frame(std::size_t frame_index) const

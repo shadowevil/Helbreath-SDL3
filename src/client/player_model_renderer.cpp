@@ -1,0 +1,538 @@
+#include "player_model_renderer.h"
+
+#include "appearance_colors.h"
+
+#include "shared/game/animation_table.h"
+#include "shared/game/appearance.h"
+#include "shared/game/direction.h"
+#include "shared/util/log.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+
+namespace hb::client
+{
+
+	namespace game = hb::shared::game;
+
+	player_model_renderer::player_model_renderer(renderer& target, const asset_archives& archives,
+	                                             player_renderer& sprites)
+		: m_target(target), m_archives(archives), m_sprites(sprites)
+	{
+	}
+
+	void player_model_renderer::set_models_enabled(bool enabled)
+	{
+		m_enabled = enabled;
+		if (!enabled)
+		{
+			m_bodies.clear(); // every draw goes back to the sprites at once, not a frame later
+			m_drawn_cells = 0;
+		}
+	}
+
+	player_model_library* player_model_renderer::library()
+	{
+		if (!m_loaded)
+		{
+			m_loaded = true;
+			if (!m_library.load(m_archives) || !m_library.upload(m_target))
+			{
+				// a capability report, not a fault: the bodies draw as sprites
+				log::info("player models unavailable here (no model or no Vulkan model path): bodies stay sprites");
+				m_failed = true;
+			}
+		}
+		return m_failed ? nullptr : &m_library;
+	}
+
+	const player_model_renderer::body_pose* player_model_renderer::find_body(const game::entity& subject) const
+	{
+		const auto found = std::ranges::find(m_bodies, &subject, [](const auto& entry) { return entry.first; });
+		return found == m_bodies.end() ? nullptr : &found->second;
+	}
+
+	std::array<std::uint32_t, player_model_renderer::tint_key_colors> player_model_renderer::tint_key(
+		const appearance::appearance_tints& tints)
+	{
+		const auto pack = [](const color& value)
+		{
+			return (static_cast<std::uint32_t>(value.r) << (channel_bits * 2)) |
+			       (static_cast<std::uint32_t>(value.g) << channel_bits) | static_cast<std::uint32_t>(value.b);
+		};
+		return {pack(tints.skin), pack(tints.underwear), pack(tints.hair)};
+	}
+
+	player_model_renderer::body_clock& player_model_renderer::clock_for(std::uint32_t id, bool& fresh)
+	{
+		const auto found = std::ranges::find(m_clocks, id, &body_clock::id);
+		fresh = found == m_clocks.end();
+		if (!fresh)
+		{
+			return *found;
+		}
+		body_clock& made = m_clocks.emplace_back();
+		made.id = id;
+		return made;
+	}
+
+	float player_model_renderer::advanced(model_sex sex, const player_model::clip& clip, float time, bool loop,
+	                                      float metres, float seconds) const
+	{
+		const float loop_metres = m_library.loop_metres(sex, clip.name);
+		// a distance-driven loop: one loop per loop_metres of ground, so the feet keep to the floor at any speed
+		const float step = loop && loop_metres > 0.0f ? metres / loop_metres * clip.duration_seconds : seconds;
+		const float next = time + step;
+		if (clip.duration_seconds <= 0.0f)
+		{
+			return 0.0f;
+		}
+		return loop ? std::fmod(next, clip.duration_seconds) : std::min(next, clip.duration_seconds);
+	}
+
+	float player_model_renderer::turned(float facing, float target, float max_step)
+	{
+		// the shortest way round, at most max_step this frame
+		float delta = std::remainder(target - facing, full_turn_degrees);
+		if (std::abs(delta) >= half_turn_degrees)
+		{
+			delta = half_turn_degrees; // a full about-face turns one fixed way, never flickering between the two
+		}
+		const float step = max_step <= 0.0f ? delta : std::clamp(delta, -max_step, max_step);
+		const float next = std::fmod(facing + step + full_turn_degrees, full_turn_degrees);
+		return next;
+	}
+
+	bool player_model_renderer::advance_body(const prepared_body& body, float frame_seconds, pose_key& out)
+	{
+		const game::entity& subject = *body.subject;
+		const game::appearance& look = subject.look();
+		const auto sex = static_cast<model_sex>(look.sex % model_sex_count);
+		if (!m_library.ready(sex))
+		{
+			return false;
+		}
+		const auto action = static_cast<game::entity_action>(subject.action());
+		const std::string_view clip_name = m_library.clip_for(sex, action);
+		const player_model::clip* clip = clip_name.empty() ? nullptr : m_library.model(sex)->find_clip(clip_name);
+		const std::size_t action_index = static_cast<std::size_t>(subject.action());
+		if (clip == nullptr || action_index >= game::entity_action_count)
+		{
+			// no clip for the action (pickup): the sprites draw it, and its clock waits (facing and pose resume
+			// from where they were, crossfaded as the table says)
+			const auto kept = std::ranges::find(m_clocks, subject.id(), &body_clock::id);
+			if (kept != m_clocks.end())
+			{
+				kept->seen = m_frame_serial;
+				kept->world_x = body.world_x;
+				kept->world_y = body.world_y;
+			}
+			return false;
+		}
+		const game::action_timing& timing = game::animations().player[action_index];
+		if (timing.frames_per_direction == 0)
+		{
+			return false;
+		}
+		const model_sex_config& config = m_library.config(sex);
+		// a one-shot plays over its action: the action's progress 0..1 laid over the clip, as the sprite frames are
+		const double progress = subject.animation_phase() / static_cast<double>(timing.frames_per_direction);
+		const float one_shot_time = static_cast<float>(std::clamp(progress, 0.0, 1.0)) * clip->duration_seconds;
+		const float target_facing = static_cast<float>(subject.facing() % model_direction_count)
+		                            * model_degrees_per_direction;
+		bool fresh = false;
+		body_clock& clock = clock_for(subject.id(), fresh);
+		// the ground covered since last frame along the facing, in the model's own metres: a teleport-sized jump,
+		// and a correction back against the facing, cover none
+		const double moved_x = fresh ? 0.0 : body.world_x - clock.world_x;
+		const double moved_y = fresh ? 0.0 : body.world_y - clock.world_y;
+		const game::tile_delta ahead =
+			game::direction_delta(static_cast<game::direction>(subject.facing() % model_direction_count));
+		const double ahead_length = std::hypot(static_cast<double>(ahead.dx), static_cast<double>(ahead.dy));
+		const double along = ahead_length > 0.0 ? (moved_x * ahead.dx + moved_y * ahead.dy) / ahead_length
+		                                        : std::hypot(moved_x, moved_y);
+		const float metres = std::hypot(moved_x, moved_y) > max_stride_px || config.px_per_metre <= 0.0f
+		                         ? 0.0f
+		                         : static_cast<float>(std::max(0.0, along)) / config.px_per_metre;
+		if (fresh)
+		{
+			clock.action = subject.action();
+			clock.clip = clip;
+			clock.loop = timing.loops;
+			clock.time = timing.loops ? 0.0f : one_shot_time;
+			clock.facing_degrees = target_facing;
+		}
+		else if (clock.action != subject.action() || clock.clip != clip)
+		{
+			// a new action: crossfade from the one left behind where the table says so, else a hard cut
+			const auto from_action = static_cast<game::entity_action>(clock.action);
+			const float blend = m_library.blend_seconds(sex, from_action, action);
+			// mid-crossfade the pose is mostly the clip being left when the incoming weight is under half: that one
+			// is the new crossfade's source, so the switch never pops
+			const bool outgoing_leads = clock.from_clip != nullptr && clock.blend_seconds > 0.0f
+			                            && clock.blend_elapsed / clock.blend_seconds < half_weight;
+			const player_model::clip* const source = outgoing_leads ? clock.from_clip : clock.clip;
+			const float source_time = outgoing_leads ? clock.from_time : clock.time;
+			const bool source_loop = outgoing_leads ? clock.from_loop : clock.loop;
+			const bool both_strides = m_library.loop_metres(sex, source->name) > 0.0f
+			                          && m_library.loop_metres(sex, clip->name) > 0.0f;
+			// walk <-> run carries the gait's phase: the share of the source loop in its gait cycles, laid on the
+			// first cycle of the target's
+			const float source_share = source->duration_seconds > 0.0f ? source_time / source->duration_seconds : 0.0f;
+			const float gait_phase = std::fmod(source_share * m_library.loop_strides(sex, source->name), 1.0f);
+			const float share = gait_phase / m_library.loop_strides(sex, clip->name);
+			clock.from_clip = blend > 0.0f ? source : nullptr;
+			clock.from_time = source_time;
+			clock.from_loop = source_loop;
+			clock.blend_elapsed = 0.0f;
+			clock.blend_seconds = blend;
+			clock.action = subject.action();
+			clock.clip = clip;
+			clock.loop = timing.loops;
+			// walk <-> run keeps the stride's phase, so the feet do not skip; an idle starts at its top, a one-shot
+			// where its action stands
+			clock.time = !timing.loops ? one_shot_time : both_strides ? share * clip->duration_seconds : 0.0f;
+		}
+		else
+		{
+			clock.time = timing.loops ? advanced(sex, *clip, clock.time, true, metres, frame_seconds) : one_shot_time;
+		}
+		if (clock.from_clip != nullptr)
+		{
+			clock.from_time = advanced(sex, *clock.from_clip, clock.from_time, clock.from_loop, metres, frame_seconds);
+			clock.blend_elapsed += frame_seconds;
+			if (clock.blend_elapsed >= clock.blend_seconds)
+			{
+				clock.from_clip = nullptr; // the crossfade is over
+			}
+		}
+		clock.facing_degrees =
+			turned(clock.facing_degrees, target_facing, config.turn_degrees_per_second * frame_seconds);
+		clock.world_x = body.world_x;
+		clock.world_y = body.world_y;
+		clock.seen = m_frame_serial;
+
+		const auto steps = [](float value, float per_unit)
+		{
+			return static_cast<std::uint32_t>(std::lround(std::max(0.0f, value) * per_unit));
+		};
+		out.sex = sex;
+		out.clip = clip;
+		out.time_step = steps(clock.time, pose_steps_per_second);
+		out.loop = clock.loop;
+		out.from_clip = clock.from_clip;
+		out.from_step = clock.from_clip != nullptr ? steps(clock.from_time, pose_steps_per_second) : 0;
+		out.from_loop = clock.from_loop;
+		const float weight = clock.from_clip != nullptr && clock.blend_seconds > 0.0f
+		                         ? std::clamp(clock.blend_elapsed / clock.blend_seconds, 0.0f, 1.0f)
+		                         : 1.0f;
+		out.weight_step = steps(weight, blend_weight_steps);
+		out.facing_step = steps(clock.facing_degrees, facing_steps_per_degree)
+		                  % static_cast<std::uint32_t>(full_turn_degrees * facing_steps_per_degree);
+		out.tints = tint_key(appearance::tints_for(look));
+		out.visible = m_library.worn_visibility(sex);
+		return true;
+	}
+
+	void player_model_renderer::prepare_frame(std::span<const prepared_body> bodies)
+	{
+		m_bodies.clear();
+		m_pose_keys.clear();
+		m_instances.clear();
+		m_drawn_cells = 0;
+#ifdef DEF_CLAUDE_TESTING
+		m_stats = frame_stats{};
+		m_hair_probes.clear();
+		m_stats.bodies = bodies.size();
+#endif
+		// this frame's clock step, from the wall clock (the animation is a picture, not the simulation)
+		const auto now = std::chrono::steady_clock::now();
+		const float frame_seconds =
+			m_has_last_prepare ? std::clamp(std::chrono::duration<float>(now - m_last_prepare).count(), 0.0f,
+			                                max_frame_seconds)
+			                   : 0.0f;
+		m_last_prepare = now;
+		m_has_last_prepare = true;
+		++m_frame_serial;
+		if (!m_enabled || bodies.empty() || library() == nullptr)
+		{
+			m_clocks.clear();
+			return;
+		}
+		for (const prepared_body& body : bodies)
+		{
+			pose_key key{};
+			if (body.subject == nullptr || !advance_body(body, frame_seconds, key))
+			{
+				continue;
+			}
+			const auto found = std::ranges::find(m_pose_keys, key);
+			std::size_t pose = static_cast<std::size_t>(found - m_pose_keys.begin());
+			if (found == m_pose_keys.end())
+			{
+				// no cap: the atlas adds pages for a crowd (a body never falls back for want of room)
+				m_pose_keys.push_back(key);
+				model_instance instance{};
+				instance.sex = key.sex;
+				instance.pose = model_clip_sample{key.clip->name,
+				                                  static_cast<float>(key.time_step) / pose_steps_per_second, key.loop};
+				if (key.from_clip != nullptr)
+				{
+					instance.blend_from = model_clip_sample{
+						key.from_clip->name, static_cast<float>(key.from_step) / pose_steps_per_second, key.from_loop};
+					instance.blend_weight = static_cast<float>(key.weight_step) / blend_weight_steps;
+				}
+				instance.facing_degrees = static_cast<float>(key.facing_step) / facing_steps_per_degree;
+				instance.tints = appearance::tints_for(body.subject->look());
+				instance.visible_submeshes = key.visible;
+				m_instances.push_back(instance); // posed once: its flat footprint reuses the palette (below)
+			}
+			const auto below_whole = [](double value)
+			{
+				return static_cast<float>(value - std::round(value));
+			};
+			const body_pose prepared{key, pose, body.subject->id(), body.subject->action(), below_whole(body.world_x),
+			                         below_whole(body.world_y)};
+			const auto known =
+				std::ranges::find(m_bodies, body.subject, [](const auto& entry) { return entry.first; });
+			if (known == m_bodies.end())
+			{
+				m_bodies.emplace_back(body.subject, prepared);
+			}
+			else
+			{
+				known->second = prepared; // a body offered twice keeps its last pose, as before
+			}
+		}
+		// a body gone from view loses its clock: it starts fresh when it comes back
+		std::erase_if(m_clocks, [this](const body_clock& clock) { return clock.seen != m_frame_serial; });
+		m_library.resolve(m_instances, m_pose_draws, m_sources);
+		if (m_pose_draws.size() != m_instances.size())
+		{
+			m_bodies.clear(); // every instance was ready, so this is a fault: draw nothing from the atlas
+			return;
+		}
+		// each pose's lit cell, then its flat footprint from the same palette (one pose sampled, not two)
+		m_draws.clear();
+		for (const model_draw& lit : m_pose_draws)
+		{
+			m_draws.push_back(lit);
+			model_draw flat = lit;
+			flat.flat = true;
+			m_draws.push_back(flat);
+		}
+		const std::span<const std::optional<model_head_top>> heads = m_library.head_tops();
+		m_head_tops.assign(heads.begin(), heads.end());
+		m_cells.resize(m_draws.size());
+		m_drawn_cells = m_target.render_model_cells(m_draws, m_cells);
+#ifdef DEF_CLAUDE_TESTING
+		m_stats.poses = std::min(m_pose_keys.size(), m_drawn_cells / cells_per_pose);
+		for (const auto& entry : m_bodies)
+		{
+			const bool drawn = entry.second.pose * cells_per_pose + 1 < m_drawn_cells;
+			m_stats.modelled += drawn ? 1 : 0;
+		}
+		m_stats.sprite_fallbacks = m_stats.bodies - m_stats.modelled;
+#endif
+	}
+
+	const model_cell* player_model_renderer::cell_for(const game::entity& subject, bool flat)
+	{
+		if (!m_enabled || m_drawn_cells == 0)
+		{
+			return nullptr;
+		}
+		const body_pose* const found = find_body(subject);
+		if (found == nullptr)
+		{
+			return nullptr;
+		}
+		// the body it was prepared for, still in that action: a reused address or a switch since the pre-pass draws
+		// as a sprite
+		if (found->id != subject.id() || found->action != subject.action())
+		{
+			return nullptr;
+		}
+		const std::size_t index = found->pose * cells_per_pose + (flat ? 1 : 0);
+		if (index >= m_drawn_cells || m_target.model_atlas(m_cells[index].page) == nullptr)
+		{
+			return nullptr;
+		}
+		return &m_cells[index];
+	}
+
+	bool player_model_renderer::composites_in_output(const game::entity& subject)
+	{
+		return cell_for(subject, false) != nullptr;
+	}
+
+	void player_model_renderer::draw_cell(const game::entity& subject, const model_cell& cell, int x, int y,
+	                                      const color& tint, tint_blend blend) const
+	{
+		// world px: the cell's texels at the output's resolution land 1:1 through the composite; anywhere else (the
+		// stamps) the whole cell lands on its world-size box (scale-ok: a GPU render sized to the output, not art).
+		// At the body's unrounded place in every pass, so the composite, the stamps and the mask agree.
+		const body_pose* const body = find_body(subject);
+		const float shift_x = body != nullptr ? body->shift_x : 0.0f;
+		const float shift_y = body != nullptr ? body->shift_y : 0.0f;
+		const float per_pixel = cell.texels_per_pixel;
+		const float left = static_cast<float>(x) + shift_x - static_cast<float>(cell.anchor_x) / per_pixel;
+		const float top = static_cast<float>(y) + shift_y - static_cast<float>(cell.anchor_y) / per_pixel;
+		m_target.draw_tinted_scaled_blend(*m_target.model_atlas(cell.page), cell.source, left, top,
+		                                  static_cast<float>(cell.source.width) / per_pixel,
+		                                  static_cast<float>(cell.source.height) / per_pixel, tint, blend);
+	}
+
+	void player_model_renderer::draw_hair_piece(const game::entity& subject, int x, int y, std::uint8_t alpha,
+	                                            const color* modulate)
+	{
+		if (m_library.has_hair(static_cast<model_sex>(subject.look().sex % model_sex_count)))
+		{
+			return; // the model's own hair piece is in the cell
+		}
+		// The sprite hair is drawn against the SPRITE body's head; the 3D head tops out elsewhere (its own scale and
+		// pose), so the hair moves by the difference, every frame, to sit on the 3D head (vertically: the sprite's
+		// head x is not known per frame).
+		int hair_y = y;
+		float offset = 0.0f;
+		float below_whole = 0.0f;
+		const body_pose* const body = find_body(subject);
+		int sprite_top = 0;
+		const bool applied = body != nullptr && body->pose < m_head_tops.size() && m_head_tops[body->pose].has_value()
+		                     && m_sprites.sprite_crown(subject.look(), subject.action(), subject.animation_frame(),
+		                                               sprite_top);
+		if (applied)
+		{
+			offset = m_head_tops[body->pose]->y - static_cast<float>(sprite_top);
+			const int whole = static_cast<int>(std::lround(offset));
+			hair_y += whole;
+			below_whole = offset - static_cast<float>(whole);
+		}
+#ifdef DEF_CLAUDE_TESTING
+		hair_probe probe{};
+		probe.id = subject.id();
+		probe.applied = applied;
+		probe.head_top_y = applied ? m_head_tops[body->pose]->y : 0.0f;
+		probe.sprite_top_y = sprite_top;
+		probe.offset_y = offset;
+		const auto known = std::ranges::find(m_hair_probes, probe.id, &hair_probe::id);
+		if (known != m_hair_probes.end())
+		{
+			*known = probe; // a ripple draws the body per band: the latest stands
+		}
+		else
+		{
+			m_hair_probes.push_back(probe);
+		}
+#endif
+		// the head's height below a whole px, as the composite draws it (a stamp draws the hair whole)
+		m_target.nudge_output_capture(0.0f, below_whole);
+		m_sprites.draw_hair(subject.look(), subject.action(), subject.animation_frame(), x, hair_y, alpha, modulate);
+		m_target.nudge_output_capture(0.0f, 0.0f);
+	}
+
+	void player_model_renderer::draw(const game::entity& subject, int x, int y)
+	{
+		draw_with_alpha(subject, x, y, entity_opaque_alpha);
+	}
+
+	void player_model_renderer::draw_with_alpha(const game::entity& subject, int x, int y, std::uint8_t alpha)
+	{
+		const model_cell* cell = cell_for(subject, false);
+		if (cell == nullptr)
+		{
+			m_sprites.draw_with_alpha(subject, x, y, alpha);
+			return;
+		}
+		draw_cell(subject, *cell, x, y, untinted_fade(alpha), tint_blend::alpha);
+		draw_hair_piece(subject, x, y, alpha, nullptr);
+	}
+
+	void player_model_renderer::draw_self_composite(const game::entity& subject, int x, int y, std::uint8_t alpha,
+	                                                const color& modulate)
+	{
+		const model_cell* cell = cell_for(subject, false);
+		if (cell == nullptr)
+		{
+			m_sprites.draw_self_composite(subject, x, y, alpha, modulate);
+			return;
+		}
+		// the cell already carries the skin and underwear colours, so the sheen adds `modulate` over it as it is
+		draw_cell(subject, *cell, x, y, untinted_fade(alpha), tint_blend::alpha);
+		draw_cell(subject, *cell, x, y, modulate, tint_blend::additive);
+		draw_hair_piece(subject, x, y, alpha, &modulate);
+	}
+
+	void player_model_renderer::draw_silhouette(const game::entity& subject, std::span<const equipped_visual> worn,
+	                                            int x, int y, const color& tint, tint_blend blend)
+	{
+		const model_cell* cell = cell_for(subject, true);
+		if (cell == nullptr)
+		{
+			m_sprites.draw_silhouette(subject, worn, x, y, tint, blend);
+			return;
+		}
+		draw_cell(subject, *cell, x, y, tint, blend);
+		m_sprites.stamp_worn(subject.look(), subject.action(), subject.animation_frame(), worn, x, y, tint, blend);
+	}
+
+	void player_model_renderer::draw_ghost(const game::appearance& look, std::uint8_t action, std::size_t frame,
+	                                       int x, int y, std::uint8_t alpha)
+	{
+		m_sprites.draw_ghost(look, action, frame, x, y, alpha);
+	}
+
+	void player_model_renderer::draw_pose_silhouette(const game::appearance& look, std::uint8_t action,
+	                                                 std::size_t frame, std::span<const equipped_visual> worn, int x,
+	                                                 int y, const color& tint, tint_blend blend)
+	{
+		m_sprites.draw_pose_silhouette(look, action, frame, worn, x, y, tint, blend);
+	}
+
+	void player_model_renderer::draw_equipment(const game::appearance& look, std::span<const equipped_visual> worn,
+	                                           std::uint8_t action, std::size_t frame, int x, int y,
+	                                           std::uint8_t facing, std::uint8_t alpha)
+	{
+		m_sprites.draw_equipment(look, worn, action, frame, x, y, facing, alpha);
+	}
+
+	void player_model_renderer::draw_equipment_under_body(const game::appearance& look,
+	                                                      std::span<const equipped_visual> worn, std::uint8_t action,
+	                                                      std::size_t frame, int x, int y, std::uint8_t facing,
+	                                                      std::uint8_t alpha)
+	{
+		m_sprites.draw_equipment_under_body(look, worn, action, frame, x, y, facing, alpha);
+	}
+
+	void player_model_renderer::draw_shadow(const game::entity& subject, int x, int y, shadow_mode mode,
+	                                        const shadow_projection& projection)
+	{
+		m_sprites.draw_shadow(subject, x, y, mode, projection);
+	}
+
+	const shadow_caster::contact_shape* player_model_renderer::ground_contact(const game::entity& subject,
+	                                                                          bool lying)
+	{
+		return m_sprites.ground_contact(subject, lying);
+	}
+
+	void player_model_renderer::draw_equipment_self_composite(const game::appearance& look,
+	                                                          std::span<const equipped_visual> worn,
+	                                                          std::uint8_t action, std::size_t frame, int x, int y,
+	                                                          std::uint8_t facing, std::uint8_t alpha,
+	                                                          const color& modulate)
+	{
+		m_sprites.draw_equipment_self_composite(look, worn, action, frame, x, y, facing, alpha, modulate);
+	}
+
+	void player_model_renderer::draw_equipment_under_body_self_composite(const game::appearance& look,
+	                                                                     std::span<const equipped_visual> worn,
+	                                                                     std::uint8_t action, std::size_t frame,
+	                                                                     int x, int y, std::uint8_t facing,
+	                                                                     std::uint8_t alpha, const color& modulate)
+	{
+		m_sprites.draw_equipment_under_body_self_composite(look, worn, action, frame, x, y, facing, alpha, modulate);
+	}
+
+} // namespace hb::client

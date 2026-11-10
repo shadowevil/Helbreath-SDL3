@@ -26,6 +26,7 @@ so keep it honest - it is the difference between a complete notices file and a f
 | colr_truetype | single header (vendored)  | MIT                      | client   | `colr_truetype/include/colr/colr_truetype.h` |
 | miniaudio     | single header (vendored)  | Public Domain **or** MIT-0 | client | `miniaudio/include/miniaudio.h` |
 | nlohmann_json | single header (vendored)  | MIT                      | client   | `nlohmann_json/include/nlohmann/json.hpp` |
+| cgltf         | single header (vendored)  | MIT                      | client   | `cgltf/include/cgltf/cgltf.h` |
 | hba           | prebuilt (our own lib)    | ours; links **zstd** (BSD-3-Clause) | client | `hba/include/hba/*.h`, `hba/lib/x64/<config>/hba.lib + zstd.lib` |
 | schemata      | prebuilt (our own lib)    | ours; links nothing third-party | server | `schemata/include/schemata/**`, `schemata/lib/x64/<config>/sch_core[d].lib + sch_mysql[d].lib` |
 | fonts         | font files (data, inside `general.hba`) | OFL 1.1 (Noto Emoji, Niramit, Gulim), Apache-2.0 (Material Icons), LGPL-2.1+ (Wine Tahoma), public domain (Black Chancery), freeware (AvQest) | client | `fonts/*.ttf` sources + one licence text per face; table in `fonts/readme.md` |

@@ -706,6 +706,12 @@ namespace hb::client
 		case command::reload_lights:
 			run_reload_lights(active_game, result, error);
 			break;
+		case command::model_atlas:
+			run_model_atlas(args, active_game, target, result, error);
+			break;
+		case command::set_player_models:
+			run_set_player_models(args, active_game, target, result, error);
+			break;
 		case command::screenshot:
 			run_screenshot(args, target, result, error);
 			break;
@@ -896,6 +902,57 @@ namespace hb::client
 		catch (const std::exception&)
 		{
 			error = "light reload serialization failed";
+		}
+	}
+
+	void agent_bridge::run_model_atlas(const json& args, game& active_game, renderer& target, json& result,
+	                                   std::string& error)
+	{
+		std::string path;
+		if (!read_arg(args, "path", std::string{}, path, error))
+		{
+			return;
+		}
+		if (path.empty())
+		{
+			error = "model_atlas requires 'path'";
+			return;
+		}
+		std::string reply;
+		if (!active_game.agent_model_atlas(target, path, reply, error))
+		{
+			return;
+		}
+		try
+		{
+			result = json::parse(reply);
+		}
+		catch (const std::exception&)
+		{
+			error = "model atlas reply serialization failed";
+		}
+	}
+
+	void agent_bridge::run_set_player_models(const json& args, game& active_game, const renderer& target, json& result,
+	                                         std::string& error)
+	{
+		bool on = false;
+		if (!read_arg(args, "on", false, on, error))
+		{
+			return;
+		}
+		std::string reply;
+		if (!active_game.agent_set_player_models(on, target, reply, error))
+		{
+			return;
+		}
+		try
+		{
+			result = json::parse(reply);
+		}
+		catch (const std::exception&)
+		{
+			error = "player models reply serialization failed";
 		}
 	}
 

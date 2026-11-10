@@ -149,6 +149,13 @@ MANIFEST = [
         "note": "Compiled into the client. Settings and game-data parsing.",
     },
     {
+        "title": "cgltf",
+        "url": "https://github.com/jkuhlmann/cgltf",
+        "licence": "MIT License",
+        "source": "cgltf/LICENSE",
+        "note": "Compiled into the client. glTF 2.0 (.glb) model parsing.",
+    },
+    {
         "title": "miniaudio",
         "url": "https://github.com/mackron/miniaudio",
         "licence": "Public Domain or MIT-0",

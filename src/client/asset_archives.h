@@ -107,9 +107,10 @@ namespace hb::client
 		[[nodiscard]] bool contains_group(std::string_view prefix) const;
 
 	private:
-		// The category archives, in mount order; effects.hba holds the spell/combat effect sheets.
+		// The category archives, in mount order; effects.hba holds the spell/combat effect sheets, models.hba the 3D
+		// player models (.glb) and their data/player_models.json.
 		static constexpr auto category_names = std::to_array<std::string_view>(
-			{"general", "items", "entities", "tiles", "sounds", "minimaps", "effects"});
+			{"general", "items", "entities", "tiles", "sounds", "minimaps", "effects", "models"});
 
 		// One mounted entry in the merged directory; a path held by two mounts appears once per mount.
 		struct directory_entry

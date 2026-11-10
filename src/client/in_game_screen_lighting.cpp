@@ -1109,6 +1109,84 @@ namespace hb::client
 		}
 	}
 
+	void in_game_screen::draw_world_order(renderer& target, double extra_seconds)
+	{
+		if (m_output_held_items.empty() || !target.begin_order_stamp())
+		{
+			return;
+		}
+		const int view_tile_y = depth_view_tile_y();
+		// Each pixel keeps one code, the last written. Every see-through drawer (translucent, fading, bubble-faded)
+		// stamps first and every solid one after, so a see-through drawer in front never replaces the code of a solid
+		// one behind it (the body would show through the solid art). The cost: where both cover a pixel, a body
+		// between the two is not dimmed by the see-through one.
+		constexpr std::array solid_passes{false, true};
+		for (const bool solid_pass : solid_passes)
+		{
+			// only what the sprite pass drew after the first held body can cover one; a held body is drawn by the
+			// composite itself, in this same order, so it never stamps
+			std::size_t next_held = 0;
+			for (std::size_t index = m_output_held_items.front() + 1; index < m_draw_items.size(); ++index)
+			{
+				while (next_held < m_output_held_items.size() && m_output_held_items[next_held] < index)
+				{
+					++next_held;
+				}
+				if (next_held < m_output_held_items.size() && m_output_held_items[next_held] == index)
+				{
+					continue;
+				}
+				const draw_item& item = m_draw_items[index];
+				// in the list for its shadow alone, or effect art the composite's late layer draws over the bodies
+				if (item.shadow_only || (m_effects_after_grass && is_effect_art(item)))
+				{
+					continue;
+				}
+				if (item.ground != nullptr)
+				{
+					// loot on a corpse's tile sits over it, grass or none
+					if (solid_pass)
+					{
+						target.set_order_subject(false, 0.0f);
+						stamp_ground_item(target, *item.ground, order_stamp_tint(index, false, opaque_alpha),
+						                  tint_blend::alpha);
+					}
+					continue;
+				}
+				if (item.entity != nullptr)
+				{
+					// a translucent body (status translucency, a veil, a corpse fading) lets what is behind it through
+					const std::uint8_t opacity = entity_body_alpha(item);
+					if ((opacity == opaque_alpha) != solid_pass)
+					{
+						continue;
+					}
+					// a character as the sprite pass cut it: hidden where a large object's nearer column covers it
+					const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
+					const bool walk_tested = m_walk_behind_live && item.draw_band != corpse_draw_band;
+					target.set_order_subject(walk_tested,
+					                         static_cast<float>(depth_row_biased(center.y / tile_pixels, view_tile_y)));
+					stamp_caster_silhouette(target, item, extra_seconds, worn_of(item),
+					                        order_stamp_tint(index, false, opacity));
+					continue;
+				}
+				if (item.object != nullptr)
+				{
+					// a depleted node fading, and art the bubble fades, let the body behind through by as much
+					const bool faded = item.bubble_fade && m_bubble_amount > 0.0f;
+					const std::uint8_t opacity = object_alpha(*item.object);
+					if ((!faded && opacity == opaque_alpha) != solid_pass)
+					{
+						continue;
+					}
+					target.set_order_subject(false, 0.0f);
+					stamp_caster_silhouette(target, item, extra_seconds, {}, order_stamp_tint(index, faded, opacity));
+				}
+			}
+		}
+		target.end_order_stamp();
+	}
+
 	// HB-0743: inside a live bubble the grass shows through faded art, and the blades draw after every sprite. Its own
 	// target, nothing else writes it, and the depth stamp is left as it was. R: the sprite pass's own list, in its order,
 	// at each draw's place, shake and fade: red where the fade really ran (m_bubble_faded_items), black for every other

@@ -13,6 +13,7 @@
 #include "item_catalog.h"
 #include "light_reload.h"
 #include "pivot_reload.h"
+#include "player_model_renderer.h"
 #include "player_renderer.h"
 #include "screen.h"
 #include "screen_manager.h"
@@ -27,6 +28,8 @@
 
 #include <array>
 #include <chrono>
+#include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -74,6 +77,10 @@ namespace hb::client
 		                                   std::string& error) override;
 		[[nodiscard]] bool agent_world(const agent_world_request& request, std::string& reply_json,
 		                               std::string& error) override;
+		[[nodiscard]] bool agent_model_atlas(renderer& target, const std::filesystem::path& output_path,
+		                                     std::string& reply_json, std::string& error) override;
+		[[nodiscard]] bool agent_set_player_models(bool on, const renderer& target, std::string& reply_json,
+		                                           std::string& error) override;
 		input_modifiers agent_set_modifier_latch(std::optional<bool> shift, std::optional<bool> ctrl,
 		                                         std::optional<bool> alt) override;
 #endif
@@ -199,6 +206,9 @@ namespace hb::client
 		effect_player m_effect_player;
 		// The shared compositors and the entity registry, loaded once and kept across screen transitions.
 		std::optional<player_renderer> m_entities;
+		// the 3D player bodies over the sprite compositor above: what every screen draws players with (sprites until
+		// models are switched on)
+		std::optional<player_model_renderer> m_model_entities;
 		hb::shared::game::entity_registry m_entity_registry;
 		std::optional<creature_renderer> m_creatures;
 

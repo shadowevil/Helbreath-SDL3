@@ -274,7 +274,7 @@ namespace hb::client
 	}
 
 	bool in_game_screen::begin_subject_walk_behind(renderer& target, const world_point& foot, int view_tile_y,
-	                                               std::size_t item_index, bool bubble)
+	                                               std::size_t item_index, bool bubble, bubble_reveal* reveal_out)
 	{
 		if (!m_walk_behind_live)
 		{
@@ -309,6 +309,10 @@ namespace hb::client
 		const bubble_reveal reveal = !in_bubble        ? bubble_reveal::none
 		                             : under_faded_art ? bubble_reveal::whole
 		                                               : bubble_reveal::faint;
+		if (reveal_out != nullptr)
+		{
+			*reveal_out = reveal;
+		}
 		const bool opened = target.begin_walk_behind(static_cast<float>(depth_row_biased(row, view_tile_y)), reveal);
 		if (opened && in_bubble)
 		{

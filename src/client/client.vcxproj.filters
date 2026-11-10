@@ -124,6 +124,9 @@
     <Filter Include="helbreath\entities\shadows">
       <UniqueIdentifier>{aa6c24f4-9fa0-5fa7-961c-bfb2d4b777e9}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\entities\models">
+      <UniqueIdentifier>{5a37835e-e2fd-5b86-9328-e4387bde30d3}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\hud">
       <UniqueIdentifier>{074fe6a7-54bc-5d6c-802e-5b5f51cdddd7}</UniqueIdentifier>
     </Filter>
@@ -312,6 +315,9 @@
     <ClCompile Include="player_renderer.cpp">
       <Filter>helbreath\entities\renderers</Filter>
     </ClCompile>
+    <ClCompile Include="player_model_renderer.cpp">
+      <Filter>helbreath\entities\renderers</Filter>
+    </ClCompile>
     <ClCompile Include="font.cpp">
       <Filter>engine\fonts</Filter>
     </ClCompile>
@@ -365,6 +371,15 @@
     </ClCompile>
     <ClCompile Include="item_text_affix_self_test.cpp">
       <Filter>helbreath\content\items</Filter>
+    </ClCompile>
+    <ClCompile Include="model_pose.cpp">
+      <Filter>helbreath\entities\models</Filter>
+    </ClCompile>
+    <ClCompile Include="player_model.cpp">
+      <Filter>helbreath\entities\models</Filter>
+    </ClCompile>
+    <ClCompile Include="player_model_self_test.cpp">
+      <Filter>helbreath\entities\models</Filter>
     </ClCompile>
     <ClCompile Include="lang.cpp">
       <Filter>engine\assets</Filter>
@@ -701,6 +716,12 @@
     <ClCompile Include="sdl_grass.cpp">
       <Filter>engine\rendering</Filter>
     </ClCompile>
+    <ClCompile Include="player_model_library.cpp">
+      <Filter>helbreath\entities\models</Filter>
+    </ClCompile>
+    <ClCompile Include="sdl_model.cpp">
+      <Filter>engine\rendering</Filter>
+    </ClCompile>
     <ClCompile Include="server_request.cpp">
       <Filter>helbreath\net</Filter>
     </ClCompile>
@@ -886,6 +907,9 @@
     </ClCompile>
     <ClCompile Include="world_connection.cpp">
       <Filter>helbreath\net</Filter>
+    </ClCompile>
+    <ClCompile Include="cgltf_implementation.cpp">
+      <Filter>engine\assets</Filter>
     </ClCompile>
     <ClCompile Include="stb_implementation.cpp">
       <Filter>engine\assets</Filter>
@@ -1165,6 +1189,15 @@
     <ClInclude Include="critical_static.h">
       <Filter>helbreath\spells\lightning</Filter>
     </ClInclude>
+    <ClInclude Include="model_math.h">
+      <Filter>helbreath\entities\models</Filter>
+    </ClInclude>
+    <ClInclude Include="model_pose.h">
+      <Filter>helbreath\entities\models</Filter>
+    </ClInclude>
+    <ClInclude Include="player_model.h">
+      <Filter>helbreath\entities\models</Filter>
+    </ClInclude>
     <ClInclude Include="tuning_json.h">
       <Filter>helbreath\content</Filter>
     </ClInclude>
@@ -1393,6 +1426,9 @@
     <ClInclude Include="player_renderer.h">
       <Filter>helbreath\entities\renderers</Filter>
     </ClInclude>
+    <ClInclude Include="player_model_renderer.h">
+      <Filter>helbreath\entities\renderers</Filter>
+    </ClInclude>
     <ClInclude Include="font.h">
       <Filter>engine\fonts</Filter>
     </ClInclude>
@@ -1452,6 +1488,18 @@
       <Filter>helbreath\world\grass</Filter>
     </ClInclude>
     <ClInclude Include="sdl_grass.h">
+      <Filter>engine\rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="model_gpu.h">
+      <Filter>helbreath\entities\models</Filter>
+    </ClInclude>
+    <ClInclude Include="player_model_library.h">
+      <Filter>helbreath\entities\models</Filter>
+    </ClInclude>
+    <ClInclude Include="model_shaders.h">
+      <Filter>engine\shaders</Filter>
+    </ClInclude>
+    <ClInclude Include="sdl_model.h">
       <Filter>engine\rendering</Filter>
     </ClInclude>
     <ClInclude Include="grass_bake.h">
@@ -1667,6 +1715,18 @@
       <Filter>engine\shaders</Filter>
     </None>
     <None Include="shaders\grass_compute.hlsl">
+      <Filter>engine\shaders</Filter>
+    </None>
+    <None Include="shaders\skinned_mesh.hlsl">
+      <Filter>engine\shaders</Filter>
+    </None>
+    <None Include="shaders\model_composite.hlsl">
+      <Filter>engine\shaders</Filter>
+    </None>
+    <None Include="shaders\model_order.hlsl">
+      <Filter>engine\shaders</Filter>
+    </None>
+    <None Include="shaders\model_straighten.hlsl">
       <Filter>engine\shaders</Filter>
     </None>
   </ItemGroup>

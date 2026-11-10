@@ -181,6 +181,35 @@ namespace hb::client
 		}
 		virtual void draw_worn_glow_light(std::size_t index) { static_cast<void>(index); }
 
+		// --- the frame ---
+		// One body about to be drawn, at its continuous render position (world px): a compositor that animates by the
+		// distance a body moves reads it.
+		struct prepared_body
+		{
+			const hb::shared::game::entity* subject = nullptr;
+			double world_x = 0.0;
+			double world_y = 0.0;
+		};
+		// Once per frame, before the world's draws: the bodies about to be drawn, so a compositor that renders them
+		// ahead (the 3D player models' atlas pre-pass) can. The base no-ops.
+		virtual void prepare_frame(std::span<const prepared_body> bodies)
+		{
+			static_cast<void>(bodies);
+		}
+		// Whether this compositor draws bodies the world layer composites at the output resolution (renderer
+		// begin_output_capture): the screen then sends its effects and grass after them. The base never does.
+		[[nodiscard]] virtual bool wants_output_composite() const
+		{
+			return false;
+		}
+		// Whether THIS body draws from such a cell this frame, so its body and the layers over it are held for the
+		// output-space composite. The base never does.
+		[[nodiscard]] virtual bool composites_in_output(const hb::shared::game::entity& subject)
+		{
+			static_cast<void>(subject);
+			return false;
+		}
+
 		// --- setup ---
 		// Feeds a new streamed entity its art's per-action frame counts (creature_renderer reads the pak).
 		virtual void configure_entity(hb::shared::game::entity& subject)

@@ -8,6 +8,7 @@
 #include "water_shader.h"  // the water surface shader (HB-0714)
 #include "grass_bake.h"    // the grass blade buffer's encoding (HB-0742)
 #include "grass_shader.h"  // the grass blades shader (HB-0742)
+#include "model_shaders.h" // the 3D bodies' output-space composite
 
 #include "shared/util/log.h"
 
@@ -697,7 +698,12 @@ namespace hb::client
 		destroy_stamp_reader(m_water_state); // before the mask it binds (below)
 		destroy_stamp_reader(m_grass_state); // before the ground copy it binds (below)
 		destroy_stamp_reader(m_grass_resolve_state);
+		destroy_stamp_reader(m_model_composite_state);
+		destroy_stamp_reader(m_model_order_state);
 		m_grass_gpu.reset(); // its buffers and textures, before the device goes with the renderer
+		m_model_gpu.reset(); // borrows the pages' GPU textures, so it goes first
+		m_model_page_gpu.clear();
+		m_model_pages.clear(); // each page's one owner: destroying the SDL texture releases its GPU texture
 		if (m_column_state != nullptr)
 		{
 			SDL_DestroyGPURenderState(m_column_state);
@@ -754,7 +760,7 @@ namespace hb::client
 			}
 			for (SDL_GPUShader* const shader : {m_aa_shader, m_aa_ui_shader, m_aa_pair_shader, m_aa_circle_shader,
 			                                    m_aa_premultiplied_shader, m_water_shader, m_grass_shader,
-			                                    m_grass_resolve_shader})
+			                                    m_grass_resolve_shader, m_model_composite_shader, m_model_order_shader})
 			{
 				if (shader != nullptr)
 				{
@@ -816,6 +822,10 @@ namespace hb::client
 		if (m_occluder.texture != nullptr)
 		{
 			SDL_DestroyTexture(m_occluder.texture);
+		}
+		if (m_order.texture != nullptr)
+		{
+			SDL_DestroyTexture(m_order.texture);
 		}
 		if (m_player_mask.texture != nullptr)
 		{
@@ -910,6 +920,10 @@ namespace hb::client
 		m_grass_high_pending = false;
 		m_late_active = false;
 		m_light_layer_drawn = false;
+		m_output_draws.clear(); // last frame's held draws (kept only if a world layer never closed)
+		m_output_scopes.clear();
+		m_output_capturing = false;
+		m_order_live = false;
 	}
 
 	void sdl_renderer::end_world_layer(float offset_x, float offset_y)
@@ -947,12 +961,26 @@ namespace hb::client
 		{
 			SDL_SetGPURenderState(m_renderer, nullptr);
 		}
+		// where the view landed on the output: the 3D bodies' cells are rendered at this scale next frame
+		SDL_FRect world_rect{};
+		const bool placed = SDL_GetRenderLogicalPresentationRect(m_renderer, &world_rect) && m_world_view_w > 0
+		                    && m_world_view_h > 0 && world_rect.w > 0.0f && world_rect.h > 0.0f;
+		if (placed)
+		{
+			const float across = world_rect.w / static_cast<float>(m_world_view_w);
+			const float down = world_rect.h / static_cast<float>(m_world_view_h);
+			m_model_output_scale = std::max(across, down);
+			// the 3D bodies and the sprite layers over them, at the output resolution, under the blades and late layer
+			composite_output_draws(world_rect, offset_x, offset_y);
+		}
+		m_output_draws.clear();
+		m_output_scopes.clear();
+		m_output_capturing = false;
 		// High (HB-0745): the blades over the composited world at the output resolution, then the late layer over them
 		if (m_late_active)
 		{
 			m_late_active = false;
-			SDL_FRect world_rect{};
-			if (m_grass_high_pending && SDL_GetRenderLogicalPresentationRect(m_renderer, &world_rect))
+			if (m_grass_high_pending && placed)
 			{
 				draw_grass_high(world_rect, offset_x, offset_y);
 			}
@@ -981,6 +1009,7 @@ namespace hb::client
 		    m_light_target_h != m_world_target_h)
 		{
 			destroy_stamp_reader(m_grass_resolve_state); // HB-0745: it binds the light layer
+			destroy_stamp_reader(m_model_composite_state);
 			if (m_light_target != nullptr)
 			{
 				SDL_DestroyTexture(m_light_target);
@@ -1165,7 +1194,7 @@ namespace hb::client
 	{
 		// the light pool, then the grass states (HB-0742) and the effects' depth cut and smoke (HB-0747), which bind the
 		// stamp too
-		std::array<SDL_GPURenderState**, depth_state_pool_size + 4> readers{};
+		std::array<SDL_GPURenderState**, depth_state_pool_size + 5> readers{};
 		for (std::size_t turn = 0; turn < depth_state_pool_size; ++turn)
 		{
 			readers[turn] = &m_depth_states[turn];
@@ -1174,6 +1203,7 @@ namespace hb::client
 		readers[depth_state_pool_size + 1] = &m_grass_resolve_state;
 		readers[depth_state_pool_size + 2] = &m_depth_cut_state;
 		readers[depth_state_pool_size + 3] = &m_smoke_cut_state;
+		readers[depth_state_pool_size + 4] = &m_model_composite_state;
 		return begin_stamp(m_depth, readers, "depth stamp");
 	}
 
@@ -1185,7 +1215,7 @@ namespace hb::client
 	bool sdl_renderer::begin_occluder_stamp()
 	{
 		// the walk-behind test and the ground-depth smoke (HB-0355) both bind it
-		const std::array readers{&m_walk_state, &m_smoke_depth_state};
+		const std::array readers{&m_walk_state, &m_smoke_depth_state, &m_model_composite_state, &m_model_order_state};
 		return begin_stamp(m_occluder, readers, "occluder stamp");
 	}
 
@@ -2304,6 +2334,159 @@ namespace hb::client
 		return m_grass_gpu.get();
 	}
 
+	sdl_model* sdl_renderer::model_gpu()
+	{
+		if (m_model_failed)
+		{
+			return nullptr;
+		}
+		if (m_model_gpu == nullptr)
+		{
+			SDL_GPUDevice* const device = gpu_device();
+			// a custom graphics pipeline needs Vulkan: SDL_GPU's D3D12 cannot build one (the depth light's finding)
+			if (device == nullptr || get_backend_name().find(depth_lit_blocked_gpu_driver) != std::string_view::npos)
+			{
+				log::info("player models unavailable on backend '{}'", get_backend_name());
+				m_model_failed = true;
+				return nullptr;
+			}
+			m_model_gpu = std::make_unique<sdl_model>(device);
+		}
+		if (!m_model_gpu->ready())
+		{
+			m_model_failed = true;
+			return nullptr;
+		}
+		return m_model_gpu.get();
+	}
+
+	bool sdl_renderer::models_available()
+	{
+		return model_gpu() != nullptr;
+	}
+
+	model_mesh_id sdl_renderer::upload_model_mesh(const model_gpu_mesh& mesh)
+	{
+		sdl_model* const models = model_gpu();
+		return models != nullptr ? models->upload(mesh) : no_model_mesh;
+	}
+
+	bool sdl_renderer::ensure_model_pages(std::size_t count)
+	{
+		if (m_model_page_refused)
+		{
+			return m_model_pages.size() >= count; // latched: no retry and no warning until a release frees memory
+		}
+		while (m_model_pages.size() < count)
+		{
+			// An SDL target texture, so SDL alone creates and releases its GPU texture (one owner, one release); the
+			// GPU half draws into it borrowed. A body's draw is then an ordinary sprite draw from it: straight alpha
+			// (the pre-pass straightens its multisampled rim), so the composite, the stamps and a corpse fade read it
+			// as any sheet.
+			SDL_Texture* const page = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET,
+			                                            model_page_side, model_page_side);
+			SDL_GPUTexture* const page_gpu =
+				page != nullptr ? static_cast<SDL_GPUTexture*>(SDL_GetPointerProperty(
+					                  SDL_GetTextureProperties(page), SDL_PROP_TEXTURE_GPU_TEXTURE_POINTER, nullptr))
+				                : nullptr;
+			if (page_gpu == nullptr)
+			{
+				log::warning("player models: atlas page {} refused ({}); later pages wait for a release",
+				             m_model_pages.size(), SDL_GetError());
+				if (page != nullptr)
+				{
+					SDL_DestroyTexture(page);
+				}
+				m_model_page_refused = true;
+				return false;
+			}
+#ifdef DEF_CLAUDE_TESTING
+			frame_timing::get().note_texture(model_page_side, model_page_side);
+#endif
+			SDL_SetTextureBlendMode(page, SDL_BLENDMODE_BLEND);
+			// A cell lands ~1:1 on the output, but at the body's sub-pixel place and, under a stretched presentation,
+			// minified on one axis: LINEAR (scale-ok: a GPU render resampled to its place, not art).
+			SDL_SetTextureScaleMode(page, SDL_SCALEMODE_LINEAR);
+			m_model_pages.push_back(std::make_unique<sdl_texture>(page, ui_smoothing::never));
+			m_model_page_gpu.push_back(page_gpu);
+			m_model_page_used.push_back(std::chrono::steady_clock::now());
+		}
+		return true;
+	}
+
+	std::size_t sdl_renderer::render_model_cells(std::span<const model_draw> draws, std::span<model_cell> cells)
+	{
+		sdl_model* const models = model_gpu();
+		if (models == nullptr)
+		{
+			return 0;
+		}
+		// the cell at the output's resolution (never below the world's own), whole texels, at most a page
+		const int scaled = static_cast<int>(std::ceil(static_cast<float>(model_cell_width) * m_model_output_scale));
+		m_model_cell_side = std::clamp(scaled, model_cell_width, model_page_side);
+		const std::size_t per_page = sdl_model::cells_per_page(m_model_cell_side);
+		const std::size_t wanted = std::min(draws.size(), cells.size());
+		const std::size_t pages = std::max<std::size_t>(1, (wanted + per_page - 1) / per_page);
+		// a page the GPU refuses leaves the draws past the last good one undrawn (their bodies stay sprites)
+		static_cast<void>(ensure_model_pages(pages));
+		const std::size_t usable = std::min(pages, m_model_page_gpu.size());
+		const std::size_t drawn =
+			models->render(draws, cells, std::span<SDL_GPUTexture* const>(m_model_page_gpu).first(usable),
+			               m_model_cell_side);
+		// each page a cell landed on was used now; a trailing page (never page 0) idle long enough is let go
+		const auto now = std::chrono::steady_clock::now();
+		const std::size_t pages_used = (drawn + per_page - 1) / per_page;
+		for (std::size_t page = 0; page < pages_used && page < m_model_page_used.size(); ++page)
+		{
+			m_model_page_used[page] = now;
+		}
+		while (m_model_pages.size() > 1 && m_model_pages.size() > pages_used
+		       && now - m_model_page_used.back() > model_page_idle_release)
+		{
+			m_model_pages.pop_back();
+			m_model_page_gpu.pop_back();
+			m_model_page_used.pop_back();
+			m_model_page_refused = false; // memory came back: a later crowd may try again
+		}
+#ifdef DEF_CLAUDE_TESTING
+		m_model_stats.pages = m_model_pages.size();
+		m_model_stats.cells_per_page = per_page;
+		m_model_stats.cell_side = m_model_cell_side;
+		m_model_stats.texels_per_pixel = static_cast<float>(m_model_cell_side) / static_cast<float>(model_cell_width);
+#endif
+		return drawn;
+	}
+
+	const texture* sdl_renderer::model_atlas(std::size_t page) const
+	{
+		return page < m_model_pages.size() ? m_model_pages[page].get() : nullptr;
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	bool sdl_renderer::save_model_showcase(std::span<const model_draw> draws, std::span<model_cell> cells,
+	                                       const std::filesystem::path& output_path, std::size_t& drawn)
+	{
+		drawn = 0;
+		std::vector<std::uint8_t> rgba;
+		sdl_model* const models = model_gpu();
+		if (models == nullptr || !models->render_showcase(draws, cells, m_model_cell_side, drawn, rgba))
+		{
+			return false;
+		}
+		std::error_code ec;
+		std::filesystem::create_directories(output_path.parent_path(), ec);
+		const std::string path = output_path.string();
+		const int written = stbi_write_png(path.c_str(), model_page_side, model_page_side, rgba_bytes_per_pixel,
+		                                   rgba.data(), model_page_side * rgba_bytes_per_pixel);
+		if (written == 0)
+		{
+			log::error("model atlas write failed: {}", path);
+			return false;
+		}
+		return true;
+	}
+#endif
+
 	bool sdl_renderer::hold_grass_chunk(int chunk)
 	{
 		return m_grass_gpu != nullptr && m_grass_gpu->hold(chunk);
@@ -2504,8 +2687,11 @@ namespace hb::client
 	bool sdl_renderer::draw_grass(const grass_pass& pass)
 	{
 		// this frame's ground copy and depth stamp, on the world layer
+		// the world layer, or the late layer open over it (the 3D bodies composite under the blades)
+		const SDL_Texture* const drawing_on = SDL_GetRenderTarget(m_renderer);
+		const bool on_world = drawing_on == m_world_target || (m_late_active && drawing_on == m_late_target);
 		if (!m_grass_ground_ready || !grass_available() || m_custom_state_bound || m_depth.texture == nullptr
-		    || !m_depth.valid || SDL_GetRenderTarget(m_renderer) != m_world_target || m_grass_w != m_world_target_w
+		    || !m_depth.valid || !on_world || m_grass_w != m_world_target_w
 		    || m_grass_h != m_world_target_h || pass.runs.empty())
 		{
 			return false;
@@ -2519,7 +2705,8 @@ namespace hb::client
 		if (pass.quality == grass_quality::high)
 		{
 			// laid out at end_world_layer, once the composite's place is known; the world goes on in the late layer
-			if (!begin_late_layer())
+			// (already open when the 3D bodies opened it: reopening would clear what it holds)
+			if (!m_late_active && !begin_late_layer())
 			{
 				return false;
 			}
@@ -2704,6 +2891,342 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		note_grass_stats(*compute, where, start);
 #endif
+	}
+
+	bool sdl_renderer::open_late_layer()
+	{
+		if (m_late_active)
+		{
+			return true;
+		}
+		if (m_world_target == nullptr || SDL_GetRenderTarget(m_renderer) != m_world_target)
+		{
+			return false;
+		}
+		return begin_late_layer();
+	}
+
+	bool sdl_renderer::begin_output_capture(std::size_t draw_index, float subject_row, bubble_reveal reveal,
+	                                        bool walk_exempt, float shift_x, float shift_y)
+	{
+		// a held draw is drawn by the composite only, so everything it needs is checked before holding one
+		if (m_output_capturing || m_model_composite_failed || m_world_target == nullptr
+		    || SDL_GetRenderTarget(m_renderer) != m_world_target)
+		{
+			return false;
+		}
+		if (m_model_composite_shader == nullptr)
+		{
+			m_model_composite_shader = create_fragment_shader(model_composite_blobs, model_composite_samplers,
+			                                                  depth_shader_uniform_buffers, "model composite");
+			if (m_model_composite_shader == nullptr || !ensure_point_sampler("model composite"))
+			{
+				m_model_composite_failed = true;
+				return false;
+			}
+		}
+		// the footprint mask the bubble reads, and the stand-in for any input the frame lacks
+		if (!ensure_bubble_mask_texture())
+		{
+			m_model_composite_failed = true;
+			return false;
+		}
+		output_scope scope{};
+		scope.draw_index = draw_index;
+		scope.subject_row = subject_row;
+		scope.walk_exempt = walk_exempt;
+		scope.shift_x = shift_x;
+		scope.shift_y = shift_y;
+		m_output_nudge_x = 0.0f;
+		m_output_nudge_y = 0.0f;
+		// the live fade always (art the bubble fades lets the body through by it); the walk-behind's hidden part shows
+		// only as begin_stamp_test lets it. At the world layer's render scale.
+		const bool live = bubble_available() && m_bubble.amount > 0.0f;
+		scope.walk_reveal = live && reveal != bubble_reveal::none;
+		scope.bubble = bubble_uniforms(live ? m_bubble.amount : 0.0f,
+		                               reveal == bubble_reveal::whole ? bubble_reveal_whole : 0.0f);
+		m_output_scopes.push_back(scope);
+		m_output_capturing = true;
+		return true;
+	}
+
+	void sdl_renderer::nudge_output_capture(float dx, float dy)
+	{
+		m_output_nudge_x = dx;
+		m_output_nudge_y = dy;
+	}
+
+	void sdl_renderer::end_output_capture()
+	{
+		m_output_capturing = false;
+	}
+
+	SDL_GPURenderState* sdl_renderer::model_order_state(SDL_GPUTexture* occluder)
+	{
+		if (m_model_order_state != nullptr && m_model_order_bound == occluder)
+		{
+			return m_model_order_state;
+		}
+		destroy_stamp_reader(m_model_order_state);
+		if (m_model_order_shader == nullptr)
+		{
+			m_model_order_shader = create_fragment_shader(model_order_blobs, model_order_samplers,
+			                                              depth_shader_uniform_buffers, "model order stamp");
+		}
+		if (m_model_order_shader == nullptr || !ensure_point_sampler("model order stamp"))
+		{
+			m_model_composite_failed = true;
+			return nullptr;
+		}
+		const std::array<SDL_GPUTextureSamplerBinding, 1> bindings{SDL_GPUTextureSamplerBinding{occluder, m_point_sampler}};
+		m_model_order_state = create_render_state(
+			m_model_order_shader, std::span<const SDL_GPUTextureSamplerBinding>(bindings), "model order stamp");
+		m_model_order_bound = m_model_order_state != nullptr ? occluder : nullptr;
+		return m_model_order_state;
+	}
+
+	bool sdl_renderer::begin_order_stamp()
+	{
+		m_order_live = false;
+		if (m_output_scopes.empty() || m_model_composite_failed || m_custom_state_bound || !ensure_bubble_mask_texture())
+		{
+			return false;
+		}
+		// the walk-behind input: the occluder stamp when this frame drew it, else the mask stands in (test off)
+		m_order_occluder_valid = m_occluder.valid && m_occluder.width == m_world_target_w
+		                         && m_occluder.height == m_world_target_h
+		                         && gpu_texture_of(m_occluder.texture) != nullptr;
+		SDL_GPUTexture* const occluder =
+			m_order_occluder_valid ? gpu_texture_of(m_occluder.texture) : gpu_texture_of(m_bubble_mask_texture);
+		// the composite and this pass's own state bind it: dropped before any recreate
+		const std::array readers{&m_model_composite_state};
+		if (!begin_stamp(m_order, readers, "model order stamp"))
+		{
+			return false;
+		}
+		if (!m_order.valid || model_order_state(occluder) == nullptr)
+		{
+			end_stamp(m_order, "model order stamp");
+			return false;
+		}
+		set_order_subject(false, 0.0f);
+		m_order_live = m_custom_state_bound;
+		if (!m_order_live)
+		{
+			end_stamp(m_order, "model order stamp");
+		}
+		return m_order_live;
+	}
+
+	void sdl_renderer::set_order_subject(bool walk_tested, float subject_row)
+	{
+		if (m_model_order_state == nullptr || !m_order.active)
+		{
+			return;
+		}
+		const float tested = walk_tested && m_order_occluder_valid ? shader_flag_on : shader_flag_off;
+		const std::array<float, model_order_uniform_floats> params{
+			1.0f / static_cast<float>(std::max(m_occluder.width, 1)), 1.0f / static_cast<float>(std::max(m_occluder.height, 1)),
+			subject_row, walk_behind_coverage_cut, tested, shader_flag_off, shader_flag_off, shader_flag_off};
+		if (!bind_render_state(m_model_order_state, params, "model order stamp"))
+		{
+			m_model_composite_failed = true;
+		}
+	}
+
+	void sdl_renderer::end_order_stamp()
+	{
+		if (!m_order.active)
+		{
+			return;
+		}
+		SDL_SetGPURenderState(m_renderer, nullptr);
+		m_custom_state_bound = false;
+		end_stamp(m_order, "model order stamp");
+	}
+
+	bool sdl_renderer::capture_output_draw(SDL_Texture* native, const SDL_FRect& source, const SDL_FRect& dest)
+	{
+		if (!m_output_capturing || m_output_scopes.empty())
+		{
+			return false;
+		}
+		// world-target px: the draw scale of the world target carries over (the debug overview draws scaled)
+		float scale_x = 1.0f;
+		float scale_y = 1.0f;
+		SDL_GetRenderScale(m_renderer, &scale_x, &scale_y);
+		output_draw held{};
+		// a sprite draw (hair, gear) lands at the body's unrounded place; an atlas cell is drawn there already
+		const output_scope& scope = m_output_scopes.back();
+		const bool from_page = std::ranges::any_of(m_model_pages, [native](const std::unique_ptr<sdl_texture>& page)
+		                                           { return page->get_native() == native; });
+		const float shift_x = from_page ? 0.0f : scope.shift_x + m_output_nudge_x;
+		const float shift_y = from_page ? 0.0f : scope.shift_y + m_output_nudge_y;
+		held.texture = native;
+		held.source = {source.x, source.y, source.w, source.h};
+		held.dest = {(dest.x + shift_x) * scale_x, (dest.y + shift_y) * scale_y, dest.w * scale_x, dest.h * scale_y};
+		Uint8 red = channel_max;
+		Uint8 green = channel_max;
+		Uint8 blue = channel_max;
+		Uint8 alpha = channel_max;
+		SDL_GetTextureColorMod(native, &red, &green, &blue);
+		SDL_GetTextureAlphaMod(native, &alpha);
+		held.mod = {red, green, blue, alpha};
+		SDL_BlendMode blend = SDL_BLENDMODE_BLEND;
+		SDL_GetTextureBlendMode(native, &blend);
+		held.blend = static_cast<std::uint32_t>(blend);
+		if (SDL_RenderClipEnabled(m_renderer))
+		{
+			// the ripple's bands (spells.md 4.80) clip each pass of the body
+			SDL_Rect clip{};
+			SDL_GetRenderClipRect(m_renderer, &clip);
+			held.clipped = true;
+			held.clip = {static_cast<int>(std::lround(static_cast<float>(clip.x) * scale_x)),
+			             static_cast<int>(std::lround(static_cast<float>(clip.y) * scale_y)),
+			             static_cast<int>(std::lround(static_cast<float>(clip.w) * scale_x)),
+			             static_cast<int>(std::lround(static_cast<float>(clip.h) * scale_y))};
+		}
+		held.scope = m_output_scopes.size() - 1;
+		m_output_draws.push_back(held);
+		return true;
+	}
+
+	SDL_GPURenderState* sdl_renderer::model_composite_state(std::span<SDL_GPUTexture* const> bound)
+	{
+		if (m_model_composite_state != nullptr && std::ranges::equal(bound, m_model_composite_bound))
+		{
+			return m_model_composite_state;
+		}
+		destroy_stamp_reader(m_model_composite_state);
+		if (m_linear_sampler == nullptr)
+		{
+			m_linear_sampler = create_clamped_sampler(true, "model composite");
+		}
+		if (m_model_composite_shader == nullptr || m_linear_sampler == nullptr || !ensure_point_sampler("model composite"))
+		{
+			m_model_composite_failed = true;
+			return nullptr;
+		}
+		// the light layer (the third of ours) is read LINEAR, as High's blades read it; the stamps and mask per texel
+		constexpr std::size_t light_binding = 2;
+		std::array<SDL_GPUTextureSamplerBinding, model_composite_bindings> bindings{};
+		for (std::size_t index = 0; index < bound.size() && index < bindings.size(); ++index)
+		{
+			bindings[index].texture = bound[index];
+			bindings[index].sampler = index == light_binding ? m_linear_sampler : m_point_sampler;
+		}
+		m_model_composite_state = create_render_state(
+			m_model_composite_shader, std::span<const SDL_GPUTextureSamplerBinding>(bindings), "model composite");
+		if (m_model_composite_state == nullptr)
+		{
+			log::warning("3D bodies at output resolution off: the composite's render state could not be built");
+			m_model_composite_failed = true;
+			return nullptr;
+		}
+		std::ranges::copy(bound, m_model_composite_bound.begin());
+		return m_model_composite_state;
+	}
+
+	void sdl_renderer::composite_output_draws(const SDL_FRect& world_rect, float offset_x, float offset_y)
+	{
+#ifdef DEF_CLAUDE_TESTING
+		m_model_stats.composited_draws = 0;
+		m_model_stats.capture_scopes = m_output_scopes.size();
+#endif
+		if (m_output_draws.empty())
+		{
+			return;
+		}
+		// unbound inputs: the bubble mask stands in at the binding, and the modes say so
+		SDL_GPUTexture* const stand_in = gpu_texture_of(m_bubble_mask_texture);
+		const bool order_valid = m_order_live && m_order.valid && gpu_texture_of(m_order.texture) != nullptr;
+		const bool occluder_valid = m_occluder.valid && m_occluder.width == m_world_target_w
+		                            && m_occluder.height == m_world_target_h
+		                            && gpu_texture_of(m_occluder.texture) != nullptr;
+		const bool lit = m_light_layer_drawn && gpu_texture_of(m_light_target) != nullptr;
+		const std::array<SDL_GPUTexture*, model_composite_bindings> bound{
+			order_valid ? gpu_texture_of(m_order.texture) : stand_in,
+			occluder_valid ? gpu_texture_of(m_occluder.texture) : stand_in,
+			lit ? gpu_texture_of(m_light_target) : stand_in, stand_in};
+		// another render state still bound (never expected here: the world's passes are over) is let go, so the
+		// held draws are still cut and lit, never flashed plain; only a state that cannot be built latches the
+		// composite off
+		if (m_custom_state_bound)
+		{
+			SDL_SetGPURenderState(m_renderer, nullptr);
+			m_custom_state_bound = false;
+		}
+		SDL_GPURenderState* const state = stand_in != nullptr ? model_composite_state(bound) : nullptr;
+		// output px X shows world-target px (X - rect.x) / scale + offset (draw_grass_high's map), per axis
+		const float scale_x = world_rect.w / static_cast<float>(m_world_view_w);
+		const float scale_y = world_rect.h / static_cast<float>(m_world_view_h);
+		std::array<float, model_composite_uniform_floats> params{
+			1.0f / scale_x, 1.0f / scale_y, offset_x - world_rect.x / scale_x, offset_y - world_rect.y / scale_y,
+			1.0f / static_cast<float>(m_world_target_w), 1.0f / static_cast<float>(m_world_target_h), 0.0f,
+			walk_behind_coverage_cut,
+			0.0f, lit ? shader_flag_on : shader_flag_off, shader_flag_off, shader_flag_off,
+			shader_flag_off, order_valid ? shader_flag_on : shader_flag_off, shader_flag_off, shader_flag_off};
+		constexpr std::size_t row_lane = 6;
+		constexpr std::size_t index_lane = 8;
+		constexpr std::size_t walk_lane = 10;
+		constexpr std::size_t reveal_lane = 12;
+		// a composite that cannot run draws the held draws plain this frame (uncut, unlit) rather than lose them;
+		// the failure is latched, so the next frames draw the bodies in the sprite pass as before
+		bool shaded = state != nullptr;
+		std::size_t bound_scope = m_output_scopes.size(); // none yet
+		for (const output_draw& held : m_output_draws)
+		{
+			if (shaded && held.scope != bound_scope)
+			{
+				const output_scope& scope = m_output_scopes[held.scope];
+				params[row_lane] = scope.subject_row;
+				params[index_lane] = static_cast<float>(std::min(scope.draw_index, order_stamp_max_index));
+				params[walk_lane] = occluder_valid && !scope.walk_exempt ? shader_flag_on : shader_flag_off;
+				params[reveal_lane] = scope.walk_reveal ? shader_flag_on : shader_flag_off;
+				std::ranges::copy(scope.bubble, params.begin() + model_composite_header_floats);
+				if (!bind_render_state(state, params, "model composite"))
+				{
+					m_model_composite_failed = true;
+					shaded = false;
+					SDL_SetGPURenderState(m_renderer, nullptr);
+					m_custom_state_bound = false;
+				}
+				bound_scope = held.scope;
+			}
+			// the draw as the sprite pass would have made it, in the world presentation (world-target px less the
+			// scroll offset), so SDL lands it on the output at the composite's own scale
+			SDL_SetTextureColorMod(held.texture, held.mod[0], held.mod[1], held.mod[2]);
+			SDL_SetTextureAlphaMod(held.texture, held.mod[3]);
+			SDL_SetTextureBlendMode(held.texture, static_cast<SDL_BlendMode>(held.blend));
+			if (held.clipped)
+			{
+				const SDL_Rect clip{static_cast<int>(std::lround(static_cast<float>(held.clip[0]) - offset_x)),
+				                    static_cast<int>(std::lround(static_cast<float>(held.clip[1]) - offset_y)),
+				                    held.clip[2], held.clip[3]};
+				SDL_SetRenderClipRect(m_renderer, &clip);
+			}
+			const SDL_FRect source{held.source[0], held.source[1], held.source[2], held.source[3]};
+			const SDL_FRect dest{held.dest[0] - offset_x, held.dest[1] - offset_y, held.dest[2], held.dest[3]};
+			COUNT_DRAW(held.texture);
+			SDL_RenderTexture(m_renderer, held.texture, &source, &dest);
+			if (held.clipped)
+			{
+				SDL_SetRenderClipRect(m_renderer, nullptr);
+			}
+			SDL_SetTextureBlendMode(held.texture, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
+#ifdef DEF_CLAUDE_TESTING
+			++m_model_stats.composited_draws;
+#endif
+		}
+		if (shaded)
+		{
+			SDL_SetGPURenderState(m_renderer, nullptr);
+			m_custom_state_bound = false;
+		}
+		else if (state == nullptr)
+		{
+			m_model_composite_failed = true;
+		}
 	}
 
 	void sdl_renderer::composite_late_layer(const SDL_FRect& shown, const SDL_FRect& dest)
@@ -3177,6 +3700,10 @@ namespace hb::client
 		                    static_cast<float>(dest.width), static_cast<float>(dest.height)};
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
+		if (capture_output_draw(native, source_rect, dest_rect))
+		{
+			return;
+		}
 		const bool smoothed = begin_ui_aa(to_sdl(source_texture));
 		COUNT_DRAW(native);
 		note_layer_draw();
@@ -3215,6 +3742,10 @@ namespace hb::client
 		                    static_cast<float>(source.width), static_cast<float>(source.height)};
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
+		if (capture_output_draw(native, source_rect, dest_rect))
+		{
+			return;
+		}
 		const bool smoothed = begin_ui_aa(to_sdl(source_texture));
 		COUNT_DRAW(native);
 		note_layer_draw();
@@ -3233,16 +3764,9 @@ namespace hb::client
 	void sdl_renderer::draw_tinted_subtractive(const texture& source_texture, const rect& source, int dest_x,
 	                                           int dest_y, const color& tint)
 	{
-		// dst - src * src_alpha. REV_SUBTRACT is `dst - src` in SDL; SUBTRACT (`src - dst`) inverts the sprite.
-		if (m_sub_blend == 0)
-		{
-			m_sub_blend = static_cast<std::uint32_t>(SDL_ComposeCustomBlendMode(
-			    SDL_BLENDFACTOR_SRC_ALPHA, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_REV_SUBTRACT,
-			    SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD));
-		}
 		const SDL_FRect dest{static_cast<float>(dest_x), static_cast<float>(dest_y), static_cast<float>(source.width),
 		                     static_cast<float>(source.height)};
-		if (!draw_blended(source_texture, source, dest, tint, tint.a, true, m_sub_blend))
+		if (!draw_blended(source_texture, source, dest, tint, tint.a, true, subtractive_blend()))
 		{
 			// draw nothing: falling back to BLEND would stamp a flat silhouette over the art
 			warn_blend_unsupported(m_sub_blend_unsupported, "subtractive", "a status model's down-shift is skipped");
@@ -3252,16 +3776,9 @@ namespace hb::client
 	void sdl_renderer::draw_tinted_mark(const texture& source_texture, const rect& source, int dest_x, int dest_y,
 	                                    const color& tint)
 	{
-		// colour over by the source alpha, the target's alpha scaled by what the source leaves: colour beyond coverage
-		if (m_mark_blend == 0)
-		{
-			m_mark_blend = static_cast<std::uint32_t>(SDL_ComposeCustomBlendMode(
-			    SDL_BLENDFACTOR_SRC_ALPHA, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD,
-			    SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD));
-		}
 		const SDL_FRect dest{static_cast<float>(dest_x), static_cast<float>(dest_y), static_cast<float>(source.width),
 		                     static_cast<float>(source.height)};
-		if (!draw_blended(source_texture, source, dest, tint, tint.a, true, m_mark_blend))
+		if (!draw_blended(source_texture, source, dest, tint, tint.a, true, mark_blend()))
 		{
 			// draw nothing: an alpha-over fallback would stamp art that keeps grass roots off the ground
 			warn_blend_unsupported(m_mark_blend_unsupported, "mark", "grass blades may draw over dropped items");
@@ -3280,6 +3797,10 @@ namespace hb::client
 		SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, snap); // text/fill smooth; HD chrome snaps
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
+		if (capture_output_draw(native, source_rect, dest_rect))
+		{
+			return;
+		}
 		const bool smoothed = begin_ui_aa(to_sdl(source_texture));
 		COUNT_DRAW(native);
 		note_layer_draw();
@@ -3317,6 +3838,59 @@ namespace hb::client
 		}
 	}
 
+	void sdl_renderer::draw_tinted_scaled_blend(const texture& source_texture, const rect& source, float dest_x,
+	                                            float dest_y, float dest_width, float dest_height, const color& tint,
+	                                            tint_blend blend)
+	{
+		const SDL_FRect dest{dest_x, dest_y, dest_width, dest_height};
+		if (blend == tint_blend::additive)
+		{
+			draw_blended(source_texture, source, dest, tint, tint.a, false, SDL_BLENDMODE_ADD);
+		}
+		else if (blend == tint_blend::subtractive)
+		{
+			if (!draw_blended(source_texture, source, dest, tint, tint.a, false, subtractive_blend()))
+			{
+				warn_blend_unsupported(m_sub_blend_unsupported, "subtractive", "a status model's down-shift is skipped");
+			}
+		}
+		else if (blend == tint_blend::mark)
+		{
+			if (!draw_blended(source_texture, source, dest, tint, tint.a, false, mark_blend()))
+			{
+				warn_blend_unsupported(m_mark_blend_unsupported, "mark", "grass blades may draw over dropped items");
+			}
+		}
+		else
+		{
+			draw_tinted_scaled(source_texture, source, dest_x, dest_y, dest_width, dest_height, tint);
+		}
+	}
+
+	std::uint32_t sdl_renderer::subtractive_blend()
+	{
+		// dst - src * src_alpha. REV_SUBTRACT is `dst - src` in SDL; SUBTRACT (`src - dst`) inverts the sprite.
+		if (m_sub_blend == 0)
+		{
+			m_sub_blend = static_cast<std::uint32_t>(SDL_ComposeCustomBlendMode(
+			    SDL_BLENDFACTOR_SRC_ALPHA, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_REV_SUBTRACT,
+			    SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD));
+		}
+		return m_sub_blend;
+	}
+
+	std::uint32_t sdl_renderer::mark_blend()
+	{
+		// colour over by the source alpha, the target's alpha scaled by what the source leaves: colour beyond coverage
+		if (m_mark_blend == 0)
+		{
+			m_mark_blend = static_cast<std::uint32_t>(SDL_ComposeCustomBlendMode(
+			    SDL_BLENDFACTOR_SRC_ALPHA, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD,
+			    SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD));
+		}
+		return m_mark_blend;
+	}
+
 	void sdl_renderer::draw_tinted_scaled_screen(const texture& source_texture, const rect& source,
 	                                             float dest_x, float dest_y, float dest_width,
 	                                             float dest_height, const color& tint)
@@ -3347,6 +3921,11 @@ namespace hb::client
 		SDL_FRect dest_rect = dest;
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, snap);
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
+		if (capture_output_draw(native, source_rect, dest_rect))
+		{
+			SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // the held draw keeps its own blend; restore the sheet
+			return true;
+		}
 		const bool smoothed = begin_ui_aa(to_sdl(source_texture));
 		COUNT_DRAW(native);
 		note_layer_draw();

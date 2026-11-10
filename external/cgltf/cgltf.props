@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Opt-in: import this from a .vcxproj to use cgltf (single-header glTF 2.0 loader).
+     Include as: #include <cgltf/cgltf.h>
+     Exactly one .cpp in the importing project defines CGLTF_IMPLEMENTATION (the client's cgltf_implementation.cpp). -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(SolutionDir)external\cgltf\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
+</Project>

@@ -58,6 +58,7 @@ UNVERIFIED_BLOBS = 3
 
 PIXEL = "ps_6_0"
 COMPUTE = "cs_6_0"
+VERTEX = "vs_6_0"  # the 3D player models' skinning (model_shaders.h)
 
 
 def blob(name, source, kind, style, dxc, profile=PIXEL, entry="main", defines=()):
@@ -126,6 +127,23 @@ HEADERS = [
 		"hlsl": ["grass_compute"],
 		"blobs": [blob("grass_%s_spirv" % entry, "grass_compute", "spirv", "std", "vulkan", COMPUTE, entry)
 		          for entry in ("press", "prepare", "claim_standard", "write_standard", "claim_high", "write_high")],
+	},
+	# SPIR-V only, like the grass: the model pipeline is a custom graphics pipeline, which SDL_GPU's D3D12 cannot build
+	{
+		"header": "model_shaders.h",
+		"hlsl": ["skinned_mesh", "model_composite", "model_order", "model_straighten"],
+		"blobs": [blob("skinned_mesh_vertex_spirv", "skinned_mesh", "spirv", "std", "vulkan", VERTEX, "vs_main",
+		               ["VERTEX_STAGE"]),
+		          blob("skinned_mesh_fragment_spirv", "skinned_mesh", "spirv", "std", "vulkan", PIXEL, "ps_main",
+		               ["FRAGMENT_STAGE"]),
+		          # the output-space composite: an SDL render-state fragment shader, like walk_behind
+		          blob("model_composite_spirv", "model_composite", "spirv", "std", "vulkan"),
+		          blob("model_order_spirv", "model_order", "spirv", "std", "vulkan"),
+		          # the pre-pass's resolve, straightened into its page row
+		          blob("model_straighten_vertex_spirv", "model_straighten", "spirv", "std", "vulkan", VERTEX, "vs_main",
+		               ["VERTEX_STAGE"]),
+		          blob("model_straighten_fragment_spirv", "model_straighten", "spirv", "std", "vulkan", PIXEL,
+		               "ps_main", ["FRAGMENT_STAGE"])],
 	},
 ]
 

@@ -384,6 +384,22 @@ namespace hb::client
 		                       static_cast<std::uint8_t>(body.a * head.brightness)});
 	}
 
+	void in_game_screen::prepare_player_bodies(double extra_seconds)
+	{
+		m_model_bodies.clear();
+		for (const draw_item& item : m_draw_items)
+		{
+			// a shadow-only item's body is off-view: its shadow stays on the sprite data
+			if (item.entity != nullptr && !item.is_creature && !item.shadow_only)
+			{
+				// where the sprite pass will draw it, so the 3D walk advances by the ground it really covers
+				const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
+				m_model_bodies.push_back(entity_renderer::prepared_body{item.entity, center.x, center.y});
+			}
+		}
+		m_context.entities.prepare_frame(m_model_bodies);
+	}
+
 	void in_game_screen::build_draw_items(double extra_seconds)
 	{
 		const int origin_x = m_camera.origin_x();
@@ -875,10 +891,31 @@ namespace hb::client
 				// Every pass of the body at a given x, so a ripple (spells.md 4.80) can draw the composite per band.
 				// HB-0870: a worn glow queues its light once per body: not for a corpse, not again for a later band
 				bool glow_light_pending = item.draw_band != corpse_draw_band;
+				// A 3D body draws from a cell at the window's resolution: it and every layer over it are held for the
+				// output-space composite, which cuts them by the depth stamp at this row and lights them there. A
+				// corpse sorts before everything, so there anything else in front of it covers it.
+				const bool output_body = m_output_bodies && compositor.composites_in_output(*item.entity);
+				const float body_row = static_cast<float>(depth_row_biased(center.y / tile_pixels, view_tile_y));
+				const std::size_t body_index = static_cast<std::size_t>(&item - m_draw_items.data());
+				// as the sprite pass's own test: only with this frame's occluder stamp, and never for a corpse
+				const bool walk_exempt = item.draw_band == corpse_draw_band || !m_walk_behind_live;
+				bubble_reveal walk_reveal = bubble_reveal::none;
+				// what to_screen_x/y rounded away: the composite lands the body there (output px finer than world px)
+				const float shift_x = static_cast<float>(center.x - std::round(center.x));
+				const float shift_y = static_cast<float>(center.y - std::round(center.y));
 				const auto draw_body_at = [&](const int body_x)
 				{
 					compositor.set_worn_glow_light_queued(glow_light_pending, screen_x - body_x);
 					glow_light_pending = false;
+					// held from the under-gear on: the composite draws it at the body's place in the order, which the
+					// order stamp skips (a back cape drawn here would stamp nothing and sit over an earlier body)
+					const bool held =
+						output_body && target.begin_output_capture(body_index, body_row, walk_reveal, walk_exempt,
+						                                           shift_x, shift_y);
+					if (held && (m_output_held_items.empty() || m_output_held_items.back() != body_index))
+					{
+						m_output_held_items.push_back(body_index); // once, though a ripple draws it per band
+					}
 					// under-body layer (a back-facing cape) draws between the shadow and the body so the body
 					// then occludes it; the rest of the gear draws over the body just below.
 					if (!worn.empty())
@@ -934,12 +971,17 @@ namespace hb::client
 						                               ? tint_blend::additive
 						                               : tint_blend::alpha);
 					}
+					if (held)
+					{
+						target.end_output_capture();
+					}
 				};
 				// HB-0341: every layer of the body below is hidden where a large object's nearer column covers it. A
 				// corpse is exempt: its band draws before every object, so the art already covers it wherever it is.
 				const std::size_t item_index = static_cast<std::size_t>(&item - m_draw_items.data());
 				const bool walk_tested = item.draw_band != corpse_draw_band
-				                         && begin_subject_walk_behind(target, center, view_tile_y, item_index, true);
+				                         && begin_subject_walk_behind(target, center, view_tile_y, item_index, true,
+				                                                      &walk_reveal);
 				// HB-0342: the local player's layers measure the bubble's box (gear and overlays included)
 				const bool measure_bubble = item.entity == &m_player && item.draw_band == live_draw_band;
 				if (measure_bubble)

@@ -165,6 +165,7 @@ namespace hb::client
 		// The shared asset holders are CONSTRUCTED here but loaded on the loading screen, under the bar; the
 		// compositors load their art lazily on first draw.
 		m_entities.emplace(target, *m_assets);
+		m_model_entities.emplace(target, *m_assets, *m_entities);
 		m_content_cache.emplace(asset_root / cache_directory);
 		m_world_assets.emplace(*m_assets, m_entity_registry);
 		m_world_assets->scan_maps(asset_root); // every map file, by its header name
@@ -185,7 +186,7 @@ namespace hb::client
 		                                        screen_faces->label, screen_faces->icon, *m_font_emoji, *m_fonts,
 		                                        m_screen_manager,
 		                                        target, asset_root, *m_assets, m_session, *m_content_cache,
-		                                        [this]() { m_quit_requested = true; }, *m_entities,
+		                                        [this]() { m_quit_requested = true; }, *m_model_entities,
 		                                        *m_creatures, m_entity_registry,
 		                                        settings, std::move(persist_settings),
 		                                        game_cfg, std::move(persist_game), std::move(apply_display),
@@ -798,6 +799,118 @@ namespace hb::client
 			m_agent_modifier_latch.alt = *alt;
 		}
 		return m_agent_modifier_latch;
+	}
+
+	bool helbreath_game::agent_model_atlas(renderer& target, const std::filesystem::path& output_path,
+	                                       std::string& reply_json, std::string& error)
+	{
+		// the showcase: each sex in its bind pose facing south, then sampled clip frames at other facings, so one dump
+		// shows the skinning, the camera's turn and the underwear's tint
+		constexpr color showcase_skin = untinted_color; // skin id 1, the identity row: the model's base tone alone
+		constexpr color showcase_underwear{70, 96, 160, 255};
+		constexpr float south = 180.0f;
+		constexpr float south_east = 135.0f;
+		constexpr float east = 90.0f;
+		constexpr float south_west = 225.0f;
+		constexpr float west = 270.0f;
+		constexpr float stand_time_seconds = 0.5f;
+		constexpr float attack_time_seconds = 0.6f;
+		constexpr float walk_time_seconds = 0.3f;
+		constexpr float cast_time_seconds = 1.0f;
+		if (!m_assets.has_value())
+		{
+			error = "the archive set is not mounted";
+			return false;
+		}
+		player_model_library* const library = m_model_entities.has_value() ? m_model_entities->library() : nullptr;
+		if (library == nullptr)
+		{
+			error = "the player models did not load, or this backend has no model path (Vulkan only; the log says which)";
+			return false;
+		}
+		const appearance::appearance_tints tints{showcase_skin, showcase_underwear, untinted_color};
+		const auto showcase = [&tints](model_sex sex, std::string_view clip, float time, float facing)
+		{
+			model_instance instance{};
+			instance.sex = sex;
+			instance.pose = model_clip_sample{clip, time, true};
+			instance.facing_degrees = facing;
+			instance.tints = tints;
+			return instance;
+		};
+		const std::array<model_instance, 6> instances{
+			showcase(model_sex::male, std::string_view(), 0.0f, south),
+			showcase(model_sex::male, "stand_combat", stand_time_seconds, south_east),
+			showcase(model_sex::male, "attack_melee", attack_time_seconds, east),
+			showcase(model_sex::female, std::string_view(), 0.0f, south),
+			showcase(model_sex::female, "walking_peace", walk_time_seconds, south_west),
+			showcase(model_sex::female, "spell_cast_windup", cast_time_seconds, west),
+		};
+		std::vector<model_draw> draws;
+		std::vector<std::size_t> sources;
+		library->resolve(instances, draws, sources);
+		std::vector<model_cell> cells(draws.size());
+		// into the renderer's own showcase target: the live atlas, which this frame's body draws sample, is untouched
+		std::size_t drawn = 0;
+		if (!target.save_model_showcase(draws, cells, output_path, drawn))
+		{
+			error = "the atlas read-back or the PNG write failed";
+			return false;
+		}
+		nlohmann::json reply;
+		reply["path"] = output_path.string();
+		reply["drawn"] = drawn;
+		nlohmann::json listed = nlohmann::json::array();
+		for (std::size_t index = 0; index < drawn; ++index)
+		{
+			const model_instance& instance = instances[sources[index]];
+			const rect& source = cells[index].source;
+			listed.push_back({{"sex", instance.sex == model_sex::male ? "male" : "female"},
+			                  {"page", cells[index].page},
+			                  {"texels_per_pixel", cells[index].texels_per_pixel},
+			                  {"clip", instance.pose.clip.empty() ? std::string_view("bind") : instance.pose.clip},
+			                  {"time", instance.pose.time_seconds},
+			                  {"facing", instance.facing_degrees},
+			                  {"cell", {source.x, source.y, source.width, source.height}},
+			                  {"anchor", {cells[index].anchor_x, cells[index].anchor_y}}});
+		}
+		reply["cells"] = listed;
+		reply_json = reply.dump();
+		return true;
+	}
+
+	bool helbreath_game::agent_set_player_models(bool on, const renderer& target, std::string& reply_json,
+	                                             std::string& error)
+	{
+		if (!m_model_entities.has_value())
+		{
+			error = "the player compositor is not built yet";
+			return false;
+		}
+		m_model_entities->set_models_enabled(on);
+		// asked now, so the reply says whether bodies will really draw in 3D or fall back to the sprites
+		const bool available = !on || m_model_entities->library() != nullptr;
+		nlohmann::json reply;
+		reply["mode"] = on ? "model" : "sprite";
+		reply["available"] = available;
+		const player_model_renderer::frame_stats& stats = m_model_entities->last_stats();
+		reply["last_frame"] = {{"bodies", stats.bodies}, {"poses", stats.poses}, {"modelled", stats.modelled},
+		                       {"sprite_fallbacks", stats.sprite_fallbacks}};
+		// the atlas pages and the output-space composite: cells at cell_side texels, texels_per_pixel per world px
+		const renderer::model_output_stats output = target.last_model_output_stats();
+		reply["atlas"] = {{"pages", output.pages}, {"cells_per_page", output.cells_per_page},
+		                  {"cell_side", output.cell_side}, {"texels_per_pixel", output.texels_per_pixel}};
+		reply["composite"] = {{"draws", output.composited_draws}, {"scopes", output.capture_scopes}};
+		// the sprite hair over each 3D body last frame (world px, y down from the feet)
+		nlohmann::json hair = nlohmann::json::array();
+		for (const player_model_renderer::hair_probe& probe : m_model_entities->last_hair_probes())
+		{
+			hair.push_back({{"id", probe.id}, {"applied", probe.applied}, {"head_top_world_px", probe.head_top_y},
+			                {"sprite_crown_world_px", probe.sprite_top_y}, {"applied_offset", probe.offset_y}});
+		}
+		reply["hair"] = hair;
+		reply_json = reply.dump();
+		return true;
 	}
 #endif
 

@@ -130,6 +130,30 @@ namespace hb::client
 			return false;
 		}
 
+		// agent_bridge model_atlas (3D player models, wave 5): poses both models in a fixed showcase, runs the model
+		// pre-pass and writes the atlas to output_path as a PNG; the reply names each cell, or false with `error`
+		[[nodiscard]] virtual bool agent_model_atlas(renderer& target, const std::filesystem::path& output_path,
+		                                             std::string& reply_json, std::string& error)
+		{
+			static_cast<void>(target);
+			static_cast<void>(output_path);
+			static_cast<void>(reply_json);
+			error = "no game";
+			return false;
+		}
+
+		// agent_bridge set_player_models (wave 6): sprite (off) or 3D (on) player bodies, switched live; the reply says
+		// whether the models can run here, what the last frame drew and the atlas and composite's state (`target`)
+		[[nodiscard]] virtual bool agent_set_player_models(bool on, const renderer& target, std::string& reply_json,
+		                                                   std::string& error)
+		{
+			static_cast<void>(on);
+			static_cast<void>(target);
+			static_cast<void>(reply_json);
+			error = "no game";
+			return false;
+		}
+
 		// agent_bridge markers: called by the application after every present, so the first present of a new screen
 		// can be journalled (ui.screen / first_frame_presented)
 		virtual void agent_frame_presented() {}

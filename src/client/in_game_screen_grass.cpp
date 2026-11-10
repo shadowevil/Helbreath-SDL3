@@ -131,7 +131,8 @@ namespace hb::client
 		return true;
 	}
 
-	void in_game_screen::stamp_ground_item(renderer& target, const ground_item& item, std::optional<color> mask_tint)
+	void in_game_screen::stamp_ground_item(renderer& target, const ground_item& item, std::optional<color> mask_tint,
+	                                       tint_blend mask_blend)
 	{
 		if (!m_ground_item_silhouettes_tried)
 		{
@@ -154,7 +155,7 @@ namespace hb::client
 		m_ground_item_silhouettes.draw_silhouette(target, ground_sheet, static_cast<std::size_t>(frame),
 		                                          m_camera.origin_x() + anchor_x, m_camera.origin_y() + anchor_y,
 		                                          mask_tint.value_or(mark),
-		                                          mask_tint ? tint_blend::additive : tint_blend::mark);
+		                                          mask_tint ? mask_blend : tint_blend::mark);
 	}
 
 	void in_game_screen::press_with_ground_item(const ground_item& item)

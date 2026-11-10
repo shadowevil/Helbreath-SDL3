@@ -33,6 +33,7 @@
   <!-- colour-glyph (COLRv0/v1) rasterizer; an EXTENSION to stb_truetype, so it follows stb.props -->
   <Import Project="$(SolutionDir)external\colr_truetype\colr_truetype.props" />
   <Import Project="$(SolutionDir)external\nlohmann_json\nlohmann_json.props" />
+  <Import Project="$(SolutionDir)external\cgltf\cgltf.props" />
   <Import Project="$(SolutionDir)external\miniaudio\miniaudio.props" />
   <!-- hb::hba archive library, consumed as a prebuilt static lib + headers (source lives
        in the separate hba-lib repo); links hba.lib + zstd.lib, bcrypt.lib auto-links. -->
@@ -120,6 +121,7 @@
     <ClCompile Include="entity_hitmask.cpp" />
     <ClCompile Include="creature_renderer.cpp" />
     <ClCompile Include="player_renderer.cpp" />
+    <ClCompile Include="player_model_renderer.cpp" />
     <ClCompile Include="font.cpp" />
     <ClCompile Include="font_cache.cpp" />
     <ClCompile Include="client_config.cpp" />
@@ -140,6 +142,9 @@
     <ClCompile Include="emoji_store.cpp" />
     <ClCompile Include="item_text.cpp" />
     <ClCompile Include="item_text_affix_self_test.cpp" />
+    <ClCompile Include="model_pose.cpp" />
+    <ClCompile Include="player_model.cpp" />
+    <ClCompile Include="player_model_self_test.cpp" />
     <ClCompile Include="lang.cpp" />
     <ClCompile Include="map_environment.cpp" />
     <ClCompile Include="weather.cpp" />
@@ -319,6 +324,8 @@
     </ClCompile>
     <ClCompile Include="grass_field.cpp" />
     <ClCompile Include="sdl_grass.cpp" />
+    <ClCompile Include="player_model_library.cpp" />
+    <ClCompile Include="sdl_model.cpp" />
     <ClCompile Include="grass_presses.cpp" />
     <ClCompile Include="grass_press_overlay.cpp" />
     <ClCompile Include="grass_tiles.cpp" />
@@ -327,6 +334,11 @@
     <ClCompile Include="destination_aim.cpp" />
     <ClCompile Include="tap_marker.cpp" />
     <ClCompile Include="world_connection.cpp" />
+    <ClCompile Include="cgltf_implementation.cpp">
+      <!-- third-party single-header implementation; relaxed warnings here, never via in-source pragmas -->
+      <WarningLevel>Level1</WarningLevel>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClCompile Include="stb_implementation.cpp">
       <!-- third-party single-header implementations; relaxed warnings here, never via
            in-source pragmas (coding standards) -->
@@ -414,6 +426,9 @@
     <ClInclude Include="tint_recolor.h" />
     <ClInclude Include="item_hitmask.h" />
     <ClInclude Include="item_text.h" />
+    <ClInclude Include="model_math.h" />
+    <ClInclude Include="model_pose.h" />
+    <ClInclude Include="player_model.h" />
     <ClInclude Include="item_ui_constants.h" />
     <ClInclude Include="fireflies.h" />
     <ClInclude Include="emoji_store.h" />
@@ -502,6 +517,7 @@
     <ClInclude Include="creature_renderer.h" />
     <ClInclude Include="entity_renderer.h" />
     <ClInclude Include="player_renderer.h" />
+    <ClInclude Include="player_model_renderer.h" />
     <ClInclude Include="font.h" />
     <ClInclude Include="font_cache.h" />
     <ClInclude Include="game.h" />
@@ -523,6 +539,10 @@
     <ClInclude Include="grass_compute_shaders.h" />
     <ClInclude Include="grass_gpu.h" />
     <ClInclude Include="sdl_grass.h" />
+    <ClInclude Include="model_gpu.h" />
+    <ClInclude Include="player_model_library.h" />
+    <ClInclude Include="model_shaders.h" />
+    <ClInclude Include="sdl_model.h" />
     <ClInclude Include="grass_bake.h" />
     <ClInclude Include="grass_field.h" />
     <ClInclude Include="grass_presses.h" />
@@ -607,6 +627,10 @@
     <None Include="shaders\water_surface.hlsl" />
     <None Include="shaders\grass_blades.hlsl" />
     <None Include="shaders\grass_compute.hlsl" />
+    <None Include="shaders\skinned_mesh.hlsl" />
+    <None Include="shaders\model_composite.hlsl" />
+    <None Include="shaders\model_order.hlsl" />
+    <None Include="shaders\model_straighten.hlsl" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)src\shared\shared.vcxproj">

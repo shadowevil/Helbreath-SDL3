@@ -1,0 +1,111 @@
+#pragma once
+
+#include "model_math.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string_view>
+#include <vector>
+
+namespace hb::client
+{
+	// The 3D player models' GPU data (wave 5): what the loader hands the renderer, laid out as
+	// shaders/skinned_mesh.hlsl reads it (keep in step). Free of SDL, like grass_gpu.h.
+
+	// Skinning takes this many joint influences per vertex (JOINTS_0 / WEIGHTS_0 only; the export caps it).
+	inline constexpr std::size_t model_influences = 4;
+
+	// One skinned vertex, interleaved for a single upload; uv is 0 where the mesh has none (the body).
+	struct model_gpu_vertex
+	{
+		model_math::vec3 position{};
+		model_math::vec3 normal{};
+		std::array<float, 2> uv{};
+		std::array<std::uint8_t, model_influences> joints{};
+		std::array<float, model_influences> weights{};
+	};
+	static_assert(sizeof(model_gpu_vertex) == 52, "skinned_mesh.hlsl vertex_input is 52 bytes");
+
+	// One embedded image (a material's base colour), decoded to RGBA8.
+	struct model_gpu_image
+	{
+		std::vector<std::uint8_t> rgba;
+		int width = 0;
+		int height = 0;
+	};
+
+	// The material names the glb authors (the export's contract): the body, and the underwear pieces it wears.
+	inline constexpr std::string_view model_material_skin = "skin";
+	inline constexpr std::string_view model_material_underwear_top = "underwear_top";       // female only
+	inline constexpr std::string_view model_material_underwear_bottom = "underwear_bottom";
+	// the 3D hair piece's material (none ships yet): tinted by the hair colour, and it replaces the sprite hair
+	inline constexpr std::string_view model_material_hair = "hair";
+
+	// How far a garment's depth is pulled toward the camera, model metres: skin pokes through the hems by up to
+	// 13 mm in deep hip bends (measured on the export), so cloth always wins there. Depth only: the outline holds.
+	inline constexpr float model_cloth_depth_bias_metres = 0.015f;
+
+	// One run of the index list drawn with one material; image indexes the mesh's images, -1 = untextured.
+	struct model_gpu_submesh
+	{
+		std::uint32_t first_index = 0;
+		std::uint32_t index_count = 0;
+		std::int32_t image = -1;
+		float depth_bias_metres = 0.0f; // toward the camera: model_cloth_depth_bias_metres on every non-skin piece
+	};
+
+	// A whole model to upload once: borrowed for the call only.
+	struct model_gpu_mesh
+	{
+		std::span<const model_gpu_vertex> vertices;
+		std::span<const std::uint32_t> indices;
+		std::span<const model_gpu_submesh> submeshes;
+		std::span<const model_gpu_image> images;
+		std::uint32_t joint_count = 0;
+	};
+
+	// The renderer's name for an uploaded mesh; 0 = none (the upload failed or the backend has no model path).
+	using model_mesh_id = std::uint32_t;
+	inline constexpr model_mesh_id no_model_mesh = 0;
+
+	// A model draws at most this many submeshes: the per-instance tints and the visibility mask's bits.
+	inline constexpr std::size_t max_model_submeshes = 8;
+	inline constexpr std::uint32_t all_model_submeshes = (1U << max_model_submeshes) - 1;
+
+	// THE CELL: one posed model's box, in WORLD px. 1.76 m at 33.25 px/m is ~59 px tall; the cell leaves room for a
+	// raised arm, a lunge, a body lying down. It is rendered at the window's resolution (the world layer's upscale
+	// factor), so its texels are cell_side / model_cell_width per world px, and composited over the upscaled world.
+	inline constexpr int model_cell_width = 128;
+	inline constexpr int model_cell_height = 128;
+	inline constexpr int model_cell_anchor_x = 64;  // the feet (the model origin) in the cell
+	inline constexpr int model_cell_anchor_y = 108;
+	// ONE atlas page, square (16 MB of RGBA8): a crowd adds pages, so a body never falls back for want of room
+	inline constexpr int model_page_side = 2048;
+	// the depth range a cell keeps, metres either side of the model origin (a body lying down reaches ~1.8 m)
+	inline constexpr float model_depth_range_metres = 6.0f;
+
+	// The orthographic camera one cell is drawn with (data/player_models.json, per sex).
+	struct model_camera
+	{
+		float pitch_degrees = 27.0f;  // how far the view looks down
+		float yaw_degrees = 0.0f;     // the figure's turn about its up axis; 0 faces the viewer (south)
+		float px_per_metre = 33.25f;
+	};
+
+	// The view rotation (model metres -> view metres: x right, y up, z toward the viewer): yaw about Y, then pitch
+	// about X, so a positive pitch shows the top of the head and puts what is in front of the figure lower on screen.
+	[[nodiscard]] inline model_math::mat4 model_view_rotation(const model_camera& camera)
+	{
+		constexpr float degrees_to_radians = 3.14159265358979f / 180.0f;
+		const model_math::vec3 up{0.0f, 1.0f, 0.0f};
+		const model_math::vec3 right{1.0f, 0.0f, 0.0f};
+		model_math::joint_transform yaw{};
+		yaw.rotation = model_math::axis_angle(up, camera.yaw_degrees * degrees_to_radians);
+		model_math::joint_transform pitch{};
+		pitch.rotation = model_math::axis_angle(right, camera.pitch_degrees * degrees_to_radians);
+		return model_math::multiply(model_math::from_transform(pitch), model_math::from_transform(yaw));
+	}
+
+} // namespace hb::client

@@ -93,6 +93,20 @@ namespace hb::client
 		                                              std::uint8_t facing, std::uint8_t alpha,
 		                                              const color& modulate) override;
 
+		// --- the pieces a 3D body keeps from the sprites (player_model_renderer) ---
+		// The hair layer alone, in its colour, faded by `alpha`; with `modulate`, re-drawn additively (self-composite).
+		void draw_hair(const hb::shared::game::appearance& look, std::uint8_t action, std::size_t frame, int x, int y,
+		               std::uint8_t alpha, const color* modulate = nullptr);
+		// Where the sprite art's skull tops out in this frame, px from the foot anchor (negative is up): the hair
+		// frame's top, less how far the hair rises over the body's top when standing. The hair follows the head in
+		// every frame, where the body frame's own top is a raised arm in a cast or a swing. With no hair frame, the
+		// body frame's top. False with no body frame.
+		[[nodiscard]] bool sprite_crown(const hb::shared::game::appearance& look, std::uint8_t action,
+		                                std::size_t frame, int& crown_y);
+		// Only the worn pieces' footprints: draw_pose_silhouette without the body.
+		void stamp_worn(const hb::shared::game::appearance& look, std::uint8_t action, std::size_t frame,
+		                std::span<const equipped_visual> worn, int x, int y, const color& tint, tint_blend blend);
+
 	private:
 		struct sex_set
 		{

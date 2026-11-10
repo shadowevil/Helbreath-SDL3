@@ -1,0 +1,432 @@
+#include "player_model_library.h"
+
+#include "asset_archives.h"
+
+#include "shared/util/log.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <string>
+#include <vector>
+
+namespace hb::client
+{
+
+	namespace
+	{
+		constexpr std::size_t rgb_channels = 3;
+		constexpr int channel_max = 255;
+
+		// a multiply tint over a base colour, per channel (255 x 255 stays 255)
+		color multiplied(const color& base, const color& tint)
+		{
+			const auto channel = [](std::uint8_t a, std::uint8_t b)
+			{
+				return static_cast<std::uint8_t>((static_cast<int>(a) * static_cast<int>(b)) / channel_max);
+			};
+			return color{channel(base.r, tint.r), channel(base.g, tint.g), channel(base.b, tint.b), base.a};
+		}
+	} // namespace
+
+	bool player_model_library::read_config(const asset_archives& archives)
+	{
+		const std::vector<std::uint8_t> bytes = archives.read_data(player_models_entry);
+		const nlohmann::json document = nlohmann::json::parse(bytes.begin(), bytes.end(), nullptr, false);
+		if (!document.is_object())
+		{
+			log::warning("player models: {} is missing or not an object", player_models_entry);
+			return false;
+		}
+		for (std::size_t sex = 0; sex < model_sex_count; ++sex)
+		{
+			const nlohmann::json side = document.value(std::string(sex_names[sex]), nlohmann::json::object());
+			model_sex_config& config = m_sexes[sex].config;
+			config.model_entry = side.value("model", std::string());
+			config.camera_pitch_degrees = side.value("camera_pitch_degrees", config.camera_pitch_degrees);
+			config.px_per_metre = side.value("px_per_metre", config.px_per_metre);
+			const nlohmann::json yaws = side.value("direction_yaw_offsets_degrees", nlohmann::json::array());
+			for (std::size_t direction = 0; direction < model_direction_count && direction < yaws.size(); ++direction)
+			{
+				config.direction_yaw_offsets_degrees[direction] = yaws[direction].is_number() ? yaws[direction].get<float>()
+				                                                                              : 0.0f;
+			}
+			const nlohmann::json base = side.value("skin_base_color", nlohmann::json::array());
+			if (base.is_array() && base.size() == rgb_channels &&
+			    std::ranges::all_of(base, [](const nlohmann::json& channel) { return channel.is_number(); }))
+			{
+				// integer or float 0..255, rounded and clamped
+				const auto channel = [&base](std::size_t index)
+				{
+					const long rounded = std::lround(base[index].get<double>());
+					return static_cast<std::uint8_t>(std::clamp(rounded, 0L, static_cast<long>(channel_max)));
+				};
+				config.skin_base = color{channel(0), channel(1), channel(2), channel_max};
+			}
+			config.turn_degrees_per_second =
+				std::max(0.0f, side.value("turn_degrees_per_second", default_turn_degrees_per_second));
+			// named first: items() over value()'s temporary would iterate a destroyed object
+			const nlohmann::json loops = side.value("loop_metres", nlohmann::json::object());
+			config.loop_metres.clear();
+			for (const auto& [clip_name, metres] : loops.items())
+			{
+				if (metres.is_number() && metres.get<float>() > 0.0f)
+				{
+					config.loop_metres.emplace_back(clip_name, metres.get<float>());
+				}
+			}
+			const nlohmann::json strides = side.value("loop_strides", nlohmann::json::object());
+			config.loop_strides.clear();
+			for (const auto& [clip_name, count] : strides.items())
+			{
+				if (count.is_number() && count.get<float>() > 0.0f)
+				{
+					config.loop_strides.emplace_back(clip_name, count.get<float>());
+				}
+			}
+			const nlohmann::json transitions = side.value("transitions", nlohmann::json::array());
+			config.transitions.clear();
+			for (const nlohmann::json& row : transitions)
+			{
+				model_transition transition{};
+				if (!row.is_object() || !action_or_any(row.value("from", std::string()), transition.from)
+				    || !action_or_any(row.value("to", std::string()), transition.to))
+				{
+					log::warning("player models: {} {}: a transition names an unknown action (skipped)",
+					             player_models_entry, sex_names[sex]);
+					continue;
+				}
+				transition.blend_seconds = std::max(0.0f, row.value("blend_ms", 0.0f)) / milliseconds_per_second;
+				config.transitions.push_back(transition);
+			}
+			const nlohmann::json clips = side.value("clips", nlohmann::json::object());
+			for (const auto& [name, action] : action_names)
+			{
+				const auto found = clips.find(std::string(name));
+				if (found != clips.end() && found->is_string())
+				{
+					config.clips[static_cast<std::size_t>(action)] = found->get<std::string>();
+				}
+			}
+		}
+		return true;
+	}
+
+	bool player_model_library::load(const asset_archives& archives)
+	{
+		if (!read_config(archives))
+		{
+			return false;
+		}
+		bool any = false;
+		for (std::size_t sex = 0; sex < model_sex_count; ++sex)
+		{
+			sex_slot& slot = m_sexes[sex];
+			slot.model = slot.config.model_entry.empty() ? nullptr : player_model::load(archives, slot.config.model_entry);
+			any = any || slot.model != nullptr;
+			slot.worn_visibility = all_model_submeshes;
+			slot.head_joint = no_head_joint;
+			if (slot.model != nullptr)
+			{
+				const std::span<const player_model::joint> joints = slot.model->joints();
+				for (const std::string_view wanted : {head_top_joint_name, head_joint_name})
+				{
+					const auto found = std::ranges::find(joints, wanted, &player_model::joint::name);
+					if (found != joints.end())
+					{
+						slot.head_joint = static_cast<std::int32_t>(found - joints.begin());
+						break;
+					}
+				}
+				find_crown(slot);
+			}
+			for (const auto& [covered, garment] : model_covered_body)
+			{
+				if (slot.model != nullptr && slot.model->submesh_mask(garment) != 0)
+				{
+					slot.worn_visibility &= ~slot.model->submesh_mask(covered);
+				}
+			}
+		}
+		return any;
+	}
+
+	bool player_model_library::upload(renderer& target)
+	{
+		if (!target.models_available())
+		{
+			return false;
+		}
+		bool any = false;
+		for (sex_slot& slot : m_sexes)
+		{
+			if (slot.model != nullptr && slot.mesh == no_model_mesh)
+			{
+				slot.mesh = target.upload_model_mesh(slot.model->gpu_mesh());
+			}
+			any = any || slot.mesh != no_model_mesh;
+		}
+		return any;
+	}
+
+	const player_model* player_model_library::model(model_sex sex) const
+	{
+		return m_sexes[static_cast<std::size_t>(sex)].model.get();
+	}
+
+	bool player_model_library::ready(model_sex sex) const
+	{
+		const sex_slot& slot = m_sexes[static_cast<std::size_t>(sex)];
+		return slot.model != nullptr && slot.mesh != no_model_mesh;
+	}
+
+	std::uint32_t player_model_library::worn_visibility(model_sex sex) const
+	{
+		return m_sexes[static_cast<std::size_t>(sex)].worn_visibility;
+	}
+
+	void player_model_library::find_crown(sex_slot& slot)
+	{
+		slot.crown_local.clear();
+		const std::span<const player_model::joint> joints = slot.model->joints();
+		const std::span<const player_model::vertex> vertices = slot.model->vertices();
+		if (slot.head_joint < 0 || static_cast<std::size_t>(slot.head_joint) >= joints.size() || vertices.empty())
+		{
+			return;
+		}
+		// the bind pose stands upright (a T-pose: the arms level, the head highest), so the cap is the top of y
+		const auto by_height = [](const player_model::vertex& v) { return v.position.y; };
+		const float top = std::ranges::max_element(vertices, {}, by_height)->position.y;
+		// into the joint's bind space, so the palette carries it with the head (skinned_mesh.hlsl: global * ibm * v;
+		// both are the skin's space, which glTF keeps free of the mesh node's own transform)
+		const model_math::mat4& to_joint = joints[static_cast<std::size_t>(slot.head_joint)].inverse_bind;
+		for (const player_model::vertex& v : vertices)
+		{
+			if (v.position.y >= top - crown_band_metres)
+			{
+				slot.crown_local.push_back(model_math::transform_point(to_joint, v.position));
+			}
+		}
+	}
+
+	std::optional<model_head_top> player_model_library::head_top_of(const sex_slot& slot,
+	                                                               const model_camera& camera) const
+	{
+		const std::vector<model_math::mat4>& globals = m_sampler.globals();
+		if (slot.head_joint < 0 || static_cast<std::size_t>(slot.head_joint) >= globals.size())
+		{
+			return std::nullopt;
+		}
+		if (slot.crown_local.empty())
+		{
+			return std::nullopt;
+		}
+		// each cap point posed with the head, then turned exactly as skinned_mesh.hlsl projects it (view y up); the
+		// highest is the silhouette's top
+		const model_math::mat4& head = globals[static_cast<std::size_t>(slot.head_joint)];
+		const model_math::mat4 view = model_view_rotation(camera);
+		float best_x = 0.0f;
+		float best_y = -std::numeric_limits<float>::infinity();
+		for (const model_math::vec3& local : slot.crown_local)
+		{
+			const model_math::vec3 point = model_math::transform_point(head, local);
+			const float view_y = view.at(1, 0) * point.x + view.at(1, 1) * point.y + view.at(1, 2) * point.z;
+			if (view_y > best_y)
+			{
+				best_y = view_y;
+				best_x = view.at(0, 0) * point.x + view.at(0, 1) * point.y + view.at(0, 2) * point.z;
+			}
+		}
+		return model_head_top{best_x * camera.px_per_metre, -best_y * camera.px_per_metre};
+	}
+
+	bool player_model_library::has_hair(model_sex sex) const
+	{
+		const player_model* const model = m_sexes[static_cast<std::size_t>(sex)].model.get();
+		return model != nullptr && model->find_submesh(model_material_hair) >= 0;
+	}
+
+	const model_sex_config& player_model_library::config(model_sex sex) const
+	{
+		return m_sexes[static_cast<std::size_t>(sex)].config;
+	}
+
+	bool player_model_library::action_or_any(std::string_view name,
+	                                         std::optional<hb::shared::game::entity_action>& out)
+	{
+		if (name == any_action)
+		{
+			out.reset();
+			return true;
+		}
+		const auto found = std::ranges::find(action_names, name, [](const auto& entry) { return entry.first; });
+		if (found == action_names.end())
+		{
+			return false;
+		}
+		out = found->second;
+		return true;
+	}
+
+	float player_model_library::loop_metres(model_sex sex, std::string_view clip) const
+	{
+		const auto& loops = config(sex).loop_metres;
+		const auto found = std::ranges::find(loops, clip, [](const auto& entry) { return std::string_view(entry.first); });
+		return found == loops.end() ? 0.0f : found->second;
+	}
+
+	float player_model_library::loop_strides(model_sex sex, std::string_view clip) const
+	{
+		constexpr float one_stride = 1.0f; // a loop with no count holds one gait cycle
+		const auto& strides = config(sex).loop_strides;
+		const auto found =
+			std::ranges::find(strides, clip, [](const auto& entry) { return std::string_view(entry.first); });
+		return found == strides.end() ? one_stride : found->second;
+	}
+
+	float player_model_library::blend_seconds(model_sex sex, hb::shared::game::entity_action from,
+	                                          hb::shared::game::entity_action to) const
+	{
+		const std::vector<model_transition>& rows = config(sex).transitions;
+		// most specific first: the exact switch, then "from this to anything", then "from anything to this"
+		const auto pick = [&rows](const std::optional<hb::shared::game::entity_action>& want_from,
+		                          const std::optional<hb::shared::game::entity_action>& want_to)
+		{
+			const auto found = std::ranges::find_if(rows, [&](const model_transition& row)
+			                                        { return row.from == want_from && row.to == want_to; });
+			return found == rows.end() ? std::optional<float>() : std::optional<float>(found->blend_seconds);
+		};
+		for (const std::optional<float> blend : {pick(from, to), pick(from, std::nullopt), pick(std::nullopt, to)})
+		{
+			if (blend.has_value())
+			{
+				return *blend;
+			}
+		}
+		return 0.0f;
+	}
+
+	std::string_view player_model_library::clip_for(model_sex sex, hb::shared::game::entity_action action) const
+	{
+		const auto index = static_cast<std::size_t>(action);
+		return index < hb::shared::game::entity_action_count ? std::string_view(config(sex).clips[index])
+		                                                     : std::string_view();
+	}
+
+	model_camera player_model_library::camera_for(const model_sex_config& config, float facing_degrees)
+	{
+		constexpr float full_turn = 360.0f;
+		float facing = std::fmod(facing_degrees, full_turn);
+		if (!(facing >= 0.0f))
+		{
+			facing = std::isfinite(facing) ? facing + full_turn : 0.0f;
+		}
+		// the yaw offset between the two directions either side of a turning facing
+		const float steps = facing / model_degrees_per_direction;
+		const auto below = static_cast<std::size_t>(std::floor(steps)) % model_direction_count;
+		const std::size_t above = (below + 1) % model_direction_count;
+		const float share = steps - std::floor(steps);
+		const float offset = config.direction_yaw_offsets_degrees[below] * (1.0f - share) +
+		                     config.direction_yaw_offsets_degrees[above] * share;
+		model_camera camera{};
+		camera.pitch_degrees = config.camera_pitch_degrees;
+		camera.px_per_metre = config.px_per_metre;
+		// south shows the bind pose's face (yaw 0); east turns the figure to screen right (+90)
+		camera.yaw_degrees = south_degrees - facing + offset;
+		return camera;
+	}
+
+	void player_model_library::sample_into(const player_model& model, const model_clip_sample& sample,
+	                                       model_pose& out) const
+	{
+		const player_model::clip* clip = sample.clip.empty() ? nullptr : model.find_clip(sample.clip);
+		if (clip == nullptr)
+		{
+			model_pose_sampler::rest_pose(model, out); // the bind pose, or a clip this model lacks
+			return;
+		}
+		model_pose_sampler::sample(model, *clip, sample.time_seconds, sample.loop, out);
+	}
+
+	void player_model_library::sample_instance(const player_model& model, const model_instance& instance)
+	{
+		sample_into(model, instance.pose, m_pose);
+		if (instance.blend_weight < 1.0f)
+		{
+			sample_into(model, instance.blend_from, m_from_pose);
+			model_pose_sampler::blend(m_from_pose, m_pose, instance.blend_weight, m_pose);
+		}
+	}
+
+	std::array<color, max_model_submeshes> player_model_library::tints_for(const player_model& model,
+	                                                                       const model_sex_config& config,
+	                                                                       const model_instance& instance)
+	{
+		// the body takes the skin colour; each underwear piece recolours its near-white texture (one mesh, many
+		// colours); a hair piece the hair colour; anything else (later gear) draws as authored
+		std::array<color, max_model_submeshes> tints{};
+		tints.fill(untinted_color);
+		const std::span<const player_model::submesh> parts = model.submeshes();
+		for (std::size_t index = 0; index < parts.size() && index < max_model_submeshes; ++index)
+		{
+			const std::string& material = parts[index].material;
+			if (material == model_material_skin)
+			{
+				tints[index] = multiplied(config.skin_base, instance.tints.skin);
+			}
+			else if (material == model_material_underwear_top || material == model_material_underwear_bottom)
+			{
+				tints[index] = instance.tints.underwear;
+			}
+			else if (material == model_material_hair)
+			{
+				tints[index] = instance.tints.hair; // the seam for the 3D hair piece: the sprite hair's colour
+			}
+		}
+		return tints;
+	}
+
+	void player_model_library::resolve(std::span<const model_instance> instances, std::vector<model_draw>& draws,
+	                                   std::vector<std::size_t>& sources)
+	{
+		draws.clear();
+		sources.clear();
+		m_head_tops.clear();
+		// every palette lands in m_palettes before any span is taken, so no growth moves one under a draw
+		std::size_t joints = 0;
+		for (const model_instance& instance : instances)
+		{
+			const sex_slot& slot = m_sexes[static_cast<std::size_t>(instance.sex)];
+			joints += slot.model != nullptr && slot.mesh != no_model_mesh ? slot.model->joints().size() : 0;
+		}
+		m_palettes.resize(joints);
+		std::size_t at = 0;
+		for (std::size_t index = 0; index < instances.size(); ++index)
+		{
+			const model_instance& instance = instances[index];
+			const sex_slot& slot = m_sexes[static_cast<std::size_t>(instance.sex)];
+			if (slot.model == nullptr || slot.mesh == no_model_mesh)
+			{
+				continue;
+			}
+			const player_model& model = *slot.model;
+			sample_instance(model, instance);
+			m_sampler.compute_palette(model, m_pose, m_palette_scratch);
+			std::ranges::copy(m_palette_scratch, m_palettes.begin() + static_cast<std::ptrdiff_t>(at));
+			model_draw draw{};
+			draw.mesh = slot.mesh;
+			draw.palette = std::span<const model_math::mat4>(m_palettes).subspan(at, m_palette_scratch.size());
+			draw.camera = camera_for(slot.config, instance.facing_degrees);
+			draw.tints = tints_for(model, slot.config, instance);
+			draw.visible_submeshes = instance.visible_submeshes;
+			at += m_palette_scratch.size();
+			draws.push_back(draw);
+			sources.push_back(index);
+			m_head_tops.push_back(head_top_of(slot, draw.camera));
+		}
+	}
+
+} // namespace hb::client

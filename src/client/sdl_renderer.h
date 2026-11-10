@@ -3,6 +3,7 @@
 #include "grass_bake.h" // the edge intrusion's tunables (HB-0808)
 #include "renderer.h"
 #include "sdl_grass.h"
+#include "sdl_model.h"
 #include "window.h"
 
 #include <array>
@@ -115,6 +116,25 @@ namespace hb::client
 		void end_water(const water_pass& pass) override;
 		[[nodiscard]] bool begin_water_fish() override;
 		void end_water_fish() override;
+		[[nodiscard]] bool models_available() override;
+		[[nodiscard]] model_mesh_id upload_model_mesh(const model_gpu_mesh& mesh) override;
+		[[nodiscard]] std::size_t render_model_cells(std::span<const model_draw> draws,
+		                                             std::span<model_cell> cells) override;
+		[[nodiscard]] const texture* model_atlas(std::size_t page) const override;
+		[[nodiscard]] bool begin_output_capture(std::size_t draw_index, float subject_row, bubble_reveal reveal,
+		                                        bool walk_exempt, float shift_x, float shift_y) override;
+		void nudge_output_capture(float dx, float dy) override;
+		[[nodiscard]] bool output_composite_available() const override { return !m_model_composite_failed; }
+		[[nodiscard]] bool begin_order_stamp() override;
+		void set_order_subject(bool walk_tested, float subject_row) override;
+		void end_order_stamp() override;
+		void end_output_capture() override;
+		[[nodiscard]] bool open_late_layer() override;
+#ifdef DEF_CLAUDE_TESTING
+		[[nodiscard]] model_output_stats last_model_output_stats() const override { return m_model_stats; }
+		[[nodiscard]] bool save_model_showcase(std::span<const model_draw> draws, std::span<model_cell> cells,
+		                                       const std::filesystem::path& output_path, std::size_t& drawn) override;
+#endif
 		[[nodiscard]] bool grass_available() const override;
 		void world_layer_size(int& width, int& height) const override;
 		[[nodiscard]] bool capture_grass_ground() override;
@@ -167,6 +187,9 @@ namespace hb::client
 		void draw_tinted_scaled_screen(const texture& source_texture, const rect& source, float dest_x,
 		                               float dest_y, float dest_width, float dest_height,
 		                               const color& tint) override;
+		void draw_tinted_scaled_blend(const texture& source_texture, const rect& source, float dest_x, float dest_y,
+		                              float dest_width, float dest_height, const color& tint,
+		                              tint_blend blend) override;
 		[[nodiscard]] bool ui_rect_to_pixels(float x, float y, float width, float height,
 		                                     rect& pixels) const override;
 		void draw_at_pixels(const texture& source_texture, const rect& source, const rect& pixels,
@@ -467,6 +490,9 @@ namespace hb::client
 		                  std::uint8_t alpha_mod, bool snap, std::uint32_t blend);
 		// Logs a refused blend once per `flag`; the caller says what the player loses.
 		void warn_blend_unsupported(bool& flag, std::string_view blend_name, std::string_view consequence);
+		// the composed custom blends, made on first use (0 until then)
+		[[nodiscard]] std::uint32_t subtractive_blend();
+		[[nodiscard]] std::uint32_t mark_blend();
 #ifdef DEF_CLAUDE_TESTING
 		// Counts one textured draw and, when `drawn` is not the previous draw's texture, one texture change.
 		void note_texture_draw(const SDL_Texture* drawn);
@@ -647,6 +673,92 @@ namespace hb::client
 #endif
 		[[nodiscard]] bool ensure_grass_targets();
 		[[nodiscard]] sdl_grass* grass_gpu();
+		// The 3D player models (wave 5): the GPU half, made on first ask (nullptr with no GPU device or on D3D12), and
+		// its atlas pages as ordinary SDL textures so a cell draws like any sprite. Declared pages first, so even a
+		// default destruction ends the GPU half (the borrower) before the pages (the owners).
+		[[nodiscard]] sdl_model* model_gpu();
+		// pages until `count` exist (made on demand, kept: a crowd's pages stay for the next crowd); false = refused
+		[[nodiscard]] bool ensure_model_pages(std::size_t count);
+		std::vector<std::unique_ptr<sdl_texture>> m_model_pages; // each page's one owner
+		std::vector<SDL_GPUTexture*> m_model_page_gpu;           // their GPU textures, borrowed by m_model_gpu
+		std::unique_ptr<sdl_model> m_model_gpu;
+		bool m_model_failed = false;
+		// output px per world-target px of the last shown world layer: the next pre-pass renders its cells at it
+		float m_model_output_scale = 1.0f;
+		int m_model_cell_side = model_cell_width;
+		// a page past page 0 no cell used for this long is released, so a crowd's memory comes back when it leaves
+		static constexpr std::chrono::seconds model_page_idle_release{10};
+		std::vector<std::chrono::steady_clock::time_point> m_model_page_used; // per page: the last pre-pass using it
+		// the GPU refused a page: no retry (and no warning) until a release frees memory
+		bool m_model_page_refused = false;
+#ifdef DEF_CLAUDE_TESTING
+		model_output_stats m_model_stats{};
+#endif
+
+		// The output-space composite (begin_output_capture): the held draws, replayed at end_world_layer.
+		struct output_scope
+		{
+			std::size_t draw_index = 0;
+			float subject_row = 0.0f;
+			bool walk_exempt = false;
+			bool walk_reveal = false; // the walk-behind's hidden part shows in the bubble
+			// the body's place below a whole world px (world-target px): every held draw lands there, unsnapped
+			float shift_x = 0.0f;
+			float shift_y = 0.0f;
+			std::array<float, bubble_uniform_floats> bubble{}; // at the world layer's render scale, as the test has it
+		};
+		// (plain arrays: this header keeps SDL's types forward-declared; x, y, w, h each)
+		struct output_draw
+		{
+			SDL_Texture* texture = nullptr;
+			std::array<float, 4> source{};
+			std::array<float, 4> dest{};       // world-target px
+			std::array<std::uint8_t, 4> mod{}; // colour and alpha mod
+			std::uint32_t blend = 0;           // an SDL_BlendMode
+			bool clipped = false;
+			std::array<int, 4> clip{};         // world-target px
+			std::size_t scope = 0;
+		};
+		static constexpr std::uint32_t model_composite_samplers = 5; // sprite, order, occluder, light, bubble mask
+		static constexpr std::size_t model_composite_bindings = 4;   // ours: from t1
+		// stamp map, stamp texel line, modes, extras; then the bubble's lines
+		static constexpr std::size_t model_composite_header_floats = 16;
+		static constexpr std::size_t model_composite_uniform_floats =
+			model_composite_header_floats + bubble_uniform_floats;
+		static constexpr std::size_t shader_float4_floats = 4;
+		static constexpr std::size_t model_composite_cbuffer_lines = 8; // model_composite.hlsl's float4 lines
+		static_assert(model_composite_uniform_floats == model_composite_cbuffer_lines * shader_float4_floats,
+		              "model_composite.hlsl model_composite_params is eight float4 lines");
+		// the order stamp (model_order.hlsl): the sprite at t0, the occluder stamp at t1; texel, row, cut, test
+		static constexpr std::uint32_t model_order_samplers = 2;
+		static constexpr std::size_t model_order_uniform_floats = 8;
+		static constexpr std::size_t model_order_cbuffer_lines = 2;
+		static_assert(model_order_uniform_floats == model_order_cbuffer_lines * shader_float4_floats,
+		              "model_order.hlsl model_order_params is two float4 lines");
+		static constexpr float shader_flag_on = 1.0f;
+		static constexpr float shader_flag_off = 0.0f;
+		// True when this draw was held back for the composite (the caller then draws nothing).
+		[[nodiscard]] bool capture_output_draw(SDL_Texture* native, const SDL_FRect& source, const SDL_FRect& dest);
+		// end_world_layer: the held draws over the upscaled world; `world_rect` is where the view landed (output px).
+		void composite_output_draws(const SDL_FRect& world_rect, float offset_x, float offset_y);
+		[[nodiscard]] SDL_GPURenderState* model_composite_state(std::span<SDL_GPUTexture* const> bound);
+		std::vector<output_scope> m_output_scopes;
+		std::vector<output_draw> m_output_draws;
+		bool m_output_capturing = false;
+		float m_output_nudge_x = 0.0f; // nudge_output_capture, world px
+		float m_output_nudge_y = 0.0f;
+		SDL_GPUShader* m_model_composite_shader = nullptr;
+		SDL_GPURenderState* m_model_composite_state = nullptr;
+		std::array<SDL_GPUTexture*, model_composite_bindings> m_model_composite_bound{};
+		bool m_model_composite_failed = false;
+		// the order stamp: its target, its cut-out state, and whether this frame drew it
+		[[nodiscard]] SDL_GPURenderState* model_order_state(SDL_GPUTexture* occluder);
+		stamp_target m_order;
+		SDL_GPUShader* m_model_order_shader = nullptr;
+		SDL_GPURenderState* m_model_order_state = nullptr;
+		SDL_GPUTexture* m_model_order_bound = nullptr;
+		bool m_order_live = false;
+		bool m_order_occluder_valid = false;
 		// the state for this frame's textures, rebuilt when one changed; nullptr (and the grass latched off) on failure
 		[[nodiscard]] SDL_GPURenderState* grass_state_for(bool high, std::span<SDL_GPUTexture* const> bound);
 		[[nodiscard]] bool begin_late_layer();
