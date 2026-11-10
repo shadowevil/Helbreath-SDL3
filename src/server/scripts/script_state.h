@@ -71,8 +71,8 @@ namespace hb::server::scripts
 		// --- script_state_source ---
 		[[nodiscard]] const nlohmann::json* saved_state(const script_entry& entry,
 		                                                std::uint64_t durable_id) const override;
-		[[nodiscard]] std::optional<entity_modifier_id> saved_modifier(std::uint32_t creature_guid) const override;
-		void modifier_assigned(const script_entry& modifier, std::uint32_t creature_guid) override;
+		[[nodiscard]] std::optional<entity_modifier_id> saved_modifier(std::uint32_t creature_ucid) const override;
+		void modifier_assigned(const script_entry& modifier, std::uint32_t creature_ucid) override;
 
 		// --- writes (sim thread) ---
 		// The periodic and the debounced write, when due: serializes, and hands the changed files to the writer.

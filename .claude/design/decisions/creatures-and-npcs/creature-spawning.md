@@ -18,7 +18,7 @@ the stream: new `entity_stopped` message + `entity::start_rest()` - the server e
 finishes (and on idle/blocked), the client returns the remote to its rest pose, fixing the
 "moonwalk-in-place" gap that had NPCs disabled. Verified by `move_npc_verify.ps1` (8 spawned, aggro +
 chase fired, ~per-tile moves and matching stops) and `client_enter_verify.ps1` (screenshot).
-Adjusted from the plan in `creature-data-and-plan.md`: creature guid range is `0x20000000+` (not `0x10000000`), still disjoint
+Adjusted from the plan in `creature-data-and-plan.md`: creature ucid range is `0x20000000+` (not `0x10000000`), still disjoint
 from players (`1+`) and objects (`0x40000000+`).
 
 **Wander/presence polish + review (2026-06-16).** The wander loop is now: move along the path one tile at
@@ -109,7 +109,7 @@ spawn point, so a wander patch drifted with every restart and a guard saved mid-
 - **The placement.** For each `spawned_creatures` row `world_runtime::pick_boot_tile` asks `pick_spawn_tile` - the
   roll a new spawn uses, with its rules: 12 random tiles of the spawner's rectangle, passable and held by no other
   body (the tile index, so no two creatures share a tile), then the spawner's anchor, then the rings around it out
-  to 4 tiles. `resume_creature` puts the creature there and that tile is its spawn point. Guid, spawner, template,
+  to 4 tiles. `resume_creature` puts the creature there and that tile is its spawn point. Ucid, spawner, template,
   rolled max HP / max MP / defense and the saved HP / MP are kept. The saved x,y place nothing.
 - **Facing.** A spawner with a pinned facing applies it, as a fresh spawn does; any other creature keeps its saved
   facing (a fresh spawn's is random anyway).

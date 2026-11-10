@@ -86,7 +86,7 @@ namespace hb::server
 
 	bool world_runtime::fishing_busy(const client_session& session)
 	{
-		return session.station_locked || session.dialog_object_id != 0 || session.talk_npc_guid != 0;
+		return session.station_locked || session.dialog_object_id != 0 || session.talk_npc_ucid != 0;
 	}
 
 	bool world_runtime::fishing_seq_issued(const client_session& session, std::uint16_t seq)

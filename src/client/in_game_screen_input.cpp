@@ -379,7 +379,7 @@ namespace hb::client
 		{
 			// an open NPC conversation owns Escape: leave it (nothing else is waiting to claim Escape once
 			// the bar is closed - it cancels and does nothing else, see the note below)
-			send_npc_leave_request(m_npc_bar.npc_guid());
+			send_npc_leave_request(m_npc_bar.npc_ucid());
 			m_npc_bar.close();
 			return;
 		}
@@ -455,7 +455,7 @@ namespace hb::client
 
 		// an open shop window locks the player in place until it is closed (like the conversation bar): swallow
 		// world move/attack/face clicks, while the shop window + HUD - handled above - keep working.
-		if (m_shop_npc_guid != 0)
+		if (m_shop_npc_ucid != 0)
 		{
 			return;
 		}

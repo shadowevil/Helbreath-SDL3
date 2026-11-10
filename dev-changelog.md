@@ -15,6 +15,7 @@
 **Changed**
 - World migration `0216_role_name_keys.sql`: role localization keys take the `role.<x>.name` shape and `roles.name_key` is repointed, so the boot key-shape warning is gone (HB-0575).
 - `stage/server/db/world/authoring/object_footprints.json` synced to the live table: 40 types added (1033-1056, 1063-1078, `reviewed: false`) and type 44 updated (HB-0756).
+- `hb_gamedata.spawned_creatures` key column `guid` -> `ucid` through `renamed_from("guid")`, an in-place RENAME COLUMN with no data migration; the gamedata fingerprint and `hb_schema_hash.h` change, so both servers rebuild together (HB-0899).
 - `gen_object_footprints_migration.py` refuses to drop footprint types missing from the JSON (`--drop-type ID` names an intended removal) and tolerates a predecessor with no content hash (HB-0756).
 
 ### Server (login/world)
@@ -44,6 +45,7 @@
 - Lean wire (HB-0336, HB-0565): `world_clock` resync default 2 s -> 45 s (`sky.clock_push_seconds` still configurable; the client eases drift under 2 s and snaps larger drift); `spell_cast_resolved` beats lose the always-0 `variant` byte (11 -> 10 B per beat); `world_rules` drops the unused `shop_buyback_markup_per_mille` (54 -> 50 B) and `shop_rates` its markup - buy-back prices come from the rows' `sale_value`. Client and server ship together.
 - Fishing, mining and wood drop tables roll rarest first through `drop_list_catalog::make_list` / `roll` (one roll code for every drop); a table grants at most one stack (HB-0841).
 - A summon's kill on a creature credits its present, living summoner in full (experience, kill statistics, drops, hooks); a summon's blow, miss or affliction on a player is judged as its summoner's (aggression mark, murder / PK brand) via `summoner_standing_in`; a dead summoner gets neither (HB-0431).
+- Creature and NPC identity `guid` -> `ucid` (Unique Creature Identifier) across the server, the shared protocol (`npc_ucid` on 20 structs; no byte change, `protocol_version` unchanged) and the self-tests: `creature_ucid_base`, `m_next_creature_ucid`, `saved_creature::ucid`, `talk_npc_ucid`, and the runtime `spawned_creatures` column names. HB-0898 item leftovers in the self-tests now say row id (HB-0899).
 
 ### Client
 **Added**
@@ -85,5 +87,6 @@
 - `db_snapshot.py` restore refuses `hb_verify_*` names the sweep cannot drop (HB-0599).
 - Footprint editor seed loader names the missing column instead of a bare ValueError (HB-0345).
 - `creature_drops.md` sect. 4.3: the drop-list entry chance is the 1999 valuable-drop gate (HB-0847).
+- Client NPC identity members follow the `ucid` rename (`m_*_npc_ucid`, `npc_dialogue_bar::npc_ucid()`); `coding_standards/formatting-and-naming.md` gains the identity-name rule (id / uiid / ucid / guid); creature decision docs say ucid, item docs say row_id (HB-0899).
 
 Summary: The open-ticket sweep: decisions recorded on 36 tickets, agent bridge and dev tooling fixes, and the worktree workflow. (2026-11-08)

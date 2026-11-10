@@ -48,7 +48,7 @@ namespace hb::server
 		constexpr int exploit_casts = 40; // both fish equally weighted: every one rolling golden is 2^-40
 		constexpr std::uint16_t seq_max = 0xFFFF;
 		constexpr std::uint32_t unknown_owner_id = 0x7F00071F; // a player the viewer does not know
-		constexpr int busy_npc_guid = 1;
+		constexpr int busy_npc_ucid = 1;
 		constexpr double almost_bite = 1.99; // three chance ticks (0.5, 1.0, 1.5 s) and before any first bite
 		constexpr int ticks_before_bite = 3;
 		constexpr double near_cap = 98.9;
@@ -736,10 +736,10 @@ namespace hb::server
 		cast();
 		const bool station_dropped = mark_of(player) == mark && !player.fishing.has_value();
 		player.station_locked = false;
-		player.talk_npc_guid = busy_npc_guid;
+		player.talk_npc_ucid = busy_npc_ucid;
 		cast();
 		const bool npc_dropped = mark_of(player) == mark && !player.fishing.has_value();
-		player.talk_npc_guid = 0;
+		player.talk_npc_ucid = 0;
 		check(station_dropped && npc_dropped,
 		      "fishing: a cast with a station or an NPC conversation open is dropped without a word");
 		cast_at(rod_row_id, water->stand.x, water->stand.y); // refused: land
@@ -751,10 +751,10 @@ namespace hb::server
 		      "fishing: a refused cast starts the flood guard too");
 		// A window opening AFTER the cast reels the line in: on the tick, and at a strike.
 		cast();
-		player.talk_npc_guid = busy_npc_guid;
+		player.talk_npc_ucid = busy_npc_ucid;
 		mark = mark_of(player);
 		sim.step_fishing(clock);
-		player.talk_npc_guid = 0;
+		player.talk_npc_ucid = 0;
 		const bool talk_reeled = ended_as(states_since(player, mark), net::fishing_line_state::cancelled,
 		                                  net::fishing_end_reason::interrupted);
 		cast();
@@ -914,7 +914,7 @@ namespace hb::server
 			                    });
 		check(fish_row_ids.size() == static_cast<std::size_t>(catches_in_a_row) && row_ids_unique && row_ids_minted &&
 		          one_insert_each,
-		      std::format("fishing: {} catches in a row mint {} distinct guids from the shared allocator, each queued "
+		      std::format("fishing: {} catches in a row mint {} distinct row ids from the shared allocator, each queued "
 		                  "as one atomic unit with its player_items insert",
 		                  catches_in_a_row, fish_row_ids.size()));
 

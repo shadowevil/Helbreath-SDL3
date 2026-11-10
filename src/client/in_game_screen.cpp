@@ -117,45 +117,45 @@ namespace hb::client
 		m_dialogs.open(dialog_id::entering); // the "entering the world" popup, shown until we spawn (or entry fails)
 		m_networked = true;        // connected play: predicted steps are validated by the world server
 		// Conversation bar buttons go to the wire senders; shop and spell-shop offerings open their window.
-		m_npc_bar.m_on_offering = [this](std::uint32_t guid, std::uint32_t id)
+		m_npc_bar.m_on_offering = [this](std::uint32_t ucid, std::uint32_t id)
 		{
-			const game::offering_kind kind = offering_kind_of(guid, id);
+			const game::offering_kind kind = offering_kind_of(ucid, id);
 			if (kind == game::offering_kind::shop)
 			{
-				send_shop_open_request(guid, id);
+				send_shop_open_request(ucid, id);
 				return;
 			}
 			if (kind == game::offering_kind::spell_shop)
 			{
-				send_spell_shop_open_request(guid, id);
+				send_spell_shop_open_request(ucid, id);
 				return;
 			}
 			if (kind == game::offering_kind::warehouse)
 			{
-				send_warehouse_open_request(guid, id); // HB-0896: the window opens on the server's warehouse_open
+				send_warehouse_open_request(ucid, id); // HB-0896: the window opens on the server's warehouse_open
 				return;
 			}
 			if (kind == game::offering_kind::citizenship)
 			{
-				ask_citizenship(guid, id);
+				ask_citizenship(ucid, id);
 				return;
 			}
 			if (kind == game::offering_kind::engagement)
 			{
-				ask_engagement(guid, id);
+				ask_engagement(ucid, id);
 				return;
 			}
 			if (kind == game::offering_kind::path_choice)
 			{
-				open_path_choice(guid); // HB-0629: the window opens from the cache; the server sends nothing
+				open_path_choice(ucid); // HB-0629: the window opens from the cache; the server sends nothing
 				return;
 			}
 			if (kind == game::offering_kind::profession_trainer)
 			{
-				ask_profession_learn(guid, id); // HB-0645: a confirm naming the cost, then profession_learn_request
+				ask_profession_learn(ucid, id); // HB-0645: a confirm naming the cost, then profession_learn_request
 				return;
 			}
-			send_npc_offering_request(guid, id);
+			send_npc_offering_request(ucid, id);
 		};
 		// HB-0515: the citizenship offering shows only to a Traveler at the level cap (the server re-checks)
 		m_npc_bar.m_offering_shown = [this](const hb::shared::net::npc_offering_row& offering)
@@ -183,9 +183,9 @@ namespace hb::client
 			       m_vitals.level >= game::traveler_level_cap;
 		};
 		m_npc_bar.m_is_combatant = [this]() { return m_player.get_engagement() == game::engagement::combatant; };
-		m_npc_bar.m_on_choice = [this](std::uint32_t guid, std::uint32_t id)
-		{ send_npc_choice_request(guid, id); };
-		m_npc_bar.m_on_leave = [this](std::uint32_t guid) { send_npc_leave_request(guid); };
+		m_npc_bar.m_on_choice = [this](std::uint32_t ucid, std::uint32_t id)
+		{ send_npc_choice_request(ucid, id); };
+		m_npc_bar.m_on_leave = [this](std::uint32_t ucid) { send_npc_leave_request(ucid); };
 		// HB-0618: a modal opening takes the pointer from the layers outside the manager too
 		m_dialogs.set_on_modal_opened([this]()
 		                              {
@@ -609,7 +609,7 @@ namespace hb::client
 		m_pets.clear();
 		m_ground_items.clear();
 		m_tap_marker.clear(); // its rings lay on the map just left (HB-0400)
-		// Queued intents are anchored to guids on the map just left; abandon them (the "talk survives a warp" bug).
+		// Queued intents are anchored to ucids on the map just left; abandon them (the "talk survives a warp" bug).
 		m_pending_interact_id = 0;
 		set_pending_object_use(0, pending_use_map_left);
 		m_strike_object_id = 0; // HB-0645: and any resource strike
@@ -1399,7 +1399,7 @@ namespace hb::client
 		                         code == notice_code::inventory_full || code == notice_code::cannot_afford ||
 		                         code == notice_code::not_enough_currency || code == notice_code::item_gone ||
 		                         code == notice_code::shop_wrong_faction;
-		if (buy_refusal && m_shop_npc_guid != 0 && !m_pending_purchases.empty())
+		if (buy_refusal && m_shop_npc_ucid != 0 && !m_pending_purchases.empty())
 		{
 			m_pending_purchases.erase(m_pending_purchases.begin());
 		}
@@ -1941,10 +1941,10 @@ namespace hb::client
 			shop->set_rates(m_shop_rates);
 			shop->set_skip_sell_confirm(m_context.game.shop_skip_sell_confirm);
 		}
-		else if (m_shop_npc_guid != 0)
+		else if (m_shop_npc_ucid != 0)
 		{
-			// The user closed the shop window: leave the keeper. Server ends clear the guid first.
-			send_npc_leave_request(m_shop_npc_guid);
+			// The user closed the shop window: leave the keeper. Server ends clear the ucid first.
+			send_npc_leave_request(m_shop_npc_ucid);
 			clear_shop_state();
 		}
 		// HB-0896: the warehouse follows the shop - the live sex for the icons; a window the user closed leaves the keeper
@@ -1959,21 +1959,21 @@ namespace hb::client
 			}
 			m_bag_was_open_for_warehouse = bag != nullptr;
 		}
-		else if (m_warehouse_npc_guid != 0)
+		else if (m_warehouse_npc_ucid != 0)
 		{
-			send_npc_leave_request(m_warehouse_npc_guid);
+			send_npc_leave_request(m_warehouse_npc_ucid);
 			close_warehouse();
 		}
-		// HB-0629: the path window closed (the X, Escape, or a result): leave the NPC. Server ends clear the guid first.
-		if (m_path_npc_guid != 0 && !m_dialogs.is_open(dialog_id::path_choice))
+		// HB-0629: the path window closed (the X, Escape, or a result): leave the NPC. Server ends clear the ucid first.
+		if (m_path_npc_ucid != 0 && !m_dialogs.is_open(dialog_id::path_choice))
 		{
-			send_npc_leave_request(m_path_npc_guid);
-			m_path_npc_guid = 0;
+			send_npc_leave_request(m_path_npc_ucid);
+			m_path_npc_ucid = 0;
 		}
 		// The user closed a studying book: leave the teacher (magic-shop.md 5c.1).
-		if (m_spell_shop_npc_guid != 0 && !m_dialogs.is_open(dialog_id::spell_book))
+		if (m_spell_shop_npc_ucid != 0 && !m_dialogs.is_open(dialog_id::spell_book))
 		{
-			send_npc_leave_request(m_spell_shop_npc_guid);
+			send_npc_leave_request(m_spell_shop_npc_ucid);
 			end_spell_study(true);
 		}
 		// Reconcile the minimap's open state with the setting; the single place the toggle takes effect.

@@ -122,11 +122,11 @@ namespace hb::server
 
 		constexpr int field_half = 3;
 		constexpr int slime_id = 1;
-		constexpr std::uint32_t life_guid = creature_guid_base + 39'901;
-		constexpr std::uint32_t pet_guid = creature_guid_base + 39'902;
-		constexpr std::uint32_t corpse_guid = creature_guid_base + 39'903;
-		constexpr std::uint32_t regen_guid = creature_guid_base + 39'904;
-		constexpr std::uint32_t dismissed_guid = creature_guid_base + 39'905;
+		constexpr std::uint32_t life_ucid = creature_ucid_base + 39'901;
+		constexpr std::uint32_t pet_ucid = creature_ucid_base + 39'902;
+		constexpr std::uint32_t corpse_ucid = creature_ucid_base + 39'903;
+		constexpr std::uint32_t regen_ucid = creature_ucid_base + 39'904;
+		constexpr std::uint32_t dismissed_ucid = creature_ucid_base + 39'905;
 		constexpr std::int64_t summoner_character = 39'901;
 		constexpr int spot_offset = 2;
 		constexpr int regen_edit = 4;
@@ -170,9 +170,9 @@ namespace hb::server
 
 		// creature_after_spawn: add_npc, with the spawn kind.
 		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_after_spawn)));
-		npc& life = sim.add_npc(self_test_creature(life_guid, map_id, centre.x, centre.y), now, spawn_kind::respawn);
+		npc& life = sim.add_npc(self_test_creature(life_ucid, map_id, centre.x, centre.y), now, spawn_kind::respawn);
 		const std::optional<sc::probe_call> spawned = last(sc::hook_id::creature_after_spawn);
-		check(spawned.has_value() && spawned->subject == life_guid &&
+		check(spawned.has_value() && spawned->subject == life_ucid &&
 		          spawned->cause == static_cast<std::int64_t>(sc::spawn_cause::respawn),
 		      "hooks (creature life): creature_after_spawn fires in add_npc with its spawn kind");
 
@@ -184,7 +184,7 @@ namespace hb::server
 		}
 		sim.wake_creature(life, now, sc::wake_cause::struck);
 		const std::optional<sc::probe_call> woke = last(sc::hook_id::creature_after_wake);
-		check(woke.has_value() && woke->subject == life_guid &&
+		check(woke.has_value() && woke->subject == life_ucid &&
 		          woke->cause == static_cast<std::int64_t>(sc::wake_cause::struck),
 		      "hooks (creature life): creature_after_wake fires as it starts to simulate, with its cause");
 
@@ -192,12 +192,12 @@ namespace hb::server
 		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_after_reload)));
 		sim.on_content_reloaded(content_group::creatures);
 		check(calls_of(journal, sc::hook_id::creature_after_reload).size() == one_creature &&
-		          last(sc::hook_id::creature_after_reload)->subject == life_guid,
+		          last(sc::hook_id::creature_after_reload)->subject == life_ucid,
 		      "hooks (creature life): creature_after_reload fires for the live creature after a creatures reload");
 
 		// creature_on_regen, the HP heal line: the amount a script sets is what heals; 0 heals nothing; an end_chain
 		// with no edit heals the base amount up to its max HP (end_chain changes nothing in the game).
-		npc regen_row = self_test_creature(regen_guid, map_id, centre.x + spot_offset, centre.y);
+		npc regen_row = self_test_creature(regen_ucid, map_id, centre.x + spot_offset, centre.y);
 		regen_row.regen_percent = regen_percent;
 		regen_row.regen_tick_ms = regen_tick_ms;
 		npc& healing = sim.add_npc(std::move(regen_row), now);
@@ -259,20 +259,20 @@ namespace hb::server
 		// creature_before_despawn: remove_npc with its reason, before the instances go.
 		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_before_despawn)));
 		const std::size_t destroyed_before = journal.destroyed;
-		sim.remove_npc(life_guid, sc::despawn_reason::summon_expired);
+		sim.remove_npc(life_ucid, sc::despawn_reason::summon_expired);
 		const std::optional<sc::probe_call> gone = last(sc::hook_id::creature_before_despawn);
-		check(gone.has_value() && gone->subject == life_guid &&
+		check(gone.has_value() && gone->subject == life_ucid &&
 		          gone->cause == static_cast<std::int64_t>(sc::despawn_reason::summon_expired) &&
 		          journal.destroyed == destroyed_before + 1,
 		      "hooks (creature life): creature_before_despawn fires in remove_npc with its reason, then the instance "
 		      "goes");
 
 		// The reaping passes both reasons: a summon past its lifetime, and a corpse past its linger.
-		npc pet = self_test_creature(pet_guid, map_id, centre.x - spot_offset, centre.y);
+		npc pet = self_test_creature(pet_ucid, map_id, centre.x - spot_offset, centre.y);
 		pet.summoner_character_id = summoner_character;
 		pet.expires_at_seconds = now - past_due;
 		sim.add_npc(std::move(pet), now);
-		npc corpse_row = self_test_creature(corpse_guid, map_id, centre.x, centre.y + spot_offset);
+		npc corpse_row = self_test_creature(corpse_ucid, map_id, centre.x, centre.y + spot_offset);
 		corpse_row.random_spawn = true; // never persisted: the reaping writes no row
 		npc& corpse = sim.add_npc(std::move(corpse_row), now);
 		sim.kill_creature(corpse, now);
@@ -281,14 +281,14 @@ namespace hb::server
 		sim.reap_dead_creatures(reaped_at); // the corpse goes; the expired summon is laid dead
 		sim.reap_dead_creatures(reaped_at + sim.m_combat.corpse_linger_seconds + past_due); // and its corpse goes
 		const std::vector<sc::probe_call> reaped = calls_of(journal, sc::hook_id::creature_before_despawn);
-		const auto reason_of = [&reaped](std::uint64_t guid)
+		const auto reason_of = [&reaped](std::uint64_t ucid)
 		{
 			const auto found = std::find_if(reaped.begin(), reaped.end(),
-			                                [guid](const sc::probe_call& call) { return call.subject == guid; });
+			                                [ucid](const sc::probe_call& call) { return call.subject == ucid; });
 			return found != reaped.end() ? found->cause : sc::probe_absent;
 		};
-		check(reason_of(pet_guid) == static_cast<std::int64_t>(sc::despawn_reason::summon_expired) &&
-		          reason_of(corpse_guid) == static_cast<std::int64_t>(sc::despawn_reason::corpse_reaped),
+		check(reason_of(pet_ucid) == static_cast<std::int64_t>(sc::despawn_reason::summon_expired) &&
+		          reason_of(corpse_ucid) == static_cast<std::int64_t>(sc::despawn_reason::corpse_reaped),
 		      "hooks (creature life): the reaping despawns an expired summon and a lingering corpse with their reasons");
 
 		// A dismissed summon dies without a kill: no creature_before_death (so no death spell), no creature_on_death;
@@ -300,7 +300,7 @@ namespace hb::server
 		dismissal.spell_to = death_spell != nullptr ? death_spell->id : 0;
 		dismissal.rule_to = sc::spell_hits::everyone;
 		install(dismissal);
-		npc dismissed_row = self_test_creature(dismissed_guid, map_id, centre.x + spot_offset, centre.y + spot_offset);
+		npc dismissed_row = self_test_creature(dismissed_ucid, map_id, centre.x + spot_offset, centre.y + spot_offset);
 		dismissed_row.summoner_character_id = summoner_character;
 		dismissed_row.max_mp = pool;
 		dismissed_row.current_mp = pool;
@@ -311,7 +311,7 @@ namespace hb::server
 		const std::optional<sc::probe_call> left = last(sc::hook_id::creature_before_despawn);
 		check(death_spell != nullptr && calls_of(journal, sc::hook_id::creature_before_death).empty() &&
 		          calls_of(journal, sc::hook_id::creature_on_death).empty() &&
-		          sim.m_pending_casts.size() == casts_before && left.has_value() && left->subject == dismissed_guid &&
+		          sim.m_pending_casts.size() == casts_before && left.has_value() && left->subject == dismissed_ucid &&
 		          left->cause == static_cast<std::int64_t>(sc::despawn_reason::summon_owner_left),
 		      "hooks (creature life): a dismissed summon fires no death hook and casts no death spell; its despawn "
 		      "names summon_owner_left");
@@ -325,7 +325,7 @@ namespace hb::server
 
 		constexpr int field_half = 6;
 		constexpr int slime_id = 1;
-		constexpr std::uint32_t hunter_guid = creature_guid_base + 39'911;
+		constexpr std::uint32_t hunter_ucid = creature_ucid_base + 39'911;
 		constexpr std::uint32_t near_id = 3991;
 		constexpr std::uint32_t far_id = 3992;
 		constexpr std::int64_t near_character = 39'911;
@@ -361,7 +361,7 @@ namespace hb::server
 		sim.m_now_seconds = now;
 		sim.m_npcs.reserve(1);
 		sim.m_clients.reserve(2); // held by reference below
-		npc hunter_row = self_test_creature(hunter_guid, field->identity.id, centre.x, centre.y);
+		npc hunter_row = self_test_creature(hunter_ucid, field->identity.id, centre.x, centre.y);
 		hunter_row.spawn_x = centre.x;
 		hunter_row.spawn_y = centre.y;
 		hunter_row.entity.set_faction(game::faction::enemy);
@@ -603,11 +603,11 @@ namespace hb::server
 
 		constexpr int field_half = 3;
 		constexpr int slime_id = 1;
-		constexpr std::uint32_t victim_guid = creature_guid_base + 39'921;
-		constexpr std::uint32_t second_guid = creature_guid_base + 39'922;
-		constexpr std::uint32_t third_guid = creature_guid_base + 39'923;
-		constexpr std::uint32_t fourth_guid = creature_guid_base + 39'924;
-		constexpr std::uint32_t striker_guid = creature_guid_base + 39'925;
+		constexpr std::uint32_t victim_ucid = creature_ucid_base + 39'921;
+		constexpr std::uint32_t second_ucid = creature_ucid_base + 39'922;
+		constexpr std::uint32_t third_ucid = creature_ucid_base + 39'923;
+		constexpr std::uint32_t fourth_ucid = creature_ucid_base + 39'924;
+		constexpr std::uint32_t striker_ucid = creature_ucid_base + 39'925;
 		constexpr std::size_t creature_count = 5; // one victim per kill, and a striker
 		constexpr std::uint32_t player_id = 3993;
 		constexpr std::int64_t player_character = 39'921;
@@ -643,12 +643,12 @@ namespace hb::server
 		sim.m_clients.reserve(1);
 		// A fresh victim on the centre tile (the last one's corpse holds none), hearing whatever is installed.
 		npc* victim = nullptr;
-		const auto fresh = [&sim, &victim, &field, centre, now](std::uint32_t guid)
+		const auto fresh = [&sim, &victim, &field, centre, now](std::uint32_t ucid)
 		{
-			victim = &sim.add_npc(self_test_creature(guid, field->identity.id, centre.x, centre.y), now);
+			victim = &sim.add_npc(self_test_creature(ucid, field->identity.id, centre.x, centre.y), now);
 			victim->entity.set_faction(game::faction::enemy);
 		};
-		fresh(victim_guid);
+		fresh(victim_ucid);
 		client_session& player =
 			sim.self_test_enter_player(player_id, player_character, field->identity, centre.x + 1, centre.y);
 		player.max_hp = pool_hp;
@@ -702,7 +702,7 @@ namespace hb::server
 		const std::vector<sc::probe_call> incoming = calls_of(journal, sc::hook_id::creature_on_hit);
 		check(cut_blow.damage == incoming_edit && victim->current_hp == pool_hp - incoming_edit && incoming.size() == 1 &&
 		          incoming.front().base == blow && incoming.front().other == player_id &&
-		          incoming.front().subject == victim_guid &&
+		          incoming.front().subject == victim_ucid &&
 		          incoming.front().cause == static_cast<std::int64_t>(sc::delivery_kind::melee),
 		      "hooks (combat): creature_on_hit's damage is the damage landed and shown, with its inputs");
 
@@ -733,7 +733,7 @@ namespace hb::server
 		const health_outcome buffed = strike(blow);
 		const bool order = journal.calls.size() == 2 && journal.calls[0].hook == sc::hook_id::player_on_attack &&
 		                   journal.calls[1].hook == sc::hook_id::creature_on_hit &&
-		                   journal.calls[0].subject == player_id && journal.calls[0].other == victim_guid &&
+		                   journal.calls[0].subject == player_id && journal.calls[0].other == victim_ucid &&
 		                   journal.calls[1].base == blow + dealing_add;
 		check(buffed.damage == blow + dealing_add && order,
 		      "hooks (combat): player_on_attack buffs the blow, and the victim's creature_on_hit runs after it");
@@ -766,7 +766,7 @@ namespace hb::server
 		      "hooks (combat): creature_before_retaliate's true turns a creature that would not on its attacker");
 
 		// creature_attack_dodged: a creature heading home evades a striker outside its spawn leash.
-		npc striker_row = self_test_creature(striker_guid, field->identity.id, centre.x - striker_gap, centre.y);
+		npc striker_row = self_test_creature(striker_ucid, field->identity.id, centre.x - striker_gap, centre.y);
 		striker_row.entity.set_faction(game::faction::enemy);
 		npc& striker = sim.add_npc(std::move(striker_row), now);
 		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_attack_dodged)), std::nullopt);
@@ -784,7 +784,7 @@ namespace hb::server
 		victim->evade_logged_ids.clear();
 		const std::optional<sc::probe_call> dodged = last_of(journal, sc::hook_id::creature_attack_dodged);
 		check(evaded.damage == 0 && victim->current_hp == pool_hp && dodged.has_value() &&
-		          dodged->subject == striker_guid && dodged->other == victim_guid,
+		          dodged->subject == striker_ucid && dodged->other == victim_ucid,
 		      "hooks (combat): creature_attack_dodged tells the striker its victim evaded");
 
 		// THE KILL: creature_on_death on the creature's table (its experience as it leaves it), then player_after_kill
@@ -801,8 +801,8 @@ namespace hb::server
 		const std::vector<sc::probe_call> kills = calls_of(journal, sc::hook_id::player_after_kill);
 		check(victim->dead && deaths_on.size() == 1 && kills.size() == 1 && kills.front().script == "probe_world" &&
 		          deaths_on.front().base == static_cast<std::int64_t>(award) &&
-		          deaths_on.front().other == player_id && deaths_on.front().subject == victim_guid &&
-		          kills.front().subject == player_id && kills.front().other == victim_guid &&
+		          deaths_on.front().other == player_id && deaths_on.front().subject == victim_ucid &&
+		          kills.front().subject == player_id && kills.front().other == victim_ucid &&
 		          kills.front().kind == slime_id &&
 		          first_index(journal, sc::hook_id::creature_on_death) <
 		              first_index(journal, sc::hook_id::player_after_kill) &&
@@ -812,7 +812,7 @@ namespace hb::server
 		                  player.experience - experience_before));
 		sc::probe_config none_credited = probe_on(journal, sc::hook_bit(sc::hook_id::creature_on_death));
 		none_credited.amount_to = static_cast<std::int64_t>(no_credit);
-		fresh(second_guid);
+		fresh(second_ucid);
 		install(none_credited, probe_on(journal, sc::hook_bit(sc::hook_id::player_after_kill)));
 		refresh();
 		const std::uint64_t experience_held = player.experience;
@@ -824,7 +824,7 @@ namespace hb::server
 		// and the world's player_after_kill (another table) is still heard.
 		sc::probe_config ended = probe_on(journal, sc::hook_bit(sc::hook_id::creature_on_death));
 		ended.flow = sc::hook_flow::end_chain;
-		fresh(third_guid);
+		fresh(third_ucid);
 		install(ended, probe_on(journal, sc::hook_bit(sc::hook_id::player_after_kill)));
 		refresh();
 		const std::uint64_t experience_ended = player.experience;
@@ -841,7 +841,7 @@ namespace hb::server
 		sc::probe_config blast = probe_on(journal, sc::hook_bit(sc::hook_id::creature_before_death) | hit_then_turn);
 		blast.spell_to = spell->id;
 		blast.rule_to = sc::spell_hits::everyone;
-		fresh(fourth_guid);
+		fresh(fourth_ucid);
 		install(blast, std::nullopt);
 		refresh();
 		victim->max_mp = ample_mana;
@@ -851,7 +851,7 @@ namespace hb::server
 		const std::optional<sc::probe_call> died = last_of(journal, sc::hook_id::creature_before_death);
 		const std::optional<sc::probe_call> last_hit = last_of(journal, sc::hook_id::creature_after_hit);
 		const bool blasted = sim.m_pending_casts.size() == casts_before + 1 &&
-		                     sim.m_pending_casts.back().caster_id == fourth_guid &&
+		                     sim.m_pending_casts.back().caster_id == fourth_ucid &&
 		                     sim.m_pending_casts.back().target_rule == cast_target_rule::everyone;
 		check(died.has_value() && died->other == player_id && blasted && victim->dead &&
 		          victim->current_mp == ample_mana - spell->mana_cost && last_hit.has_value() && last_hit->killed &&
@@ -868,7 +868,7 @@ namespace hb::server
 			sim.apply_health_delta(player, -small_blow, struck_by(*victim), nullptr, now, damage_delivery::melee);
 		const std::vector<sc::probe_call> taken = calls_of(journal, sc::hook_id::player_on_hit);
 		check(shielded.damage == taking_edit && player.current_hp == pool_hp - taking_edit && taken.size() == 1 &&
-		          taken.front().subject == player_id && taken.front().other == fourth_guid &&
+		          taken.front().subject == player_id && taken.front().other == fourth_ucid &&
 		          by_script("probe_world") == 1,
 		      "hooks (combat): player_on_hit's damage is what the player loses");
 		install(std::nullopt, probe_on(journal, sc::hook_bit(sc::hook_id::player_before_death)));
@@ -876,7 +876,7 @@ namespace hb::server
 			sim.apply_health_delta(player, -pool_hp, struck_by(*victim), nullptr, now, damage_delivery::melee));
 		const std::vector<sc::probe_call> deaths = calls_of(journal, sc::hook_id::player_before_death);
 		check(player.dead && deaths.size() == 1 && deaths.front().subject == player_id &&
-		          deaths.front().other == fourth_guid,
+		          deaths.front().other == fourth_ucid,
 		      "hooks (combat): player_before_death fires once before kill_player with its killer");
 		return check.ok();
 	}
@@ -1268,9 +1268,9 @@ namespace hb::server
 
 		constexpr int field_half = 4;
 		constexpr int slime_id = 1;
-		constexpr std::uint32_t inert_guid = creature_guid_base + 39'951;
-		constexpr std::uint32_t plain_guid = creature_guid_base + 39'952;
-		constexpr std::uint32_t lined_guid = creature_guid_base + 39'953;
+		constexpr std::uint32_t inert_ucid = creature_ucid_base + 39'951;
+		constexpr std::uint32_t plain_ucid = creature_ucid_base + 39'952;
+		constexpr std::uint32_t lined_ucid = creature_ucid_base + 39'953;
 		constexpr std::uint32_t player_id = 3995;
 		constexpr std::int64_t player_character = 39'951;
 		constexpr std::uint64_t held_row_id = 399'501;
@@ -1328,8 +1328,8 @@ namespace hb::server
 		registry.add(sc::make_probe(sc::map_script_id::probe_first, "probe_inert_map", inert));
 		sim.m_scripts.self_test_replace_registry(std::move(registry));
 		npc& inert_creature =
-			sim.add_npc(self_test_creature(inert_guid, map_id, centre.x, centre.y), now, spawn_kind::respawn);
-		npc plain_row = self_test_creature(plain_guid, map_id, centre.x + spot_offset, centre.y);
+			sim.add_npc(self_test_creature(inert_ucid, map_id, centre.x, centre.y), now, spawn_kind::respawn);
+		npc plain_row = self_test_creature(plain_ucid, map_id, centre.x + spot_offset, centre.y);
 		plain_row.creature_id = rig.creatures.template_of(slime_id)->id + 1; // no script names it
 		npc& plain_creature = sim.add_npc(std::move(plain_row), now, spawn_kind::respawn);
 		plain_creature.creature_id = slime_id; // the same template from here on, with no table
@@ -1406,7 +1406,7 @@ namespace hb::server
 		titled.add(sc::make_probe(sc::entity_script_id::probe_first, "probe_lined", std::move(lined)));
 		sim.m_scripts.self_test_replace_registry(std::move(titled));
 		const npc& line_carrier =
-			sim.add_npc(self_test_creature(lined_guid, map_id, centre.x, centre.y + spot_offset), now);
+			sim.add_npc(self_test_creature(lined_ucid, map_id, centre.x, centre.y + spot_offset), now);
 		const bool line_set =
 			sim.m_script_text.line_of(line_carrier.entity.id(), net::subtitle_slot::entity).subtitle_id != 0;
 		sim.m_scripts.registry().find(sc::entity_script_id::probe_first)->record_fault("dropped by the self-test");

@@ -345,7 +345,7 @@ namespace hb::client
 		// The teacher's NAME is server-authored content: it resolves through the content cache and shows RAW on a
 		// miss. Only the frame of the sentence is ours, in lang.json.
 		std::string teacher;
-		if (const auto remote = m_remote_entities.find(m_spell_shop_npc_guid); remote != m_remote_entities.end())
+		if (const auto remote = m_remote_entities.find(m_spell_shop_npc_ucid); remote != m_remote_entities.end())
 		{
 			if (const hb::shared::net::creature_cache_row* creature = m_context.content.creature_of(remote->second.creature_id);
 			    creature != nullptr)
@@ -362,21 +362,21 @@ namespace hb::client
 
 	void in_game_screen::begin_spell_study(const hb::shared::net::spell_shop_open& open)
 	{
-		// One shop at a time: clear the guid first so the close does not read as a leave.
-		if (m_shop_npc_guid != 0)
+		// One shop at a time: clear the ucid first so the close does not read as a leave.
+		if (m_shop_npc_ucid != 0)
 		{
-			m_shop_npc_guid = 0;
+			m_shop_npc_ucid = 0;
 			m_shop_stock.clear();
 			m_shop_sold.clear();
 			m_dialogs.close_by_id(dialog_id::shop_confirm);
 			m_dialogs.close_by_id(dialog_id::shop);
 		}
-		const bool already_studying = m_spell_shop_npc_guid != 0;
-		m_spell_shop_npc_guid = open.npc_guid;
+		const bool already_studying = m_spell_shop_npc_ucid != 0;
+		m_spell_shop_npc_ucid = open.npc_ucid;
 		m_spell_shop_rows.assign(open.spells.begin(), open.spells.end());
 		// the study REPLACES the conversation bar, as the item shop's window does (spell_shop_open sends no
 		// npc_interact_end, so closing the bar is the client's job)
-		if (m_npc_bar.active() && m_npc_bar.npc_guid() == open.npc_guid)
+		if (m_npc_bar.active() && m_npc_bar.npc_ucid() == open.npc_ucid)
 		{
 			m_npc_bar.close();
 		}
@@ -390,12 +390,12 @@ namespace hb::client
 		}
 		// Mint the book studying; open() replaces an open instance in place.
 		m_dialogs.open(dialog_id::spell_book);
-		hb::log::info("spell shop: studying with npc {} (shop {}, {} spell(s), book {})", open.npc_guid,
+		hb::log::info("spell shop: studying with npc {} (shop {}, {} spell(s), book {})", open.npc_ucid,
 		              open.spell_shop_id, open.spells.size(), m_study_opened_book ? "opened" : "switched");
 #ifdef DEF_CLAUDE_TESTING
 		journal_record(journal_channel::state_player, "spell_study_opened", [&](journal_fields& fields)
 		{
-			fields.add("npc", open.npc_guid)
+			fields.add("npc", open.npc_ucid)
 				.add("shop", open.spell_shop_id)
 				.add("spells", open.spells.size())
 				.add("opened_book", static_cast<int>(m_study_opened_book));
@@ -405,13 +405,13 @@ namespace hb::client
 
 	void in_game_screen::end_spell_study(bool book_already_closed)
 	{
-		if (m_spell_shop_npc_guid == 0)
+		if (m_spell_shop_npc_ucid == 0)
 		{
 			return;
 		}
-		const std::uint32_t teacher = m_spell_shop_npc_guid;
+		const std::uint32_t teacher = m_spell_shop_npc_ucid;
 		// cleared FIRST: the book factory reads it, so the re-mint below comes back in NORMAL mode
-		m_spell_shop_npc_guid = 0;
+		m_spell_shop_npc_ucid = 0;
 		m_spell_shop_rows.clear();
 		// The pending learn id is kept: a refusal can arrive after npc_interact_end.
 		m_dialogs.close_by_id(dialog_id::shop_confirm);
@@ -438,26 +438,26 @@ namespace hb::client
 #endif
 	}
 
-	void in_game_screen::send_spell_shop_open_request(std::uint32_t npc_guid, std::uint32_t offering_id)
+	void in_game_screen::send_spell_shop_open_request(std::uint32_t npc_ucid, std::uint32_t offering_id)
 	{
 		if (!m_networked)
 		{
 			return; // spell shops are server-run; a local test has no server to answer
 		}
 		hb::shared::net::spell_shop_open_request request;
-		request.npc_guid = npc_guid;
+		request.npc_ucid = npc_ucid;
 		request.offering_id = offering_id;
 		m_connection.queue(request.serialize());
 	}
 
 	void in_game_screen::send_spell_learn_request(std::uint16_t spell_id)
 	{
-		if (!m_networked || m_spell_shop_npc_guid == 0 || spell_id == 0)
+		if (!m_networked || m_spell_shop_npc_ucid == 0 || spell_id == 0)
 		{
 			return; // the study ended under an open confirm (or a fixture row): nothing to ask anyone
 		}
 		hb::shared::net::spell_learn_request request;
-		request.npc_guid = m_spell_shop_npc_guid;
+		request.npc_ucid = m_spell_shop_npc_ucid;
 		request.spell_id = spell_id;
 		m_connection.queue(request.serialize());
 		m_pending_learn_spell_id = spell_id;
@@ -465,7 +465,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		journal_record(journal_channel::state_player, "spell_learn_requested", [&](journal_fields& fields)
 		{
-			fields.add("spell", spell_id).add("npc", request.npc_guid);
+			fields.add("spell", spell_id).add("npc", request.npc_ucid);
 		});
 #endif
 	}
@@ -526,7 +526,7 @@ namespace hb::client
 	std::unique_ptr<dialog> in_game_screen::make_spell_book_dialog()
 	{
 		// A study in progress mints the book studying (magic-shop.md 5c.1).
-		const bool studying = m_spell_shop_npc_guid != 0;
+		const bool studying = m_spell_shop_npc_ucid != 0;
 		std::vector<spell_book_entry> rows = studying ? std::vector<spell_book_entry>{} : build_spell_book_rows();
 
 		// The dev Magic page lists raw effect ids: an authoring harness, not a player surface.

@@ -56,13 +56,13 @@ namespace hb::client
 		return warehouse;
 	}
 
-	void in_game_screen::send_warehouse_open_request(std::uint32_t npc_guid, std::uint32_t offering_id)
+	void in_game_screen::send_warehouse_open_request(std::uint32_t npc_ucid, std::uint32_t offering_id)
 	{
 		if (!m_networked)
 		{
 			return; // the warehouse is server-run; a local test has no server to answer
 		}
-		m_warehouse_pending_npc_guid = npc_guid; // the open answer names only the offering; the leave needs the keeper
+		m_warehouse_pending_npc_ucid = npc_ucid; // the open answer names only the offering; the leave needs the keeper
 		net::warehouse_open_request request;
 		request.offering_id = offering_id;
 		m_connection.queue(request.serialize());
@@ -96,11 +96,11 @@ namespace hb::client
 	{
 		// one interaction at a time: the server closed a running study when it opened this
 		end_spell_study(false);
-		m_warehouse_npc_guid = m_warehouse_pending_npc_guid;
-		m_warehouse_pending_npc_guid = 0;
+		m_warehouse_npc_ucid = m_warehouse_pending_npc_ucid;
+		m_warehouse_pending_npc_ucid = 0;
 		// the window replaces the conversation bar (its plate would cover the window's bottom tab strip); closing the
 		// window leaves the keeper, like the bar's Leave
-		if (m_npc_bar.active() && m_npc_bar.npc_guid() == m_warehouse_npc_guid)
+		if (m_npc_bar.active() && m_npc_bar.npc_ucid() == m_warehouse_npc_ucid)
 		{
 			m_npc_bar.close();
 		}
@@ -120,7 +120,7 @@ namespace hb::client
 			apply_warehouse_tab(*warehouse, open.character, 0);
 			apply_warehouse_tab(*warehouse, open.shared, 0);
 		}
-		hb::log::info("warehouse: opened at npc {} (offering {}; {} + {} stored row(s))", m_warehouse_npc_guid,
+		hb::log::info("warehouse: opened at npc {} (offering {}; {} + {} stored row(s))", m_warehouse_npc_ucid,
 		              open.offering_id, open.character.rows.size(), open.shared.rows.size());
 	}
 
@@ -140,8 +140,8 @@ namespace hb::client
 
 	void in_game_screen::close_warehouse()
 	{
-		m_warehouse_npc_guid = 0;
-		m_warehouse_pending_npc_guid = 0;
+		m_warehouse_npc_ucid = 0;
+		m_warehouse_pending_npc_ucid = 0;
 		if (m_warehouse_prompt_open)
 		{
 			m_warehouse_prompt_open = false;

@@ -236,8 +236,8 @@ namespace hb::server
 			return;
 		}
 		// The trainer: an open conversation with this NPC, and an offering of this profession on its creature.
-		const npc* trainer = session.talk_npc_guid != 0 && session.talk_npc_guid == request.npc_guid
-		                         ? find_npc(request.npc_guid)
+		const npc* trainer = session.talk_npc_ucid != 0 && session.talk_npc_ucid == request.npc_ucid
+		                         ? find_npc(request.npc_ucid)
 		                         : nullptr;
 		const bool teaches =
 			trainer != nullptr && !trainer->dead &&

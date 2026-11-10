@@ -3420,22 +3420,22 @@ namespace hb::client
 		// Click-to-talk: request now when in range, else path toward the NPC and fire on arrival.
 		void begin_npc_interact(const hb::shared::game::entity& target);
 		// id-only request senders (no-ops when not networked, like every other send_*)
-		void send_npc_interact_request(std::uint32_t npc_guid);
-		void send_npc_offering_request(std::uint32_t npc_guid, std::uint32_t offering_id);
+		void send_npc_interact_request(std::uint32_t npc_ucid);
+		void send_npc_offering_request(std::uint32_t npc_ucid, std::uint32_t offering_id);
 		// HB-0515 citizenship: the Yes/No first, then the offering; the granted line once the new faction is known
-		void ask_citizenship(std::uint32_t npc_guid, std::uint32_t offering_id);
+		void ask_citizenship(std::uint32_t npc_ucid, std::uint32_t offering_id);
 		void on_citizenship_confirm(bool confirmed);
 		void report_citizenship();
 		// HB-0519: the civilian / combatant switch's Yes/No (the question depends on our current engagement)
-		void ask_engagement(std::uint32_t npc_guid, std::uint32_t offering_id);
+		void ask_engagement(std::uint32_t npc_ucid, std::uint32_t offering_id);
 		void on_engagement_confirm(bool confirmed);
-		std::uint32_t m_engagement_npc_guid = 0;       // the hall NPC the open confirm asks about (0 = none)
+		std::uint32_t m_engagement_npc_ucid = 0;       // the hall NPC the open confirm asks about (0 = none)
 		std::uint32_t m_engagement_offering_id = 0;    // its engagement offering
-		std::uint32_t m_citizenship_npc_guid = 0;      // the hall NPC the open confirm asks about (0 = none)
+		std::uint32_t m_citizenship_npc_ucid = 0;      // the hall NPC the open confirm asks about (0 = none)
 		std::uint32_t m_citizenship_offering_id = 0;   // its citizenship offering
 		bool m_citizenship_granted_pending = false;    // notice 31 arrived; the line waits for the new faction
-		void send_npc_choice_request(std::uint32_t npc_guid, std::uint32_t choice_id);
-		void send_npc_leave_request(std::uint32_t npc_guid);
+		void send_npc_choice_request(std::uint32_t npc_ucid, std::uint32_t choice_id);
+		void send_npc_leave_request(std::uint32_t npc_ucid);
 		// queued click-to-talk: the interactable NPC we are walking toward (0 = none); update() sends the
 		// interact request once the player is settled within npc_interaction_range_tiles.
 		std::uint32_t m_pending_interact_id = 0;
@@ -3650,10 +3650,10 @@ namespace hb::client
 
 		// --- shop (shop-dialog.md, phase 3) ---
 		// An offering's kind from the dialogue cache; talk when unresolvable (the server validates regardless).
-		[[nodiscard]] hb::shared::game::offering_kind offering_kind_of(std::uint32_t npc_guid,
+		[[nodiscard]] hb::shared::game::offering_kind offering_kind_of(std::uint32_t npc_ucid,
 		                                                               std::uint32_t offering_id) const;
 		// The offering row itself, or nullptr when unresolvable.
-		[[nodiscard]] const hb::shared::net::npc_offering_row* offering_of(std::uint32_t npc_guid,
+		[[nodiscard]] const hb::shared::net::npc_offering_row* offering_of(std::uint32_t npc_ucid,
 		                                                                   std::uint32_t offering_id) const;
 		// Builds and wires the Shop window; every handler routes to a wire sender.
 		[[nodiscard]] std::unique_ptr<dialog> make_shop_dialog();
@@ -3785,13 +3785,13 @@ namespace hb::client
 		// HB-0588: forgets the open shop and its offers (npc_interact_end, or the player closing the window)
 		void clear_shop_state();
 		// wire senders (no-ops when not networked / no shop open, like every other send_*)
-		void send_shop_open_request(std::uint32_t npc_guid, std::uint32_t offering_id);
+		void send_shop_open_request(std::uint32_t npc_ucid, std::uint32_t offering_id);
 		void send_shop_buy_request(std::uint32_t item_id, int quantity);
 		void send_shop_sell_request(std::uint64_t row_id, int quantity); // quantity 0 = the whole stack
 
 		void send_shop_buyback_request(std::uint64_t buyback_id);
 		void send_shop_repair_request(std::uint64_t row_id, bool repair_all);
-		std::uint32_t m_shop_npc_guid = 0; // the NPC whose shop is open (0 = none); every request carries it
+		std::uint32_t m_shop_npc_ucid = 0; // the NPC whose shop is open (0 = none); every request carries it
 		std::vector<hb::shared::net::shop_stock_row> m_shop_stock; // the open shop's wares (card index -> item_id)
 		std::vector<hb::shared::net::shop_sold_row> m_shop_sold;   // the buy-back pool (card index -> buyback_id)
 		// HB-0588: the open shop's exact unit offer per bag row_id (0 = refused); a missing row_id has no offer
@@ -3802,7 +3802,7 @@ namespace hb::client
 
 		// --- warehouse (HB-0896): Howard's storage; the window holds no authority, every move goes to the server ---
 		[[nodiscard]] std::unique_ptr<dialog> make_warehouse_dialog();
-		void send_warehouse_open_request(std::uint32_t npc_guid, std::uint32_t offering_id);
+		void send_warehouse_open_request(std::uint32_t npc_ucid, std::uint32_t offering_id);
 		void handle_warehouse_open(const hb::shared::net::warehouse_open& open);
 		void handle_warehouse_tab_update(const hb::shared::net::warehouse_tab_update& update);
 		// the interaction ended (the server's warehouse_closed or npc_interact_end): the window and its prompts go
@@ -3817,9 +3817,9 @@ namespace hb::client
 		void send_warehouse_take(std::uint64_t row_id, std::uint32_t quantity, int page);
 		void ask_warehouse_expand(int page);
 		void on_warehouse_expand_confirm(bool confirmed);
-		std::uint32_t m_warehouse_npc_guid = 0;         // the keeper whose warehouse is open (0 = none)
+		std::uint32_t m_warehouse_npc_ucid = 0;         // the keeper whose warehouse is open (0 = none)
 		bool m_bag_was_open_for_warehouse = false;      // the bag as last seen, to catch it opening over the warehouse
-		std::uint32_t m_warehouse_pending_npc_guid = 0; // the keeper an open request was sent to
+		std::uint32_t m_warehouse_pending_npc_ucid = 0; // the keeper an open request was sent to
 		bool m_warehouse_prompt_open = false;           // a store / take amount prompt is up
 		int m_warehouse_expand_page = 0;                // the Expand confirm's tab page ...
 		std::uint8_t m_warehouse_expand_stage = 0;      // ... and the stage it asks to buy
@@ -3827,14 +3827,14 @@ namespace hb::client
 		// --- paths (HB-0629): the path NPC's choice window ---
 		// The path_choice offering: builds the window's paths from the archetypes cache and opens it (the server keeps
 		// the conversation open and sends nothing).
-		void open_path_choice(std::uint32_t npc_guid);
+		void open_path_choice(std::uint32_t npc_ucid);
 		[[nodiscard]] std::unique_ptr<dialog> make_path_choice_dialog();
 		// false when nothing went on the wire (not networked, no path NPC open)
 		bool send_path_choice_request(std::uint8_t archetype_id);
 		// path_choice_result: the granted spells, the chosen path, or the refusal's status line
 		void handle_path_choice_result(const hb::shared::net::message& incoming);
 		std::uint8_t m_archetype_id = 0;   // the character's path (0 = not chosen): world entry, then each result
-		std::uint32_t m_path_npc_guid = 0; // the NPC whose path window is open (0 = none); its close leaves the NPC
+		std::uint32_t m_path_npc_ucid = 0; // the NPC whose path window is open (0 = none); its close leaves the NPC
 		std::vector<path_choice_entry> m_path_entries; // built by open_path_choice, handed to the window's factory
 		std::size_t m_path_default_index = 0;           // the path the window highlights first
 		std::vector<std::uint16_t> m_path_granted_spells; // spells the last grant ADDED, dropped again if it rolls back
@@ -3847,7 +3847,7 @@ namespace hb::client
 
 		// --- the magic shop: the spell book studying (magic-shop.md sect. 5c.1) ---
 		// A spell_shop offering puts the book into study mode; ending it restores what the player had.
-		void send_spell_shop_open_request(std::uint32_t npc_guid, std::uint32_t offering_id);
+		void send_spell_shop_open_request(std::uint32_t npc_ucid, std::uint32_t offering_id);
 		// Yes on the learn confirm: ask the teacher for this spell. Plays the request click through its sounds.hba
 		// binding and remembers the spell, so the spell_learned answer can be spoken. A no-op once the study ended.
 		void send_spell_learn_request(std::uint16_t spell_id);
@@ -3877,7 +3877,7 @@ namespace hb::client
 		[[nodiscard]] hb::shared::game::casting_hands worn_hands() const;
 		// A learn answer, spoken: the event line from lang.json (one per result), and the learned sting on success.
 		void announce_spell_learn_result(std::uint16_t spell_id, hb::shared::game::spell_learn_result result);
-		std::uint32_t m_spell_shop_npc_guid = 0; // the teacher whose study is open (0 = not studying)
+		std::uint32_t m_spell_shop_npc_ucid = 0; // the teacher whose study is open (0 = not studying)
 		std::vector<hb::shared::net::spell_shop_row> m_spell_shop_rows; // the teacher's list, in its order
 		bool m_study_opened_book = false; // the book was closed when the study began, so ending it closes the book
 		std::uint16_t m_pending_learn_spell_id = 0; // the learn asked for and not yet answered (0 = none)
@@ -4537,12 +4537,12 @@ namespace hb::client
 		void handle_profession_learn_result(const hb::shared::net::message& incoming);
 		void handle_profession_unlearn_result(const hb::shared::net::message& incoming);
 		// the trainer offering's confirm (it names the cost), then profession_learn_request
-		void ask_profession_learn(std::uint32_t npc_guid, std::uint32_t offering_id);
+		void ask_profession_learn(std::uint32_t npc_ucid, std::uint32_t offering_id);
 		void on_profession_learn_confirm(bool confirmed);
 		// the Professions tab's Unlearn: a confirm (the skill is lost), then profession_unlearn_request
 		void ask_profession_unlearn(std::uint16_t profession_id);
 		void on_profession_unlearn_confirm(bool confirmed);
-		std::uint32_t m_profession_learn_npc_guid = 0; // the trainer the open learn confirm asks about (0 = none)
+		std::uint32_t m_profession_learn_npc_ucid = 0; // the trainer the open learn confirm asks about (0 = none)
 		std::uint16_t m_profession_learn_id = 0;
 		std::uint16_t m_profession_unlearn_id = 0;     // the profession the open unlearn confirm asks about
 		// Our own spells' cooldowns, started where the server starts them (the cast's release, spell_cast_resolved).

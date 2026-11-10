@@ -287,7 +287,7 @@ namespace hb::server
 		constexpr int field_half = 5;
 		constexpr std::uint32_t player_id = 0x7F000883;
 		constexpr std::int64_t player_character = 9883;
-		constexpr std::uint32_t target_guid = creature_guid_base + 883;
+		constexpr std::uint32_t target_ucid = creature_ucid_base + 883;
 		constexpr int sturdy_hp = 1'000'000; // outlives every impact below
 		constexpr int target_reach = 5;      // past the caster's safe aim, so the caster is spared
 		constexpr double settle_seconds = 5.0;
@@ -345,12 +345,12 @@ namespace hb::server
 			sim.self_test_enter_player(player_id, player_character, field->identity, caster_tile.x, caster_tile.y);
 		player.max_hp = sturdy_hp;
 		player.current_hp = sturdy_hp;
-		npc target_row = self_test_creature(target_guid, map_id, aim.x, aim.y);
+		npc target_row = self_test_creature(target_ucid, map_id, aim.x, aim.y);
 		target_row.entity.set_faction(game::faction::enemy);
 		target_row.max_hp = sturdy_hp;
 		target_row.current_hp = sturdy_hp;
 		sim.add_npc(std::move(target_row), 0.0);
-		npc& target = *sim.find_npc(target_guid);
+		npc& target = *sim.find_npc(target_ucid);
 
 		// The impacts a seed rolls on this map, exactly as the resolve will roll them.
 		const auto impacts_of = [&](const spell_definition& spell, game::tile_coord from, game::tile_coord at_aim,
@@ -440,7 +440,7 @@ namespace hb::server
 				landing.hp.push_back(target.current_hp);
 				if (const pending_cast* pending = pending_of(cast_id); pending != nullptr)
 				{
-					const auto taken = pending->hits_this_tick.find(target_guid);
+					const auto taken = pending->hits_this_tick.find(target_ucid);
 					landing.hits.push_back(taken != pending->hits_this_tick.end() ? taken->second : 0);
 				}
 			}
@@ -643,7 +643,7 @@ namespace hb::server
 				const bool on_target_tile = impacts[index].tile == aim;
 				beats_match = beat.tile_x == impacts[index].tile.x && beat.tile_y == impacts[index].tile.y &&
 				              beat.offset_ms == impacts[index].offset_ms &&
-				              beat.target_id == (on_target_tile ? target_guid : 0u) &&
+				              beat.target_id == (on_target_tile ? target_ucid : 0u) &&
 				              beat.offset_ms >= blizzard->impact_lead_ms;
 			}
 			check(beats_match, std::format("impact line: one beat per impact, in order, timed, naming the occupant "

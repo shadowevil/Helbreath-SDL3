@@ -68,7 +68,7 @@ namespace hb::server
 		constexpr int field_half = 6;
 		constexpr int slime_id = 1;
 		constexpr std::int32_t lightning_id = 18;
-		constexpr std::uint32_t hunter_guid = creature_guid_base + 40'101;
+		constexpr std::uint32_t hunter_ucid = creature_ucid_base + 40'101;
 		constexpr std::uint32_t player_id = 4011;
 		constexpr std::int64_t player_character = 40'111;
 		constexpr int sight = 6;
@@ -104,7 +104,7 @@ namespace hb::server
 		sim.m_now_seconds = now;
 		sim.m_npcs.reserve(1);
 		sim.m_clients.reserve(1); // held by reference below
-		npc hunter_row = self_test_creature(hunter_guid, field->identity.id, centre.x, centre.y);
+		npc hunter_row = self_test_creature(hunter_ucid, field->identity.id, centre.x, centre.y);
 		hunter_row.spawn_x = centre.x;
 		hunter_row.spawn_y = centre.y;
 		hunter_row.entity.set_faction(game::faction::enemy);
@@ -119,7 +119,7 @@ namespace hb::server
 		client_session& player =
 			sim.self_test_enter_player(player_id, player_character, field->identity, centre.x + swing_reach, centre.y);
 		player.max_hp = pool_hp;
-		player.known_ids.push_back(hunter_guid); // a spell's packets reach its observers
+		player.known_ids.push_back(hunter_ucid); // a spell's packets reach its observers
 		// A critical swing at 1-2 and a spell swing at 3-5, declared by an entity probe that also hears `hooks`.
 		const sc::attack_option critical_swing{.kind = sc::attack_kind::swing,
 		                                       .reach = {.min_tiles = melee_reach, .max_tiles = swing_reach},
@@ -275,8 +275,8 @@ namespace hb::server
 		constexpr double casts_landed_seconds = 5.0; // past every beat of a Lightning cast
 		constexpr int field_half = 8;
 		constexpr int slime_id = 1;
-		constexpr std::uint32_t guard_guid = creature_guid_base + 40'201;
-		constexpr std::uint32_t monster_guid = creature_guid_base + 40'202;
+		constexpr std::uint32_t guard_ucid = creature_ucid_base + 40'201;
+		constexpr std::uint32_t monster_ucid = creature_ucid_base + 40'202;
 		constexpr std::uint32_t player_id = 4021;
 		constexpr std::int64_t player_character = 40'211;
 		constexpr std::uint32_t bystander_id = 4022;
@@ -343,7 +343,7 @@ namespace hb::server
 		sim.m_now_seconds = now;
 		sim.m_npcs.reserve(2);
 		sim.m_clients.reserve(2); // held by reference below
-		npc guard_row = self_test_creature(guard_guid, map_id, centre.x, centre.y);
+		npc guard_row = self_test_creature(guard_ucid, map_id, centre.x, centre.y);
 		guard_row.creature_id = aresden_guard_id;
 		guard_row.spawn_x = centre.x;
 		guard_row.spawn_y = centre.y;
@@ -362,7 +362,7 @@ namespace hb::server
 		player.entity.set_faction(game::faction::elvine);
 		player.max_hp = pool_hp;
 		// The player sees the guard, as the interest stream would have told it: a spell's packets reach its observers.
-		player.known_ids.push_back(guard_guid);
+		player.known_ids.push_back(guard_ucid);
 		check(guard.scripted, "guard scripts: a placed Aresden guard is built with its scripts");
 
 		// One gate at `at` with the player standing `gap` tiles east, and the swing it was shown; gate() is at `now`.
@@ -396,7 +396,7 @@ namespace hb::server
 				{
 					swing_at = index;
 				}
-				if (!cast_at.has_value() && resolved.has_value() && resolved->caster_id == guard_guid &&
+				if (!cast_at.has_value() && resolved.has_value() && resolved->caster_id == guard_ucid &&
 				    resolved->spell_id == lightning_id)
 				{
 					cast_at = index;
@@ -578,21 +578,21 @@ namespace hb::server
 		player.entity.set_faction(game::faction::elvine);
 
 		// A CREATURE target takes the same critical.
-		npc monster_row = self_test_creature(monster_guid, map_id, centre.x, centre.y + near_gap);
+		npc monster_row = self_test_creature(monster_ucid, map_id, centre.x, centre.y + near_gap);
 		monster_row.entity.set_faction(game::faction::enemy);
 		monster_row.is_aggressive = false;
 		monster_row.max_hp = pool_hp;
 		monster_row.current_hp = pool_hp;
 		sim.add_npc(std::move(monster_row), now);
-		npc& placed_guard = *sim.find_npc(guard_guid); // add_npc may move the roster
-		npc& monster = *sim.find_npc(monster_guid);
+		npc& placed_guard = *sim.find_npc(guard_ucid); // add_npc may move the roster
+		npc& monster = *sim.find_npc(monster_ucid);
 		sim.m_forced_attack_roll = no_cast_roll;
-		take_target(placed_guard, monster_guid);
+		take_target(placed_guard, monster_ucid);
 		placed_guard.next_step_time = 0.0;
 		monster.next_step_time = 0.0;
 		monster.step_pause = 0.0;
 		sim.run_attack_gate(placed_guard, now);
-		sim.flush_pending_swing(guard_guid, now); // HB-0637: the blow lands at its impact
+		sim.flush_pending_swing(guard_ucid, now); // HB-0637: the blow lands at its impact
 		const int monster_basic = sim.creature_outgoing_damage(placed_guard);
 		check(monster.current_hp == pool_hp - monster_basic,
 		      std::format("guard scripts: a monster within 4 takes the guard's critical too, a normal blow ({})",
@@ -613,16 +613,16 @@ namespace hb::server
 			sc::entity_script_id script = sc::entity_script_id::none;
 			int critical_reach = 0;
 			int cast_max = 0;
-			std::uint32_t guid = 0;
+			std::uint32_t ucid = 0;
 			std::string_view name;
 		};
 		constexpr int cyclops_id = 19;
 		constexpr int hellhound_id = 15;
 		const std::array<beast, 2> beasts = {
 			beast{.creature_id = cyclops_id, .script = sc::entity_script_id::cyclops, .critical_reach = 3,
-		          .cast_max = 6, .guid = creature_guid_base + 40'501, .name = "cyclops"},
+		          .cast_max = 6, .ucid = creature_ucid_base + 40'501, .name = "cyclops"},
 			beast{.creature_id = hellhound_id, .script = sc::entity_script_id::hellhound, .critical_reach = 2,
-		          .cast_max = 6, .guid = creature_guid_base + 40'502, .name = "hellhound"}};
+		          .cast_max = 6, .ucid = creature_ucid_base + 40'502, .name = "hellhound"}};
 		constexpr std::int32_t lightning_id = 18;
 		constexpr double casts_landed_seconds = 5.0; // past every beat of a Lightning cast
 		constexpr int field_half = 8;
@@ -673,7 +673,7 @@ namespace hb::server
 			sim.m_now_seconds = now;
 			sim.m_npcs.reserve(1);
 			sim.m_clients.reserve(1); // held by reference below
-			npc row = self_test_creature(animal.guid, field->identity.id, centre.x, centre.y);
+			npc row = self_test_creature(animal.ucid, field->identity.id, centre.x, centre.y);
 			row.creature_id = animal.creature_id;
 			row.spawn_x = centre.x;
 			row.spawn_y = centre.y;
@@ -691,7 +691,7 @@ namespace hb::server
 			                                                    centre.x + near_gap, centre.y);
 			player.entity.set_faction(game::faction::elvine);
 			player.max_hp = pool_hp;
-			player.known_ids.push_back(animal.guid);
+			player.known_ids.push_back(animal.ucid);
 			check(hunter.scripted, std::format("{}: a placed creature is built with its script", label));
 
 			// One gate with the player standing `gap` tiles east, and the swing it was shown.
@@ -721,7 +721,7 @@ namespace hb::server
 					{
 						swing_at = index;
 					}
-					if (!cast_at.has_value() && resolved.has_value() && resolved->caster_id == animal.guid &&
+					if (!cast_at.has_value() && resolved.has_value() && resolved->caster_id == animal.ucid &&
 					    resolved->spell_id == lightning_id)
 					{
 						cast_at = index;
@@ -809,7 +809,7 @@ namespace hb::server
 		constexpr int field_half = 4;
 		constexpr int slime_id = 1;
 		constexpr std::int32_t lightning_id = 18;
-		constexpr std::uint32_t caster_guid = creature_guid_base + 40'401;
+		constexpr std::uint32_t caster_ucid = creature_ucid_base + 40'401;
 		constexpr std::uint32_t player_id = 4041;
 		constexpr std::int64_t player_character = 40'411;
 		constexpr int target_gap = 2; // inside Lightning's reach, past a slime's melee
@@ -838,7 +838,7 @@ namespace hb::server
 		sim.m_now_seconds = now;
 		sim.m_npcs.reserve(1);
 		sim.m_clients.reserve(1);
-		npc caster_row = self_test_creature(caster_guid, field->identity.id, centre.x, centre.y);
+		npc caster_row = self_test_creature(caster_ucid, field->identity.id, centre.x, centre.y);
 		caster_row.entity.set_faction(game::faction::enemy);
 		caster_row.next_attack_time = never;
 		caster_row.is_aggressive = true;
@@ -881,10 +881,10 @@ namespace hb::server
 
 		// CAN_CAST: false for spell 0 and without the mana; true with the mana and no cooldown.
 		caster.current_mp = 0;
-		const bool broke_refused = !bridge.can_cast(caster_guid, lightning_id);
+		const bool broke_refused = !bridge.can_cast(caster_ucid, lightning_id);
 		caster.current_mp = lightning->mana_cost;
-		check(!bridge.can_cast(caster_guid, sc::script_world::no_spell) && broke_refused &&
-		          bridge.can_cast(caster_guid, lightning_id),
+		check(!bridge.can_cast(caster_ucid, sc::script_world::no_spell) && broke_refused &&
+		          bridge.can_cast(caster_ucid, lightning_id),
 		      "cast cooldown: can_cast is false for spell 0 and without the mana, true with the mana and no cooldown");
 
 		// WITHOUT THE MANA the spell is not usable: nothing goes out and nothing starts.
@@ -898,9 +898,9 @@ namespace hb::server
 		const bool cast_went = gate(now);
 		caster.current_mp = lightning->mana_cost; // the cast spent it
 		sim.m_now_seconds = now + inside_cooldown;
-		const bool gated = !bridge.can_cast(caster_guid, lightning_id);
+		const bool gated = !bridge.can_cast(caster_ucid, lightning_id);
 		sim.m_now_seconds = now + past_cooldown;
-		const bool open_again = bridge.can_cast(caster_guid, lightning_id);
+		const bool open_again = bridge.can_cast(caster_ucid, lightning_id);
 		check(cast_went && gated && open_again,
 		      std::format("cast cooldown: a cast that went out gates can_cast for its {} ms, and it opens after",
 		                  cooldown_ms));
@@ -939,9 +939,9 @@ namespace hb::server
 		constexpr int neutral_guard_id = 58;
 		constexpr int field_half = 8;
 		constexpr int slime_id = 1;
-		constexpr std::uint32_t guard_guid = creature_guid_base + 40'301;
-		constexpr std::uint32_t neutral_guid = creature_guid_base + 40'302;
-		constexpr std::uint32_t monster_guid = creature_guid_base + 40'303;
+		constexpr std::uint32_t guard_ucid = creature_ucid_base + 40'301;
+		constexpr std::uint32_t neutral_ucid = creature_ucid_base + 40'302;
+		constexpr std::uint32_t monster_ucid = creature_ucid_base + 40'303;
 		constexpr std::uint32_t friend_id = 4031;
 		constexpr std::uint32_t enemy_id = 4032;
 		constexpr std::int64_t friend_character = 40'311;
@@ -974,9 +974,9 @@ namespace hb::server
 		sim.m_now_seconds = now;
 		sim.m_npcs.reserve(3);
 		sim.m_clients.reserve(2); // held by reference below
-		const auto guard_of = [&](std::uint32_t guid, int creature_id, game::faction team, int y)
+		const auto guard_of = [&](std::uint32_t ucid, int creature_id, game::faction team, int y)
 		{
-			npc row = self_test_creature(guid, map_id, centre.x, y);
+			npc row = self_test_creature(ucid, map_id, centre.x, y);
 			row.creature_id = creature_id;
 			row.spawn_x = centre.x;
 			row.spawn_y = y;
@@ -990,8 +990,8 @@ namespace hb::server
 			row.current_hp = pool_hp;
 			sim.add_npc(std::move(row), now);
 		};
-		guard_of(guard_guid, aresden_guard_id, game::faction::aresden, centre.y);
-		npc monster_row = self_test_creature(monster_guid, map_id, centre.x + monster_gap, centre.y);
+		guard_of(guard_ucid, aresden_guard_id, game::faction::aresden, centre.y);
+		npc monster_row = self_test_creature(monster_ucid, map_id, centre.x + monster_gap, centre.y);
 		monster_row.entity.set_faction(game::faction::enemy);
 		monster_row.is_aggressive = false;
 		sim.add_npc(std::move(monster_row), now);
@@ -1001,8 +1001,8 @@ namespace hb::server
 		client_session& enemy =
 			sim.self_test_enter_player(enemy_id, enemy_character, field->identity, centre.x - enemy_gap, centre.y);
 		enemy.entity.set_faction(game::faction::elvine);
-		npc& guard = *sim.find_npc(guard_guid);
-		npc& monster = *sim.find_npc(monster_guid);
+		npc& guard = *sim.find_npc(guard_ucid);
+		npc& monster = *sim.find_npc(monster_ucid);
 		const auto decide_from_rest = [&](npc& subject)
 		{
 			subject.state = npc::ai_state::wander;
@@ -1018,7 +1018,7 @@ namespace hb::server
 		const std::uint32_t first_pick = decide_from_rest(guard);
 		sim.self_test_place(monster, centre.x + enemy_gap + 1, centre.y);
 		const std::uint32_t player_nearer = decide_from_rest(guard);
-		check(guard.scripted && first_pick == monster_guid && player_nearer == enemy_id,
+		check(guard.scripted && first_pick == monster_ucid && player_nearer == enemy_id,
 		      std::format("faction enforcer: a guard takes the nearest enemy - a monster at {}, else an enemy player at "
 		                  "{} - and never the friendly player at {} (took {} then {})",
 		                  monster_gap, enemy_gap, friend_gap, first_pick, player_nearer));
@@ -1026,7 +1026,7 @@ namespace hb::server
 		// A chaser re-takes the nearest every beat: a monster coming nearer than the player it chases wins it.
 		sim.self_test_place(monster, centre.x + closer_gap, centre.y);
 		sim.decide_npc(guard, *map, now);
-		check(guard.target_id == monster_guid && guard.state == npc::ai_state::chase,
+		check(guard.target_id == monster_ucid && guard.state == npc::ai_state::chase,
 		      "faction enforcer: a guard chasing an enemy player switches to a monster that comes nearer");
 
 		// A same-faction player is fought only once they strike it.
@@ -1042,10 +1042,10 @@ namespace hb::server
 
 		// THE NEUTRAL GUARD hunts creatures alone: an enemy player beside it is never taken, nor answered when it
 		// strikes; a monster farther off is.
-		guard_of(neutral_guid, neutral_guard_id, game::faction::neutral, centre.y);
-		npc& neutral = *sim.find_npc(neutral_guid);
-		npc& far_monster = *sim.find_npc(monster_guid);
-		sim.self_test_place(*sim.find_npc(guard_guid), centre.x - far_off, centre.y + far_off);
+		guard_of(neutral_ucid, neutral_guard_id, game::faction::neutral, centre.y);
+		npc& neutral = *sim.find_npc(neutral_ucid);
+		npc& far_monster = *sim.find_npc(monster_ucid);
+		sim.self_test_place(*sim.find_npc(guard_ucid), centre.x - far_off, centre.y + far_off);
 		sim.self_test_place(enemy, centre.x + friend_gap, centre.y);
 		sim.self_test_place(far_monster, centre.x - monster_gap, centre.y);
 		const std::uint32_t neutral_pick = decide_from_rest(neutral);
@@ -1053,7 +1053,7 @@ namespace hb::server
 		neutral.target_id = 0;
 		static_cast<void>(sim.apply_health_delta(neutral, -light_blow, struck_by(enemy), nullptr, now,
 		                                         damage_delivery::melee));
-		check(neutral.scripted && neutral_pick == monster_guid && neutral.target_id == 0,
+		check(neutral.scripted && neutral_pick == monster_ucid && neutral.target_id == 0,
 		      std::format("faction enforcer: a neutral guard takes the monster over the player beside it (took {}) and "
 		                  "does not turn on a player who strikes it (now {})",
 		                  neutral_pick, neutral.target_id));
@@ -1070,7 +1070,7 @@ namespace hb::server
 		constexpr int neutral_guard_id = 58;
 		constexpr int rabbit_id = 2;
 		constexpr int field_half = 4;
-		constexpr std::uint32_t neutral_guid = creature_guid_base + 40'401;
+		constexpr std::uint32_t neutral_ucid = creature_ucid_base + 40'401;
 		constexpr std::uint32_t striker_id = 4041;
 		constexpr std::int64_t striker_character = 40'411;
 		constexpr std::uint32_t victim_id = 4042;
@@ -1105,7 +1105,7 @@ namespace hb::server
 		// faction guards nor the passive wildlife.
 		const auto proof_of = [&](const creature_template& tmpl)
 		{
-			npc built = self_test_creature(neutral_guid, map_id, centre.x, centre.y);
+			npc built = self_test_creature(neutral_ucid, map_id, centre.x, centre.y);
 			apply_creature_template(built, tmpl, 0);
 			return built.entity.is_player_proof();
 		};
@@ -1113,7 +1113,7 @@ namespace hb::server
 		      "peace rules: the neutral guard is player-proof by rule; a faction guard and a rabbit are not");
 
 		// THE VERDICT: a player may never strike it, Ctrl or not; it still reads as neutral, not as a keeper.
-		npc neutral_row = self_test_creature(neutral_guid, map_id, centre.x, centre.y);
+		npc neutral_row = self_test_creature(neutral_ucid, map_id, centre.x, centre.y);
 		apply_creature_template(neutral_row, *neutral_template, 0);
 		neutral_row.max_hp = pool_hp;
 		neutral_row.current_hp = pool_hp;
@@ -1133,7 +1133,7 @@ namespace hb::server
 
 		// A SWING with safe mode off and Ctrl held is refused: no blow, and the guard does not turn on the player.
 		net::attack_request request;
-		request.target_id = neutral_guid;
+		request.target_id = neutral_ucid;
 		request.attack_type = attack_type_basic;
 		request.stance = stance_combat;
 		request.attack_modes = net::pack_attack_modes(false, true);
@@ -1144,7 +1144,7 @@ namespace hb::server
 		// ON THE WIRE: both protection bits survive the appear packet's round trip.
 		net::entity_appeared appeared;
 		appeared.kind = net::entity_kind::creature;
-		appeared.object_id = neutral_guid;
+		appeared.object_id = neutral_ucid;
 		appeared.protection = both_protections;
 		const std::optional<net::entity_appeared> read = net::entity_appeared::deserialize(appeared.serialize());
 		check(read.has_value() && read->protection == both_protections,
@@ -1797,8 +1797,8 @@ namespace hb::server
 		hb::shared::util::self_test_checks check;
 
 		constexpr int field_half = 4;
-		constexpr std::uint32_t summon_guid = creature_guid_base + 40'501;
-		constexpr std::uint32_t wild_guid = creature_guid_base + 40'502;
+		constexpr std::uint32_t summon_ucid = creature_ucid_base + 40'501;
+		constexpr std::uint32_t wild_ucid = creature_ucid_base + 40'502;
 		constexpr std::uint32_t owner_id = 4051;
 		constexpr std::int64_t owner_character = 40'511;
 		constexpr std::uint32_t watcher_id = 4052;
@@ -1840,16 +1840,16 @@ namespace hb::server
 		};
 
 		// A SUMMON names its owner's object id; a wild creature names nobody.
-		npc summon_row = self_test_creature(summon_guid, map_id, centre.x, centre.y + 1);
+		npc summon_row = self_test_creature(summon_ucid, map_id, centre.x, centre.y + 1);
 		summon_row.summoner_character_id = owner_character;
-		npc wild_row = self_test_creature(wild_guid, map_id, centre.x, centre.y - 1);
+		npc wild_row = self_test_creature(wild_ucid, map_id, centre.x, centre.y - 1);
 		const std::size_t mark = watcher.conn.queued_bytes().size();
 		sim.add_npc(std::move(summon_row), now, spawn_kind::summon);
 		sim.add_npc(std::move(wild_row), now);
-		sim.restream_subject(summon_guid);
-		sim.restream_subject(wild_guid);
-		const std::optional<net::entity_appeared> first = appeared_since(mark, summon_guid);
-		const std::optional<net::entity_appeared> wild = appeared_since(mark, wild_guid);
+		sim.restream_subject(summon_ucid);
+		sim.restream_subject(wild_ucid);
+		const std::optional<net::entity_appeared> first = appeared_since(mark, summon_ucid);
+		const std::optional<net::entity_appeared> wild = appeared_since(mark, wild_ucid);
 		check(first.has_value() && first->summon_flags == net::entity_summon_summoned &&
 		          first->summoner_id == owner_id && wild.has_value() && wild->summon_flags == 0 &&
 		          wild->summoner_id == 0,
@@ -1859,7 +1859,7 @@ namespace hb::server
 		// ON THE WIRE: both fields survive the round trip, appended after the subtitles.
 		net::entity_appeared appeared;
 		appeared.kind = net::entity_kind::creature;
-		appeared.object_id = summon_guid;
+		appeared.object_id = summon_ucid;
 		appeared.summon_flags = net::entity_summon_summoned;
 		appeared.summoner_id = round_trip_owner;
 		const std::optional<net::entity_appeared> read = net::entity_appeared::deserialize(appeared.serialize());
@@ -2030,7 +2030,7 @@ namespace hb::server
 		constexpr std::int64_t owner_character = 40'711;
 		constexpr std::uint32_t watcher_id = 4072;
 		constexpr std::int64_t watcher_character = 40'712;
-		constexpr std::uint32_t wild_guid = creature_guid_base + 40'713;
+		constexpr std::uint32_t wild_ucid = creature_ucid_base + 40'713;
 		constexpr std::size_t summons_conjured = 2;
 		constexpr double now = 300.0;
 
@@ -2064,7 +2064,7 @@ namespace hb::server
 				ids.push_back(conjured->entity.id());
 			}
 		}
-		sim.add_npc(self_test_creature(wild_guid, map_id, centre.x, centre.y - 1), now);
+		sim.add_npc(self_test_creature(wild_ucid, map_id, centre.x, centre.y - 1), now);
 		check(ids.size() == summons_conjured && sim.live_summon_count(owner_character) == 2,
 		      "summon logout: two summons are conjured for the owner");
 		if (ids.size() != summons_conjured)
@@ -2093,7 +2093,7 @@ namespace hb::server
 			       body->entity.action() == static_cast<std::uint8_t>(game::creature_action::dying) &&
 			       std::find(laid_down.begin(), laid_down.end(), id) != laid_down.end();
 		};
-		check(died(ids[0]) && died(ids[1]) && sim.find_npc(wild_guid) != nullptr && !sim.find_npc(wild_guid)->dead &&
+		check(died(ids[0]) && died(ids[1]) && sim.find_npc(wild_ucid) != nullptr && !sim.find_npc(wild_ucid)->dead &&
 		          laid_down.size() == summons_conjured,
 		      "summon logout: each summon is laid down dead and every observer is told, as for a kill; a wild creature "
 		      "is untouched");
@@ -2107,7 +2107,7 @@ namespace hb::server
 		check(corpse != nullptr && corpse->dismissed_as == scripts::despawn_reason::summon_owner_left,
 		      "summon logout: the corpse carries the summon_owner_left reason for its despawn");
 		sim.reap_dead_creatures(now + sim.m_combat.corpse_linger_seconds + 1.0);
-		check(sim.find_npc(ids[0]) == nullptr && sim.find_npc(ids[1]) == nullptr && sim.find_npc(wild_guid) != nullptr,
+		check(sim.find_npc(ids[0]) == nullptr && sim.find_npc(ids[1]) == nullptr && sim.find_npc(wild_ucid) != nullptr,
 		      "summon logout: after the linger the dismissed summons are reaped and nothing else is");
 		return check.ok();
 	}
@@ -2120,7 +2120,7 @@ namespace hb::server
 		constexpr int field_half = 3;
 		constexpr std::uint32_t player_id = 515;
 		constexpr std::int64_t player_character = 5151;
-		constexpr std::uint32_t officer_guid = creature_guid_base + 5151;
+		constexpr std::uint32_t officer_ucid = creature_ucid_base + 5151;
 		constexpr std::uint64_t plenty = 100'000'000; // far past the 19 -> 20 bracket
 		constexpr int far_tiles = game::npc_interaction_range_tiles + 1;
 		const std::string_view aresden_hall = "acityhall";
@@ -2153,7 +2153,7 @@ namespace hb::server
 		check(player.stats.level == game::traveler_level_cap && bracket > 0 && player.experience == bracket,
 		      "citizenship: a traveler at the cap stays at 19 and banks the full bracket to level 20, overflow discarded");
 
-		npc officer = self_test_creature(officer_guid, field->identity.id, centre.x + 1, centre.y);
+		npc officer = self_test_creature(officer_ucid, field->identity.id, centre.x + 1, centre.y);
 		const auto notice_of = [&](const auto& call)
 		{
 			const std::size_t mark = player.conn.queued_bytes().size();
@@ -2208,7 +2208,7 @@ namespace hb::server
 		constexpr std::int64_t player_character = 5191;
 		constexpr std::uint32_t enemy_id = 520;
 		constexpr std::int64_t enemy_character = 5201;
-		constexpr std::uint32_t officer_guid = creature_guid_base + 5191;
+		constexpr std::uint32_t officer_ucid = creature_ucid_base + 5191;
 		constexpr std::int64_t start_unix = 1'000'000;
 		constexpr std::int64_t seconds_per_minute = 60;
 		const std::string_view aresden_hall = "acityhall";
@@ -2233,7 +2233,7 @@ namespace hb::server
 			sim.self_test_enter_player(enemy_id, enemy_character, field->identity, centre.x, centre.y + 1);
 		enemy.entity.set_faction(game::faction::elvine);
 		enemy.entity.set_engagement(game::engagement::combatant);
-		npc officer = self_test_creature(officer_guid, *hall_one, centre.x + 1, centre.y);
+		npc officer = self_test_creature(officer_ucid, *hall_one, centre.x + 1, centre.y);
 		player.map_id = *hall_one;
 		player.entity.set_engagement(game::engagement::civilian);
 		const std::int64_t cooldown = static_cast<std::int64_t>(sim.m_city_hall_tuning.switch_cooldown_minutes) *

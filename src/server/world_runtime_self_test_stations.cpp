@@ -33,7 +33,7 @@ namespace hb::server
 		constexpr int kit_item_id = self_test_ids::stations_kit;                // outside every seeded item id
 		constexpr int kit_effect_id = self_test_ids::stations_kit;              // outside every seeded item_effects id
 		constexpr std::uint64_t kit_row_id = self_test_ids::stations_kit;
-		constexpr std::uint64_t plain_guid = self_test_ids::stations_plain_item;       // an item that places nothing
+		constexpr std::uint64_t plain_ucid = self_test_ids::stations_plain_item;       // an item that places nothing
 		constexpr int plain_item_id = self_test_ids::stations_plain_item;
 		// HB-0670 fixture ids, grepped unused across src/server and src/shared on 2026-10-19: 990680 (item, row id), 60680.
 		constexpr int gated_kit_item_id = self_test_ids::stations_gated_kit;          // a kit whose use needs a profession (HB-0670)
@@ -127,7 +127,7 @@ namespace hb::server
 			holder.inventory.push_back(item);
 		};
 		hold(player, kit_row_id, kit_item_id);
-		hold(player, plain_guid, plain_item_id);
+		hold(player, plain_ucid, plain_item_id);
 		hold(player, gated_kit_row_id, gated_kit_item_id);
 		const auto notice_sent = [](client_session& who, std::size_t mark, net::notice_code code)
 		{
@@ -183,7 +183,7 @@ namespace hb::server
 		other.dead = false;
 		sim.self_test_place(other, centre.x - 1, centre.y - 1);
 		mark = player.conn.queued_bytes().size();
-		place(plain_guid, centre.x + 1, centre.y, now);
+		place(plain_ucid, centre.x + 1, centre.y, now);
 		place(kit_row_id + 100, centre.x + 1, centre.y, now); // a row id the player does not hold
 		check(player.conn.queued_bytes().size() == mark && sim.m_placed_objects.empty(),
 		      "placed objects: an item that places nothing and an unheld row are dropped without a word");
@@ -761,8 +761,8 @@ namespace hb::server
 		      std::format("cooking: a creature carries a profession_trainer offering ({})", trainer_creature));
 		if (trainer_creature != 0 && trained != nullptr)
 		{
-			constexpr std::uint32_t trainer_guid = creature_guid_base + 661;
-			npc trainer = self_test_creature(trainer_guid, map_id, centre.x - 1, centre.y);
+			constexpr std::uint32_t trainer_ucid = creature_ucid_base + 661;
+			npc trainer = self_test_creature(trainer_ucid, map_id, centre.x - 1, centre.y);
 			trainer.creature_id = trainer_creature;
 			static_cast<void>(sim.add_npc(std::move(trainer), now));
 			constexpr std::uint8_t traveler_path = 201;
@@ -770,8 +770,8 @@ namespace hb::server
 			sim.m_archetype_roster = {net::archetype_cache_row{.id = traveler_path, .internal_name = "traveler"},
 			                          net::archetype_cache_row{.id = other_path, .internal_name = "self_test_path"}};
 			constexpr std::int64_t purse = 5000;
-			player.talk_npc_guid = trainer_guid;
-			const net::profession_learn_request learn{.npc_guid = trainer_guid, .profession_id = trained->id};
+			player.talk_npc_ucid = trainer_ucid;
+			const net::profession_learn_request learn{.npc_ucid = trainer_ucid, .profession_id = trained->id};
 			const auto learn_outcome =
 				[&sim, &player, &learn](std::size_t from_mark) -> std::optional<net::profession_outcome>
 			{

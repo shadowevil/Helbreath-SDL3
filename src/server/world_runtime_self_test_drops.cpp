@@ -268,7 +268,7 @@ namespace hb::server
 		constexpr std::int64_t secondary_list = self_test_ids::drops_secondary_list;
 		constexpr std::uint32_t player_id = 0x7F000875;
 		constexpr std::int64_t player_character = 9875;
-		constexpr std::uint32_t victim_guid = creature_guid_base + 875;
+		constexpr std::uint32_t victim_ucid = creature_ucid_base + 875;
 		constexpr int nine_passes = 9;
 		rig.creatures.self_test_define_drop_list(primary_list, {{.item_id = plain->id, .chance = certain}});
 		rig.creatures.self_test_define_drop_list(secondary_list, {{.item_id = plain->id, .chance = certain}});
@@ -291,7 +291,7 @@ namespace hb::server
 		sim.m_clients.reserve(1); // the session is held by reference below
 		client_session& player = sim.self_test_enter_player(player_id, player_character, field->identity, centre.x,
 		                                                    centre.y);
-		npc victim = self_test_creature(victim_guid, map_id, centre.x, centre.y);
+		npc victim = self_test_creature(victim_ucid, map_id, centre.x, centre.y);
 		victim.creature_id = test_creature_id;
 		sim.m_combat.drops.spiral_ring_limit = field_half;
 		const std::size_t baseline = sim.m_ground_items.size();
@@ -413,7 +413,7 @@ namespace hb::server
 			static_cast<void>(sim.roll_creature_drops(victim, &player, kill_at));
 			const std::vector<std::pair<int, const ground_item*>> now_placed = layout();
 			result.at_death_ok = now_placed.size() == at_death && sim.m_pending_secondary_drops.size() == 1 &&
-			                     sim.corpse_awaits_drops(victim_guid);
+			                     sim.corpse_awaits_drops(victim_ucid);
 			for (std::size_t at = 0; result.at_death_ok && at < now_placed.size(); ++at)
 			{
 				const bool is_gold_slot = at % at_death_per_pass == at_death_per_pass - 1;
@@ -430,10 +430,10 @@ namespace hb::server
 			const double land_at = sim.m_pending_secondary_drops.front().land_at;
 			result.delay = land_at - kill_at;
 			sim.land_secondary_drops(land_at - just_before);
-			result.waited = layout().size() == at_death && sim.corpse_awaits_drops(victim_guid);
+			result.waited = layout().size() == at_death && sim.corpse_awaits_drops(victim_ucid);
 			sim.land_secondary_drops(land_at);
 			const std::vector<std::pair<int, const ground_item*>> placed = layout();
-			result.landed_ok = placed.size() == full_layout && !sim.corpse_awaits_drops(victim_guid);
+			result.landed_ok = placed.size() == full_layout && !sim.corpse_awaits_drops(victim_ucid);
 			for (std::size_t at = at_death; result.landed_ok && at < placed.size(); ++at)
 			{
 				result.landed_ok = placed[at].first == static_cast<int>(at) && placed[at].second->item_id == plain->id;
@@ -485,18 +485,18 @@ namespace hb::server
 		{
 			return check.ok();
 		}
-		constexpr std::uint32_t ticked_guid = victim_guid + 1;
+		constexpr std::uint32_t ticked_ucid = victim_ucid + 1;
 		constexpr int last_hp = 1;
 		constexpr int lethal_tick = 10;
 		constexpr double tick_at = 1000.0;
-		npc ticked_row = self_test_creature(ticked_guid, map_id, centre.x, centre.y);
+		npc ticked_row = self_test_creature(ticked_ucid, map_id, centre.x, centre.y);
 		ticked_row.creature_id = test_creature_id;
 		ticked_row.entity.set_faction(game::faction::enemy);
 		ticked_row.max_hp = last_hp;
 		ticked_row.current_hp = last_hp;
 		constexpr double added_at = 0.0;
 		sim.add_npc(std::move(ticked_row), added_at);
-		npc& ticked = *sim.find_npc(ticked_guid);
+		npc& ticked = *sim.find_npc(ticked_ucid);
 		// a delay past the corpse linger, so the hold is what keeps the corpse
 		constexpr int held_delay_ms = 3000;
 		constexpr double past_linger = 0.1;
@@ -511,11 +511,11 @@ namespace hb::server
 		const double landing = tick_at + held_delay_ms / ms_per_second;
 		sim.land_secondary_drops(tick_at + sim.m_combat.corpse_linger_seconds + past_linger);
 		sim.reap_dead_creatures(tick_at + sim.m_combat.corpse_linger_seconds + past_linger);
-		const bool held = sim.find_npc(ticked_guid) != nullptr && layout().size() == at_death;
+		const bool held = sim.find_npc(ticked_ucid) != nullptr && layout().size() == at_death;
 		sim.land_secondary_drops(landing);
 		const std::size_t after_landing = layout().size();
 		sim.reap_dead_creatures(landing);
-		const bool reaped_after = sim.find_npc(ticked_guid) == nullptr;
+		const bool reaped_after = sim.find_npc(ticked_ucid) == nullptr;
 		clear_drops();
 		check(held && after_landing == full_layout && reaped_after,
 		      std::format("creature drops: the corpse outlives its linger until the secondary lands ({} placed), then "
@@ -523,16 +523,16 @@ namespace hb::server
 		                  after_landing));
 
 		// a creature's tick (its id, never a player's) kills without a drop
-		constexpr std::uint32_t creature_ticked_guid = victim_guid + 2;
-		npc creature_ticked_row = self_test_creature(creature_ticked_guid, map_id, centre.x, centre.y);
+		constexpr std::uint32_t creature_ticked_ucid = victim_ucid + 2;
+		npc creature_ticked_row = self_test_creature(creature_ticked_ucid, map_id, centre.x, centre.y);
 		creature_ticked_row.creature_id = test_creature_id;
 		creature_ticked_row.entity.set_faction(game::faction::enemy);
 		creature_ticked_row.max_hp = last_hp;
 		creature_ticked_row.current_hp = last_hp;
 		sim.add_npc(std::move(creature_ticked_row), added_at);
-		npc& creature_ticked = *sim.find_npc(creature_ticked_guid);
+		npc& creature_ticked = *sim.find_npc(creature_ticked_ucid);
 		const health_outcome creature_tick =
-			sim.apply_health_delta(creature_ticked, -lethal_tick, health_source{nullptr, ticked_guid}, nullptr, tick_at,
+			sim.apply_health_delta(creature_ticked, -lethal_tick, health_source{nullptr, ticked_ucid}, nullptr, tick_at,
 			                       damage_delivery::status_tick);
 		const std::size_t from_creature_tick = layout().size();
 		clear_drops();

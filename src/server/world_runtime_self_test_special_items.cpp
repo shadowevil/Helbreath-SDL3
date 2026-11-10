@@ -159,7 +159,7 @@ namespace hb::server
 		constexpr std::int64_t wearer_character = 9181;
 		constexpr std::uint32_t foe_id = 0x7F000182;
 		constexpr std::int64_t foe_character = 9182;
-		constexpr std::uint32_t creature_guid = creature_guid_base + 181;
+		constexpr std::uint32_t creature_ucid = creature_ucid_base + 181;
 		// effect ids fit the u16 of 0x0248 and the cache (W.3), clear of authored rows
 		constexpr int strike_effect_id = 64181; // kind 34
 		constexpr int chill_effect_id = 64182;  // kind 35
@@ -884,7 +884,7 @@ namespace hb::server
 
 		// --- E.6: what the untouchable ability refuses ---
 		const health_source from_player{&wearer, wearer_id};
-		const health_source from_creature{nullptr, creature_guid};
+		const health_source from_creature{nullptr, creature_ucid};
 		const auto taken = [&](const health_source& source, damage_delivery delivery)
 		{
 			const int before = foe.current_hp;
@@ -986,7 +986,7 @@ namespace hb::server
 		day_only.night_damage_bonus = 0;
 		check(by_day == flat_bonus && at_night == flat_bonus && sim.day_night_damage_bonus(day_only) == 0,
 		      "special items E.8: a day weapon adds +4 only by day, a night weapon only at night");
-		npc demon = self_test_creature(creature_guid, map_id, centre.x, centre.y + 1);
+		npc demon = self_test_creature(creature_ucid, map_id, centre.x, centre.y + 1);
 		demon.creature_id = demon_creature;
 		npc other = demon;
 		other.creature_id = other_creature;
@@ -995,19 +995,19 @@ namespace hb::server
 		          sim.category_scaled_damage(storm_profile, nullptr, raw_hundred) == raw_hundred,
 		      "special items E.9: +20% against a creature in the category; none against another creature or a player");
 
-		npc target_row = self_test_creature(creature_guid, map_id, centre.x + reach_tiles, centre.y);
+		npc target_row = self_test_creature(creature_ucid, map_id, centre.x + reach_tiles, centre.y);
 		target_row.entity.set_faction(game::faction::enemy);
 		target_row.max_hp = sturdy_hp;
 		target_row.current_hp = sturdy_hp;
 		sim.add_npc(std::move(target_row), at);
-		npc& target = *sim.find_npc(creature_guid);
+		npc& target = *sim.find_npc(creature_ucid);
 		const auto swings_at = [&](int tiles)
 		{
 			sim.self_test_place(target, centre.x + tiles, centre.y);
 			at += between_swings;
 			wearer.last_attack_seconds = 0.0;
 			sim.handle_attack(wearer,
-			                  net::attack_request{.target_id = creature_guid,
+			                  net::attack_request{.target_id = creature_ucid,
 			                                      .attack_type = attack_type_basic,
 			                                      .stance = combat_stance,
 			                                      .attack_modes = no_modes},

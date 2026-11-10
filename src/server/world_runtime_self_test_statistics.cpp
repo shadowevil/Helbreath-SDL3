@@ -368,7 +368,7 @@ namespace hb::server
 		{
 			constexpr int field_half = 2;
 			constexpr std::int64_t character_id = self_test_ids::statistics_character_id;
-			constexpr std::uint32_t dummy_guid = creature_guid_base + self_test_ids::statistics_character_id;
+			constexpr std::uint32_t dummy_ucid = creature_ucid_base + self_test_ids::statistics_character_id;
 			constexpr std::uint32_t object_id_floor = 7940;
 			constexpr int potion_id = self_test_ids::statistics_potion_id;
 			constexpr int heal_effect_id = self_test_ids::statistics_heal_effect_id;
@@ -421,7 +421,7 @@ namespace hb::server
 			client_session& player = *entered;
 			player.arrival_grace_until = 0.0;
 
-			npc placed = self_test_creature(dummy_guid, field->identity.id, centre.x, centre.y + 1);
+			npc placed = self_test_creature(dummy_ucid, field->identity.id, centre.x, centre.y + 1);
 			placed.entity.set_faction(game::faction::enemy);
 			npc& dummy = sim.add_npc(std::move(placed), now);
 			const int creature_type = dummy.creature_id;
@@ -430,20 +430,20 @@ namespace hb::server
 
 			// HB-0880: two kills of the same type, each counted once - a melee kill that pays experience, and a spell
 			// outcome that grants none (Blizzard's shape: the funnel names the caster by id only).
-			constexpr std::uint32_t melee_victim_guid = dummy_guid + 1;
-			constexpr std::uint32_t spell_victim_guid = dummy_guid + 2;
+			constexpr std::uint32_t melee_victim_ucid = dummy_ucid + 1;
+			constexpr std::uint32_t spell_victim_ucid = dummy_ucid + 2;
 			constexpr int spell_victim_dx = 2;
 			constexpr double settle_seconds = 5.0;
 			constexpr int last_hp = 1; // any landed missile kills it
-			const auto add_frail = [&](std::uint32_t guid, int x, int y, int hp) -> npc&
+			const auto add_frail = [&](std::uint32_t ucid, int x, int y, int hp) -> npc&
 			{
-				npc frail = self_test_creature(guid, field->identity.id, x, y);
+				npc frail = self_test_creature(ucid, field->identity.id, x, y);
 				frail.entity.set_faction(game::faction::enemy);
 				frail.max_hp = hp;
 				frail.current_hp = hp;
 				return sim.add_npc(std::move(frail), now);
 			};
-			npc& melee_victim = add_frail(melee_victim_guid, centre.x - 1, centre.y, blow);
+			npc& melee_victim = add_frail(melee_victim_ucid, centre.x - 1, centre.y, blow);
 			const health_outcome melee_kill = sim.apply_health_delta(melee_victim, -blow, struck_by(player), nullptr,
 			                                                         now, damage_delivery::melee);
 			const spell_definition* missile = rig.spells.definition_of_name("magic_missile");
@@ -456,20 +456,20 @@ namespace hb::server
 				{
 					outcome.grants_experience = false;
 				}
-				static_cast<void>(add_frail(spell_victim_guid, centre.x + spell_victim_dx, centre.y, last_hp));
+				static_cast<void>(add_frail(spell_victim_ucid, centre.x + spell_victim_dx, centre.y, last_hp));
 				const std::uint64_t experience_before = player.experience;
 				sim.schedule_spell_cast(sim.player_cast_caster(player, false, true, false), &player, no_experience,
 				                        centre.x + spell_victim_dx, centre.y, sim.m_next_cast_id++, std::string_view(),
 				                        now);
 				sim.advance_pending_casts(now + settle_seconds);
-				const npc* struck = sim.find_npc(spell_victim_guid);
+				const npc* struck = sim.find_npc(spell_victim_ucid);
 				spell_killed = struck != nullptr && struck->dead;
 				spell_paid_nothing = player.experience == experience_before;
 			}
 			check(melee_kill.killed && missile != nullptr && spell_killed && spell_paid_nothing,
 			      "player statistics: a melee kill and a no-experience spell kill both land (the spell pays nothing)");
 			// A summon's kill counts for nobody: the totals below stay at the two kills above.
-			npc summoned = self_test_creature(dummy_guid + 3, field->identity.id, centre.x - 2, centre.y);
+			npc summoned = self_test_creature(dummy_ucid + 3, field->identity.id, centre.x - 2, centre.y);
 			summoned.entity.set_faction(game::faction::enemy);
 			summoned.max_hp = last_hp;
 			summoned.current_hp = last_hp;
@@ -481,7 +481,7 @@ namespace hb::server
 			sim.handle_use_item(player, net::use_item_request{.row_id = potion_row_id}, now);
 			const int hp = player.current_hp;
 			// looked up again: the adds above may have moved the roster
-			const npc& killer_dummy = *sim.find_npc(dummy_guid);
+			const npc& killer_dummy = *sim.find_npc(dummy_ucid);
 			static_cast<void>(sim.apply_health_delta(player, -(hp + blow), struck_by(killer_dummy), nullptr, now,
 			                                         damage_delivery::other));
 

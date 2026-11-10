@@ -29,7 +29,7 @@ namespace hb::server
 		constexpr int field_half = 6;
 		constexpr std::uint32_t wearer_id = 0x7F000191;
 		constexpr std::int64_t wearer_character = 9191;
-		constexpr std::uint32_t creature_guid = creature_guid_base + 191;
+		constexpr std::uint32_t creature_ucid = creature_ucid_base + 191;
 		// effect and item ids fit a u16, clear of authored rows
 		constexpr int converting_effect_id = 64191;
 		constexpr int health_effect_id = 64192;
@@ -180,7 +180,7 @@ namespace hb::server
 		      "mana recovery H.4.4: +112% recovery gives exactly 2.12 times the tick's points");
 
 		// --- H.4.2: the converting funnel ---
-		const health_source from_creature{nullptr, creature_guid};
+		const health_source from_creature{nullptr, creature_ucid};
 		double at = first_blow_seconds;
 		const auto mp_gained = [&](int damage, damage_delivery delivery)
 		{

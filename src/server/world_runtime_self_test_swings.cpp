@@ -134,8 +134,8 @@ namespace hb::server
 		constexpr int field_half = 4;
 		constexpr std::uint32_t player_id = 0x7F000163;
 		constexpr std::int64_t player_character = 9163;
-		constexpr std::uint32_t target_guid = creature_guid_base + 163;
-		constexpr std::uint32_t brute_guid = creature_guid_base + 164;
+		constexpr std::uint32_t target_ucid = creature_ucid_base + 163;
+		constexpr std::uint32_t brute_ucid = creature_ucid_base + 164;
 		constexpr int sword_item_id = self_test_ids::swings_sword_item_id;
 		constexpr std::uint64_t sword_row_id = 0x6301;
 		constexpr int sword_damage = 5;
@@ -198,20 +198,20 @@ namespace hb::server
 		sword_row.current_durability = sword_row.max_durability;
 		player.inventory.push_back(sword_row);
 
-		npc target_row = self_test_creature(target_guid, map_id, centre.x + 1, centre.y);
+		npc target_row = self_test_creature(target_ucid, map_id, centre.x + 1, centre.y);
 		target_row.entity.set_faction(game::faction::enemy);
 		target_row.max_hp = sturdy_hp;
 		target_row.current_hp = sturdy_hp;
 		sim.add_npc(std::move(target_row), 0.0);
-		npc brute_row = self_test_creature(brute_guid, map_id, centre.x - 1, centre.y);
+		npc brute_row = self_test_creature(brute_ucid, map_id, centre.x - 1, centre.y);
 		brute_row.entity.set_faction(game::faction::enemy);
 		brute_row.max_hp = sturdy_hp;
 		brute_row.current_hp = sturdy_hp;
 		brute_row.damage_min = brute_damage;
 		brute_row.damage_max = brute_damage;
 		sim.add_npc(std::move(brute_row), 0.0);
-		const auto target = [&sim]() -> npc& { return *sim.find_npc(target_guid); };
-		const auto brute = [&sim]() -> npc& { return *sim.find_npc(brute_guid); };
+		const auto target = [&sim]() -> npc& { return *sim.find_npc(target_ucid); };
+		const auto brute = [&sim]() -> npc& { return *sim.find_npc(brute_ucid); };
 
 		const auto durability = [&player, sword_row_id]()
 		{
@@ -236,7 +236,7 @@ namespace hb::server
 		                                                  std::optional<std::uint8_t> stance = std::nullopt)
 		{
 			net::attack_request request;
-			request.target_id = target_guid;
+			request.target_id = target_ucid;
 			request.attack_type = attack_type;
 			request.stance = stance.value_or(stance_combat);
 			request.attack_modes = net::attack_mode_safe;
@@ -285,7 +285,7 @@ namespace hb::server
 		std::vector<net::swing_resolution> seen = self_test_swing_resolutions(player, mark);
 		check(!early && only(seen, net::swing_outcome::landed) && seen.front().damage > 0 &&
 		          seen.front().damage == hp_before - target().current_hp && seen.front().attacker_id == player_id &&
-		          seen.front().target_id == target_guid && seen.front().attack_type == attack_type_basic &&
+		          seen.front().target_id == target_ucid && seen.front().attack_type == attack_type_basic &&
 		          mastery_points() > mastery_before && durability() <= durability_before &&
 		          !sim.m_pending_swings.contains(player_id),
 		      std::format("pending swings: the blow lands at the impact, never before; the resolution carries its {} "
@@ -451,7 +451,7 @@ namespace hb::server
 		seen = self_test_swing_resolutions(player, mark);
 		check(brute_shown.has_value() && brute_shown->hit == net::attack_hit_pending && untouched &&
 		          brute_impact <= game::attack_impact_fraction * animated && only(seen, net::swing_outcome::landed) &&
-		          seen.front().attacker_id == brute_guid && seen.front().damage == sturdy_hp - player.current_hp &&
+		          seen.front().attacker_id == brute_ucid && seen.front().damage == sturdy_hp - player.current_hp &&
 		          seen.front().damage > 0,
 		      std::format("pending swings: a creature's swing plays now and lands at its impact ({:.3f}s of a {:.3f}s attack)",
 		                  brute_impact, animated));
@@ -465,7 +465,7 @@ namespace hb::server
 		                                         damage_delivery::melee));
 		sim.resolve_pending_swings(at + swing_seconds);
 		seen = self_test_swing_resolutions(player, mark);
-		check(only(seen, net::swing_outcome::cancelled) && seen.front().attacker_id == brute_guid &&
+		check(only(seen, net::swing_outcome::cancelled) && seen.front().attacker_id == brute_ucid &&
 		          player.current_hp == sturdy_hp,
 		      "pending swings: a creature flinched before its impact is cancelled and lands nothing");
 

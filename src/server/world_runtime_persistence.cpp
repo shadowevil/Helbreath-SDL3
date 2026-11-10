@@ -378,9 +378,9 @@ namespace hb::server
 	{
 		static const row_shape shape{hb::shared::db::schema_kind::gamedata,
 		                             std::string(spawned_creatures_table),
-		                             {"guid", "spawn_id", "creature_id", "x", "y", "direction", "max_hp", "current_hp",
+		                             {"ucid", "spawn_id", "creature_id", "x", "y", "direction", "max_hp", "current_hp",
 		                              "max_mp", "current_mp", "dodge"},
-		                             {"guid"}};
+		                             {"ucid"}};
 		return shape;
 	}
 

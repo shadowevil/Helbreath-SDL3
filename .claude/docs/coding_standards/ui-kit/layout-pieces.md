@@ -291,14 +291,14 @@ slots (red `ink` when the bag is short), and the shop's cards through `item_row:
 ## Held bag items (HB-0834)
 
 A window that keeps bag items while they stay in the bag (reagents on star points, a letter's attachment, the repair
-slot) HOLDS them. Holds are per UNIT (user, 2026-11-02): a window holds a guid AND a unit count, and the rule is
+slot) HOLDS them. Holds are per UNIT (user, 2026-11-02): a window holds a row_id AND a unit count, and the rule is
 "faded items are disabled, zero interaction until released or depleted" for a stack whose EVERY unit is held.
 
 - **API** (`dialog.h`, protected): `hold_bag_items(std::span<const bag_hold> holds)` replaces this window's set
-  (`bag_hold{guid, units}`; `bag_hold::whole_stack` = every unit, for a letter or the repair slot; the holder clamps
-  to its own free units with `bag_item_free_units_for_me(guid, stack)`), `release_bag_items()`,
-  `bag_item_disabled(guid, stack)` (every unit held), `bag_item_free_units(guid, stack)` (no window holds them),
-  `bag_item_held_elsewhere(guid)` (a unit held by another window: a whole-stack taker such as the letter refuses it),
+  (`bag_hold{row_id, units}`; `bag_hold::whole_stack` = every unit, for a letter or the repair slot; the holder clamps
+  to its own free units with `bag_item_free_units_for_me(row_id, stack)`), `release_bag_items()`,
+  `bag_item_disabled(row_id, stack)` (every unit held), `bag_item_free_units(row_id, stack)` (no window holds them),
+  `bag_item_held_elsewhere(row_id)` (a unit held by another window: a whole-stack taker such as the letter refuses it),
   `pick_hold_units(free_units, on_units)` (`on_units(dialog&, n)`). The registry is `bag_reservations` (`drag_broker.h`, owned by the broker:
   `dialog_manager::broker().reservations()`): `hold`, `release`, `held_units`, `held_units_by`, `free_units`,
   `free_units_for(owner)`, `disabled`, `reserved` (any unit), `release_absent(in_bag)`, `release_closed(open)`.
@@ -306,7 +306,7 @@ slot) HOLDS them. Holds are per UNIT (user, 2026-11-02): a window holds a guid A
   "how many?" through the broker's amount-picker seam (`set_amount_picker`, wired to the shared `quantity_dialog`:
   default 1, range [1, free units], Max). Confirm holds that many; cancel holds nothing. A holder passes the free
   units it can still take (alchemy: `room_for`). The callback gets the asking window looked up BY ID when OK
-  fires and never runs if it closed meanwhile (never capture `this` into it). Mail attaches a WHOLE stack (the wire names a guid, no count), so it
+  fires and never runs if it closed meanwhile (never capture `this` into it). Mail attaches a WHOLE stack (the wire names a row_id, no count), so it
   takes no picker and refuses a stack another window holds units of.
 - **Release**: the holder releases it, or the manager releases it when the holder's window closes (each update), or
   the in-game screen releases it when the item leaves the bag. Re-declare the set every update from the window's own
@@ -320,7 +320,7 @@ slot) HOLDS them. Holds are per UNIT (user, 2026-11-02): a window holds a guid A
   (alchemy: the mouse wheel on the point).
 - **Partly held (some free units)**: every action takes free units only. Use takes one free unit; drop and sell open
   their quantity picker with max = free units (and a count is clamped to free units on the wire, `item_free_quantity`);
-  equip and dye refuse at the first held unit (`refuse_held_item(guid, true)`); a drop's count is at least 1
+  equip and dye refuse at the first held unit (`refuse_held_item(row_id, true)`); a drop's count is at least 1
   (0 means the whole stack on the wire); the shop's sell confirm prices the free units it sells; the quick potion keys skip a fully held stack; an in-bag move
   repositions the whole stack; a letter and the repair slot refuse a stack another window holds a unit of. The
   `feed.item_held` line shows only where an ACTION is refused (`refuse_held_item`: use, sell, drop, equip, dye;

@@ -10,7 +10,7 @@ namespace hb::server::scripts
 
 	namespace net = hb::shared::net;
 
-	void script_text_layer::set_subtitle(std::uint32_t creature_guid, const script_entry& caller, std::string_view key,
+	void script_text_layer::set_subtitle(std::uint32_t creature_ucid, const script_entry& caller, std::string_view key,
 	                                     std::optional<subtitle_colour> colour)
 	{
 		const std::optional<net::subtitle_slot> slot = slot_of(caller.type());
@@ -32,15 +32,15 @@ namespace hb::server::scripts
 			line.g = colour->g;
 			line.b = colour->b;
 		}
-		write_line(creature_guid, *slot, line);
+		write_line(creature_ucid, *slot, line);
 	}
 
-	void script_text_layer::clear_subtitle(std::uint32_t creature_guid, const script_entry& caller)
+	void script_text_layer::clear_subtitle(std::uint32_t creature_ucid, const script_entry& caller)
 	{
 		const std::optional<net::subtitle_slot> slot = slot_of(caller.type());
-		if (slot.has_value() && m_lines.contains(creature_guid))
+		if (slot.has_value() && m_lines.contains(creature_ucid))
 		{
-			write_line(creature_guid, *slot, net::subtitle_line{});
+			write_line(creature_ucid, *slot, net::subtitle_line{});
 		}
 	}
 
@@ -62,20 +62,20 @@ namespace hb::server::scripts
 		}
 	}
 
-	void script_text_layer::creature_removed(std::uint32_t creature_guid)
+	void script_text_layer::creature_removed(std::uint32_t creature_ucid)
 	{
-		if (m_lines.erase(creature_guid) == 0)
+		if (m_lines.erase(creature_ucid) == 0)
 		{
 			return;
 		}
-		std::erase_if(m_changes, [creature_guid](const line_change& change)
-		              { return change.creature_guid == creature_guid; });
+		std::erase_if(m_changes, [creature_ucid](const line_change& change)
+		              { return change.creature_ucid == creature_ucid; });
 	}
 
-	script_text_layer::subtitle_lines script_text_layer::appear_lines(std::uint32_t creature_guid) const
+	script_text_layer::subtitle_lines script_text_layer::appear_lines(std::uint32_t creature_ucid) const
 	{
 		subtitle_lines lines{};
-		const auto found = m_lines.find(creature_guid);
+		const auto found = m_lines.find(creature_ucid);
 		if (found == m_lines.end())
 		{
 			return lines;
@@ -90,9 +90,9 @@ namespace hb::server::scripts
 		return lines;
 	}
 
-	net::subtitle_line script_text_layer::line_of(std::uint32_t creature_guid, net::subtitle_slot slot) const
+	net::subtitle_line script_text_layer::line_of(std::uint32_t creature_ucid, net::subtitle_slot slot) const
 	{
-		const auto found = m_lines.find(creature_guid);
+		const auto found = m_lines.find(creature_ucid);
 		if (found == m_lines.end())
 		{
 			return {};
@@ -128,27 +128,27 @@ namespace hb::server::scripts
 		return std::nullopt;
 	}
 
-	void script_text_layer::write_line(std::uint32_t creature_guid, net::subtitle_slot slot,
+	void script_text_layer::write_line(std::uint32_t creature_ucid, net::subtitle_slot slot,
 	                                   const net::subtitle_line& line)
 	{
-		subtitle_lines& lines = m_lines[creature_guid];
+		subtitle_lines& lines = m_lines[creature_ucid];
 		net::subtitle_line& held = lines[static_cast<std::size_t>(slot)];
 		if (held == line)
 		{
 			return;
 		}
 		held = line;
-		const bool queued = std::any_of(m_changes.begin(), m_changes.end(), [creature_guid, slot](const line_change& change)
-		                                { return change.creature_guid == creature_guid && change.slot == slot; });
+		const bool queued = std::any_of(m_changes.begin(), m_changes.end(), [creature_ucid, slot](const line_change& change)
+		                                { return change.creature_ucid == creature_ucid && change.slot == slot; });
 		if (!queued)
 		{
-			m_changes.push_back({.creature_guid = creature_guid, .slot = slot});
+			m_changes.push_back({.creature_ucid = creature_ucid, .slot = slot});
 		}
 		const bool empty = std::all_of(lines.begin(), lines.end(), [](const net::subtitle_line& each)
 		                               { return each.subtitle_id == script_strings::no_string; });
 		if (empty)
 		{
-			m_lines.erase(creature_guid); // the change stays queued: watching clients still need the clear
+			m_lines.erase(creature_ucid); // the change stays queued: watching clients still need the clear
 		}
 	}
 

@@ -393,13 +393,13 @@ namespace hb::server
 		namespace game = hb::shared::game;
 		using hb::shared::net::path_choice_outcome;
 		// Forged or stale requests drop silently (anti-cheat); only player-reachable refusals answer.
-		if (session.dead || session.talk_npc_guid == 0 || session.talk_npc_guid != request.npc_guid)
+		if (session.dead || session.talk_npc_ucid == 0 || session.talk_npc_ucid != request.npc_ucid)
 		{
 			log::debug("paths: choice from character {} with no open conversation with {} - dropped", session.character_id,
-			           request.npc_guid);
+			           request.npc_ucid);
 			return;
 		}
-		const npc* guide = find_npc(request.npc_guid);
+		const npc* guide = find_npc(request.npc_ucid);
 		if (guide == nullptr || guide->dead)
 		{
 			return;
@@ -409,7 +409,7 @@ namespace hb::server
 		                         { return offering.kind == static_cast<int>(game::offering_kind::path_choice); }))
 		{
 			log::debug("paths: character {} chose at NPC {}, which offers no path - dropped", session.character_id,
-			           request.npc_guid);
+			           request.npc_ucid);
 			return;
 		}
 		if (session.archetype_id != no_archetype)

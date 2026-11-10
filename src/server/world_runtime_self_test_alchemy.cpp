@@ -70,7 +70,7 @@ namespace hb::server
 		// P3b fixtures (990850..990860 grepped unused in src/ on 2026-11-02).
 		constexpr int trainer_creature_id = self_test_ids::alchemy_trainer_creature_id;
 		constexpr int trainer_offering_id = self_test_ids::alchemy_trainer_creature_id;
-		constexpr std::uint32_t trainer_guid = creature_guid_base + self_test_ids::alchemy_trainer_creature_id;
+		constexpr std::uint32_t trainer_ucid = creature_ucid_base + self_test_ids::alchemy_trainer_creature_id;
 		constexpr std::uint8_t test_path_id = 200; // a chosen non-Traveler path may learn (HB-0661)
 		constexpr std::int64_t late_starter_recipe_id = self_test_ids::alchemy_late_starter_recipe_id; // B + C, a starter added after the learn
 		constexpr int rejuvenate_item_id = self_test_ids::alchemy_rejuvenate_item_id;
@@ -340,13 +340,13 @@ namespace hb::server
 			             .creature_id = trainer_creature_id,
 			             .kind = static_cast<int>(game::offering_kind::profession_trainer),
 			             .profession_id = static_cast<int>(alchemy_id)});
-		npc trainer = self_test_creature(trainer_guid, field->identity.id, centre.x - 1, centre.y);
+		npc trainer = self_test_creature(trainer_ucid, field->identity.id, centre.x - 1, centre.y);
 		trainer.creature_id = trainer_creature_id;
 		static_cast<void>(sim.add_npc(std::move(trainer), now));
 		sim.m_archetype_roster = {net::archetype_cache_row{.id = test_path_id, .internal_name = "self_test_path"}};
 		player.archetype_id = test_path_id;
-		player.talk_npc_guid = trainer_guid;
-		const net::profession_learn_request learn{.npc_guid = trainer_guid,
+		player.talk_npc_ucid = trainer_ucid;
+		const net::profession_learn_request learn{.npc_ucid = trainer_ucid,
 		                                          .profession_id = static_cast<std::uint16_t>(alchemy_id)};
 		std::size_t unit_from = unit_mark();
 		mark = mark_now();
@@ -396,7 +396,7 @@ namespace hb::server
 			      "starters recorded by an earlier landed learn stay");
 			sim.handle_profession_learn(player, learn);
 		}
-		player.talk_npc_guid = 0;
+		player.talk_npc_ucid = 0;
 		const net::known_recipes book = sim.build_known_recipes(player, alchemy_id, net::recipe_learned_how::sync, 0);
 		const std::vector<std::uint16_t> unknown_skills{1, static_cast<std::uint16_t>(hard_skill),
 		                                                static_cast<std::uint16_t>(hard_skill)};
@@ -666,9 +666,9 @@ namespace hb::server
 		check(brewing_before_unlearn && !player.brew.has_value() &&
 		          notice_sent(mark, net::notice_code::brew_interrupted) && units(herb_a_id) == a_before,
 		      "alchemy job: unlearning Alchemy ends the brew in hand (79), nothing consumed");
-		player.talk_npc_guid = trainer_guid;
+		player.talk_npc_ucid = trainer_ucid;
 		sim.handle_profession_learn(player, learn);
-		player.talk_npc_guid = 0;
+		player.talk_npc_ucid = 0;
 
 		// 13. WORLD ENTRY (C.6): a starter added after the learn is recorded once, then known_recipes(sync).
 		sim.m_recipes.self_test_define(alchemy(late_starter_recipe_id, game::recipe_learn_mode::starter, 1,

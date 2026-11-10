@@ -82,7 +82,7 @@ namespace hb::server
 
 	// --- shops (.claude/design/plans/completed/shop-dialog.md) ---
 
-	const shop_definition* world_runtime::validate_shop_action(client_session& session, std::uint32_t npc_guid)
+	const shop_definition* world_runtime::validate_shop_action(client_session& session, std::uint32_t npc_ucid)
 	{
 		// Every refusal logs which one it was (HB-0133); the ones a player can cause also close the window.
 		if (session.dead)
@@ -90,16 +90,16 @@ namespace hb::server
 			log::info("shop refused: '{}' (character {}) is dead", session.name, session.character_id);
 			return nullptr;
 		}
-		if (session.shop_id == 0 || session.talk_npc_guid == 0 || session.talk_npc_guid != npc_guid)
+		if (session.shop_id == 0 || session.talk_npc_ucid == 0 || session.talk_npc_ucid != npc_ucid)
 		{
 			log::info("shop refused: '{}' (character {}) has no shop open with npc {} - a stale or forged request",
-			          session.name, session.character_id, npc_guid);
-			if (session.talk_npc_guid != npc_guid)
+			          session.name, session.character_id, npc_ucid);
+			if (session.talk_npc_ucid != npc_ucid)
 			{
 				// The client still shows a shop the server closed: end it there. A different open partner is left
 				// alone, since the client closes only the window of the row id named.
 				hb::shared::net::npc_interact_end end;
-				end.npc_guid = npc_guid;
+				end.npc_ucid = npc_ucid;
 				session.conn.queue_message(end.serialize());
 			}
 			return nullptr;
@@ -109,7 +109,7 @@ namespace hb::server
 		{
 			// the shopkeeper vanished or the player walked out of trading range: ended, and the window closed
 			log::info("shop refused: '{}' (character {}) is out of range of npc {}, or it is gone - shop closed",
-			          session.name, session.character_id, npc_guid);
+			          session.name, session.character_id, npc_ucid);
 			return nullptr;
 		}
 		const shop_definition* shop = m_shops.shop_of(static_cast<int>(session.shop_id));
@@ -236,12 +236,12 @@ namespace hb::server
 	void world_runtime::send_shop_sell_offers(client_session& session)
 	{
 		const shop_definition* shop = session.shop_id != 0 ? m_shops.shop_of(static_cast<int>(session.shop_id)) : nullptr;
-		if (shop == nullptr || session.talk_npc_guid == 0)
+		if (shop == nullptr || session.talk_npc_ucid == 0)
 		{
 			return;
 		}
 		hb::shared::net::shop_sell_offers offers;
-		offers.npc_guid = session.talk_npc_guid;
+		offers.npc_ucid = session.talk_npc_ucid;
 		for (const hb::shared::net::inventory_item& item : session.inventory)
 		{
 			if (item.location != location_inventory)
@@ -322,11 +322,11 @@ namespace hb::server
 	{
 		namespace game = hb::shared::game;
 		// mirrors handle_npc_offering: a shop opens INSIDE an already-open interaction with that NPC
-		if (session.dead || session.talk_npc_guid == 0 || session.talk_npc_guid != request.npc_guid)
+		if (session.dead || session.talk_npc_ucid == 0 || session.talk_npc_ucid != request.npc_ucid)
 		{
 			return;
 		}
-		npc* target = find_npc(request.npc_guid);
+		npc* target = find_npc(request.npc_ucid);
 		if (target == nullptr || target->dead)
 		{
 			end_npc_interaction(session, true); // partner vanished under us
@@ -357,7 +357,7 @@ namespace hb::server
 		session.talk_node_id = 0; // the shop replaces any talk node the conversation stood at
 
 		hb::shared::net::shop_open open;
-		open.npc_guid = request.npc_guid;
+		open.npc_ucid = request.npc_ucid;
 		open.shop_id = static_cast<std::uint32_t>(shop->id);
 		open.can_buy = shop->can_buy ? 1 : 0;
 		open.can_sell = shop->can_sell ? 1 : 0;
@@ -487,7 +487,7 @@ namespace hb::server
 	void world_runtime::send_shop_state(client_session& session)
 	{
 		hb::shared::net::shop_state state;
-		state.npc_guid = session.talk_npc_guid;
+		state.npc_ucid = session.talk_npc_ucid;
 		state.sold = load_buyback_rows(session);
 		session.conn.queue_message(state.serialize());
 	}
@@ -499,7 +499,7 @@ namespace hb::server
 	{
 		namespace game = hb::shared::game;
 		// mirrors handle_shop_open: a spell shop opens INSIDE an already-open interaction with that NPC
-		if (session.dead || session.talk_npc_guid == 0 || session.talk_npc_guid != request.npc_guid)
+		if (session.dead || session.talk_npc_ucid == 0 || session.talk_npc_ucid != request.npc_ucid)
 		{
 			return;
 		}
@@ -529,7 +529,7 @@ namespace hb::server
 		session.talk_node_id = 0; // the shop replaces any talk node the conversation stood at
 
 		hb::shared::net::spell_shop_open open;
-		open.npc_guid = request.npc_guid;
+		open.npc_ucid = request.npc_ucid;
 		open.spell_shop_id = static_cast<std::uint32_t>(shop->id);
 		for (const spell_shop_listing& listing : m_spell_shops.spells_of(shop->id))
 		{
@@ -552,10 +552,10 @@ namespace hb::server
 	}
 
 	const spell_shop_definition* world_runtime::validate_spell_shop_action(client_session& session,
-	                                                                       std::uint32_t npc_guid)
+	                                                                       std::uint32_t npc_ucid)
 	{
-		if (session.dead || session.spell_shop_id == 0 || session.talk_npc_guid == 0 ||
-		    session.talk_npc_guid != npc_guid)
+		if (session.dead || session.spell_shop_id == 0 || session.talk_npc_ucid == 0 ||
+		    session.talk_npc_ucid != npc_ucid)
 		{
 			return nullptr; // no spell shop open with that NPC (stale/forged request)
 		}
@@ -581,7 +581,7 @@ namespace hb::server
 			send_action_notice(session, hb::shared::net::notice_code::try_again_later);
 			return;
 		}
-		const spell_shop_definition* shop = validate_spell_shop_action(session, request.npc_guid);
+		const spell_shop_definition* shop = validate_spell_shop_action(session, request.npc_ucid);
 		const spell_definition* spell = m_spells.definition_of(static_cast<int>(request.spell_id));
 
 		// GATHER, THEN DECIDE. The verdict is spell_learn_gate's alone - a pure function pinned by
@@ -629,7 +629,7 @@ namespace hb::server
 	                                    const hb::shared::net::shop_buy_request& request)
 	{
 		namespace game = hb::shared::game;
-		const shop_definition* shop = validate_shop_action(session, request.npc_guid);
+		const shop_definition* shop = validate_shop_action(session, request.npc_ucid);
 		if (shop == nullptr || !shop->can_buy)
 		{
 			return;
@@ -760,7 +760,7 @@ namespace hb::server
 	                                     const hb::shared::net::shop_sell_request& request)
 	{
 		namespace game = hb::shared::game;
-		const shop_definition* shop = validate_shop_action(session, request.npc_guid);
+		const shop_definition* shop = validate_shop_action(session, request.npc_ucid);
 		if (shop == nullptr)
 		{
 			return; // logged by validate_shop_action (a dead-session or stale request closes the window; a faction refusal leaves it open)
@@ -1110,7 +1110,7 @@ namespace hb::server
 	void world_runtime::handle_shop_buyback(client_session& session,
 	                                        const hb::shared::net::shop_buyback_request& request)
 	{
-		const shop_definition* shop = validate_shop_action(session, request.npc_guid);
+		const shop_definition* shop = validate_shop_action(session, request.npc_ucid);
 		if (shop == nullptr || !shop->can_sell)
 		{
 			return; // buy-back belongs to a shop that buys (HB-0506: a buy-only vendor has no buy-back)
@@ -1278,7 +1278,7 @@ namespace hb::server
 	                                       const hb::shared::net::shop_repair_request& request)
 	{
 		namespace game = hb::shared::game;
-		const shop_definition* shop = validate_shop_action(session, request.npc_guid);
+		const shop_definition* shop = validate_shop_action(session, request.npc_ucid);
 		if (shop == nullptr || !shop->can_repair)
 		{
 			return; // only the blacksmith repairs (the client hides the tab elsewhere)

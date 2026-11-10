@@ -100,9 +100,9 @@ The fade is `begin_warp` (fade out), `apply_warp` at full black, fade in; server
   optional**: the swap calls `m_spells.clear()`, so a destination cell that arrived during the fade-out would be
   wiped by the very clear emptying the old map, and nothing re-sends it because the server already recorded it
   as known.
-- **Queued intent is abandoned on a warp.** A queued walk-to-talk / walk-to-attack is anchored to a target guid,
-  and creature guids are global (not per-map), so leaving it set let the per-tick pump resolve it later against
-  a same-guid NPC on the destination map and open a conversation or swing with no click behind it - the
+- **Queued intent is abandoned on a warp.** A queued walk-to-talk / walk-to-attack is anchored to a target ucid,
+  and creature ucids are global (not per-map), so leaving it set let the per-tick pump resolve it later against
+  a same-ucid NPC on the destination map and open a conversation or swing with no click behind it - the
   reported "a talk survives a warp" bug. The queued path is dropped too: it was plotted over the old map's grid
   and resuming it could walk the player through walls or off the edge. A warp IS the arrival.
 - **Floating overlays and live effects are dropped**: a heal "+N" or queued strike number spawned during the
@@ -152,7 +152,7 @@ The fade is `begin_warp` (fade out), `apply_warp` at full black, fade in; server
   PREDATES the study always comes back in normal mode, re-minted in place (`open()` replaces in place and keeps
   the position; a fresh mint builds no dev tabs): a book from before the study is never left closed because the
   player closed the STUDYING view of it. One shop at a time inside an interaction: the server closed an open item
-  shop when it opened this one, so its window goes too, with the guid cleared FIRST so the per-frame "player closed
+  shop when it opened this one, so its window goes too, with the ucid cleared FIRST so the per-frame "player closed
   the shop" check does not read the close as a leave. The auto-advance toggle persists in settings (the
   `shop_skip_sell_confirm` idiom); no sound is played on a learn request because the confirm's Yes already played
   the kit click (1999's request sound E14 is that click).
@@ -877,7 +877,7 @@ against the server instead of merely looking different.
 - **The HUD's own consumption**: a press anywhere on the bottom bar is consumed so it never falls through to a world
   move/attack/face - or, since the ordering fix, to a window underneath it. Shop and spell-shop windows closed by the
   user (X / Escape / right click / the book button) leave the keeper, since the window replaced the conversation
-  bar; every server-driven end clears the guid first, so the local-close check only ever fires for a local close.
+  bar; every server-driven end clears the ucid first, so the local-close check only ever fires for a local close.
 - **Indoor rain is heard**: outdoor weather audio uses the visual (shelter-zeroed) weather, and indoor / underground
   uses the RAW server value (the building's reference weather the server sends) so indoor rain hears the outside
   without showing rain particles indoors. Flat defence from active statuses is summed the way the server sums it

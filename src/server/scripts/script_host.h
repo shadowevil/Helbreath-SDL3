@@ -24,7 +24,7 @@
 #include <vector>
 
 // THE SCRIPT HOST (HB-0395, plan creature_scripting sect. 2-3): owned by the world runtime, it holds the registry
-// and every entity's hook table - one per creature (by guid, built at add_npc and gone at remove_npc), per item
+// and every entity's hook table - one per creature (by ucid, built at add_npc and gone at remove_npc), per item
 // instance (by script key), per map (by id) and the one world table - and picks each new creature's modifier.
 //
 // A creature with no scripts has no table: firing for it is one test of npc::scripted. Tables sit beside the npc,

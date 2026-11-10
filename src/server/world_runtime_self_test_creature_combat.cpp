@@ -46,11 +46,11 @@ namespace hb::server
 		constexpr std::int32_t chill_wind_id = 29;
 		constexpr std::int32_t shock_wave_id = 26;
 		constexpr std::int32_t fire_ball_id = 13;
-		constexpr std::uint32_t lizard_guid = creature_guid_base + 41'101;
-		constexpr std::uint32_t wyvern_guid = creature_guid_base + 41'102;
-		constexpr std::uint32_t demon_guid = creature_guid_base + 41'103;
-		constexpr std::uint32_t skeleton_guid = creature_guid_base + 41'104;
-		constexpr std::uint32_t orc_mage_guid = creature_guid_base + 41'105;
+		constexpr std::uint32_t lizard_ucid = creature_ucid_base + 41'101;
+		constexpr std::uint32_t wyvern_ucid = creature_ucid_base + 41'102;
+		constexpr std::uint32_t demon_ucid = creature_ucid_base + 41'103;
+		constexpr std::uint32_t skeleton_ucid = creature_ucid_base + 41'104;
+		constexpr std::uint32_t orc_mage_ucid = creature_ucid_base + 41'105;
 		constexpr std::uint32_t player_id = 4101;
 		constexpr std::int64_t player_character = 41'111;
 		constexpr int field_half = 8;
@@ -137,10 +137,10 @@ namespace hb::server
 		sim.m_now_seconds = now;
 		sim.m_npcs.reserve(5);
 		sim.m_clients.reserve(1); // held by reference below
-		const auto spawn = [&](int creature_id, std::uint32_t guid, int row) -> npc&
+		const auto spawn = [&](int creature_id, std::uint32_t ucid, int row) -> npc&
 		{
 			const creature_template* tmpl = rig.creatures.template_of(creature_id);
-			npc row_npc = self_test_creature(guid, map_id, centre.x, centre.y + row);
+			npc row_npc = self_test_creature(ucid, map_id, centre.x, centre.y + row);
 			row_npc.creature_id = creature_id;
 			row_npc.spawn_x = centre.x;
 			row_npc.spawn_y = centre.y + row;
@@ -154,20 +154,20 @@ namespace hb::server
 			row_npc.max_mp = ample_mana;
 			row_npc.current_mp = ample_mana;
 			sim.add_npc(std::move(row_npc), now);
-			return *sim.find_npc(guid);
+			return *sim.find_npc(ucid);
 		};
-		npc& lizard = spawn(lizard_id, lizard_guid, -2 * row_spacing);
-		npc& wyvern = spawn(wyvern_id, wyvern_guid, -row_spacing);
-		npc& demon = spawn(demon_id, demon_guid, 0);
-		npc& skeleton = spawn(skeleton_id, skeleton_guid, row_spacing);
-		npc& mage = spawn(orc_mage_id, orc_mage_guid, 2 * row_spacing);
+		npc& lizard = spawn(lizard_id, lizard_ucid, -2 * row_spacing);
+		npc& wyvern = spawn(wyvern_id, wyvern_ucid, -row_spacing);
+		npc& demon = spawn(demon_id, demon_ucid, 0);
+		npc& skeleton = spawn(skeleton_id, skeleton_ucid, row_spacing);
+		npc& mage = spawn(orc_mage_id, orc_mage_ucid, 2 * row_spacing);
 		client_session& player =
 			sim.self_test_enter_player(player_id, player_character, field->identity, centre.x + adjacent_gap, centre.y);
 		player.entity.set_faction(game::faction::elvine);
 		player.max_hp = pool_hp;
-		for (const std::uint32_t guid : {lizard_guid, wyvern_guid, demon_guid, skeleton_guid, orc_mage_guid})
+		for (const std::uint32_t ucid : {lizard_ucid, wyvern_ucid, demon_ucid, skeleton_ucid, orc_mage_ucid})
 		{
-			player.known_ids.push_back(guid);
+			player.known_ids.push_back(ucid);
 		}
 		check(lizard.scripted && wyvern.scripted && demon.scripted && skeleton.scripted && mage.scripted,
 		      "combat modules: the placed roster creatures are built with their scripts");
@@ -439,9 +439,9 @@ namespace hb::server
 
 		constexpr int unicorn_id = 38;
 		constexpr int skeleton_id = 11;
-		constexpr std::uint32_t unicorn_guid = creature_guid_base + 41'201;
-		constexpr std::uint32_t control_guid = creature_guid_base + 41'202;
-		constexpr std::uint32_t attacker_guid = creature_guid_base + 41'203;
+		constexpr std::uint32_t unicorn_ucid = creature_ucid_base + 41'201;
+		constexpr std::uint32_t control_ucid = creature_ucid_base + 41'202;
+		constexpr std::uint32_t attacker_ucid = creature_ucid_base + 41'203;
 		constexpr std::uint32_t player_id = 4121;
 		constexpr std::int64_t player_character = 41'211;
 		constexpr int field_half = 8;
@@ -470,9 +470,9 @@ namespace hb::server
 		sim.m_now_seconds = now;
 		sim.m_npcs.reserve(3);
 		sim.m_clients.reserve(1); // held by reference below
-		const auto spawn = [&](int creature_id, std::uint32_t guid, int row) -> npc&
+		const auto spawn = [&](int creature_id, std::uint32_t ucid, int row) -> npc&
 		{
-			npc row_npc = self_test_creature(guid, map_id, centre.x, centre.y + row);
+			npc row_npc = self_test_creature(ucid, map_id, centre.x, centre.y + row);
 			row_npc.creature_id = creature_id;
 			row_npc.spawn_x = centre.x;
 			row_npc.spawn_y = centre.y + row;
@@ -485,11 +485,11 @@ namespace hb::server
 			row_npc.max_hp = pool_hp;
 			row_npc.current_hp = pool_hp;
 			sim.add_npc(std::move(row_npc), now);
-			return *sim.find_npc(guid);
+			return *sim.find_npc(ucid);
 		};
-		npc& unicorn = spawn(unicorn_id, unicorn_guid, 0);
-		npc& control = spawn(skeleton_id, control_guid, 2 * row_spacing);
-		npc& attacker = spawn(skeleton_id, attacker_guid, -row_spacing);
+		npc& unicorn = spawn(unicorn_id, unicorn_ucid, 0);
+		npc& control = spawn(skeleton_id, control_ucid, 2 * row_spacing);
+		npc& attacker = spawn(skeleton_id, attacker_ucid, -row_spacing);
 		client_session& player =
 			sim.self_test_enter_player(player_id, player_character, field->identity, centre.x + near_gap, centre.y);
 		player.entity.set_faction(game::faction::elvine);
@@ -538,7 +538,7 @@ namespace hb::server
 		unicorn.target_id = 0;
 		static_cast<void>(sim.apply_health_delta(unicorn, -struck_blow, struck_by(attacker), nullptr, now,
 		                                         damage_delivery::melee));
-		const bool turned_on_creature = unicorn.target_id == attacker_guid;
+		const bool turned_on_creature = unicorn.target_id == attacker_ucid;
 		const bool neutral_after = decide(unicorn) == 0;
 		check(turned_on_player && neutral_again && turned_on_creature && neutral_after,
 		      std::format("unicorn: struck by a player it fights back ({}), struck by a creature it fights that one ({}), "

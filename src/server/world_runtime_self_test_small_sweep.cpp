@@ -143,7 +143,7 @@ namespace hb::server
 		      "kill command: a radius of 0 or past the maximum is refused");
 
 		// 4. A summon and an invulnerable creature are never taken.
-		const std::uint32_t keeper_id = creature_guid_base + 9131;
+		const std::uint32_t keeper_id = creature_ucid_base + 9131;
 		npc keeper = self_test_creature(keeper_id, field->identity.id, centre.x - near_offset, centre.y);
 		keeper.entity.set_invulnerable(true);
 		static_cast<void>(sim.add_npc(std::move(keeper), now));

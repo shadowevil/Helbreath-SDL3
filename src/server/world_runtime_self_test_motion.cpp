@@ -212,7 +212,7 @@ namespace hb::server
 		constexpr int mover_offset = 3;
 		constexpr std::uint32_t observer_id = 71;
 		constexpr std::uint32_t mover_id = 72;
-		constexpr std::uint32_t creature_guid = creature_guid_base + 71;
+		constexpr std::uint32_t creature_ucid = creature_ucid_base + 71;
 		constexpr std::int64_t observer_character = 171;
 		constexpr std::int64_t mover_character = 172;
 
@@ -229,7 +229,7 @@ namespace hb::server
 		client_session& observer =
 			sim.self_test_enter_player(observer_id, observer_character, found_field->identity, centre.x, centre.y);
 		npc& creature = sim.add_npc(
-			self_test_creature(creature_guid, found_field->identity.id, centre.x + creature_offset, centre.y), 0.0);
+			self_test_creature(creature_ucid, found_field->identity.id, centre.x + creature_offset, centre.y), 0.0);
 
 		// 1. Appear, then a step, then a swing: the step's bundle closes before the attack, and after the appear.
 		std::size_t mark = observer.conn.queued_bytes().size();
@@ -237,7 +237,7 @@ namespace hb::server
 		sim.self_test_place(creature, centre.x + creature_offset, centre.y + 1);
 		sim.broadcast_npc_move(creature); // known -> a step entry, held in the open bundle
 		net::attack_event swing;
-		swing.attacker_id = creature_guid;
+		swing.attacker_id = creature_ucid;
 		swing.target_id = observer_id;
 		sim.broadcast_attack(swing);
 		std::vector<net::message> sent = self_test_queued_messages(observer, mark);
@@ -247,7 +247,7 @@ namespace hb::server
 		std::optional<net::entity_motion_bundle> bundle =
 			bundle_at < sent.size() ? net::entity_motion_bundle::deserialize(sent[bundle_at]) : std::nullopt;
 		check(appeared_at < bundle_at && bundle_at < attack_at && attack_at < sent.size() && bundle.has_value() &&
-		          bundle->entries.size() == 1 && bundle->entries[0].object_id == creature_guid &&
+		          bundle->entries.size() == 1 && bundle->entries[0].object_id == creature_ucid &&
 		          bundle->entries[0].y == centre.y + 1,
 		      "motion order: appear, then the creature's step bundle, then its swing - never the swing first");
 
