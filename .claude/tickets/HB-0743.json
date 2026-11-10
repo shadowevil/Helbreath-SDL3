@@ -1,7 +1,7 @@
 {
   "id": "HB-0743",
   "summary": "Grass: ground effects and building see-through fade gaps",
-  "status": "in_progress",
+  "status": "in_review",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,9 +11,11 @@
   ],
   "author": "user",
   "created": "2026-10-24T05:03:56Z",
-  "updated": "2026-11-09T21:03:11Z",
+  "updated": "2026-11-10T03:43:48Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "72c69c8d"
+    ],
     "files": [],
     "tickets": [
       "HB-0742"

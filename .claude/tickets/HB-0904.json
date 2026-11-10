@@ -1,0 +1,22 @@
+{
+  "id": "HB-0904",
+  "summary": "See-through bubble rebuilds and uploads its footprint mask every frame (about 3.7 ms in Debug while live)",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    3,
+    4,
+    12
+  ],
+  "author": "pm",
+  "created": "2026-11-10T03:42:06Z",
+  "updated": "2026-11-10T03:42:06Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Found while measuring HB-0743, 2026-11-09 (Debug, client pinned to 0xFFF, Elvine at noon, about 3 creatures nearby; 10 s windows): with the see-through bubble (HB-0342) live, `render_bubble` (`prepare_bubble`) costs 3.69 ms p50 / 7.50 ms p99 per frame, against 0.02 ms with no bubble. The probe read the footprint mask's build at about 1,642 us and its upload at about 2,091 us, every frame.\n\nTotal frame: 11.56 / 21.92 ms with the bubble live versus 6.24 / 12.70 ms without (different spots; derived comparison).\n\nWanted: rebuild and upload the footprint mask only when its inputs change (player tile, the faded set, the camera), or move the work to the GPU; measure Debug and Release before and after (`.claude/docs/performance_measurement.md`; user priority: Debug first).\n\n**Done when:** the live-bubble cost of `render_bubble` drops substantially in Debug, Release is measured too, and the bubble looks the same.\n"
+}

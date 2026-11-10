@@ -19,6 +19,7 @@
 - Chat commands that ask for a player name suggest the players around you.
 - Chat-command replies show items, spells, creatures and maps by their names in your language.
 - Sounds with several recorded variants play a random one each time.
+- When a building fades so you can see yourself behind it, the grass behind it shows through instead of bare ground.
 - If your bag holds more than its room allows when you log in, the newest extra items are mailed back to you.
 
 Summary: Summons share their kills with you, an overfull bag mails its newest items back, and GMs gain /kill. (2026-11-09)
