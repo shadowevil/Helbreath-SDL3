@@ -458,6 +458,20 @@ namespace hb::server
 		[[nodiscard]] std::optional<gm_profession_outcome> gm_set_profession_skill(std::int64_t character_id,
 		                                                                           std::int64_t profession_id,
 		                                                                           std::int64_t level);
+		// HB-0718 /goto: where gm_goto put the character.
+		struct gm_goto_outcome
+		{
+			bool placed = false;   // false: the map is not loaded or has no free tile near its start; nothing moved
+			bool fallback = false; // a tile was asked and was not free, so the start point was used
+			std::int64_t map_id = 0;
+			int x = 0;
+			int y = 0;
+		};
+		// Moves an entered character to a loaded map through perform_warp (map change, map points, save): the asked
+		// tile when given and free to stand on, else the map's start point or the nearest free tile. No level or
+		// faction gate. nullopt when not in the world.
+		[[nodiscard]] std::optional<gm_goto_outcome> gm_goto(std::int64_t character_id, std::int64_t map_id,
+		                                                     std::optional<std::pair<int, int>> tile);
 		// A spell by id (digits) or internal name; nullptr when the catalog has none.
 		[[nodiscard]] const spell_definition* spell_by_ref(std::string_view text) const;
 		// Teaches one spell into the book (row, book, spell_learned): learned, already_known, not_available (not
@@ -2261,8 +2275,14 @@ namespace hb::server
 			nearest_free,
 			exact,
 		};
+		// `gm` skips the map level cap (HB-0718: a GM move is never gated); every other gate is already outside this call.
+		enum class warp_gate : std::uint8_t
+		{
+			normal,
+			gm,
+		};
 		bool perform_warp(client_session& session, const map_teleport& teleport,
-		                  warp_landing landing = warp_landing::nearest_free);
+		                  warp_landing landing = warp_landing::nearest_free, warp_gate gate = warp_gate::normal);
 		// Teleport's gate (HB-0411), asked at the release and again at the resolve: is (x, y) within the spell's range, a
 		// tile the caster may stand on (passable, not water), free of any living body, and not the caster's own?
 		[[nodiscard]] bool destination_open(const client_session& caster, const spell_definition& spell, int x,

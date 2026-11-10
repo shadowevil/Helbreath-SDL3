@@ -277,9 +277,10 @@ namespace hb::server
 		return true;
 	}
 
-	bool world_runtime::perform_warp(client_session& session, const map_teleport& teleport, warp_landing landing)
+	bool world_runtime::perform_warp(client_session& session, const map_teleport& teleport, warp_landing landing,
+	                                 warp_gate gate)
 	{
-		if (map_level_refused(session, teleport.dest_map_id))
+		if (gate == warp_gate::normal && map_level_refused(session, teleport.dest_map_id))
 		{
 			return false;
 		}

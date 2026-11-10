@@ -297,6 +297,54 @@ namespace hb::server
 		return outcome;
 	}
 
+	std::optional<world_runtime::gm_goto_outcome> world_runtime::gm_goto(
+		std::int64_t character_id, std::int64_t map_id, std::optional<std::pair<int, int>> tile)
+	{
+		client_session* session = find_session_by_character(character_id);
+		if (session == nullptr)
+		{
+			return std::nullopt;
+		}
+		gm_goto_outcome outcome;
+		outcome.map_id = map_id;
+		const hb::shared::game::map_data* map = m_maps.map_of(map_id);
+		if (map == nullptr)
+		{
+			return outcome; // inactive or not loaded: nothing moves
+		}
+		bool warped = false;
+		if (tile.has_value() && map->is_passable(tile->first, tile->second) &&
+		    !tile_occupied(map_id, tile->first, tile->second, session->entity.id()))
+		{
+			warped = perform_warp(*session,
+			                      map_teleport{.dest_map_id = map_id, .dest_x = tile->first, .dest_y = tile->second},
+			                      warp_landing::exact, warp_gate::gm);
+		}
+		if (!warped)
+		{
+			// no tile asked, or it is not free: the map's start point, sliding to the nearest free tile
+			warped = perform_warp(*session,
+			                      map_teleport{.dest_map_id = map_id,
+			                                   .dest_x = hb::shared::game::position_use_initial_point,
+			                                   .dest_y = hb::shared::game::position_use_initial_point},
+			                      warp_landing::nearest_free, warp_gate::gm);
+			outcome.fallback = warped && tile.has_value();
+		}
+		outcome.placed = warped;
+		if (warped)
+		{
+			session->teleport_pending = false; // a portal step that was still sliding is void (as handle_gm_teleport)
+		}
+		outcome.x = session->entity.tile_x();
+		outcome.y = session->entity.tile_y();
+		if (warped)
+		{
+			log::info("gm: character {} ('{}') moved to {} ({}, {}){}", character_id, session->name,
+			          m_maps.label_of(map_id), outcome.x, outcome.y, outcome.fallback ? " (fallback)" : "");
+		}
+		return outcome;
+	}
+
 	void world_runtime::teach_spells(client_session& session, std::span<const spell_definition* const> spells)
 	{
 		if (spells.empty())

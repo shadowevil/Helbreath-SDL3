@@ -35,6 +35,7 @@ namespace hb::shared::game
 		ban_info = 21,     // HB-0886: /baninfo <player> [--account]
 		kill = 22,         // HB-0882: /kill --radius N - kills every creature within N tiles, crediting the GM
 		set_skill = 23,    // HB-0903: /setskill <profession> <level> [--player <name>] - a profession's skill, learned when missing
+		go_to = 24,        // HB-0718: /goto <map> [x y] [--player <name>] - a GM moves a character to a map and tile
 #ifdef DEF_CLAUDE_TESTING
 		// the self-tests' command: no hb_world row ever carries it
 		self_test_probe = 0xFFFF,

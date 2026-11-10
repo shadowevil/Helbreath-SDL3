@@ -6,6 +6,7 @@
 #include "server/chat_commands/cmd_create_item.h"
 #include "server/chat_commands/cmd_forget_spell.h"
 #include "server/chat_commands/cmd_gm.h"
+#include "server/chat_commands/cmd_go_to.h"
 #include "server/chat_commands/cmd_god.h"
 #include "server/chat_commands/cmd_holiday.h"
 #include "server/chat_commands/cmd_kill.h"
@@ -52,6 +53,7 @@ namespace hb::server::chat_commands
 		manager.add<cmd_ban_info>(chat_command_id::ban_info);
 		manager.add<cmd_kill>(chat_command_id::kill);
 		manager.add<cmd_set_skill>(chat_command_id::set_skill);
+		manager.add<cmd_go_to>(chat_command_id::go_to);
 	}
 
 } // namespace hb::server::chat_commands
