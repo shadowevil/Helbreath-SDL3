@@ -13,9 +13,11 @@
   ],
   "author": "pm",
   "created": "2026-10-22T05:12:31Z",
-  "updated": "2026-11-09T16:19:31Z",
+  "updated": "2026-11-10T00:14:52Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "83e2475d"
+    ],
     "files": [],
     "tickets": [
       "HB-0714"
@@ -42,6 +44,16 @@
       "author": "pm",
       "at": "2026-11-09T16:19:31Z",
       "body": "PM 2026-11-09 (HB-0895 run): bag drag picks by item art pixels, not the hb_widgets slot rect, and a press on a transparent pixel drags the inventory window (about 6 tries per item); wanted: a drag-from-slot bridge command aimed at the item's art. hb_batch steps need {\"arguments\":{...}}; flat fields silently go to (0,0) - should refuse."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T23:43:34Z",
+      "body": "User decision 2026-11-09 (multiple choice): pool placement uses a GM teleport-to-map command instead of the direct player_db.write_position; the write_position gap closes with that reason. No such command exists yet (only /teleport, the click-teleport toggle): a GM /goto <map> [x y] [--player Name] follows HB-0903. Client bridge items worked in worktree bridge."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-10T00:14:51Z",
+      "body": "Client bridge items merged 2026-11-09 (83e2475d): entities object + fish kinds, facing, dropdown row widgets, close_window, slot aim + drag_slot, chat reply text, send_chat, cast_at wait:false, batch refuses flat steps; review findings fixed; build + smoke test pass; not yet exercised against a live client. Skipped: creature HP (server never streams it; a packet change). Left on this ticket: pool placement via a GM /goto command (user decision)."
     }
   ]
 }
