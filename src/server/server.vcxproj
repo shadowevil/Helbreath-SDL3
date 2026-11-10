@@ -105,6 +105,7 @@
     <ClCompile Include="chat_commands\cmd_god.cpp" />
     <ClCompile Include="chat_commands\cmd_ability_ready.cpp" />
     <ClCompile Include="chat_commands\cmd_reset.cpp" />
+    <ClCompile Include="chat_commands\cmd_set_skill.cpp" />
     <ClCompile Include="chat_commands\cmd_ban.cpp" />
     <ClCompile Include="chat_commands\cmd_kill.cpp" />
     <ClCompile Include="world_runtime_bans.cpp" />
@@ -254,6 +255,7 @@
     <ClInclude Include="chat_commands\cmd_god.h" />
     <ClInclude Include="chat_commands\cmd_ability_ready.h" />
     <ClInclude Include="chat_commands\cmd_reset.h" />
+    <ClInclude Include="chat_commands\cmd_set_skill.h" />
     <ClInclude Include="chat_commands\cmd_ban.h" />
     <ClInclude Include="chat_commands\cmd_kill.h" />
     <ClInclude Include="chat_commands\cmd_set_level.h" />

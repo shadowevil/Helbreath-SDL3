@@ -201,6 +201,102 @@ namespace hb::server
 		return m_spells.definition_of_name(lowered);
 	}
 
+	std::optional<std::int64_t> world_runtime::profession_id_by_ref(std::string_view text) const
+	{
+		std::int64_t id = 0;
+		const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), id);
+		if (error == std::errc{} && end == text.data() + text.size())
+		{
+			return profession_of(id) != nullptr ? std::optional<std::int64_t>(id) : std::nullopt;
+		}
+		const auto found = std::ranges::find_if(m_profession_roster, [text](const profession_definition& row)
+		{
+			return std::ranges::equal(text, row.internal_name, [](char left, char right)
+			{
+				return std::tolower(static_cast<unsigned char>(left)) == std::tolower(static_cast<unsigned char>(right));
+			});
+		});
+		return found != m_profession_roster.end() ? std::optional<std::int64_t>(found->id) : std::nullopt;
+	}
+
+	std::optional<world_runtime::gm_profession_outcome> world_runtime::gm_set_profession_skill(
+		std::int64_t character_id, std::int64_t profession_id, std::int64_t level)
+	{
+		namespace game = hb::shared::game;
+		client_session* session = find_session_by_character(character_id);
+		const profession_definition* definition = profession_of(profession_id);
+		if (session == nullptr || definition == nullptr)
+		{
+			return std::nullopt;
+		}
+		gm_profession_outcome outcome;
+		outcome.internal_name = definition->internal_name;
+		outcome.skill = static_cast<int>(std::clamp<std::int64_t>(level, game::profession_skill_start, definition->skill_max));
+		outcome.capped = outcome.skill != level;
+		write_unit unit = atomic_unit(unit_gm_set_profession);
+		hb::shared::net::profession_skill_entry* held = learned_profession(*session, definition->id);
+		outcome.learned = held == nullptr;
+		if (definition->id == hb::shared::game::profession_alchemy_id)
+		{
+			interrupt_brewing(*session); // the brew in hand ends with the skill change, as a reset's does
+		}
+		if (outcome.learned)
+		{
+			const std::vector<std::int64_t> recipes_before = session->known_recipe_ids;
+			unit.ops.push_back(profession_row_insert(character_id, definition->id, outcome.skill, 0,
+			                                         hb::shared::util::to_db(hb::shared::util::now_unix_seconds())));
+			static_cast<void>(record_missing_starters(*session, definition->id, unit));
+			const auto at = std::ranges::upper_bound(session->professions, std::int64_t{definition->id}, {},
+			                                         [](const hb::shared::net::profession_skill_entry& entry)
+			                                         { return std::int64_t{entry.profession_id}; });
+			held = &*session->professions.insert(at, hb::shared::net::profession_skill_entry{.profession_id = definition->id});
+			// a refused unit takes the learn and its starters back out of memory (HB-0845)
+			undo_learning_on_refusal(unit, character_id,
+			                         learned_undo{.professions = {definition->id},
+			                                      .recipes = recipes_added_since(recipes_before, *session)});
+		}
+		else
+		{
+			unit.ops.push_back(profession_row_update(character_id, definition->id, outcome.skill, 0));
+			// a refused unit restores the skill and progress the database kept, and the owner is told; only while the
+			// held values are still the ones written here (a gain since is kept)
+			world_runtime* const runtime = this;
+			constexpr std::uint32_t written_progress = 0;
+			unit.on_refused = [runtime, character_id, profession = definition->id, skill = held->skill,
+			                   progress = held->progress, written = static_cast<std::uint16_t>(outcome.skill)]()
+			{
+				client_session* now = runtime->find_session_by_character(character_id);
+				hb::shared::net::profession_skill_entry* kept =
+					now != nullptr ? learned_profession(*now, profession) : nullptr;
+				if (kept == nullptr)
+				{
+					return; // offline, or unlearned since: the next load reads what the database kept
+				}
+				if (kept->skill != written || kept->progress != written_progress)
+				{
+					log::warning("gm: character {} profession {} moved after /setskill; a refused save leaves skill {}",
+					             character_id, profession, kept->skill);
+					return;
+				}
+				kept->skill = skill;
+				kept->progress = progress;
+				runtime->send_profession_skills(*now);
+			};
+		}
+		held->skill = static_cast<std::uint16_t>(outcome.skill);
+		held->progress = 0;
+		session->professions_unsaved.erase(definition->id); // the row carries the skill and its progress
+		enqueue_player_unit(character_id, std::move(unit));
+		send_profession_skills(*session);
+		if (outcome.learned && profession_has_private_recipes(definition->id))
+		{
+			send_known_recipes(*session, definition->id, hb::shared::net::recipe_learned_how::starter, 0);
+		}
+		log::info("gm: character {} ('{}') profession '{}' set to skill {}{}", character_id, session->name,
+		          definition->internal_name, outcome.skill, outcome.learned ? " (learned)" : "");
+		return outcome;
+	}
+
 	void world_runtime::teach_spells(client_session& session, std::span<const spell_definition* const> spells)
 	{
 		if (spells.empty())
@@ -212,6 +308,13 @@ namespace hb::server
 		{
 			unit.ops.push_back(spell_row_insert(session.account_id, session.character_id, spell->id));
 		}
+		// a refused unit takes the spells back out of the book and tells the client (HB-0845)
+		learned_undo taught;
+		for (const spell_definition* spell : spells)
+		{
+			taught.spells.push_back(spell->id);
+		}
+		undo_learning_on_refusal(unit, session.character_id, std::move(taught));
 		enqueue_player_unit(session.character_id, std::move(unit));
 		for (const spell_definition* spell : spells)
 		{
@@ -321,6 +424,29 @@ namespace hb::server
 			unit.ops.push_back(spell_row_remove(session.character_id, spell_id));
 			forgotten.spell_ids.push_back(static_cast<std::uint16_t>(spell_id));
 		}
+		// a refused unit gives the spells back to the book, one spell_learned each, since the rows stayed
+		world_runtime* const runtime = this;
+		unit.on_refused = [runtime, character_id = session.character_id,
+		                   restored = std::vector<int>(spell_ids.begin(), spell_ids.end())]()
+		{
+			client_session* now = runtime->find_session_by_character(character_id);
+			if (now == nullptr)
+			{
+				return; // offline: the next load reads the book the database kept
+			}
+			for (const int spell_id : restored)
+			{
+				if (std::ranges::find(now->known_spells, spell_id) != now->known_spells.end())
+				{
+					continue;
+				}
+				now->known_spells.push_back(spell_id);
+				hb::shared::net::spell_learned learned;
+				learned.spell_id = static_cast<std::uint16_t>(spell_id);
+				learned.result = static_cast<std::uint8_t>(hb::shared::game::spell_learn_result::learned);
+				now->conn.queue_message(learned.serialize());
+			}
+		};
 		enqueue_player_unit(session.character_id, std::move(unit));
 		// A cast of a forgotten spell ends first, so the client never holds an arm for one it no longer knows; a worn
 		// grant keeps it.

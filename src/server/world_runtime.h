@@ -442,6 +442,22 @@ namespace hb::server
 		// Undoes one kind of progress on an entered character. Saved at once; pushes the packets the kind changes
 		// (stats_updated, entity_experience, character_masteries, profession_skills). nullopt when not in the world.
 		[[nodiscard]] std::optional<gm_reset_outcome> gm_reset(std::int64_t character_id, gm_reset_kind kind);
+		// HB-0903 /setskill: what gm_set_profession_skill did.
+		struct gm_profession_outcome
+		{
+			int skill = 0;        // the skill set
+			bool learned = false; // the profession was missing and is learned now
+			bool capped = false;  // the asked level was outside the profession's range and was held to it
+			std::string internal_name;
+		};
+		// A profession's id from id digits or an internal name (any case); nullopt when the roster has none.
+		[[nodiscard]] std::optional<std::int64_t> profession_id_by_ref(std::string_view text) const;
+		// An entered character's profession to `level`, held to 1..skill_max; learns it first when missing, with no
+		// trainer, cost or path rule (starters are recorded as a learn does). Progress goes to 0. Saved at once; pushes
+		// profession_skills (and the private book on a learn). nullopt when not in the world or the id is unknown.
+		[[nodiscard]] std::optional<gm_profession_outcome> gm_set_profession_skill(std::int64_t character_id,
+		                                                                           std::int64_t profession_id,
+		                                                                           std::int64_t level);
 		// A spell by id (digits) or internal name; nullptr when the catalog has none.
 		[[nodiscard]] const spell_definition* spell_by_ref(std::string_view text) const;
 		// Teaches one spell into the book (row, book, spell_learned): learned, already_known, not_available (not
@@ -537,6 +553,7 @@ namespace hb::server
 		static constexpr std::string_view unit_gm_stats = "gm stats";
 		static constexpr std::string_view unit_gm_reset_mastery = "gm reset mastery";
 		static constexpr std::string_view unit_gm_reset_profession = "gm reset profession";
+		static constexpr std::string_view unit_gm_set_profession = "gm set profession"; // HB-0903
 		static constexpr std::string_view unit_gm_spell_learn = "gm spell learn";
 		static constexpr std::string_view unit_gm_spell_forget = "gm spell forget";
 		static constexpr std::string_view unit_mastery_set = "mastery set";
