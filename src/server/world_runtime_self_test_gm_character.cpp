@@ -8,6 +8,7 @@
 #include "chat_commands/cmd_learn_spell.h"
 #include "chat_commands/cmd_reset.h"
 #include "chat_commands/cmd_set_level.h"
+#include "chat_commands/cmd_set_skill.h"
 #include "chat_commands/cmd_set_stats.h"
 
 #include "shared/game/chat_command_parse.h"
@@ -83,13 +84,17 @@ namespace hb::server
 			const std::vector<test_parameter> forget = {{kind::text_word, false}, {kind::player_name, true}};
 			const std::vector<test_parameter> god = {{kind::boolean, true, "state"}};
 			const std::vector<test_parameter> reset = {{kind::text_word, false, "what"}, {kind::player_name, true, "player"}};
+			const std::vector<test_parameter> set_skill = {{kind::text_word, false, "profession"},
+			                                               {kind::unsigned_integer, false, "level"},
+			                                               {kind::player_name, true, "player"}};
 			return {gm_command_def(chat_command_id::create_item, "createitem", create),
 			        gm_command_def(chat_command_id::god, "god", god),
 			        gm_command_def(chat_command_id::set_level, "setlevel", level),
 			        gm_command_def(chat_command_id::set_stats, "setstats", stats),
 			        gm_command_def(chat_command_id::learn_spell, "learnspell", learn),
 			        gm_command_def(chat_command_id::forget_spell, "forgetspell", forget),
-			        gm_command_def(chat_command_id::reset, "reset", reset)};
+			        gm_command_def(chat_command_id::reset, "reset", reset),
+			        gm_command_def(chat_command_id::set_skill, "setskill", set_skill)};
 		}
 
 		const game::chat_command_def& def_of(const std::vector<game::chat_command_def>& catalog, chat_command_id id)
@@ -395,6 +400,7 @@ namespace hb::server
 		sim.m_chat_commands.add<chat_commands::cmd_learn_spell>(chat_command_id::learn_spell);
 		sim.m_chat_commands.add<chat_commands::cmd_forget_spell>(chat_command_id::forget_spell);
 		sim.m_chat_commands.add<chat_commands::cmd_reset>(chat_command_id::reset);
+		sim.m_chat_commands.add<chat_commands::cmd_set_skill>(chat_command_id::set_skill);
 		static_cast<void>(sim.m_chat_commands.link(catalog));
 		const auto id_of = [](chat_command_id id) { return static_cast<std::uint16_t>(id); };
 		const std::size_t flag_mark = bot.conn.queued_bytes().size();
@@ -785,6 +791,120 @@ namespace hb::server
 			      "reset: an unknown word and an absent player are refused; no player names the caller");
 		}
 
+		// /setskill (HB-0903): set on a learned profession, learn plus set, both clamps, the refusals
+		{
+			chat_commands::cmd_set_skill set_skill;
+			const world_runtime::profession_definition* mining = sim.profession_of(game::profession_mining_id);
+			const world_runtime::profession_definition* cooking = sim.profession_of(game::profession_cooking_id);
+			check(mining != nullptr && cooking != nullptr, "setskill: the roster holds Mining and Cooking");
+			if (mining != nullptr && cooking != nullptr)
+			{
+				constexpr std::uint16_t held_skill = 7;
+				constexpr int set_value = 55;
+				constexpr std::int64_t far_above = 1'000'000; // far past any skill_max
+				player.professions = {{static_cast<std::uint16_t>(mining->id), held_skill, 300, 0}};
+				player.professions_unsaved.clear();
+				// set on a learned profession: skill and progress overwritten, saved, sent, no learn
+				std::size_t mark = player.conn.queued_bytes().size();
+				const chat_command_result set_result = run(gm_context, set_skill, chat_command_id::set_skill,
+				                                           {"mining", std::to_string(set_value), "Human"});
+				const std::vector<net::message> set_sent = self_test_queued_messages(player, mark);
+				check(set_result.code == net::chat_command_notice::ok && first_is(set_result, "chatcmd.set_skill.ok") &&
+				          set_result.args.size() == 4 && set_result.args[3] == std::to_string(set_value) &&
+				          player.professions.size() == 1 && player.professions[0].skill == set_value &&
+				          player.professions[0].progress == 0 &&
+				          count_of(set_sent, net::message_id::profession_skills) == 1 &&
+				          last_unit_holds(unit_gm_set_profession, write_kind::update, character_professions_table,
+				                          {{"skill", std::int64_t{set_value}}, {"progress", std::int64_t{0}}}),
+				      "setskill: a learned profession takes the level, progress cleared, saved and sent");
+				// learn plus set: a missing profession is learned (id by digits) with no cost or trainer
+				mark = player.conn.queued_bytes().size();
+				const chat_command_result learn_result =
+					run(gm_context, set_skill, chat_command_id::set_skill,
+					    {std::to_string(cooking->id), std::to_string(set_value), "--player", "Human"});
+				const std::vector<net::message> learn_sent = self_test_queued_messages(player, mark);
+				const bool learned_held = player.professions.size() == 2 &&
+				                          sim.learned_profession(player, cooking->id) != nullptr &&
+				                          sim.learned_profession(player, cooking->id)->skill == set_value;
+				check(learn_result.code == net::chat_command_notice::ok &&
+				          first_is(learn_result, "chatcmd.set_skill.learned") && learned_held &&
+				          count_of(learn_sent, net::message_id::profession_skills) == 1 &&
+				          last_unit_holds(unit_gm_set_profession, write_kind::insert, character_professions_table,
+				                          {{"profession_id", std::int64_t{cooking->id}},
+				                           {"skill", std::int64_t{set_value}}}),
+				      "setskill: a missing profession is learned and set, saved and sent");
+				// clamps: above the maximum and 0 below the first level
+				const chat_command_result high = run(gm_context, set_skill, chat_command_id::set_skill,
+				                                     {"Cooking", std::to_string(far_above), "Human"});
+				check(first_is(high, "chatcmd.set_skill.capped") && high.args.size() == 5 &&
+				          sim.learned_profession(player, cooking->id)->skill == cooking->skill_max,
+				      "setskill: a level above the profession's maximum is held to it and says what was asked");
+				const chat_command_result low = run(gm_context, set_skill, chat_command_id::set_skill,
+				                                    {"cooking", "0", "Human"});
+				check(first_is(low, "chatcmd.set_skill.capped") &&
+				          sim.learned_profession(player, cooking->id)->skill == game::profession_skill_start,
+				      "setskill: level 0 is held to the first level");
+				// a refused unit (HB-0845): an update gives the old skill back, a learn is forgotten again
+				constexpr int refused_value = 10;
+				const int kept_skill = sim.learned_profession(player, mining->id)->skill;
+				static_cast<void>(run(gm_context, set_skill, chat_command_id::set_skill,
+				                      {"mining", std::to_string(refused_value), "Human"}));
+				std::vector<write_unit> refused_update = units_of(unit_gm_set_profession);
+				const bool update_moved = sim.learned_profession(player, mining->id)->skill == refused_value;
+				mark = player.conn.queued_bytes().size();
+				const bool update_watched = !refused_update.empty() && static_cast<bool>(refused_update.back().on_refused);
+				if (update_watched)
+				{
+					refused_update.back().on_refused();
+				}
+				const std::vector<net::message> update_resent = self_test_queued_messages(player, mark);
+				check(update_moved && update_watched && sim.learned_profession(player, mining->id)->skill == kept_skill &&
+				          count_of(update_resent, net::message_id::profession_skills) == 1,
+				      "setskill (HB-0845): a refused update gives the old skill back and resends the skills");
+				// a gain after the set is kept when the unit is then refused
+				static_cast<void>(run(gm_context, set_skill, chat_command_id::set_skill,
+				                      {"mining", std::to_string(refused_value), "Human"}));
+				std::vector<write_unit> gained_after = units_of(unit_gm_set_profession);
+				constexpr std::uint16_t gained_skill = 99;
+				sim.learned_profession(player, mining->id)->skill = gained_skill;
+				if (!gained_after.empty() && gained_after.back().on_refused)
+				{
+					gained_after.back().on_refused();
+				}
+				check(!gained_after.empty() && sim.learned_profession(player, mining->id)->skill == gained_skill,
+				      "setskill (HB-0845): a refused update leaves a skill that moved after the set");
+				std::erase_if(player.professions, [&cooking](const net::profession_skill_entry& held)
+				              { return held.profession_id == cooking->id; });
+				static_cast<void>(run(gm_context, set_skill, chat_command_id::set_skill,
+				                      {"cooking", std::to_string(refused_value), "Human"}));
+				std::vector<write_unit> refused_learn = units_of(unit_gm_set_profession);
+				const bool learn_moved = sim.learned_profession(player, cooking->id) != nullptr;
+				mark = player.conn.queued_bytes().size();
+				const bool learn_watched = !refused_learn.empty() && static_cast<bool>(refused_learn.back().on_refused);
+				if (learn_watched)
+				{
+					refused_learn.back().on_refused();
+				}
+				const std::vector<net::message> learn_resent = self_test_queued_messages(player, mark);
+				check(learn_moved && learn_watched && sim.learned_profession(player, cooking->id) == nullptr &&
+				          count_of(learn_resent, net::message_id::profession_skills) == 1,
+				      "setskill (HB-0845): a refused learn forgets the profession and resends the skills");
+				// the refusals and the self default
+				const chat_command_result unknown_profession =
+					run(gm_context, set_skill, chat_command_id::set_skill, {"no_such_profession", "5", "Human"});
+				const chat_command_result absent_player =
+					run(gm_context, set_skill, chat_command_id::set_skill, {"mining", "5", "Nobodyhere"});
+				const chat_command_result on_self = run(gm_context, set_skill, chat_command_id::set_skill, {"mining", "5"});
+				check(unknown_profession.code == net::chat_command_notice::command_failed &&
+				          first_is(unknown_profession, "chatcmd.set_skill.fail.profession") &&
+				          absent_player.code == net::chat_command_notice::command_failed &&
+				          first_is(absent_player, "chatcmd.set_skill.fail.player") &&
+				          on_self.code == net::chat_command_notice::ok && on_self.target_character_id == gm_character &&
+				          sim.learned_profession(gm, mining->id) != nullptr,
+				      "setskill: an unknown profession and an absent player are refused; no player names the caller");
+			}
+		}
+
 		// /learnspell: the gates, force, all; /forgetspell
 		const spell_definition* gated = nullptr;
 		std::size_t learnable = 0;
@@ -879,6 +999,39 @@ namespace hb::server
 		                          {{"character_id", player_character}, {"spell_id", std::int64_t{gated->id}}}) &&
 		          first_is(not_known, "chatcmd.forget_spell.fail.unknown"),
 		      "forgetspell: a mid-cast spell's cast ends, then spell_forgotten; the row is removed; not held is refused");
+
+		// a refused learn and a refused forget (HB-0845): the book and the client are put back
+		{
+			const auto spell_unit = [&units_of](std::string_view label) { return units_of(label).back(); };
+			const auto sent_since = [&player](std::size_t from, net::message_id id)
+			{
+				return count_of(self_test_queued_messages(player, from), id);
+			};
+			static_cast<void>(run(gm_context, learn, chat_command_id::learn_spell, {gated_id, "--player", "Human", "--force"}));
+			const write_unit refused_teach = spell_unit(unit_gm_spell_learn);
+			const bool taught_now = sim.knows_spell(player, gated->id);
+			std::size_t refusal_mark = player.conn.queued_bytes().size();
+			if (refused_teach.on_refused)
+			{
+				refused_teach.on_refused();
+			}
+			check(taught_now && static_cast<bool>(refused_teach.on_refused) && !sim.knows_spell(player, gated->id) &&
+			          sent_since(refusal_mark, net::message_id::spell_forgotten) == 1,
+			      "learnspell (HB-0845): a refused unit takes the spell out of the book and tells the client");
+			static_cast<void>(run(gm_context, learn, chat_command_id::learn_spell, {gated_id, "--player", "Human", "--force"}));
+			static_cast<void>(run(gm_context, forget, chat_command_id::forget_spell, {gated_id, "Human"}));
+			const write_unit refused_forget = spell_unit(unit_gm_spell_forget);
+			const bool forgotten_now = !sim.knows_spell(player, gated->id);
+			refusal_mark = player.conn.queued_bytes().size();
+			if (refused_forget.on_refused)
+			{
+				refused_forget.on_refused();
+			}
+			check(forgotten_now && static_cast<bool>(refused_forget.on_refused) && sim.knows_spell(player, gated->id) &&
+			          sent_since(refusal_mark, net::message_id::spell_learned) == 1,
+			      "forgetspell (HB-0845): a refused unit gives the spell back to the book and tells the client");
+			static_cast<void>(run(gm_context, forget, chat_command_id::forget_spell, {gated_id, "Human"}));
+		}
 
 		// /forgetspell of a spell a worn item also grants: the book loses it, the grant keeps it castable
 		other_bot.granted_spells.push_back(gated->id);
