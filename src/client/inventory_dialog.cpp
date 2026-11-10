@@ -457,6 +457,15 @@ namespace hb::client
 		{
 			return false; // empty panel area: let the base drag the whole window
 		}
+		if (ctx.shift_down && ctx.insert_chat_item_link)
+		{
+			// HB-0844: Shift+click puts the copy's chat link in the open chat input (a stack has none)
+			const auto linked = std::ranges::find(m_items, hit, &panel_item::row_id);
+			if (linked != m_items.end() && linked->uiid != 0 && ctx.insert_chat_item_link(linked->uiid))
+			{
+				return true;
+			}
+		}
 		const bool double_click = m_double_click_timer > 0.0 && m_double_click_row_id == hit &&
 		                          std::abs(incoming.x - m_double_click_x) <= item_double_click_slop &&
 		                          std::abs(incoming.y - m_double_click_y) <= item_double_click_slop;
@@ -715,6 +724,18 @@ namespace hb::client
 			           item_text::instance_name(ctx.content, item.name, item.affix_id), bounds);
 			agent_widget& widget = out.back();
 			widget.slot = static_cast<int>(i);
+			// the press point on the art itself: the nearest solid pixel the real pick resolves to THIS item
+			// (a lower item under another's art, or a pad of transparent pixels, would grab the wrong thing)
+			int aim_x = 0;
+			int aim_y = 0;
+			const auto picks_this_item = [&](int rel_x, int rel_y)
+			{
+				return item_at(item.pos_x + rel_x, item.pos_y + rel_y, ctx) == item.row_id;
+			};
+			if (frame >= 0 && m_item_masks.find_solid_point(frame, picks_this_item, aim_x, aim_y))
+			{
+				widget.aim = rect{origin_x + aim_x, origin_y + aim_y, 1, 1};
+			}
 			widget.item_id = item.item_id;
 			widget.quantity = item.quantity;
 			if (bag_item_disabled(item.row_id, item.quantity))

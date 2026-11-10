@@ -381,9 +381,23 @@ namespace hb::shared::game
 		health_recovery_percent = 44,       // + value_min percent on each HP regen tick
 		mana_recovery_percent = 45,         // + value_min percent on each MP regen tick
 		stamina_recovery_percent = 46,      // + value_min percent on each SP regen tick
+		// HB-0488: per-element absorb, on_equip: value_min percent of a landed hit of that element, under the shared cap
+		magic_absorb = 47,
+		earth_absorb = 48,
+		lightning_absorb = 49,
+		fire_absorb = 50,
+		ice_absorb = 51,
+		// HB-0776: stat bonuses, on_equip: + value_min on the wearer's full stats (above the per-stat cap allowed)
+		strength_bonus = 52,
+		vitality_bonus = 53,
+		dexterity_bonus = 54,
+		intelligence_bonus = 55,
+		magic_bonus = 56,
+		spirit_bonus = 57,
+		agility_bonus = 58,
 	};
 	// The last kind: the schema's item_effects.kind CHECK reads its upper bound from here.
-	inline constexpr item_effect item_effect_last = item_effect::stamina_recovery_percent;
+	inline constexpr item_effect item_effect_last = item_effect::agility_bonus;
 
 	// The activated (on_equipped_use) kinds: one worn item at a time may carry one (special_items_contracts.md E.2).
 	inline constexpr std::array special_ability_kinds = {
@@ -419,6 +433,21 @@ namespace hb::shared::game
 	// items.glow is a glow id keyed in the client's item_glows.json: the enum names only the first ids, and any u8 is
 	// valid (it rides the wire as one byte). The schema's CHECK upper bound and the server's range check read this.
 	inline constexpr int item_glow_id_max = std::numeric_limits<std::uint8_t>::max();
+
+	// HB-0843 uniqueness groups (unique_groups.scope): what a group's max_count limits. Owned counts the bag and the
+	// worn items together (never the warehouse or the mailbox); equipped counts the worn items.
+	enum class unique_scope : std::uint8_t
+	{
+		owned = 1,
+		equipped = 2,
+	};
+	inline constexpr unique_scope unique_scope_first = unique_scope::owned;
+	inline constexpr unique_scope unique_scope_last = unique_scope::equipped;
+	// unique_groups.max_count rides the wire as a u8; a group of 0 would forbid the item outright
+	inline constexpr int unique_group_max_count_min = 1;
+	inline constexpr int unique_group_max_count_max = std::numeric_limits<std::uint8_t>::max();
+	// unique_groups.id rides notices and the cache as a u16
+	inline constexpr int unique_group_id_max = std::numeric_limits<std::uint16_t>::max();
 
 	// The named item_effects columns of one row (HB-0665); NULL reads as 0. The kind decides which are used.
 	struct effect_named_values
@@ -485,7 +514,11 @@ namespace hb::shared::game
 		item_effect::ability_status_on_hit, item_effect::ability_break_attacker_weapon, item_effect::ability_untouchable,
 		item_effect::max_hp_penalty_percent, item_effect::damage_bonus_by_day, item_effect::damage_bonus_at_night,
 		item_effect::damage_percent_vs_category, item_effect::melee_reach_tiles, item_effect::damage_to_mana,
-		item_effect::health_recovery_percent, item_effect::mana_recovery_percent, item_effect::stamina_recovery_percent};
+		item_effect::health_recovery_percent, item_effect::mana_recovery_percent, item_effect::stamina_recovery_percent,
+		item_effect::magic_absorb, item_effect::earth_absorb, item_effect::lightning_absorb, item_effect::fire_absorb,
+		item_effect::ice_absorb, item_effect::strength_bonus, item_effect::vitality_bonus,
+		item_effect::dexterity_bonus, item_effect::intelligence_bonus, item_effect::magic_bonus,
+		item_effect::spirit_bonus, item_effect::agility_bonus};
 
 	// The kind's localization key segment: 'effect.<key>.description'. Empty for none or an unknown code.
 	[[nodiscard]] constexpr std::string_view item_effect_key(item_effect kind)
@@ -584,6 +617,30 @@ namespace hb::shared::game
 			return "mana_recovery_percent";
 		case item_effect::stamina_recovery_percent:
 			return "stamina_recovery_percent";
+		case item_effect::magic_absorb:
+			return "magic_absorb";
+		case item_effect::earth_absorb:
+			return "earth_absorb";
+		case item_effect::lightning_absorb:
+			return "lightning_absorb";
+		case item_effect::fire_absorb:
+			return "fire_absorb";
+		case item_effect::ice_absorb:
+			return "ice_absorb";
+		case item_effect::strength_bonus:
+			return "strength_bonus";
+		case item_effect::vitality_bonus:
+			return "vitality_bonus";
+		case item_effect::dexterity_bonus:
+			return "dexterity_bonus";
+		case item_effect::intelligence_bonus:
+			return "intelligence_bonus";
+		case item_effect::magic_bonus:
+			return "magic_bonus";
+		case item_effect::spirit_bonus:
+			return "spirit_bonus";
+		case item_effect::agility_bonus:
+			return "agility_bonus";
 		case item_effect::none:
 			break;
 		}

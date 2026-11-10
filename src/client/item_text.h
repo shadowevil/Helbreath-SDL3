@@ -3,6 +3,7 @@
 #include "renderer.h" // color: the name inks
 
 #include "shared/game/item.h" // item_effect_slot_count
+#include "shared/game/loc_reference.h" // argument_kind: typed_argument_name
 #include "shared/util/claude_testing.h"
 
 #include <array>
@@ -28,6 +29,7 @@ namespace hb::shared::net
 	struct item_effect_cache_row;
 	struct affix_cache_row;
 	struct item_cache_row;
+	struct unique_group_cache_row;
 }
 
 namespace hb::client::item_text
@@ -155,11 +157,21 @@ namespace hb::client::item_text
 	[[nodiscard]] std::string mastery_name(const content_cache& content, int mastery_id);
 
 	// HB-0502, plain text, "" to omit: "Soulbound" (on pickup, or an on-equip item already bound) / "Soulbound on
-	// Equip" / "Account Bound"; "Unique"; "Unique - Equipped (2)" (a limit of one reads "Unique - Equipped")
+	// Equip" / "Account Bound"; uniqueness lines are unique_lines below
 	[[nodiscard]] std::string bind_line(int bind_type, bool is_soulbound);
 	// True when the instance may not leave the character (dropped, traded): mirrors the server's refusal (HB-0511).
 	[[nodiscard]] bool is_bound(int bind_type, bool is_soulbound);
-	[[nodiscard]] std::string unique_line(bool is_unique, int unique_equipped_limit);
+	// HB-0843: a uniqueness group's display name: the cached 'item.unique_group.<name>.name', else the raw internal name
+	[[nodiscard]] std::string unique_group_name(const content_cache& content,
+	                                            const hb::shared::net::unique_group_cache_row& group);
+	// HB-0902: the player-facing name of one typed chat-reply argument (loc_reference.h), plain text. Each kind reads its
+	// own cached name (item, unique group, spell, creature, map, affix) and falls back to the raw internal value.
+	[[nodiscard]] std::string typed_argument_name(const content_cache& content, hb::shared::game::loc_reference::argument_kind kind,
+	                                              std::string_view value);
+	// HB-0843: one plain line per group the copy reaches (type, type effects, affix, affix effects; once each):
+	// "Unique: <group> (N owned)" / "Unique - Equipped: <group> (N worn)"; empty when it reaches none
+	[[nodiscard]] std::vector<std::string> unique_lines(const content_cache& content, int type_group_id,
+	                                                    const effect_slots& type_effect_ids, int affix_id);
 	// HB-0874: true when an effect fires on activation (the "On activate" lead); only one such item may be worn
 	[[nodiscard]] bool has_activated_ability(const content_cache& content, const effect_slots& effect_ids);
 	// "Unique - Equipped: Special Ability (1)"

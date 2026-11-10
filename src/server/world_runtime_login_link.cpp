@@ -55,16 +55,6 @@ namespace hb::server
 			response.result = preload_result::character_not_found;
 			return response;
 		}
-		// One session per character: a second would load the same items beside the first's live copy, and both
-		// could then drop them (duplication). The old session must close before the character enters again.
-		if (find_session_by_character(static_cast<std::int64_t>(request.character_id)) != nullptr)
-		{
-			log::warning("preload refused for character {}: it is still in the world on another session",
-			             request.character_id);
-			response.result = preload_result::already_in_game;
-			return response;
-		}
-
 		// The stored position when usable, else a recall home; refused (with the client told) only when even that fails.
 		const std::optional<entry_placement> placement = place_entry(loaded, request.character_name);
 		if (!placement.has_value())
@@ -76,6 +66,20 @@ namespace hb::server
 		}
 		const std::int64_t map_id = placement->map_id;
 		const spawn_point spawn = placement->spawn;
+
+		// HB-0900: one character per ACCOUNT (which keeps HB-0329's one session per character: a second would load the
+		// same items beside the live copy). The reply names the character; on a forced entry answer_preload kicks it
+		// only here, once this entry's own checks passed. Before world_full: the kick frees a slot. An unclaimed
+		// reservation is no conflict: nobody plays it, and reserve() supersedes it.
+		if (const client_session* holder = find_session_by_account(static_cast<std::int64_t>(request.account_id)))
+		{
+			log::warning("preload {} for character {}: account {} already has '{}' in the world",
+			             request.force_logout ? "holds" : "refused", request.character_id, request.account_id,
+			             holder->name);
+			response.result = preload_result::already_in_game;
+			response.in_use_character = holder->name;
+			return response;
+		}
 
 		if (m_pending.size() + population() >= m_max_players)
 		{
@@ -277,6 +281,89 @@ namespace hb::server
 		defer_preload(peer.link_id, *request, 0);
 	}
 
+	bool world_runtime::begin_forced_hold(std::uint64_t link_id, const hb::shared::net::preload_request& request,
+	                                      const hb::shared::net::preload_response& answer)
+	{
+		// only a forced entry whose own checks all passed and that met the account's session
+		if (!request.force_logout || answer.result != hb::shared::net::preload_result::already_in_game)
+		{
+			return false;
+		}
+		if (force_logout_account(static_cast<std::int64_t>(request.account_id)) == 0)
+		{
+			return false;
+		}
+		// read again once the kicked session's logout save is queued, so that read lands behind it; the second pass
+		// is a plain entry, so a session still there then is refused rather than kicked twice
+		held_preload held{link_id, request, monotonic_seconds() + force_logout_wait_seconds};
+		held.request.force_logout = false;
+		m_held_preloads.push_back(std::move(held));
+		return true;
+	}
+
+	std::size_t world_runtime::force_logout_account(std::int64_t account_id)
+	{
+		std::size_t marked = 0;
+		for (client_session& session : m_clients)
+		{
+			if (session.entered && account_id != 0 && session.account_id == account_id)
+			{
+				session.forced_logout = true;
+				++marked;
+				log::info("forced logout: '{}' (character {}) of account {} - another login asked for the account",
+				          session.name, session.character_id, account_id);
+			}
+		}
+		// an unclaimed ticket of the account could otherwise enter behind the forced one
+		const std::size_t dropped = m_pending.cancel_account(account_id);
+		if (dropped > 0)
+		{
+			log::info("forced logout: account {} - {} unclaimed reservation(s) dropped", account_id, dropped);
+		}
+		return marked;
+	}
+
+	world_runtime::held_preload_step world_runtime::next_held_preload_step(bool account_in_world, double now,
+	                                                                      double deadline_seconds)
+	{
+		if (!account_in_world)
+		{
+			return held_preload_step::release;
+		}
+		return now > deadline_seconds ? held_preload_step::expire : held_preload_step::wait;
+	}
+
+	void world_runtime::service_held_preloads(double now)
+	{
+		for (auto held = m_held_preloads.begin(); held != m_held_preloads.end();)
+		{
+			const bool in_world =
+				find_session_by_account(static_cast<std::int64_t>(held->request.account_id)) != nullptr;
+			switch (next_held_preload_step(in_world, now, held->deadline_seconds))
+			{
+			case held_preload_step::wait:
+				++held;
+				continue;
+			case held_preload_step::release:
+				defer_preload(held->link_id, held->request, 0);
+				break;
+			case held_preload_step::expire:
+				log::warning("forced logout: account {} still in the world {:.1f} s after the request - preload [ticket "
+				             "{}] refused",
+				             held->request.account_id, force_logout_wait_seconds, held->request.ticket);
+				if (hb::shared::net::connection* peer = find_peer(held->link_id))
+				{
+					hb::shared::net::preload_response refused;
+					refused.ticket = held->request.ticket;
+					refused.result = hb::shared::net::preload_result::server_error;
+					peer->queue_message(refused.serialize());
+				}
+				break;
+			}
+			held = m_held_preloads.erase(held);
+		}
+	}
+
 	void world_runtime::defer_preload(std::uint64_t link_id, const hb::shared::net::preload_request& request,
 	                                  int rereads)
 	{
@@ -348,6 +435,11 @@ namespace hb::server
 		else
 		{
 			response = handle_preload(request, monotonic_seconds(), std::move(loaded));
+			if (begin_forced_hold(link_id, request, response))
+			{
+				m_deferred_preloads.erase(request.ticket); // the hold owns it now; a cancel reaches it there
+				return;
+			}
 		}
 		m_deferred_preloads.erase(request.ticket);
 		peer->queue_message(response.serialize());
@@ -363,6 +455,8 @@ namespace hb::server
 		}
 		m_pending.cancel(request->ticket);
 		m_deferred_preloads.erase(request->ticket);
+		std::erase_if(m_held_preloads,
+		              [&request](const held_preload& held) { return held.request.ticket == request->ticket; });
 		log::info("preload cancelled [ticket {}]", request->ticket);
 	}
 
@@ -521,5 +615,7 @@ namespace hb::server
 			}
 			++peer;
 		}
+		// a preload held in this pass waits here: its kicked sessions close in this pass's client pump
+		service_held_preloads(now);
 	}
 } // namespace hb::server

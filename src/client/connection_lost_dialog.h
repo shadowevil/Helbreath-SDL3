@@ -21,7 +21,8 @@ namespace hb::client
 	class connection_lost_dialog : public notification_dialog
 	{
 	public:
-		explicit connection_lost_dialog(std::function<void()> on_acknowledge);
+		// `body_id` is the lang.json key of the notice text (the drop's cause picks it)
+		connection_lost_dialog(std::function<void()> on_acknowledge, std::string body_id);
 
 		void on_open(screen_context& ctx) override; // fits + centres against the live UI width, once
 		[[nodiscard]] bool shows_close_button() const override { return false; } // OK is the only way out
@@ -41,6 +42,7 @@ namespace hb::client
 		void acknowledge();
 
 		std::function<void()> m_on_acknowledge;
+		std::string m_body_id;
 		message_popup_body m_body; // the message, laid out once in on_open
 		kit_button m_ok{ui_widgets::button_width::l, kit_button_role::primary};
 		bool m_acknowledged = false; // one acknowledgement only: the screen is already on its way out

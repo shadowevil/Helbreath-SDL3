@@ -1318,7 +1318,8 @@ namespace hb::client
 		}
 	}
 
-	void grass_field::draw_blades(renderer& target, int view_tile_y, int depth_bias, grass_quality quality)
+	void grass_field::draw_blades(renderer& target, int view_tile_y, int depth_bias, float bubble_row,
+	                              grass_quality quality)
 	{
 #ifdef DEF_CLAUDE_TESTING
 		const clock::time_point draw_start = clock::now();
@@ -1367,6 +1368,7 @@ namespace hb::client
 			pass.view_tile_y = static_cast<float>(view_tile_y);
 			pass.depth_bias = static_cast<float>(depth_bias);
 			pass.press_front_px = static_cast<float>(m_press_front_px);
+			pass.bubble_row = bubble_row;
 			// nothing drawn (no depth stamp this frame) is nothing owed: the next frame builds its own
 			static_cast<void>(target.draw_grass(pass));
 		}

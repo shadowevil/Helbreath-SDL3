@@ -96,6 +96,7 @@
     <ClCompile Include="character_sheet_dialog.cpp" />
     <ClCompile Include="chat_command_input.cpp" />
     <ClCompile Include="chat_overlay.cpp" />
+    <ClCompile Include="chat_item_links.cpp" />
     <ClCompile Include="content_cache.cpp" />
     <ClCompile Include="portrait.cpp" />
     <ClCompile Include="bigmap_dialog.cpp" />
@@ -130,6 +131,7 @@
     <ClCompile Include="inventory_dialog.cpp" />
     <ClCompile Include="item_art.cpp" />
     <ClCompile Include="object_tint.cpp" />
+    <ClCompile Include="object_art.cpp" />
     <ClCompile Include="doll_layout.cpp" />
     <ClCompile Include="item_glows.cpp" />
     <ClCompile Include="item_catalog.cpp" />
@@ -271,6 +273,7 @@
     <ClCompile Include="sharp_resampler.cpp" />
     <ClCompile Include="backdrop_flames.cpp" />
     <ClCompile Include="ui_frame_sizes.cpp" />
+    <ClCompile Include="frame_manifest.cpp" />
     <ClCompile Include="tile_atlas.cpp" />
     <ClCompile Include="tile_sheet_cache.cpp" />
     <ClCompile Include="ui_controls.cpp" />
@@ -363,6 +366,7 @@
     <ClInclude Include="dialogs.h" />
     <ClInclude Include="chat_command_input.h" />
     <ClInclude Include="chat_overlay.h" />
+    <ClInclude Include="chat_item_links.h" />
     <ClInclude Include="content_cache.h" />
     <ClInclude Include="portrait.h" />
     <ClInclude Include="bigmap_dialog.h" />
@@ -403,6 +407,7 @@
     <ClInclude Include="inventory_dialog.h" />
     <ClInclude Include="item_art.h" />
     <ClInclude Include="object_tint.h" />
+    <ClInclude Include="object_art.h" />
     <ClInclude Include="doll_layout.h" />
     <ClInclude Include="item_glows.h" />
     <ClInclude Include="item_catalog.h" />
@@ -566,6 +571,7 @@
     <ClInclude Include="sharp_resampler.h" />
     <ClInclude Include="backdrop_flames.h" />
     <ClInclude Include="ui_frame_sizes.h" />
+    <ClInclude Include="frame_manifest.h" />
     <ClInclude Include="stb_config.h" />
     <ClInclude Include="tile_atlas.h" />
     <ClInclude Include="tile_sheet_cache.h" />
@@ -595,6 +601,7 @@
     <None Include="shaders\column_depth.hlsl" />
     <None Include="shaders\walk_behind.hlsl" />
     <None Include="shaders\bubble_fade.hlsl" />
+    <None Include="shaders\bubble_math.hlsli" />
     <None Include="shaders\aa_sample.hlsl" />
     <None Include="shaders\teleport_smoke.hlsl" />
     <None Include="shaders\water_surface.hlsl" />

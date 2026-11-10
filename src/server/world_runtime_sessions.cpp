@@ -91,6 +91,14 @@ namespace hb::server
 			response.result = world_enter_result::bad_ticket;
 			return response;
 		}
+		// HB-0900: one character per account; the preload checked it, and this holds it against a claim race
+		if (const client_session* holder = find_session_by_account(claimed->account_id))
+		{
+			log::warning("world enter rejected: account {} already has '{}' in the world [ticket {}]",
+			             claimed->account_id, holder->name, request.ticket);
+			response.result = world_enter_result::bad_ticket;
+			return response;
+		}
 
 		// Occupancy is re-checked at CLAIM time: preload validates terrain only, so two entries could claim one
 		// tile. Same rule as a move (tile_occupied); same-tick claims resolve in processing order.
@@ -182,6 +190,7 @@ namespace hb::server
 		const std::uint32_t object_id = m_next_object_id++;
 		session.entered = true;
 		session.character_id = claimed->character_id;
+		evict_linked_copies(claimed->character_id); // HB-0844: from here their live copies answer chat link hovers
 		session.account_id = claimed->account_id;
 		session.connection_id = claimed->connection_id;
 		session.name = name;
@@ -392,9 +401,10 @@ namespace hb::server
 			           "outside the game; the bag will not be sent until it is back under",
 			           claimed->character_id, session.inventory.size(), hb::shared::net::max_inventory_items);
 		}
-		// HB-0857 E.2: one ability item stays worn, the rest go to the bag (notice 84 once the entry is out); the settle
-		// then tells the kept one's state (cause worn) from the character's stored timer (HB-0868).
-		static_cast<void>(shed_extra_ability_items(session, fixups));
+		// HB-0843: worn copies past a uniqueness group go to the bag (notice 91 once the entry is out; the one-ability
+		// rule E.2 is one such group); the settle then tells the kept ability's state from the stored timer (HB-0868).
+		// The bag's own extras past an owned group are mailed home at the inbox load (mail_unique_extras).
+		static_cast<void>(shed_unique_worn(session, fixups));
 		restore_special_ability_timer(session, preloaded.ability_timer, m_now_seconds,
 		                              unix_time::now_unix_millis().time_since_epoch().count());
 		session.special_items_stale = true;
@@ -558,9 +568,9 @@ namespace hb::server
 	bool world_runtime::input_ends_arrival_grace(hb::shared::net::message_id id)
 	{
 		using hb::shared::net::message_id;
-		// HB-0562: the presence query is the Messages pane's own timer, not the player acting
+		// HB-0562: the presence query is the Messages pane's own timer, not the player acting; HB-0844: nor is a hover
 		return id != message_id::server_time_request && id != message_id::move_request &&
-		       id != message_id::whisper_presence_query;
+		       id != message_id::whisper_presence_query && id != message_id::chat_item_lookup_request;
 	}
 
 	bool world_runtime::arrival_protected(const client_session& session, double now)
@@ -627,10 +637,16 @@ namespace hb::server
 		{
 			received.clear();
 			const bool alive = client->conn.pump_receive(received);
-			bool drop = client->ban_kick; // HB-0886: a ban took the account
+			bool drop = client->ban_kick || client->forced_logout; // HB-0886 ban, HB-0900 forced logout
 			if (drop)
 			{
 				received.clear();
+			}
+			if (client->forced_logout)
+			{
+				// flushed by the close below, ahead of the socket closing
+				client->conn.queue_message(
+					hb::shared::net::session_ended{hb::shared::net::session_end_reason::logged_in_elsewhere}.serialize());
 			}
 			if (!client->entered && !client->enter_request_received)
 			{
@@ -707,6 +723,7 @@ namespace hb::server
 					{
 						despawn_pet(*client); // the pet logs out with its owner
 					}
+					refresh_linked_copies(*client); // HB-0844: cached chat links keep the copy as it left
 					unload_inventory(*client); // after the save, which reads the bag
 					ledger_forget_session(*client); // HB-0887: dropped once its queued writes have landed
 					leave_warehouse(*client);       // HB-0896: the Shared tab freed; the last of the account drops it
@@ -937,6 +954,9 @@ namespace hb::server
 			route_timed_request<whisper_presence_query, &world_runtime::handle_whisper_presence_query>(session, incoming,
 			                                                                                         now);
 			break;
+		case message_id::chat_item_lookup_request:
+			route_timed_request<chat_item_lookup_request, &world_runtime::handle_chat_item_lookup>(session, incoming, now);
+			break;
 		case message_id::social_add_request:
 			route_timed_request<social_add_request, &world_runtime::handle_social_add>(session, incoming, now);
 			break;
@@ -1014,46 +1034,10 @@ namespace hb::server
 				entry.bytes = std::move(bytes);
 			}
 		}
-		for (const hb::shared::net::cache_sync_response& part : split_cache_sync_response(std::move(response)))
+		for (const hb::shared::net::cache_sync_response& part : hb::shared::net::split_cache_sync_response(std::move(response)))
 		{
 			session.conn.queue_message(part.serialize());
 		}
-	}
-
-	std::vector<hb::shared::net::cache_sync_response> world_runtime::split_cache_sync_response(
-		hb::shared::net::cache_sync_response response)
-	{
-		// HB-0555: a cold client asks for everything (~75 KB), past the 48 KiB cap, so the answer goes as several
-		// responses under it; the client applies each on its own.
-		using hb::shared::net::cache_sync_response;
-		const std::size_t header_bytes = cache_sync_response{}.serialize().payload.size();
-		std::vector<cache_sync_response> parts;
-		std::size_t part_bytes = 0;
-		for (cache_sync_response::entry& entry : response.resources)
-		{
-			cache_sync_response alone;
-			alone.resources.push_back(std::move(entry));
-			const std::size_t entry_bytes = alone.serialize().payload.size() - header_bytes;
-			if (header_bytes + entry_bytes > hb::shared::net::max_payload_size)
-			{
-				log::error("cache: resource {} is {} byte(s), past the {} byte payload cap on its own - it cannot be "
-				           "sent until the resource is chunked",
-				           alone.resources.front().resource, entry_bytes, hb::shared::net::max_payload_size);
-				continue;
-			}
-			if (parts.empty() || part_bytes + entry_bytes > hb::shared::net::max_payload_size)
-			{
-				parts.emplace_back();
-				part_bytes = header_bytes;
-			}
-			parts.back().resources.push_back(std::move(alone.resources.front()));
-			part_bytes += entry_bytes;
-		}
-		if (parts.empty())
-		{
-			parts.emplace_back(); // nothing to send: still answered, as before
-		}
-		return parts;
 	}
 
 	void world_runtime::handle_server_time(client_session& session,
@@ -1167,6 +1151,22 @@ namespace hb::server
 		for (const client_session& client : m_clients)
 		{
 			if (client.entered && client.character_id == character_id)
+			{
+				return &client;
+			}
+		}
+		return nullptr;
+	}
+
+	const world_runtime::client_session* world_runtime::find_session_by_account(std::int64_t account_id) const
+	{
+		if (account_id == 0)
+		{
+			return nullptr; // a session not yet entered carries 0
+		}
+		for (const client_session& client : m_clients)
+		{
+			if (client.entered && client.account_id == account_id)
 			{
 				return &client;
 			}

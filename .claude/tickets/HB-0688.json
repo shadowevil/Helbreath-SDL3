@@ -1,7 +1,7 @@
 {
   "id": "HB-0688",
   "summary": "Character sheet opens partly under the HUD at UI scale 100%",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,11 +12,25 @@
   ],
   "author": "test",
   "created": "2026-10-20T17:17:19Z",
-  "updated": "2026-10-21T02:25:41Z",
+  "updated": "2026-11-09T20:39:31Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "066448cc"
+    ],
     "files": [],
     "tickets": []
   },
-  "body": "At UI scale 100%, the Character sheet opens with its tabs and Level-Up button hidden under the HUD; hb_widgets reports them 'COVERED by screen:in_game' and the dialog must be dragged up to reach them (test, 2026-10-20, build/screenshots/b0546_charsheet_100_full.jpg). Not yet checked against a build from before HB-0546.\n"
+  "body": "At UI scale 100%, the Character sheet opens with its tabs and Level-Up button hidden under the HUD; hb_widgets reports them 'COVERED by screen:in_game' and the dialog must be dragged up to reach them (test, 2026-10-20, build/screenshots/b0546_charsheet_100_full.jpg). Not yet checked against a build from before HB-0546.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T16:22:59Z",
+      "body": "PM 2026-11-09 live at 1920x1080, UI 100%: sheet rect (301,44 251x360) ends at y=404, HUD top ~406 - no overlap at 16:9. 4:3 (the regression baseline) still to check."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T17:02:32Z",
+      "body": "PM 2026-11-09 live: 16:9 1920x1080 sheet ends y=404 vs HUD ~406; 4:3 1280x960 (UI 640x480, 100%) tabs at y 386-404 above the HUD at 422+, not covered. Fixed by the HUD/scale work since the report. Done."
+    }
+  ]
 }

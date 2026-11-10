@@ -366,9 +366,9 @@ namespace hb::client
 		// Agent-bridge world commands: entities, tile_to_screen, walk_to and set_time_of_day.
 		[[nodiscard]] bool agent_world(const agent_world_request& request, std::string& reply_json,
 		                               std::string& error) override;
-		// Once at load: every animated object's frames have its static object frame's size
-		// and pivot; warns per mismatch, silent when they agree.
-		static void check_object_animations(sprite_collection& object_sprites, sprite_collection& tree_sprites);
+		// Once at load: every animated object's frames fit its sheet, and a wind tree's have its static object frame's
+		// size and pivot; warns per mismatch, silent when they agree.
+		static void check_object_animations(sprite_collection& object_sprites, sprite_collection& dynamic_sprites);
 #endif
 
 	private:
@@ -456,10 +456,11 @@ namespace hb::client
 		// requirements read it, since the server refuses a spirit-gated spell it never told the book about.
 		// How long a resolved cast is kept to anchor its hits onto its beats (beats carry a u16 offset_ms).
 		static constexpr double spell_cast_memory_seconds = 70.0;
+		// Effect roles, bound to effects in effects.json `bindings` (HB-0545).
 		// The rune circle played at the caster's feet for the whole charge; its height is authored on the sheet.
-		static constexpr std::string_view spell_charge_effect = "energy_ball_8";
+		static constexpr std::string_view spell_charge_role = "spell_charge";
 		// The Hero set's flourish (HB-0465), played on the wearer at each attack and successful cast.
-		static constexpr std::string_view hero_item_flameburst_effect = "hero_item_flameburst";
+		static constexpr std::string_view hero_item_flameburst_role = "hero_item_flameburst";
 #ifdef DEF_CLAUDE_TESTING
 		// The closed set of reasons a cast in flight drops a world click (client.warnings / cast_click_ignored).
 		// left click: an aim is already on the wire
@@ -780,19 +781,24 @@ namespace hb::client
 		static constexpr int bar_number_right_margin = 4;            // gap from the HP/MP value to the bar's right end
 		// the HP bar's status label (HB-0408) sits at the bar's left end, opposite the value
 		static constexpr int bar_label_left_margin = 4;
-		// hb_world status_effects.internal_name of the two statuses that recolour the HP bar
-		static constexpr std::string_view poison_status_name = "poison";
-		static constexpr std::string_view burn_status_name = "burn";
+		// the hud_bar frame a status tint (hp_bar_tint) is laid additively over the red fill; the status rows
+		// carry only the colour, so this one art frame is the overlay's shape (HB-0542)
+		static constexpr std::string_view hp_bar_tint_frame_name = "health_poisoned";
+		static constexpr std::string_view hp_bar_default_fill_name = "health_fill";
+		static constexpr std::string_view hp_bar_manifest_entry = "data/frames/ui_hud_bar_00.json";
+		static constexpr std::uint32_t hp_bar_tint_shift_r = 24;
+		static constexpr std::uint32_t hp_bar_tint_shift_g = 16;
+		static constexpr std::uint32_t hp_bar_tint_shift_b = 8;
+		static constexpr std::uint32_t hp_bar_channel_mask = 0xFFu; // one RGBA channel; the alpha channel is the low one
 		// hb_world status_effects.internal_name whose carrier gets the 'Berserked' plate line (HB-0433)
 		static constexpr std::string_view berserk_status_name = "berserk";
 		static constexpr std::string_view berserk_aura_status_name = "berserk_aura"; // the Berserk modifier's visual-only status
-		// what the HP bar shows; a burn outranks poison (it can kill, poison stops at 1 HP)
-		enum class hp_bar_status
+		// the status row that restyles the HP bar: a tinted row outranks a fill-only one (a burn can kill, poison
+		// stops at 1 HP), so authoring decides the pair; nullptr = the plain bar
+		[[nodiscard]] static bool has_hp_bar_tint(const hb::shared::net::status_effect_cache_row& row)
 		{
-			none,
-			poisoned,
-			burning
-		};
+			return (row.hp_bar_tint & hp_bar_channel_mask) != 0; // alpha 0 = no overlay
+		}
 		// HUD number atlases snap to this quantum of the action-bar scale so a slider drag cannot thrash the cache.
 		static constexpr float hud_number_atlas_scale_quantum = 0.25f;
 
@@ -1822,6 +1828,8 @@ namespace hb::client
 		// HB-0747: effect art (effects, spell layers, status auras and puffs, arrows in flight) draws over the grass;
 		// while grass is live the sprite pass leaves it out and this draws it after the blades, in the same order
 		[[nodiscard]] static bool is_effect_art(const draw_item& item);
+		// An entity's drawn alpha: the corpse fade times its status translucency (the sprite pass and the player mask)
+		[[nodiscard]] static std::uint8_t entity_body_alpha(const draw_item& item);
 		void draw_effect_art(renderer& target, const draw_item& item, double extra_seconds);
 		// `tap_rings`: the walk clicks' rings join the ground layer (no depth-lit pass this frame to draw them)
 		void draw_effects_after_grass(renderer& target, double extra_seconds, bool tap_rings);
@@ -1835,6 +1843,17 @@ namespace hb::client
 		void draw_tree_fireflies(renderer& target, const draw_item& item, double extra_seconds, bool front_pass);
 		// The depth stamp: each item's footprint tinted with its sort row; the ground is derived, not stamped.
 		void draw_world_depth(renderer& target, double extra_seconds);
+		// HB-0743: the renderer's player mask, while the bubble is live: the art the fade really ran on, then the local
+		// player's silhouette. After the sprites (the fade's own pass), before the grass
+		void draw_player_mask(renderer& target, double extra_seconds);
+		// An entity's body pass: through its veil's ripple when it carries one and the Graphics toggle allows it, else
+		// once at screen_x (spells.md 4.80). Shared by the sprite pass and the player mask, so both shift the same bands.
+		template <typename draw_at_x>
+		void draw_entity_rippled(renderer& target, const draw_item& item, int screen_x, int screen_y,
+		                         double extra_seconds, const draw_at_x& draw);
+		// HB-0743: one body into the player mask in `tint`, as the sprite pass draws it, when it reaches the bubble
+		void mask_body(renderer& target, const draw_item& item, double extra_seconds, const color& tint,
+		               tint_blend blend);
 		// The tile row the depth stamp's encoding is relative to: the one at the view's own origin.
 		[[nodiscard]] int depth_view_tile_y() const;
 
@@ -2580,6 +2599,8 @@ namespace hb::client
 		bool m_late_ledger_logged = false; // a ledger after the cache phase is ignored, logged once
 		std::chrono::steady_clock::time_point m_ledger_requested_at{}; // the ledger wait's start, for the deadline
 		phase m_phase = phase::connecting;
+		// HB-0900: why the world ended this session (session_ended), read when the drop notice opens; never a retry trigger
+		hb::shared::net::session_end_reason m_session_end_reason = hb::shared::net::session_end_reason::unspecified;
 
 		// camera zoom (HARD-CODED to default_camera_zoom, not a user setting): the linear zoom factor scales
 		// the world view + the ground render radius. apply_camera_zoom (both ctors + the dev 'z' key) sets both;
@@ -2629,8 +2650,9 @@ namespace hb::client
 		void press_with_ground_item(const ground_item& item);
 		// HB-0745: where a ground item's icon draws (world px, the draw's anchor) and its ground frame; false = no icon
 		[[nodiscard]] bool ground_item_anchor(const ground_item& item, int& frame, int& anchor_x, int& anchor_y);
-		// HB-0745: marks a ground item's icon into the depth stamp (grass_ground_item_mark)
-		void stamp_ground_item(renderer& target, const ground_item& item);
+		// HB-0745: marks a ground item's icon into the depth stamp (grass_ground_item_mark); HB-0743: or, given
+		// `mask_tint`, adds its silhouette in that tint (the player mask's other-thing channel)
+		void stamp_ground_item(renderer& target, const ground_item& item, std::optional<color> mask_tint = {});
 		grass_presses m_grass_presses;
 #ifdef DEF_CLAUDE_TESTING
 		grass_press_overlay m_press_overlay; // HB-0884: Settings > Debug's press map overlay
@@ -2662,8 +2684,9 @@ namespace hb::client
 		// HB-0803: the ground-layer objects (object_draw_layers), drawn straight after the ground and the grass tint,
 		// under everything that stands, in a fixed tile order; they stay out of the sorted list (no shadow, no walk-behind)
 		void draw_ground_layer_objects(renderer& target, double extra_seconds);
-		// marks their art into the depth stamp first, as a dropped item's is, so no blade draws over them
-		void stamp_ground_layer_objects(renderer& target, double extra_seconds);
+		// marks their art into the depth stamp first, as a dropped item's is, so no blade draws over them; HB-0743: or,
+		// given `mask_tint`, adds their silhouettes in that tint (the player mask's other-thing channel)
+		void stamp_ground_layer_objects(renderer& target, double extra_seconds, std::optional<color> mask_tint = {});
 		// the tiles (offsets from the anchor) a ground-layer type's art covers whole, which grow no grass roots: the
 		// stamp hides blades over the art, but a root under a body standing on it would still sprout over the feet.
 		// HB-0808 leaves these whole: near-edge grass roots in the partly covered tiles, and the mark test reveals it
@@ -2832,6 +2855,8 @@ namespace hb::client
 		int m_bubble_covered = 0;          // hidden body samples this frame
 		int m_bubble_samples = 0;          // body samples tested this frame
 		int m_bubble_faded = 0;            // occluders the fade wrapped this frame
+		// HB-0743: their m_draw_items slots, in draw order, as the fade really ran (cleared per frame, capacity kept)
+		std::vector<std::size_t> m_bubble_faded_items;
 		int m_bubble_revealed = 0;         // hidden characters drawn through the bubble this frame
 		// HB-0653: the strike nodes faded last frame, so each one leaves at the lower share (compared, never read)
 		std::vector<const map_object*> m_bubble_faded_resources;
@@ -3373,6 +3398,9 @@ namespace hb::client
 		void handle_special_ability_state(const hb::shared::net::message& incoming);
 		[[nodiscard]] bool show_special_ability_notice(hb::shared::net::notice_code code, std::uint32_t item_id,
 		                                               std::uint16_t required_value);
+		// HB-0843: notices 29 / 30 / 91 / 92 naming the refused or moved item and its uniqueness group
+		[[nodiscard]] bool show_unique_notice(hb::shared::net::notice_code code, std::uint32_t item_id,
+		                                      std::uint16_t group_id);
 		special_ability_indicator m_special_ability;
 		// A queued bow shot whose target is already in reach from this tile: the approach stops here (HB-0377).
 		[[nodiscard]] bool pending_shot_in_reach() const;
@@ -3392,22 +3420,22 @@ namespace hb::client
 		// Click-to-talk: request now when in range, else path toward the NPC and fire on arrival.
 		void begin_npc_interact(const hb::shared::game::entity& target);
 		// id-only request senders (no-ops when not networked, like every other send_*)
-		void send_npc_interact_request(std::uint32_t npc_guid);
-		void send_npc_offering_request(std::uint32_t npc_guid, std::uint32_t offering_id);
+		void send_npc_interact_request(std::uint32_t npc_ucid);
+		void send_npc_offering_request(std::uint32_t npc_ucid, std::uint32_t offering_id);
 		// HB-0515 citizenship: the Yes/No first, then the offering; the granted line once the new faction is known
-		void ask_citizenship(std::uint32_t npc_guid, std::uint32_t offering_id);
+		void ask_citizenship(std::uint32_t npc_ucid, std::uint32_t offering_id);
 		void on_citizenship_confirm(bool confirmed);
 		void report_citizenship();
 		// HB-0519: the civilian / combatant switch's Yes/No (the question depends on our current engagement)
-		void ask_engagement(std::uint32_t npc_guid, std::uint32_t offering_id);
+		void ask_engagement(std::uint32_t npc_ucid, std::uint32_t offering_id);
 		void on_engagement_confirm(bool confirmed);
-		std::uint32_t m_engagement_npc_guid = 0;       // the hall NPC the open confirm asks about (0 = none)
+		std::uint32_t m_engagement_npc_ucid = 0;       // the hall NPC the open confirm asks about (0 = none)
 		std::uint32_t m_engagement_offering_id = 0;    // its engagement offering
-		std::uint32_t m_citizenship_npc_guid = 0;      // the hall NPC the open confirm asks about (0 = none)
+		std::uint32_t m_citizenship_npc_ucid = 0;      // the hall NPC the open confirm asks about (0 = none)
 		std::uint32_t m_citizenship_offering_id = 0;   // its citizenship offering
 		bool m_citizenship_granted_pending = false;    // notice 31 arrived; the line waits for the new faction
-		void send_npc_choice_request(std::uint32_t npc_guid, std::uint32_t choice_id);
-		void send_npc_leave_request(std::uint32_t npc_guid);
+		void send_npc_choice_request(std::uint32_t npc_ucid, std::uint32_t choice_id);
+		void send_npc_leave_request(std::uint32_t npc_ucid);
 		// queued click-to-talk: the interactable NPC we are walking toward (0 = none); update() sends the
 		// interact request once the player is settled within npc_interaction_range_tiles.
 		std::uint32_t m_pending_interact_id = 0;
@@ -3576,6 +3604,7 @@ namespace hb::client
 		                                                                     std::span<const std::string> earlier_args);
 		[[nodiscard]] std::vector<chat_value_candidate> item_ref_candidates() const;
 		[[nodiscard]] std::vector<chat_value_candidate> creature_ref_candidates() const;
+		[[nodiscard]] std::vector<chat_value_candidate> player_name_candidates() const; // HB-0735
 		// HB-0840: --affix lists every affix version, labelled by its shared name and version
 		[[nodiscard]] std::vector<chat_value_candidate> affix_ref_candidates() const;
 		void receive_chat_value_options(const hb::shared::net::chat_value_options& options);
@@ -3602,6 +3631,11 @@ namespace hb::client
 		void feed_mail_answer(); // a newly published answer to the status feed while the mailbox is shut
 		void handle_mail_unread(const hb::shared::net::mail_unread& unread);
 		[[nodiscard]] panel_item mail_item_from_wire(const hb::shared::net::inventory_item& owned) const;
+		// HB-0844 chat item links: the lookup out and the own-copy read, wired once; the hovered link's tooltip
+		void wire_chat_links();
+		[[nodiscard]] const panel_item* own_copy_by_uiid(std::uint32_t uiid) const;
+		[[nodiscard]] panel_item link_item_from_answer(const hb::shared::net::chat_item_lookup_result& answer) const;
+		void render_chat_link_tooltip(renderer& target, const tooltip_style::scope& tip);
 		[[nodiscard]] std::int64_t bag_gold() const;
 		// ages the minimap envelope's breath clock (HB-0793)
 		void update_mail_pulse(double step_seconds);
@@ -3616,10 +3650,10 @@ namespace hb::client
 
 		// --- shop (shop-dialog.md, phase 3) ---
 		// An offering's kind from the dialogue cache; talk when unresolvable (the server validates regardless).
-		[[nodiscard]] hb::shared::game::offering_kind offering_kind_of(std::uint32_t npc_guid,
+		[[nodiscard]] hb::shared::game::offering_kind offering_kind_of(std::uint32_t npc_ucid,
 		                                                               std::uint32_t offering_id) const;
 		// The offering row itself, or nullptr when unresolvable.
-		[[nodiscard]] const hb::shared::net::npc_offering_row* offering_of(std::uint32_t npc_guid,
+		[[nodiscard]] const hb::shared::net::npc_offering_row* offering_of(std::uint32_t npc_ucid,
 		                                                                   std::uint32_t offering_id) const;
 		// Builds and wires the Shop window; every handler routes to a wire sender.
 		[[nodiscard]] std::unique_ptr<dialog> make_shop_dialog();
@@ -3751,13 +3785,13 @@ namespace hb::client
 		// HB-0588: forgets the open shop and its offers (npc_interact_end, or the player closing the window)
 		void clear_shop_state();
 		// wire senders (no-ops when not networked / no shop open, like every other send_*)
-		void send_shop_open_request(std::uint32_t npc_guid, std::uint32_t offering_id);
+		void send_shop_open_request(std::uint32_t npc_ucid, std::uint32_t offering_id);
 		void send_shop_buy_request(std::uint32_t item_id, int quantity);
 		void send_shop_sell_request(std::uint64_t row_id, int quantity); // quantity 0 = the whole stack
 
 		void send_shop_buyback_request(std::uint64_t buyback_id);
 		void send_shop_repair_request(std::uint64_t row_id, bool repair_all);
-		std::uint32_t m_shop_npc_guid = 0; // the NPC whose shop is open (0 = none); every request carries it
+		std::uint32_t m_shop_npc_ucid = 0; // the NPC whose shop is open (0 = none); every request carries it
 		std::vector<hb::shared::net::shop_stock_row> m_shop_stock; // the open shop's wares (card index -> item_id)
 		std::vector<hb::shared::net::shop_sold_row> m_shop_sold;   // the buy-back pool (card index -> buyback_id)
 		// HB-0588: the open shop's exact unit offer per bag row_id (0 = refused); a missing row_id has no offer
@@ -3768,7 +3802,7 @@ namespace hb::client
 
 		// --- warehouse (HB-0896): Howard's storage; the window holds no authority, every move goes to the server ---
 		[[nodiscard]] std::unique_ptr<dialog> make_warehouse_dialog();
-		void send_warehouse_open_request(std::uint32_t npc_guid, std::uint32_t offering_id);
+		void send_warehouse_open_request(std::uint32_t npc_ucid, std::uint32_t offering_id);
 		void handle_warehouse_open(const hb::shared::net::warehouse_open& open);
 		void handle_warehouse_tab_update(const hb::shared::net::warehouse_tab_update& update);
 		// the interaction ended (the server's warehouse_closed or npc_interact_end): the window and its prompts go
@@ -3783,9 +3817,9 @@ namespace hb::client
 		void send_warehouse_take(std::uint64_t row_id, std::uint32_t quantity, int page);
 		void ask_warehouse_expand(int page);
 		void on_warehouse_expand_confirm(bool confirmed);
-		std::uint32_t m_warehouse_npc_guid = 0;         // the keeper whose warehouse is open (0 = none)
+		std::uint32_t m_warehouse_npc_ucid = 0;         // the keeper whose warehouse is open (0 = none)
 		bool m_bag_was_open_for_warehouse = false;      // the bag as last seen, to catch it opening over the warehouse
-		std::uint32_t m_warehouse_pending_npc_guid = 0; // the keeper an open request was sent to
+		std::uint32_t m_warehouse_pending_npc_ucid = 0; // the keeper an open request was sent to
 		bool m_warehouse_prompt_open = false;           // a store / take amount prompt is up
 		int m_warehouse_expand_page = 0;                // the Expand confirm's tab page ...
 		std::uint8_t m_warehouse_expand_stage = 0;      // ... and the stage it asks to buy
@@ -3793,14 +3827,14 @@ namespace hb::client
 		// --- paths (HB-0629): the path NPC's choice window ---
 		// The path_choice offering: builds the window's paths from the archetypes cache and opens it (the server keeps
 		// the conversation open and sends nothing).
-		void open_path_choice(std::uint32_t npc_guid);
+		void open_path_choice(std::uint32_t npc_ucid);
 		[[nodiscard]] std::unique_ptr<dialog> make_path_choice_dialog();
 		// false when nothing went on the wire (not networked, no path NPC open)
 		bool send_path_choice_request(std::uint8_t archetype_id);
 		// path_choice_result: the granted spells, the chosen path, or the refusal's status line
 		void handle_path_choice_result(const hb::shared::net::message& incoming);
 		std::uint8_t m_archetype_id = 0;   // the character's path (0 = not chosen): world entry, then each result
-		std::uint32_t m_path_npc_guid = 0; // the NPC whose path window is open (0 = none); its close leaves the NPC
+		std::uint32_t m_path_npc_ucid = 0; // the NPC whose path window is open (0 = none); its close leaves the NPC
 		std::vector<path_choice_entry> m_path_entries; // built by open_path_choice, handed to the window's factory
 		std::size_t m_path_default_index = 0;           // the path the window highlights first
 		std::vector<std::uint16_t> m_path_granted_spells; // spells the last grant ADDED, dropped again if it rolls back
@@ -3813,7 +3847,7 @@ namespace hb::client
 
 		// --- the magic shop: the spell book studying (magic-shop.md sect. 5c.1) ---
 		// A spell_shop offering puts the book into study mode; ending it restores what the player had.
-		void send_spell_shop_open_request(std::uint32_t npc_guid, std::uint32_t offering_id);
+		void send_spell_shop_open_request(std::uint32_t npc_ucid, std::uint32_t offering_id);
 		// Yes on the learn confirm: ask the teacher for this spell. Plays the request click through its sounds.hba
 		// binding and remembers the spell, so the spell_learned answer can be spoken. A no-op once the study ended.
 		void send_spell_learn_request(std::uint16_t spell_id);
@@ -3843,7 +3877,7 @@ namespace hb::client
 		[[nodiscard]] hb::shared::game::casting_hands worn_hands() const;
 		// A learn answer, spoken: the event line from lang.json (one per result), and the learned sting on success.
 		void announce_spell_learn_result(std::uint16_t spell_id, hb::shared::game::spell_learn_result result);
-		std::uint32_t m_spell_shop_npc_guid = 0; // the teacher whose study is open (0 = not studying)
+		std::uint32_t m_spell_shop_npc_ucid = 0; // the teacher whose study is open (0 = not studying)
 		std::vector<hb::shared::net::spell_shop_row> m_spell_shop_rows; // the teacher's list, in its order
 		bool m_study_opened_book = false; // the book was closed when the study began, so ending it closes the book
 		std::uint16_t m_pending_learn_spell_id = 0; // the learn asked for and not yet answered (0 = none)
@@ -4075,7 +4109,19 @@ namespace hb::client
 		                     std::string_view text, font_face face, float px, const color& tint,
 		                     bool additive) const;
 		// The local player's running poison / burn, read off the live status list (HB-0408).
-		[[nodiscard]] hp_bar_status current_hp_bar_status() const;
+		[[nodiscard]] const hb::shared::net::status_effect_cache_row* current_hp_bar_status() const;
+		// The HP bar's look for the winning status row: frame indices and the decoded tint, resolved when the row
+		// (or the status cache) changes so the per-frame draw reads integers only.
+		struct hp_bar_look
+		{
+			const hb::shared::net::status_effect_cache_row* row = nullptr; // nullptr = the plain bar
+			std::uint64_t cache_generation = 0;
+			std::size_t fill_frame = 0;
+			std::optional<std::size_t> tint_frame; // empty = no overlay (no tint, or an unknown frame name)
+			color tint{};
+		};
+		[[nodiscard]] const hp_bar_look& refreshed_hp_bar_look();
+		hp_bar_look m_hp_bar_look;
 
 		minimap m_minimap;
 
@@ -4491,12 +4537,12 @@ namespace hb::client
 		void handle_profession_learn_result(const hb::shared::net::message& incoming);
 		void handle_profession_unlearn_result(const hb::shared::net::message& incoming);
 		// the trainer offering's confirm (it names the cost), then profession_learn_request
-		void ask_profession_learn(std::uint32_t npc_guid, std::uint32_t offering_id);
+		void ask_profession_learn(std::uint32_t npc_ucid, std::uint32_t offering_id);
 		void on_profession_learn_confirm(bool confirmed);
 		// the Professions tab's Unlearn: a confirm (the skill is lost), then profession_unlearn_request
 		void ask_profession_unlearn(std::uint16_t profession_id);
 		void on_profession_unlearn_confirm(bool confirmed);
-		std::uint32_t m_profession_learn_npc_guid = 0; // the trainer the open learn confirm asks about (0 = none)
+		std::uint32_t m_profession_learn_npc_ucid = 0; // the trainer the open learn confirm asks about (0 = none)
 		std::uint16_t m_profession_learn_id = 0;
 		std::uint16_t m_profession_unlearn_id = 0;     // the profession the open unlearn confirm asks about
 		// Our own spells' cooldowns, started where the server starts them (the cast's release, spell_cast_resolved).
@@ -4646,6 +4692,7 @@ namespace hb::client
 		void sync_agent_flags();
 		bool m_agent_attached = false;
 		std::uint8_t m_agent_flags_sent = 0; // the agent_flags last queued on this link (0 on a fresh one)
+		bool m_agent_minimap_closed = false; // HB-0718: close_window's bridge-only minimap override; never saved
 		bool m_agent_god = false;            // HB-0724: the game's god wish, copied in by agent_attached
 		// set_time_of_day (HB-0319): the frozen sky t, or nullopt to follow the server's clock. Lighting only.
 		std::optional<double> m_agent_sky_time_override;
@@ -4657,6 +4704,7 @@ namespace hb::client
 		// The icon row above the action bar, drawn from m_player_statuses. It lays out in HUD-LOCAL space and
 		// the render maps it through the frame's own hud_transform, so it scales and re-centres with the bar.
 		status_icon_bar m_status_icons{m_context};
+		frame_manifest m_hud_bar_frames; // ui_hud_bar_00.json: the HP bar's fill names, read at entry
 		// Which m_player_statuses_revision the row was last laid out from. The layout is a MEASURE pass over
 		// the live set, so it runs when that set changes rather than every frame.
 		std::uint32_t m_status_icons_revision = 0;
@@ -4697,5 +4745,24 @@ namespace hb::client
 			draw(foot_x + offset);
 			target.pop_clip();
 		}
+	}
+
+	template <typename draw_at_x>
+	void in_game_screen::draw_entity_rippled(renderer& target, const draw_item& item, int screen_x, int screen_y,
+	                                         double extra_seconds, const draw_at_x& draw)
+	{
+		if (!m_context.graphics.invisibility_ripple || !item.status_veil_ripple.enabled())
+		{
+			draw(screen_x);
+			return;
+		}
+		const band_sway ripple_shape{item.status_veil_ripple.pixels, body_ripple_pin_exponent,
+		                             item.status_veil_ripple.speed, item.status_veil_ripple.waves};
+		// measured off the current animation frame, as the statics are, with the same one-tile floor for art the hit
+		// masks cannot resolve
+		const double body_height = std::max(static_cast<double>(tile_pixels),
+		                                    -static_cast<double>(m_hitmask.silhouette_top(*item.entity, !item.is_creature)));
+		draw_body_in_bands(target, ripple_shape, screen_x, screen_y, body_height, m_ambient_life_seconds + extra_seconds,
+		                   static_cast<double>(item.entity->id()) * body_ripple_phase_per_id, draw);
 	}
 } // namespace hb::client

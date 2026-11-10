@@ -1,10 +1,15 @@
 #pragma once
 
 #include "dialog.h"
+#include "frame_manifest.h"
 #include "mail_widget.h"
+#include "ui_slots.h" // eight_slice_parts
 
+#include <array>
+#include <cstddef>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace hb::client
@@ -83,6 +88,12 @@ namespace hb::client
 		void snap_to_corner(bool to_right, bool to_bottom);
 		// re-flushes the corner the panel centre occupies, per non-drag frame and on drag release
 		void reseat_in_corner();
+
+		// the frame's eight pieces by position name in data/frames/ui_minimap_00.json, in draw_eight_slice order
+		static constexpr std::string_view manifest_entry = "data/frames/ui_minimap_00.json";
+		static constexpr std::array<std::string_view, ui_widgets::eight_slice_parts> frame_piece_names{
+			"frame.tl", "frame.t", "frame.tr", "frame.l", "frame.r", "frame.bl", "frame.b", "frame.br"};
+		std::array<std::size_t, ui_widgets::eight_slice_parts> m_frame_pieces{}; // resolved once in on_open
 
 		static constexpr int frame_size = 168;   // the framed minimap widget: the 8-slice frame drawn around it
 		static constexpr int overlap = 2;        // grow the map under the frame's inner edge so there is no seam

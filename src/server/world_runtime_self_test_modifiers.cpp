@@ -129,7 +129,7 @@ namespace hb::server
 		constexpr int guard_elvine_id = 57;
 		constexpr int guard_neutral_id = 58;
 		constexpr std::size_t modifier_count = 6;
-		constexpr std::uint32_t self_guid = creature_guid_base + 40'601;
+		constexpr std::uint32_t self_ucid = creature_ucid_base + 40'601;
 		constexpr std::uint32_t attacker_id = 77;
 		constexpr std::uint32_t victim_id = 88;
 		constexpr int rolled_absorb = 50;
@@ -208,14 +208,14 @@ namespace hb::server
 
 		// --- each modifier's hooks, fired on a fake world ---
 		sc::script_cost cost;
-		const npc self = self_test_creature(self_guid, field->identity.id, field->centre.x, field->centre.y);
+		const npc self = self_test_creature(self_ucid, field->identity.id, field->centre.x, field->centre.y);
 		const sc::creature_view view(self, orc);
 		modifier_test_world fake;
 		const sc::hook_context context(fake, now, view);
 		const auto table_of = [&](sc::entity_modifier_id id)
 		{
 			sc::hook_table table(cost);
-			const bool built = table.add_instance(*registry.find(id), sc::instance_key{.durable_id = self_guid}, nullptr);
+			const bool built = table.add_instance(*registry.find(id), sc::instance_key{.durable_id = self_ucid}, nullptr);
 			check(built, "entity modifiers: an instance builds");
 			return table;
 		};
@@ -294,7 +294,7 @@ namespace hb::server
 		fake.set_between(rolled_absorb + 1);
 		sc::hook_table restored(cost);
 		const bool restored_built =
-			restored.add_instance(*registry.find(sc::entity_modifier_id::armored), sc::instance_key{.durable_id = self_guid}, &saved);
+			restored.add_instance(*registry.find(sc::entity_modifier_id::armored), sc::instance_key{.durable_id = self_ucid}, &saved);
 		spawn_it(restored);
 		check(restored_built && struck(restored, sc::delivery_kind::melee, big_damage) == big_damage - rolled_absorb,
 		      "entity modifiers: an absorbing share is saved and comes back as it was, never re-rolled");
@@ -320,7 +320,7 @@ namespace hb::server
 		check(after_arrow == calls_before && after_kill == calls_before && after_touch == calls_before + 1 &&
 		          poisoned_attacker.target_id == attacker_id && poisoned_attacker.name == "poison" &&
 		          poisoned_attacker.magnitude == poisonous_magnitude && poisoned_attacker.duration_ms == poison_duration &&
-		          poisoned_attacker.source_id == self_guid && fake.last_percent() == percent_hundred &&
+		          poisoned_attacker.source_id == self_ucid && fake.last_percent() == percent_hundred &&
 		          awarded(poisonous) == base_experience + base_experience * 15 / percent_hundred,
 		      "entity modifiers: poisonous poisons whoever strikes it in melee (not an arrow, not the killing blow), "
 		      "credited to it, and the experience grows by 15%");
@@ -333,9 +333,9 @@ namespace hb::server
 		const std::size_t after_spawn = fake.auras().size();
 		sc::hook_creature_after_spawn restored_spawn{.context = context, .cause = sc::spawn_cause::restored_after_reboot};
 		static_cast<void>(poisonous.fire(restored_spawn));
-		const bool berserk_aura = after_berserk == auras_before + 1 && fake.auras().at(auras_before).target_id == self_guid &&
+		const bool berserk_aura = after_berserk == auras_before + 1 && fake.auras().at(auras_before).target_id == self_ucid &&
 		                          fake.auras().at(auras_before).name == sc::berserk_settings::default_aura;
-		const bool poisonous_aura = fake.auras().size() == after_spawn + 1 && fake.auras().back().target_id == self_guid &&
+		const bool poisonous_aura = fake.auras().size() == after_spawn + 1 && fake.auras().back().target_id == self_ucid &&
 		                            fake.auras().back().name == sc::poisonous_settings::default_aura;
 		check(berserk_aura && after_spawn == auras_before + 2 && poisonous_aura,
 		      "entity modifiers: berserk puts berserk_aura on its creature at spawn; poisonous puts poisonous_aura on its "
@@ -361,7 +361,7 @@ namespace hb::server
 			after_bite > venom_before ? fake.statuses().back() : modifier_test_world::status_call{};
 		check(after_spell == venom_before && after_nothing == venom_before && after_bite == venom_before + 1 &&
 		          poisoned_victim.target_id == victim_id && poisoned_victim.name == "poison" &&
-		          poisoned_victim.magnitude == venomous_magnitude && poisoned_victim.source_id == self_guid &&
+		          poisoned_victim.magnitude == venomous_magnitude && poisoned_victim.source_id == self_ucid &&
 		          awarded(venomous) == base_experience + base_experience * 20 / percent_hundred,
 		      "entity modifiers: venomous poisons the victim of its melee blow that did damage, and the experience "
 		      "grows by 20%");
@@ -395,7 +395,7 @@ namespace hb::server
 		sim.m_scripts.self_test_replace_registry(std::move(live));
 		sim.m_scripts.self_test_seed(seed);
 		sim.m_scripts.set_modifier_chance_percent(modifier_chance);
-		const npc rolled = self_test_creature(self_guid + 1, field->identity.id, field->centre.x, field->centre.y);
+		const npc rolled = self_test_creature(self_ucid + 1, field->identity.id, field->centre.x, field->centre.y);
 		std::unordered_map<std::uint16_t, int> picks;
 		for (int spawn = 0; spawn < seeded_spawns; ++spawn)
 		{
@@ -421,7 +421,7 @@ namespace hb::server
 		for (const int creature_id : named_exempt)
 		{
 			const creature_template* kind = rig.creatures.template_of(creature_id);
-			const npc plain = self_test_creature(self_guid + 2, field->identity.id, field->centre.x, field->centre.y);
+			const npc plain = self_test_creature(self_ucid + 2, field->identity.id, field->centre.x, field->centre.y);
 			int modified = 0;
 			for (int spawn = 0; spawn < exempt_picks && kind != nullptr; ++spawn)
 			{
@@ -450,21 +450,21 @@ namespace hb::server
 		spawn.creature_id = orc_id;
 		spawn.map_id = field->identity.id;
 		npc fresh = sim.roll_creature(spawn, *orc, field->centre.x, field->centre.y, spawn_kind::respawn);
-		const std::uint32_t fresh_guid = fresh.entity.id();
+		const std::uint32_t fresh_ucid = fresh.entity.id();
 		sim.add_npc(std::move(fresh), now, spawn_kind::respawn);
-		npc* target = sim.find_npc(fresh_guid);
+		npc* target = sim.find_npc(fresh_ucid);
 		const status_effect_definition* poison = rig.spells.status_of_name("poison");
 		const bool landed = target != nullptr && poison != nullptr &&
-		                    sim.m_script_bridge.set_status_effect(fresh_guid, "poison", poisonous_magnitude, poison_duration, 0);
+		                    sim.m_script_bridge.set_status_effect(fresh_ucid, "poison", poisonous_magnitude, poison_duration, 0);
 		const bool carries = landed && std::ranges::any_of(target->statuses, [poison](const active_status& live)
 		                                                   { return live.status_effect_id == poison->id; });
-		const bool unknown_refused = !sim.m_script_bridge.set_status_effect(fresh_guid, "no_such_status", 1, poison_duration, 0);
-		const bool gone_refused = !sim.m_script_bridge.set_status_effect(creature_guid_base + 40'699, "poison", 1, poison_duration, 0);
+		const bool unknown_refused = !sim.m_script_bridge.set_status_effect(fresh_ucid, "no_such_status", 1, poison_duration, 0);
+		const bool gone_refused = !sim.m_script_bridge.set_status_effect(creature_ucid_base + 40'699, "poison", 1, poison_duration, 0);
 		if (target != nullptr)
 		{
 			target->dead = true;
 		}
-		const bool corpse_refused = !sim.m_script_bridge.set_status_effect(fresh_guid, "poison", 1, poison_duration, 0);
+		const bool corpse_refused = !sim.m_script_bridge.set_status_effect(fresh_ucid, "poison", 1, poison_duration, 0);
 		check(carries && unknown_refused && gone_refused && corpse_refused,
 		      "entity modifiers: script_world::set_status_effect puts a status on a live creature, and refuses an unknown "
 		      "status, a missing target and a corpse");
@@ -505,15 +505,15 @@ namespace hb::server
 			{
 				npc row = sim.roll_creature(spawn, *orc, x, field->centre.y, spawn_kind::respawn);
 				row.modifier = modifier;
-				const std::uint32_t guid = row.entity.id();
+				const std::uint32_t ucid = row.entity.id();
 				sim.add_npc(std::move(row), now, spawn_kind::respawn);
-				return guid;
+				return ucid;
 			};
-			const std::uint32_t venom_guid = place_with(sc::entity_modifier_id::poisonous, field->centre.x + aura_offset);
-			const std::uint32_t plain_guid = place_with(sc::entity_modifier_id{}, field->centre.x - aura_offset);
-			const auto aura_of = [&](std::uint32_t guid) -> const active_status*
+			const std::uint32_t venom_ucid = place_with(sc::entity_modifier_id::poisonous, field->centre.x + aura_offset);
+			const std::uint32_t plain_ucid = place_with(sc::entity_modifier_id{}, field->centre.x - aura_offset);
+			const auto aura_of = [&](std::uint32_t ucid) -> const active_status*
 			{
-				const npc* found = sim.find_npc(guid);
+				const npc* found = sim.find_npc(ucid);
 				if (found == nullptr)
 				{
 					return nullptr;
@@ -522,33 +522,33 @@ namespace hb::server
 				                                       { return status.status_effect_id == aura_row->id; });
 				return live != found->statuses.end() ? &*live : nullptr;
 			};
-			const active_status* carried = aura_of(venom_guid);
+			const active_status* carried = aura_of(venom_ucid);
 			check(carried != nullptr && carried->expires_at <= status_indefinite_expiry &&
-			          carried->tick_interval == 0.0 && aura_of(plain_guid) == nullptr,
+			          carried->tick_interval == 0.0 && aura_of(plain_ucid) == nullptr,
 			      "entity modifiers: a Poisonous creature carries poisonous_aura with no expiry; a plain one does not");
 
-			const bool set_again = sim.m_script_bridge.set_aura(venom_guid, sc::poisonous_settings::default_aura);
-			const bool unknown_aura_refused = !sim.m_script_bridge.set_aura(venom_guid, "no_such_aura");
-			const bool working_status_refused = !sim.m_script_bridge.set_aura(venom_guid, "poison");
-			check(set_again && unknown_aura_refused && working_status_refused && aura_of(venom_guid) != nullptr,
+			const bool set_again = sim.m_script_bridge.set_aura(venom_ucid, sc::poisonous_settings::default_aura);
+			const bool unknown_aura_refused = !sim.m_script_bridge.set_aura(venom_ucid, "no_such_aura");
+			const bool working_status_refused = !sim.m_script_bridge.set_aura(venom_ucid, "poison");
+			check(set_again && unknown_aura_refused && working_status_refused && aura_of(venom_ucid) != nullptr,
 			      "entity modifiers: set_aura accepts a carried aura again and refuses an unknown status and one that "
 			      "does something (poison)");
 
-			const bool cleared = sim.m_script_bridge.clear_aura(venom_guid, sc::poisonous_settings::default_aura);
-			const bool cleared_twice = sim.m_script_bridge.clear_aura(venom_guid, sc::poisonous_settings::default_aura);
-			check(cleared && !cleared_twice && aura_of(venom_guid) == nullptr,
+			const bool cleared = sim.m_script_bridge.clear_aura(venom_ucid, sc::poisonous_settings::default_aura);
+			const bool cleared_twice = sim.m_script_bridge.clear_aura(venom_ucid, sc::poisonous_settings::default_aura);
+			check(cleared && !cleared_twice && aura_of(venom_ucid) == nullptr,
 			      "entity modifiers: clear_aura takes the aura off a creature, and says so only the once");
 
-			const bool effect_landed = sim.m_script_bridge.set_status_effect(plain_guid, "poison", poisonous_magnitude, 0, 0);
-			const bool effect_cleared = sim.m_script_bridge.clear_status_effect(plain_guid, "poison");
-			const npc* plain_row = sim.find_npc(plain_guid);
+			const bool effect_landed = sim.m_script_bridge.set_status_effect(plain_ucid, "poison", poisonous_magnitude, 0, 0);
+			const bool effect_cleared = sim.m_script_bridge.clear_status_effect(plain_ucid, "poison");
+			const npc* plain_row = sim.find_npc(plain_ucid);
 			check(effect_landed && effect_cleared && plain_row != nullptr && plain_row->statuses.empty(),
 			      "entity modifiers: set_status_effect with duration 0 lasts until clear_status_effect takes it off");
 		}
 
 		// --- HB-0407: a beat that kills an explosive creature pushes its death blast while the beat is applied ---
 		namespace game = hb::shared::game;
-		constexpr std::uint32_t killer_guid = creature_guid_base + 40'710;
+		constexpr std::uint32_t killer_ucid = creature_ucid_base + 40'710;
 		constexpr int blast_radius = 1;
 		constexpr int lethal_blast = 100'000;
 		constexpr int blast_step_ms = 200; // the ring one tile out lands this much after the cast
@@ -596,32 +596,32 @@ namespace hb::server
 		lethal_spell.max_hits_per_target_per_tick = 0;
 		lethal_spell.max_hits_per_target_total = 0;
 
-		// A fresh orc is rolled and forced explosive; its guid is the answer.
+		// A fresh orc is rolled and forced explosive; its ucid is the answer.
 		const auto place_bomb = [&](int x)
 		{
 			npc bomb_row = sim.roll_creature(spawn, *orc, x, field->centre.y, spawn_kind::respawn);
 			bomb_row.modifier = sc::entity_modifier_id::explosive;
 			bomb_row.max_mp = 0;
 			bomb_row.current_mp = 0;
-			const std::uint32_t guid = bomb_row.entity.id();
+			const std::uint32_t ucid = bomb_row.entity.id();
 			sim.add_npc(std::move(bomb_row), now, spawn_kind::respawn);
-			return guid;
+			return ucid;
 		};
-		npc killer_row = self_test_creature(killer_guid, field->identity.id, field->centre.x, field->centre.y);
+		npc killer_row = self_test_creature(killer_ucid, field->identity.id, field->centre.x, field->centre.y);
 		killer_row.entity.set_faction(game::faction::enemy);
 		sim.add_npc(std::move(killer_row), now);
-		const std::uint32_t bomb_guid = place_bomb(field->centre.x + blast_radius);
-		const std::uint32_t second_bomb_guid = place_bomb(field->centre.x - blast_radius);
+		const std::uint32_t bomb_ucid = place_bomb(field->centre.x + blast_radius);
+		const std::uint32_t second_bomb_ucid = place_bomb(field->centre.x - blast_radius);
 
 		// A cast pushed while another is queued leaves the queued one where it is (a vector moved it).
 		sim.m_pending_casts.clear();
-		npc* killer = sim.find_npc(killer_guid);
+		npc* killer = sim.find_npc(killer_ucid);
 		const bool scheduled = killer != nullptr && sim.resolve_creature_cast(*killer, lethal_spell, killer->entity.tile_x(),
 		                                                                       killer->entity.tile_y(),
 		                                                                       cast_target_rule::everyone, now);
 		sim.m_pending_casts.shrink_to_fit();
 		const pending_cast* queued = sim.m_pending_casts.empty() ? nullptr : &sim.m_pending_casts.front();
-		npc* second_bomb = sim.find_npc(second_bomb_guid);
+		npc* second_bomb = sim.find_npc(second_bomb_ucid);
 		if (second_bomb != nullptr)
 		{
 			sim.cast_death_spell(*second_bomb, 0, now);
@@ -637,11 +637,11 @@ namespace hb::server
 		                                                                         cast_target_rule::everyone, now);
 		sim.m_pending_casts.shrink_to_fit();
 		sim.advance_pending_casts(now + blast_step_seconds + just_after);
-		const npc* dead_bomb = sim.find_npc(bomb_guid);
-		const bool blast_queued = std::ranges::any_of(sim.m_pending_casts, [bomb_guid](const pending_cast& queued_cast)
-		                                              { return queued_cast.caster_id == bomb_guid; });
+		const npc* dead_bomb = sim.find_npc(bomb_ucid);
+		const bool blast_queued = std::ranges::any_of(sim.m_pending_casts, [bomb_ucid](const pending_cast& queued_cast)
+		                                              { return queued_cast.caster_id == bomb_ucid; });
 		const bool killer_retired = std::ranges::none_of(sim.m_pending_casts, [](const pending_cast& queued_cast)
-		                                                 { return queued_cast.caster_id == killer_guid; });
+		                                                 { return queued_cast.caster_id == killer_ucid; });
 		check(rescheduled && dead_bomb != nullptr && dead_bomb->dead && blast_queued && killer_retired,
 		      "entity modifiers: a beat that kills an explosive creature queues its blast and the killing cast still "
 		      "retires whole");

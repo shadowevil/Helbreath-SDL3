@@ -6,8 +6,10 @@
 #include "server/chat_commands/cmd_create_item.h"
 #include "server/chat_commands/cmd_forget_spell.h"
 #include "server/chat_commands/cmd_gm.h"
+#include "server/chat_commands/cmd_go_to.h"
 #include "server/chat_commands/cmd_god.h"
 #include "server/chat_commands/cmd_holiday.h"
+#include "server/chat_commands/cmd_kill.h"
 #include "server/chat_commands/cmd_learn_spell.h"
 #include "server/chat_commands/cmd_reload.h"
 #include "server/chat_commands/cmd_remove_item.h"
@@ -15,6 +17,7 @@
 #include "server/chat_commands/cmd_reply.h"
 #include "server/chat_commands/cmd_rocks.h"
 #include "server/chat_commands/cmd_set_level.h"
+#include "server/chat_commands/cmd_set_skill.h"
 #include "server/chat_commands/cmd_set_stats.h"
 #include "server/chat_commands/cmd_spawn.h"
 #include "server/chat_commands/cmd_teleport.h"
@@ -48,6 +51,9 @@ namespace hb::server::chat_commands
 		manager.add<cmd_ban>(chat_command_id::ban);
 		manager.add<cmd_unban>(chat_command_id::unban);
 		manager.add<cmd_ban_info>(chat_command_id::ban_info);
+		manager.add<cmd_kill>(chat_command_id::kill);
+		manager.add<cmd_set_skill>(chat_command_id::set_skill);
+		manager.add<cmd_go_to>(chat_command_id::go_to);
 	}
 
 } // namespace hb::server::chat_commands

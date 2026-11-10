@@ -510,9 +510,9 @@ namespace hb::server
 		m_definitions.insert_or_assign(gameobject_id, std::move(definition));
 	}
 
-	void gameobject_catalog::self_test_define_drop_table(std::int64_t drop_table_id, drop_table table)
+	void gameobject_catalog::self_test_define_drop_table(std::int64_t drop_table_id, std::vector<drop_list_entry> entries)
 	{
-		m_drop_tables.self_test_define(drop_table_id, std::move(table));
+		m_drop_tables.self_test_define(drop_table_id, std::move(entries));
 	}
 
 	void gameobject_catalog::self_test_define_herb(herb_definition herb)

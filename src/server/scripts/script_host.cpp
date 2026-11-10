@@ -450,7 +450,7 @@ namespace hb::server::scripts
 		{
 			visit(table);
 		}
-		for (const auto& [guid, table] : m_creatures)
+		for (const auto& [ucid, table] : m_creatures)
 		{
 			visit(table);
 		}

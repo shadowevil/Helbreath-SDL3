@@ -102,6 +102,11 @@ none above 0.5 (user: "our drop system should almost never have an item above 50
 **4.3 The affix roll.** A dropped copy with `affix_store_id != 0` calls `roll_affix_from`, exactly as creation
 does. There is no drop-specific affix logic.
 
+**The 1999 valuable-drop gate is the entry chance** (user decision, 2026-11-08, HB-0847: "Entry chance is the
+gate"). 1999 rolled attributes only after a rare valuable-drop roll (about 1.4% of kills, `NpcDeadItemGenerator`).
+Here a weapon reaches the affix roll only after its own drop-list entry chance passes (weapons share about 0.024 per
+pass in 0209), so that chance plays the gate's part. No separate gate column, and no tier-based gate.
+
 **4.4 Gold.** Gold rolls once **per pass** at the creature's own `gold_drop_chance` (0.0-1.0), multiplied by a
 global `combat.drops.gold_chance_multiplier` (user: "authored per creature, global modifier value"). On a success
 the amount is uniform in `gold_drop_min..gold_drop_max`.

@@ -15,15 +15,16 @@
 namespace hb::client
 {
 
-	connection_lost_dialog::connection_lost_dialog(std::function<void()> on_acknowledge)
+	connection_lost_dialog::connection_lost_dialog(std::function<void()> on_acknowledge, std::string body_id)
 		: notification_dialog(dialog_id::connection_lost, std::string(lang::get("world.connection_lost_title"))),
-		  m_on_acknowledge(std::move(on_acknowledge))
+		  m_on_acknowledge(std::move(on_acknowledge)),
+		  m_body_id(std::move(body_id))
 	{
 	}
 
 	void connection_lost_dialog::on_open(screen_context& ctx)
 	{
-		m_body.fit(lang::get("world.connection_lost"), {}, ctx.dialog_font_regular, message_popup_body::message_width);
+		m_body.fit(lang::get(m_body_id), {}, ctx.dialog_font_regular, message_popup_body::message_width);
 		set_content_size(message_popup_body::message_width, page_content_height(0), ctx);
 	}
 
@@ -45,7 +46,7 @@ namespace hb::client
 
 	void connection_lost_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
 	{
-		m_body.draw(target, lang::get("world.connection_lost"), {}, ctx.dialog_font_regular, area);
+		m_body.draw(target, lang::get(m_body_id), {}, ctx.dialog_font_regular, area);
 		// OK is the action the notice asks for (bold)
 		m_ok.render(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_button_faces(),
 		            lang::get("world.connection_lost_ok"));

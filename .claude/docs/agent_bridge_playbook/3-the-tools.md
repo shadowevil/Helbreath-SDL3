@@ -1,4 +1,4 @@
-# agent bridge playbook sect. 3 - the tools (43)
+# agent bridge playbook sect. 3 - the tools (46)
 
 *Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before calling a bridge tool you have not used this session, or when a tool's reply looks wrong. Section numbers cited inside are the playbook's (the index maps each to its file).*
 
@@ -36,7 +36,11 @@ Highlights:
   and AFTER it (N frames of that size would not fit: refused and the frame removed), so make long bursts small
   (`format:"jpg"` + `scale` or `region`). **`interval_ms` is a start-to-start MINIMUM, not a rate**: in Debug one
   full-window frame takes about 2 s (PNG write), so frames land ~2 s apart however small it is - read the offsets
-  in the reply, never assume the interval.
+  in the reply, never assume the interval. That holds for FULL-WINDOW frames only: region crops measured 115-250 ms
+  apart (HB-0720). A burst into an existing `name` writes `_1` copies; an explicit `path` reuses (replaces) its
+  `_01.._NN` files. A cap refusal now lists who holds the folder (each subfolder, the loose files, size and age):
+  give every agent its own subfolder with `path:"<role>/<name>.png"` so it prunes only its own. A held `.raw_*`
+  file (Windows: the client worker, a scanner) is retried for about a second before it fails.
 - **`hb_set_audio {master_muted?, master?, music?, effects?, persist?}`** is the in-world mute: it sets the mixer
   live on ANY screen (`master_muted` a bool, the three volumes whole numbers 0..100) through the same callbacks the
   Settings sliders run, and with no arguments reads back. Without `persist:true` the change lasts until the client
@@ -141,7 +145,7 @@ Highlights:
   bridge side - the screens hold that state, exactly as they do for a real mouse - so an unmatched
   `mouse_down` is YOUR unmatched press to release. This is what makes the drag-only surfaces
   reachable: the chat resize grip (drag the corner, watch the clamps), and the BAG window's item
-  tooltip, which `inventory_dialog.cpp::render_cursor_overlay` draws only while `m_drag_guid != 0`
+  tooltip, which `inventory_dialog.cpp::render_cursor_overlay` draws only while `m_drag_row_id != 0`
   (plain hover just lights a highlight). Example, dragging the chat grip 60 logical px right and down:
   ```json
   [{"tool":"hb_mouse_down","arguments":{"x":381,"y":110}},
@@ -162,3 +166,24 @@ Highlights:
 - **`hb_batch` has a 180 s sequence budget.** A batch of 20 x `hb_wait 10000` aborted at step 18 with
   `sequence exceeded its 180s budget`, leaving the client partway through the sequence. Batching long
   waits to sit out a regen window does not work; break it into several batches.
+- **Tool arguments the harness calls out as "wrong name" (HB-0718).** `hb_set_time_of_day {t01}`, `hb_set_audio
+  {master_muted, master, music, effects, persist}`, `hb_clients` takes no `client`, the `enter` flow takes `name`.
+  `hb_walk_to {wait:true}` that times out now CANCELS the walk (a walk to the tile the player stands on, reported as
+  `walk cancelled at (x,y)`); `cancel_on_timeout:false` lets it run on. `hb_probe {frame_times:true, sections:["render"]}`
+  keeps only the named sections of the frame-time report (about 15 KB whole); `from_ms` / `to_ms` windows the report.
+- **Bridge additions of HB-0718 (second pass).** NEW MCP TOOLS (an agent session must RESTART to see them):
+  `hb_close_window {name}` (a registry name from `hb_get_state` `windows`, `minimap`, or `all`; replies what it closed); the minimap closes through a bridge-only override, so the saved settings never change,
+  `hb_drag_slot {from, to_x+to_y | to_widget, steps?}` (presses on the item's art, see sect. 6) and
+  `hb_send_chat {value, open?, submit?}` (opens the chat box with Enter when `open:true`, CLEARS it, types, Enter;
+  `hb_text` on an open box APPENDS to whatever it holds). All three are batchable. `hb_get_state` and `hb_probe` carry
+  `player_facing` (0-7, 0 north, clockwise) and `player_facing_name`. `hb_cast_at {wait:false}` clicks the aim and
+  returns at once so a screenshot burst can catch the charge; read the outcome from the journal afterwards.
+  `chat_command_reply` journal events carry `text`, the reply as shown (resolved), beside `code`.
+  **`hb_batch` refuses a step with fields at its top level** (`{"tool":"hb_click","x":1,"y":2}`): they used to be
+  dropped and the click went to (0,0). Put them under `"arguments"`.
+- **A NEW MCP tool is not usable until the agent session restarts**: the tool list is fixed when the session
+  starts, and a freshly added tool (`hb_set_god` was the case) is not batchable until its name is in `BATCH_ALLOWED`.
+  A bot test agent needs `hb_set_god` in its own tool list; the PM can call it for the agent meanwhile.
+- **`/to` whisper syntax**: `/to <name>` takes the NAME ALONE (more words are refused) and puts the input line into
+  the whisper channel ("To <name>"); the next chat line typed is the whisper. Type `/to Name`, Enter, then the text,
+  Enter; the lines come back on `chat.message` as `chat_send` / `chat_line`.

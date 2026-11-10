@@ -49,11 +49,11 @@ namespace hb::server
 		constexpr int slime_id = 1;
 		constexpr int ant_id = 4;
 		constexpr int orc_id = 6;
-		constexpr std::uint32_t chain_guid = creature_guid_base + 39'801;
-		constexpr std::uint32_t twin_guid = creature_guid_base + 39'802;
-		constexpr std::uint32_t plain_guid = creature_guid_base + 39'803;
-		constexpr std::uint32_t stopper_guid = creature_guid_base + 39'804;
-		constexpr std::uint32_t thrower_guid = creature_guid_base + 39'805;
+		constexpr std::uint32_t chain_ucid = creature_ucid_base + 39'801;
+		constexpr std::uint32_t twin_ucid = creature_ucid_base + 39'802;
+		constexpr std::uint32_t plain_ucid = creature_ucid_base + 39'803;
+		constexpr std::uint32_t stopper_ucid = creature_ucid_base + 39'804;
+		constexpr std::uint32_t thrower_ucid = creature_ucid_base + 39'805;
 		constexpr std::uint32_t entity_target = 11;
 		constexpr std::uint32_t modifier_target = 22;
 		constexpr std::uint32_t behavior_target = 33;
@@ -122,16 +122,16 @@ namespace hb::server
 		sim.m_scripts.self_test_replace_registry(std::move(registry));
 		sim.m_now_seconds = now;
 
-		npc chained = self_test_creature(chain_guid, map_id, centre.x, centre.y);
+		npc chained = self_test_creature(chain_ucid, map_id, centre.x, centre.y);
 		chained.modifier = sc::entity_modifier_id::probe_first;
 		sim.add_npc(std::move(chained), now);
-		sim.add_npc(self_test_creature(twin_guid, map_id, centre.x + spot_offset, centre.y), now);
-		npc unscripted = self_test_creature(plain_guid, map_id, centre.x - spot_offset, centre.y);
+		sim.add_npc(self_test_creature(twin_ucid, map_id, centre.x + spot_offset, centre.y), now);
+		npc unscripted = self_test_creature(plain_ucid, map_id, centre.x - spot_offset, centre.y);
 		unscripted.creature_id = orc_id;
 		sim.add_npc(std::move(unscripted), now);
-		const npc& chain = *sim.find_npc(chain_guid);
-		const npc& twin = *sim.find_npc(twin_guid);
-		const npc& plain = *sim.find_npc(plain_guid);
+		const npc& chain = *sim.find_npc(chain_ucid);
+		const npc& twin = *sim.find_npc(twin_ucid);
+		const npc& plain = *sim.find_npc(plain_ucid);
 		const sc::hook_table* chain_table = sim.m_scripts.creature_table(chain);
 		check(chain.scripted && chain_table != nullptr && chain_table->instances().size() == three_slots &&
 		          twin.scripted && !plain.scripted,
@@ -192,7 +192,7 @@ namespace hb::server
 		// Teardown with the entity.
 		const std::size_t destroyed_before = journal.destroyed;
 		const std::size_t tables_before = sim.m_scripts.self_test_creature_tables();
-		sim.remove_npc(chain_guid);
+		sim.remove_npc(chain_ucid);
 		sim.m_scripts.destroy_item(probe_item_row_id);
 		check(journal.destroyed == destroyed_before + three_slots + 1 &&
 		          sim.m_scripts.self_test_creature_tables() + 1 == tables_before &&
@@ -212,12 +212,12 @@ namespace hb::server
 		after.retarget_to = after_throw_target;
 		faulting.add(sc::make_probe(sc::behavior_script_id::probe_first, "probe_after", after));
 		sim.m_scripts.self_test_replace_registry(std::move(faulting));
-		sim.add_npc(self_test_creature(stopper_guid, map_id, centre.x, centre.y + spot_offset), now);
-		npc throwing = self_test_creature(thrower_guid, map_id, centre.x, centre.y - spot_offset);
+		sim.add_npc(self_test_creature(stopper_ucid, map_id, centre.x, centre.y + spot_offset), now);
+		npc throwing = self_test_creature(thrower_ucid, map_id, centre.x, centre.y - spot_offset);
 		throwing.creature_id = ant_id;
 		sim.add_npc(std::move(throwing), now);
-		const npc& stopped = *sim.find_npc(stopper_guid);
-		const npc& thrown = *sim.find_npc(thrower_guid);
+		const npc& stopped = *sim.find_npc(stopper_ucid);
+		const npc& thrown = *sim.find_npc(thrower_ucid);
 
 		journal.calls.clear();
 		const self_test_target_fire stop_fired = sim.self_test_fire_before_engage(stopped, 0);
@@ -249,7 +249,7 @@ namespace hb::server
 		constexpr int slime_id = 1;
 		constexpr int ant_id = 4;
 		constexpr int orc_id = 6;
-		constexpr std::uint32_t carried_guid = creature_guid_base + 39'811;
+		constexpr std::uint32_t carried_ucid = creature_ucid_base + 39'811;
 		constexpr std::size_t expected_faults = 4;
 		constexpr int bad_weight = -1;
 		constexpr double now = 40.0;
@@ -382,10 +382,10 @@ namespace hb::server
 			*relinked.find(sc::entity_modifier_id::probe_tunable);
 		static_cast<void>(dropped.read_settings({{"creature_id", slime_id}}, fault));
 		sim.m_scripts.self_test_replace_registry(std::move(relinked));
-		npc carried = self_test_creature(carried_guid, field->identity.id, field->centre.x, field->centre.y);
+		npc carried = self_test_creature(carried_ucid, field->identity.id, field->centre.x, field->centre.y);
 		carried.modifier = sc::entity_modifier_id::probe_tunable;
 		sim.add_npc(std::move(carried), now);
-		const npc& held = *sim.find_npc(carried_guid);
+		const npc& held = *sim.find_npc(carried_ucid);
 		const std::size_t built_with = sim.m_scripts.creature_table(held)->instances().size();
 		static_cast<void>(sim.self_test_fire_before_engage(held, 0));
 		static_cast<void>(sim.self_test_fire_before_engage(held, 0));
@@ -420,7 +420,7 @@ namespace hb::server
 		constexpr double share_tolerance = 0.01;
 		constexpr double whole = 100.0;
 		constexpr std::uint64_t seed = 395;
-		constexpr std::uint32_t rolled_guid = creature_guid_base + 39'821;
+		constexpr std::uint32_t rolled_ucid = creature_ucid_base + 39'821;
 		constexpr double now = 50.0;
 
 		// Before the rig: the probes count their teardown into it as the rig's runtime dies.
@@ -460,7 +460,7 @@ namespace hb::server
 		// Chance 20, weights 100 / 100 / 25 (the refuser never eligible): 80% plain, 8.9 / 8.9 / 2.2%.
 		const creature_template& tmpl = *slime;
 		sim.m_scripts.set_modifier_chance_percent(chance_percent);
-		const npc rolled = self_test_creature(rolled_guid, field->identity.id, field->centre.x, field->centre.y);
+		const npc rolled = self_test_creature(rolled_ucid, field->identity.id, field->centre.x, field->centre.y);
 		std::unordered_map<std::uint16_t, int> picks;
 		for (int spawn = 0; spawn < seeded_spawns; ++spawn)
 		{
@@ -521,9 +521,9 @@ namespace hb::server
 		spawn.map_id = field->identity.id;
 		npc fresh = sim.roll_creature(spawn, *slime, field->centre.x, field->centre.y, spawn_kind::respawn);
 		const sc::entity_modifier_id chosen = fresh.modifier;
-		const std::uint32_t fresh_guid = fresh.entity.id();
+		const std::uint32_t fresh_ucid = fresh.entity.id();
 		sim.add_npc(std::move(fresh), now, spawn_kind::respawn);
-		const npc& placed = *sim.find_npc(fresh_guid);
+		const npc& placed = *sim.find_npc(fresh_ucid);
 		const sc::hook_table* table = sim.m_scripts.creature_table(placed);
 		check(chosen != sc::entity_modifier_id{} && table != nullptr && table->instances().size() == 1 &&
 		          table->instances().front().entry->id() == static_cast<std::uint16_t>(chosen),
@@ -540,10 +540,10 @@ namespace hb::server
 		constexpr int slime_id = 1;
 		constexpr int ant_id = 4;
 		constexpr std::int64_t summoner_character = 3981;
-		constexpr std::uint32_t pet_guid = creature_guid_base + 39'831;
-		constexpr std::uint32_t wild_guid = creature_guid_base + 39'832;
-		constexpr std::uint32_t boss_pet_guid = creature_guid_base + 39'833;
-		constexpr std::uint32_t boss_guid = creature_guid_base + 39'834;
+		constexpr std::uint32_t pet_ucid = creature_ucid_base + 39'831;
+		constexpr std::uint32_t wild_ucid = creature_ucid_base + 39'832;
+		constexpr std::uint32_t boss_pet_ucid = creature_ucid_base + 39'833;
+		constexpr std::uint32_t boss_ucid = creature_ucid_base + 39'834;
 		constexpr int spot_offset = 2;
 		constexpr double now = 60.0;
 		constexpr double past_grace = 1.0;
@@ -578,29 +578,29 @@ namespace hb::server
 		                            flagged(ant_id, {.boss_mode = true, .summon_use = false})));
 		sim.m_scripts.self_test_replace_registry(std::move(registry));
 
-		npc pet = self_test_creature(pet_guid, map_id, centre.x, centre.y);
+		npc pet = self_test_creature(pet_ucid, map_id, centre.x, centre.y);
 		pet.summoner_character_id = summoner_character;
 		sim.add_npc(std::move(pet), now);
-		sim.add_npc(self_test_creature(wild_guid, map_id, centre.x + spot_offset, centre.y), now);
-		npc boss_pet = self_test_creature(boss_pet_guid, map_id, centre.x - spot_offset, centre.y);
+		sim.add_npc(self_test_creature(wild_ucid, map_id, centre.x + spot_offset, centre.y), now);
+		npc boss_pet = self_test_creature(boss_pet_ucid, map_id, centre.x - spot_offset, centre.y);
 		boss_pet.creature_id = ant_id;
 		boss_pet.summoner_character_id = summoner_character;
 		sim.add_npc(std::move(boss_pet), now);
-		npc boss = self_test_creature(boss_guid, map_id, centre.x, centre.y + spot_offset);
+		npc boss = self_test_creature(boss_ucid, map_id, centre.x, centre.y + spot_offset);
 		boss.creature_id = ant_id;
 		sim.add_npc(std::move(boss), now);
 
-		const npc& summoned = *sim.find_npc(pet_guid);
-		const npc& wild = *sim.find_npc(wild_guid);
-		const npc& summoned_boss = *sim.find_npc(boss_pet_guid);
+		const npc& summoned = *sim.find_npc(pet_ucid);
+		const npc& wild = *sim.find_npc(wild_ucid);
+		const npc& summoned_boss = *sim.find_npc(boss_pet_ucid);
 		const sc::hook_table* pet_table = sim.m_scripts.creature_table(summoned);
 		const sc::hook_table* wild_table = sim.m_scripts.creature_table(wild);
 		check(pet_table != nullptr && pet_table->instances().size() == 2 && wild_table != nullptr &&
 		          wild_table->instances().size() == 2 && summoned_boss.scripted && summoned_boss.boss_mode,
 		      "script flags: a summon runs its type's scripts as a wild one does, summon_use or not (HB-0455)");
 
-		npc& boss_placed = *sim.find_npc(boss_guid);
-		npc& wild_placed = *sim.find_npc(wild_guid);
+		npc& boss_placed = *sim.find_npc(boss_ucid);
+		npc& wild_placed = *sim.find_npc(wild_ucid);
 		static_cast<void>(sim.m_activity.wake(boss_placed, now));
 		static_cast<void>(sim.m_activity.wake(wild_placed, now));
 		const double later = now + sim.m_creature_tuning.sleep_grace_seconds + past_grace;
@@ -623,9 +623,9 @@ namespace hb::server
 		constexpr std::int64_t owner_character = 3991;
 		constexpr std::int64_t stranger_character = 3992;
 		constexpr std::uint32_t owner_id = 39'910;
-		constexpr std::uint32_t pet_guid = creature_guid_base + 39'911;
-		constexpr std::uint32_t sibling_guid = creature_guid_base + 39'912;
-		constexpr std::uint32_t stranger_pet_guid = creature_guid_base + 39'913;
+		constexpr std::uint32_t pet_ucid = creature_ucid_base + 39'911;
+		constexpr std::uint32_t sibling_ucid = creature_ucid_base + 39'912;
+		constexpr std::uint32_t stranger_pet_ucid = creature_ucid_base + 39'913;
 		constexpr int owner_gap = 1;
 		constexpr int spot_offset = 2;
 		constexpr int pool_hp = 500;
@@ -665,9 +665,9 @@ namespace hb::server
 		client_session& owner =
 			sim.self_test_enter_player(owner_id, owner_character, field->identity, centre.x + owner_gap, centre.y);
 		owner.max_hp = pool_hp;
-		const auto summon_of = [&](std::uint32_t guid, std::int64_t summoner, int x) -> npc&
+		const auto summon_of = [&](std::uint32_t ucid, std::int64_t summoner, int x) -> npc&
 		{
-			npc row = self_test_creature(guid, field->identity.id, x, centre.y);
+			npc row = self_test_creature(ucid, field->identity.id, x, centre.y);
 			row.summoner_character_id = summoner;
 			row.entity.set_faction(game::faction::enemy); // hostile to the owner by faction: only the owner rule spares them
 			row.next_attack_time = never;
@@ -679,9 +679,9 @@ namespace hb::server
 			placed.current_hp = pool_hp;
 			return placed;
 		};
-		npc& pet = summon_of(pet_guid, owner_character, centre.x);
-		const npc& sibling = summon_of(sibling_guid, owner_character, centre.x - spot_offset);
-		const npc& stranger_pet = summon_of(stranger_pet_guid, stranger_character, centre.x + spot_offset);
+		npc& pet = summon_of(pet_ucid, owner_character, centre.x);
+		const npc& sibling = summon_of(sibling_ucid, owner_character, centre.x - spot_offset);
+		const npc& stranger_pet = summon_of(stranger_pet_ucid, stranger_character, centre.x + spot_offset);
 		check(pet.scripted && sim.owner_side_of(pet, owner_id) && sim.owner_side_of(pet, sibling.entity.id()) &&
 		          !sim.owner_side_of(pet, stranger_pet.entity.id()) && !sim.owner_side_of(stranger_pet, owner_id),
 		      "summon owner side: the owner and the owner's other summons are its side, a stranger's summon is not");

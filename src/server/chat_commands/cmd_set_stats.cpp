@@ -27,7 +27,8 @@ namespace hb::server::chat_commands
 			target.has_value() ? context.world.gm_set_stats(target->character_id, stats) : std::nullopt;
 		if (!outcome.has_value())
 		{
-			result.args = {std::string(fail_player_key), target.has_value() ? target->name : args[player_at].text};
+			result.args = {std::string(fail_player_key),
+					plain_arg(target.has_value() ? target->name : args[player_at].text)};
 			return result;
 		}
 		result.target_character_id = target->character_id;
@@ -35,17 +36,17 @@ namespace hb::server::chat_commands
 		{
 			const std::size_t at = *outcome->out_of_range;
 			result.code = net::chat_command_notice::bad_value;
-			result.args = {std::string(stat_name_keys[at]), args[at].text};
+			result.args = {std::string(stat_name_keys[at]), plain_arg(args[at].text)};
 			return result;
 		}
 		if (!outcome->applied)
 		{
 			result.args = {std::string(fail_budget_key), std::to_string(outcome->spent),
-			               std::to_string(outcome->earned), std::to_string(outcome->level_needed)};
+					std::to_string(outcome->earned), std::to_string(outcome->level_needed)};
 			return result;
 		}
 		result.code = net::chat_command_notice::ok;
-		result.args = {std::string(ok_key), target->name};
+		result.args = {std::string(ok_key), plain_arg(target->name)};
 		return result;
 	}
 

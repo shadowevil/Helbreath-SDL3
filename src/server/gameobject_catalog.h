@@ -164,7 +164,7 @@ namespace hb::server
 #ifdef DEF_CLAUDE_TESTING
 		// A synthetic type for the self-tests, which build a catalog without hb_world.
 		void self_test_define(std::int64_t gameobject_id, gameobject_definition definition);
-		void self_test_define_drop_table(std::int64_t drop_table_id, drop_table table);
+		void self_test_define_drop_table(std::int64_t drop_table_id, std::vector<drop_list_entry> entries);
 		// A synthetic herb; each of its gameobject_ids must already be defined (their herb_id is set here).
 		void self_test_define_herb(herb_definition herb);
 #endif

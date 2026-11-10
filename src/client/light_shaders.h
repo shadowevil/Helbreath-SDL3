@@ -1785,6 +1785,11 @@ bool behind_occluder(float2 position)
 	return occluder_row > subject_row;
 }
 
+// #include "bubble_math.hlsli" (expanded by embed_shaders.py)
+// SEE-THROUGH BUBBLE MATH (HB-0342, HB-0681): shared by bubble_fade, walk_behind and grass_blades (HB-0743).
+// Include after the four bubble lines (bubble_ellipse, bubble_shape, mask_area, mask_size) and the footprint mask
+// (mask_texture, mask_sampler) are declared.
+
 // 1 out to the core ellipse's axes + margin, then easing to 0 over the feather beyond it
 float bubble_weight(float2 position)
 {
@@ -2890,6 +2895,11 @@ struct pixel_input
 	float4 color : COLOR0;
 	float2 texcoord : TEXCOORD0;
 };
+
+// #include "bubble_math.hlsli" (expanded by embed_shaders.py)
+// SEE-THROUGH BUBBLE MATH (HB-0342, HB-0681): shared by bubble_fade, walk_behind and grass_blades (HB-0743).
+// Include after the four bubble lines (bubble_ellipse, bubble_shape, mask_area, mask_size) and the footprint mask
+// (mask_texture, mask_sampler) are declared.
 
 // 1 out to the core ellipse's axes + margin, then easing to 0 over the feather beyond it
 float bubble_weight(float2 position)

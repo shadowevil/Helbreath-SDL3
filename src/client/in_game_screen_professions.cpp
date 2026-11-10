@@ -136,16 +136,16 @@ namespace hb::client
 #endif
 	}
 
-	void in_game_screen::ask_profession_learn(std::uint32_t npc_guid, std::uint32_t offering_id)
+	void in_game_screen::ask_profession_learn(std::uint32_t npc_ucid, std::uint32_t offering_id)
 	{
-		const net::npc_offering_row* offering = offering_of(npc_guid, offering_id);
+		const net::npc_offering_row* offering = offering_of(npc_ucid, offering_id);
 		if (offering == nullptr)
 		{
 			return;
 		}
 		const auto profession_id = static_cast<std::uint16_t>(offering->ref_id);
 		const net::profession_cache_row* row = m_context.content.profession_of(profession_id);
-		m_profession_learn_npc_guid = npc_guid;
+		m_profession_learn_npc_ucid = npc_ucid;
 		m_profession_learn_id = profession_id;
 		m_dialogs.open(dialog_id::profession_learn_confirm);
 		if (auto* confirm = m_dialogs.find_as<yes_no_dialog>(dialog_id::profession_learn_confirm))
@@ -159,14 +159,14 @@ namespace hb::client
 
 	void in_game_screen::on_profession_learn_confirm(bool confirmed)
 	{
-		if (confirmed && m_networked && m_profession_learn_npc_guid != 0)
+		if (confirmed && m_networked && m_profession_learn_npc_ucid != 0)
 		{
 			net::profession_learn_request request;
-			request.npc_guid = m_profession_learn_npc_guid;
+			request.npc_ucid = m_profession_learn_npc_ucid;
 			request.profession_id = m_profession_learn_id;
 			m_connection.queue(request.serialize());
 		}
-		m_profession_learn_npc_guid = 0;
+		m_profession_learn_npc_ucid = 0;
 		m_profession_learn_id = 0;
 	}
 

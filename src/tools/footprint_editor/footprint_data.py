@@ -222,6 +222,10 @@ def load_world_seed():
 
 	def pick(table, names):
 		columns, rows = tables.get(table, ([], []))
+		missing = [n for n in names if n not in columns]
+		if missing:
+			raise RuntimeError("seed {} table {}: column(s) {} not in its INSERT ({}) - the baseline's schema moved "
+			                   "on; update load_world_seed".format(os.path.basename(path), table, missing, columns))
 		positions = [columns.index(n) for n in names]
 		return [tuple(row[p] for p in positions) for row in rows]
 

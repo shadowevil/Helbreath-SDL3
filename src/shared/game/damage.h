@@ -1,5 +1,6 @@
 #pragma once
 
+#include "shared/game/item.h"  // item_effect - the element absorb kinds (element_of_absorb_kind)
 #include "shared/game/spell.h" // damage_element - what a hit DISPLAYS as (display_element_of)
 
 #include <array>
@@ -55,6 +56,39 @@ namespace hb::shared::game
 	inline constexpr std::array<damage_type, 5> all_elements = {damage_type::magic, damage_type::earth,
 	                                                            damage_type::lightning, damage_type::fire,
 	                                                            damage_type::ice};
+
+	// The element an absorb item effect guards against (HB-0488); none for any other kind.
+	[[nodiscard]] constexpr damage_type element_of_absorb_kind(item_effect kind)
+	{
+		switch (kind)
+		{
+		case item_effect::magic_absorb:
+			return damage_type::magic;
+		case item_effect::earth_absorb:
+			return damage_type::earth;
+		case item_effect::lightning_absorb:
+			return damage_type::lightning;
+		case item_effect::fire_absorb:
+			return damage_type::fire;
+		case item_effect::ice_absorb:
+			return damage_type::ice;
+		default:
+			return damage_type::none;
+		}
+	}
+
+	// An element's slot in all_elements (HB-0488's per-element absorb array); nullopt for a non-element type.
+	[[nodiscard]] constexpr std::optional<std::size_t> element_slot_of(damage_type type)
+	{
+		for (std::size_t slot = 0; slot < all_elements.size(); ++slot)
+		{
+			if (all_elements[slot] == type)
+			{
+				return slot;
+			}
+		}
+		return std::nullopt;
+	}
 
 	// IS THIS A CODE legacy world 0112 RETIRED? A row keyed on one matches nothing, and the loader says so.
 	[[nodiscard]] constexpr bool is_retired_damage_type(damage_type type)

@@ -439,6 +439,12 @@ namespace hb::server
 			send_inventory_snapshot(session); // the client puts the item back
 			return;
 		}
+		if (economy_paused(session, "drop")) // HB-0845
+		{
+			send_action_notice(session, hb::shared::net::notice_code::try_again_later);
+			send_inventory_snapshot(session); // the client puts the item back
+			return;
+		}
 		// Any owned item may be dropped, equipped ones included (the slot is freed implicitly).
 		const auto found = find_inventory_item(session, request.row_id);
 		if (found == session.inventory.end())
@@ -581,6 +587,13 @@ namespace hb::server
 		namespace game = hb::shared::game;
 		const int px = x;
 		const int py = y;
+		// HB-0845: the hand pickup and Possession alike wait while the database is out of reach
+		if (economy_paused(session, "pickup"))
+		{
+			detail = "the database is out of reach";
+			send_action_notice(session, hb::shared::net::notice_code::try_again_later);
+			return false;
+		}
 
 		// re-resolve the TOP (highest z) item on the named tile
 		ground_item* top = nullptr;
@@ -629,10 +642,10 @@ namespace hb::server
 			send_action_notice(session, hb::shared::net::notice_code::item_wrong_faction);
 			return false;
 		}
-		if (!item_may_obtain(session, *def))
+		// HB-0843: a pile is one copy of a grouped type (a grouped type never stacks)
+		if (refuse_owned_limit(session, *def, top->affix.has_value() ? top->affix->affix_id : 0))
 		{
-			detail = "a unique item already held";
-			send_action_notice(session, hb::shared::net::notice_code::item_unique_held);
+			detail = "past a unique group's limit";
 			return false;
 		}
 		// The bag limit, in slots: what fits is taken and the rest stays on the ground (user, 2026-10-01).
@@ -730,11 +743,14 @@ namespace hb::server
 		const std::int64_t taker = session.character_id;
 		unit.on_refused = [runtime, taker, original, bag_before]()
 		{
+			const bag_mark corrected_from = runtime->mark_bag_of(taker);
 			write_unit fix = atomic_unit(unit_pickup);
 			runtime->withdraw_granted_rows(taker, original.item_id, bag_before, fix);
 			runtime->restore_ground_copy(original);
+			runtime->guard_correction(fix, corrected_from); // HB-0845
 			runtime->enqueue_player_unit(taker, std::move(fix));
 		};
+		unit.holds_items = true; // HB-0845: nothing picked up leaves the bag before the pickup lands
 		if (picked_whole && taken > 0)
 		{
 			watch_handoff(unit, picked_uiid); // after the undo: it runs first, then the verdict reads

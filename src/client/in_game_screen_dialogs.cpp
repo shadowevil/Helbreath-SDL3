@@ -168,6 +168,7 @@ namespace hb::client
 		// general.hba -> the status icon row above the action bar. A failure leaves the row drawing nothing
 		// (it warns for itself), which costs the icons but never the screen.
 		static_cast<void>(m_status_icons.load());
+		static_cast<void>(m_hud_bar_frames.load(m_context.archives, hp_bar_manifest_entry));
 		// A cast's sounds play at their world point; the spell layer decides when, the screen owns the mixer.
 		spell_player::sound_hooks spell_sounds;
 		spell_sounds.play = [this](std::string_view sound_id, double world_x, double world_y,
@@ -188,7 +189,14 @@ namespace hb::client
 		m_dialogs.register_dialog(dialog_id::entering, [this]()
 		                          { return std::make_unique<entering_dialog>([this]() { switch_character(); }); });
 		m_dialogs.register_dialog(dialog_id::connection_lost, [this]()
-		                          { return std::make_unique<connection_lost_dialog>([this]() { leave_to_menu(); }); });
+		                          {
+			                          // the drop's cause picks the text: another login forcing this character out reads differently
+			                          const bool elsewhere =
+				                          m_session_end_reason == hb::shared::net::session_end_reason::logged_in_elsewhere;
+			                          return std::make_unique<connection_lost_dialog>(
+				                          [this]() { leave_to_menu(); },
+				                          elsewhere ? "world.logged_in_elsewhere" : "world.connection_lost");
+		                          });
 		m_dialogs.register_dialog(dialog_id::drop_confirm, [this]()
 		                          { return std::make_unique<yes_no_dialog>(
 		                                yes_no_spec{dialog_id::drop_confirm, "world.drop_confirm_title",

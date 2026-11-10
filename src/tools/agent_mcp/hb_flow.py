@@ -204,7 +204,15 @@ def run_delete_character(args):
 
 
 def run_position_read(args):
-	return player_db.read_position(player_db.db_connection(args.db_config), args.name)
+	name = args.name
+	if not name and args.identity:
+		listed = [entry["name"] for entry in identity.load_identity(args.identity).characters]
+		if len(listed) != 1:
+			raise common.flow_error("--identity lists {} characters ({}); pass --name".format(len(listed), ", ".join(listed) or "none"))
+		name = listed[0]
+	if not name:
+		raise common.flow_error("position-read needs --name (or --identity with one character)")
+	return player_db.read_position(player_db.db_connection(args.db_config), name)
 
 
 def run_position_write(args):
@@ -363,7 +371,8 @@ def build_parser():
 	sub.add_argument("--name", required=True)
 
 	sub = add("position-read", run_position_read, "hb_player character_position", bridge_port=False)
-	sub.add_argument("--name", required=True)
+	sub.add_argument("--name", help="the character; with --identity it defaults to that identity's only character")
+	sub.add_argument("--identity", type=repo_path, help="read the character named in this identity file")
 	sub.add_argument("--db-config", default=None)
 	sub = add("position-write", run_position_write, "guarded character_position write (test.md)", bridge_port=False)
 	sub.add_argument("--identity", required=True, type=repo_path)

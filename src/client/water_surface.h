@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -79,6 +80,14 @@ namespace hb::client
 			dry,   // no water within a tile of it: the mask's cleared "dry land" already describes it
 			deep,  // every tile around it is clean water: the shared all-water texture
 			shore, // baked on a worker
+			failed, // a shore chunk whose bake or upload failed: retried with backoff (retry_state)
+		};
+
+		// when a failed shore chunk next tries again, and how often it has failed
+		struct retry_state
+		{
+			std::uint64_t next_frame = 0;
+			int failures = 0;
 		};
 
 		struct cached_chunk
@@ -96,6 +105,7 @@ namespace hb::client
 			std::vector<std::uint8_t> pixels;
 			std::vector<std::int8_t> field;
 			double milliseconds = 0.0;
+			std::string error; // why the bake failed, empty when it did not
 		};
 
 		// one field cell, in world cells (water_bake::field_cell_px); clamped to the map edge
@@ -110,6 +120,8 @@ namespace hb::client
 		// Uploads up to uploads_per_frame finished bakes of the current map.
 		void upload_finished(renderer& target);
 		void evict_unused();
+		// Marks a shore chunk failed and schedules its retry (doubling delay, capped attempts).
+		void mark_failed(int key);
 		// Flood-fills m_water into bodies and sets m_fish_tile; a body hosts fish if a tile has the map water bit.
 		void build_fish_bodies(const hb::shared::game::map_data& map);
 
@@ -123,10 +135,12 @@ namespace hb::client
 		// per map tile: 1 = in a visual water body that hosts ambient fish (HB-0736)
 		std::vector<std::uint8_t> m_fish_tile;
 		std::vector<chunk_kind> m_chunk_kinds;
+		std::unordered_map<int, retry_state> m_retries; // failed shore chunks only, by key
 		// masked and painted tiles only, keyed by tile_id: water_bake::mask_water / mask_foam / mask_front bits per pixel
 		std::unordered_map<std::uint16_t, std::array<std::uint8_t, tile_pixel_count>> m_tile_masks;
 		std::unordered_map<int, cached_chunk> m_chunks;
 		std::unique_ptr<texture> m_deep;
+		bool m_deep_failed = false; // the shared deep texture could not be made: no deep chunk retries it
 		std::vector<std::pair<const texture*, rect>> m_visible; // this frame's chunks and where they land, reused
 		std::unordered_set<int> m_pending;     // queued or finished, not uploaded yet (main thread only)
 		std::vector<finished_bake> m_uploads;  // collected from the workers, waiting for an upload slot

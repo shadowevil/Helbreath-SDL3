@@ -183,6 +183,7 @@ namespace hb::client
 			bool own = false;
 			bool notice = false;
 			const cached_line* cached = nullptr; // stable until the next rebuild prunes it
+			const std::string* text = nullptr;   // HB-0844: the line's raw text (its links), as stable as the history
 			int top = 0;    // from the log's top
 			int height = 0; // rows x pitch
 		};

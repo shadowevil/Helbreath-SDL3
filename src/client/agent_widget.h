@@ -101,6 +101,9 @@ namespace hb::client
 		std::optional<int> slot;
 		std::optional<int> item_id;
 		std::optional<int> quantity;
+		// slot: a 1x1 rect on a solid pixel of the item's art that a press picks the item at (a press on a transparent
+		// pixel of the slot's bounds grabs the window instead); absent when no such pixel is reachable (HB-0718)
+		std::optional<rect> aim;
 	};
 
 	// What a point on screen reaches first, for the probe's `front` and the click reply's `consumed_by`.
@@ -118,6 +121,13 @@ namespace hb::client
 		constexpr std::string_view shop_lock = "shop_lock";   // an open shop pins the player and eats world clicks
 		constexpr std::string_view dead = "dead";             // a dead player's world clicks are swallowed
 		constexpr std::string_view widget = "widget";         // widget_click: the named control itself
+	}
+
+	// close_window's two special targets (a window's own registry name is the third)
+	namespace close_target
+	{
+		constexpr std::string_view all = "all";         // every window that can close, the minimap included
+		constexpr std::string_view minimap = "minimap"; // the corner minimap, a bridge-only override
 	}
 
 	struct agent_front
@@ -228,6 +238,7 @@ namespace hb::client
 		light_clock,         // pin the fixture lights' clock for a pixel compare, or follow it again (HB-0720)
 		press_bench,         // time the grass press field builds of every creature's death pose, or pick the live path (HB-0748)
 		set_staff_tags,      // show or hide the GM / bot tags over characters and in the chat log (HB-0871)
+		close_window,        // close one open window by registry name (the minimap included), or every closable one (HB-0718)
 	};
 
 	// press_bench's live_path words (HB-0748) - a wire contract with the MCP bridge: the pre-HB-0748 press, or the shipped.
@@ -244,9 +255,12 @@ namespace hb::client
 		constexpr std::string_view npc = "npc";           // a creature with authored dialogue (a shopkeeper, a guard)
 		constexpr std::string_view creature = "creature"; // any other creature, monsters and the practice dummy
 		constexpr std::string_view item = "item";         // the top item of a ground stack
+		constexpr std::string_view object = "object";     // a map object (tree, rock, gameobject); listed only when asked
+		constexpr std::string_view fish = "fish";         // an ambient fish in view (cosmetic); listed only when asked
 	}
-	inline constexpr std::array<std::string_view, 4> entity_kind_names{entity_kind::player, entity_kind::npc,
-	                                                                   entity_kind::creature, entity_kind::item};
+	inline constexpr std::array<std::string_view, 6> entity_kind_names{
+		entity_kind::player, entity_kind::npc,    entity_kind::creature,
+		entity_kind::item,   entity_kind::object, entity_kind::fish};
 
 	struct agent_world_request
 	{
@@ -270,6 +284,8 @@ namespace hb::client
 		std::string feed_text;
 		std::string feed_kind;
 		std::string feed_font; // body or title
+		// close_window: the window's registry name, or "all"
+		std::string window_name;
 		// set_god: god mode wanted
 		bool god = false;
 		// set_staff_tags: the GM / bot tags wanted visible

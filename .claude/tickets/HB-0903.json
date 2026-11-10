@@ -1,0 +1,30 @@
+{
+  "id": "HB-0903",
+  "summary": "GM command /setskill sets a profession's skill level (learns it if missing)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-11-09T21:13:05Z",
+  "updated": "2026-11-10T00:55:51Z",
+  "links": {
+    "commits": [
+      "68c57950"
+    ],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User decision 2026-11-09 (multiple choice, during HB-0839): add a GM command that sets a profession skill level, so test bots can reach skill-gated content (HB-0839 dye brews at Alchemy 50; HB-0722 campfire needs Cooking).\n\nShape (PM proposal): `/setskill <profession> <level> [--player Name]`, GM role 50, chat command 23. GM tools are self-contained (user rule 2026-10-19), so it learns the profession if the target lacks it. Level clamped to the profession's range. Reply names the profession and level by reference (content_ref, HB-0902).\n\n**Done when:** the command works on DEV for self and --player, a self-test covers set/learn/clamp, and HB-0839's dye brew is verified live with it.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-10T00:55:50Z",
+      "body": "Live verified 2026-11-09: /setskill alchemy 50 learned + set (Professions tab Alchemy 50); 9999 clamps to 400 with a held-to reply; unknown profession refused. Self-tests cover rollback."
+    }
+  ]
+}

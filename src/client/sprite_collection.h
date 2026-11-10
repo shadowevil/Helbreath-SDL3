@@ -69,9 +69,10 @@ namespace hb::client
 		                                        std::span<const std::size_t> sharp_slots,
 		                                        std::span<const std::size_t> smoothed_slots);
 
-		// An ordinary native-density group from sheets the caller already decoded, taking them over (HB-0173).
+		// An ordinary native-density group from sheets the caller already decoded, taking them over (HB-0173);
+		// `keep_pixel_slots` as in load_group.
 		[[nodiscard]] bool load_decoded(renderer& target, std::vector<loaded_sprite> sprites,
-		                                std::string_view prefix);
+		                                std::string_view prefix, std::span<const std::size_t> keep_pixel_slots = {});
 
 		void set(std::size_t index, std::unique_ptr<sprite> loaded);
 		void clear();

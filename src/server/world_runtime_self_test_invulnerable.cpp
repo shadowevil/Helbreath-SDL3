@@ -25,11 +25,13 @@ namespace hb::server
 		namespace net = hb::shared::net;
 		hb::shared::util::self_test_checks check;
 
+		constexpr int knight_aresden_id = 102; // creatures.id of aresden_knight (migration 0063)
+		constexpr int knight_elvine_id = 103;  // creatures.id of elvine_knight
 		constexpr int field_half = 4;
 		constexpr std::uint32_t player_id = 0x7F000151;
 		constexpr std::int64_t player_character = 9151;
-		constexpr std::uint32_t keeper_guid = creature_guid_base + 151;
-		constexpr std::uint32_t foe_guid = creature_guid_base + 152;
+		constexpr std::uint32_t keeper_ucid = creature_ucid_base + 151;
+		constexpr std::uint32_t foe_ucid = creature_ucid_base + 152;
 		constexpr int sturdy_hp = 100000; // outlives every blow below
 		constexpr int area_radius = 1;     // the foe's tile and the keeper's beside it
 		constexpr int blow = 25;           // a direct funnel blow, any harm at all
@@ -46,6 +48,12 @@ namespace hb::server
 		{
 			return check.ok();
 		}
+		// HB-0876: the city-hall knights are seeded invulnerable, so every refusal below covers them.
+		const creature_template* aresden_knight = rig.creatures.template_of(knight_aresden_id);
+		const creature_template* elvine_knight = rig.creatures.template_of(knight_elvine_id);
+		check(aresden_knight != nullptr && aresden_knight->invulnerable && elvine_knight != nullptr &&
+		          elvine_knight->invulnerable,
+		      "invulnerable: both city-hall knights are seeded invulnerable");
 		const spell_definition* missile = rig.spells.definition_of_name("magic_missile");
 		const status_effect_definition* affliction = rig.spells.status_of_name("inhibited");
 		check(missile != nullptr && affliction != nullptr && !affliction->positive,
@@ -77,19 +85,19 @@ namespace hb::server
 		sim.m_clients.reserve(1); // the session is held by reference below
 		client_session& player = sim.self_test_enter_player(player_id, player_character, field->identity, centre.x,
 		                                                    centre.y);
-		npc keeper_row = self_test_creature(keeper_guid, map_id, centre.x + 1, centre.y);
+		npc keeper_row = self_test_creature(keeper_ucid, map_id, centre.x + 1, centre.y);
 		keeper_row.entity.set_faction(game::faction::neutral);
 		keeper_row.entity.set_invulnerable(true);
 		keeper_row.max_hp = sturdy_hp;
 		keeper_row.current_hp = sturdy_hp;
-		npc foe_row = self_test_creature(foe_guid, map_id, centre.x + 2, centre.y);
+		npc foe_row = self_test_creature(foe_ucid, map_id, centre.x + 2, centre.y);
 		foe_row.entity.set_faction(game::faction::enemy);
 		foe_row.max_hp = sturdy_hp;
 		foe_row.current_hp = sturdy_hp;
 		sim.add_npc(std::move(keeper_row), 0.0);
 		sim.add_npc(std::move(foe_row), 0.0);
-		npc& keeper = *sim.find_npc(keeper_guid); // looked up after every add: add_npc may move the roster
-		npc& foe = *sim.find_npc(foe_guid);
+		npc& keeper = *sim.find_npc(keeper_ucid); // looked up after every add: add_npc may move the roster
+		npc& foe = *sim.find_npc(foe_ucid);
 
 		double at = 1000.0;
 		// Untouched: full health, no aggro, no affliction, and no spell_hit naming the keeper since `mark`.
@@ -99,7 +107,7 @@ namespace hb::server
 			for (const net::message& sent : self_test_queued_messages(player, mark))
 			{
 				const std::optional<net::spell_hit> hit = net::spell_hit::deserialize(sent);
-				hit_told = hit_told || (hit.has_value() && hit->target_id == keeper_guid);
+				hit_told = hit_told || (hit.has_value() && hit->target_id == keeper_ucid);
 			}
 			return keeper.current_hp == sturdy_hp && keeper.target_id == 0 && keeper.statuses.empty() && !hit_told;
 		};
@@ -115,7 +123,7 @@ namespace hb::server
 		at += settle_seconds;
 		std::size_t mark = player.conn.queued_bytes().size();
 		net::attack_request request;
-		request.target_id = keeper_guid;
+		request.target_id = keeper_ucid;
 		request.attack_type = attack_type_basic;
 		request.stance = stance_combat;
 		request.attack_modes = net::pack_attack_modes(false, true);
@@ -166,14 +174,14 @@ namespace hb::server
 		// 6. No creature makes her prey, even named as the one that struck first.
 		prey_terms terms = sim.prey_terms_of(foe, nullptr, at);
 		terms.leash_tiles = creature_template::chase_unlimited;
-		terms.aggressor_id = keeper_guid;
+		terms.aggressor_id = keeper_ucid;
 		check(!sim.creature_is_prey(foe, keeper, terms), "invulnerable: a hostile creature never picks her as prey");
 
 		// 7. A creature swing that reaches the health backstop anyway still closes, as a miss with no number.
 		constexpr int melee_reach = 1;
 		at += settle_seconds;
 		mark = player.conn.queued_bytes().size();
-		player.known_ids.push_back(foe_guid); // the player watches the fight, so its resolution reaches it
+		player.known_ids.push_back(foe_ucid); // the player watches the fight, so its resolution reaches it
 		creature_victim struck;
 		struck.creature = &keeper;
 		sim.creature_strike(foe, struck, at, melee_reach, attack_type_basic, false);
@@ -182,10 +190,10 @@ namespace hb::server
 		const bool closed_as_miss = std::ranges::any_of(
 			seen, [](const net::swing_resolution& r)
 			{
-				return r.attacker_id == foe_guid && r.target_id == keeper_guid &&
+				return r.attacker_id == foe_ucid && r.target_id == keeper_ucid &&
 				       r.outcome == net::swing_outcome::missed && r.damage == 0;
 			});
-		check(closed_as_miss && !sim.m_pending_swings.contains(foe_guid) && untouched(mark),
+		check(closed_as_miss && !sim.m_pending_swings.contains(foe_ucid) && untouched(mark),
 		      std::format("invulnerable: a creature swing refused at the backstop resolves as a miss ({} resolution(s))",
 		                  seen.size()));
 		return check.ok();

@@ -313,6 +313,7 @@ namespace hb::client
 		{
 			const net::cache_resource resource = static_cast<net::cache_resource>(listed.resource);
 			m_ledger_hashes.insert(listed.hash);
+			m_pending.erase(resource); // this ledger supersedes a partial copy of the resource
 			const auto held = m_blobs.find(resource);
 			if (held != m_blobs.end() && held->second.hash == listed.hash)
 			{
@@ -349,6 +350,54 @@ namespace hb::client
 		return request;
 	}
 
+	const std::vector<std::uint8_t>* content_cache::accept_chunk(net::cache_resource resource,
+	                                                              const net::cache_sync_response::entry& entry)
+	{
+		// total_size 0 means "this entry is the whole resource" (the serializer's own rule)
+		if (entry.chunk_offset == 0 && (entry.total_size == 0 || entry.bytes.size() == entry.total_size))
+		{
+			m_pending.erase(resource); // a whole resource supersedes any partial one
+			return &entry.bytes;
+		}
+		if (entry.chunk_offset == 0)
+		{
+			pending_resource started;
+			started.total_size = entry.total_size;
+			started.server_hash = entry.server_hash;
+			started.bytes.reserve(entry.total_size); // total_size is capped by the parser (max_cache_resource_bytes)
+			m_pending.insert_or_assign(resource, std::move(started));
+		}
+		const auto found = m_pending.find(resource);
+		if (found == m_pending.end())
+		{
+			hb::log::warning("cache: '{}' chunk at {} has no stream open - refused", resource_label(resource),
+			                 entry.chunk_offset);
+			return nullptr;
+		}
+		pending_resource& partial = found->second;
+		const bool in_order = entry.chunk_offset == partial.bytes.size();
+		const bool same_stream = entry.total_size == partial.total_size && entry.server_hash == partial.server_hash;
+		const bool fits = entry.bytes.size() <= partial.total_size - partial.bytes.size();
+		if (!in_order || !same_stream || !fits)
+		{
+			hb::log::warning("cache: '{}' chunk at {} refused (held {} of {}) - partial copy dropped",
+			                 resource_label(resource), entry.chunk_offset, partial.bytes.size(), partial.total_size);
+			m_pending.erase(found);
+			return nullptr;
+		}
+		partial.bytes.insert(partial.bytes.end(), entry.bytes.begin(), entry.bytes.end());
+		if (partial.bytes.size() < partial.total_size)
+		{
+			return nullptr; // more chunks to come
+		}
+		return &partial.bytes;
+	}
+
+	void content_cache::clear_partial_transfers()
+	{
+		m_pending.clear();
+	}
+
 	bool content_cache::apply(const net::cache_sync_response& response)
 	{
 		std::vector<net::cache_resource> changed;
@@ -359,7 +408,21 @@ namespace hb::client
 				continue; // the client's copy is already current
 			}
 			const net::cache_resource resource = static_cast<net::cache_resource>(entry.resource);
-			const std::uint64_t hash = hb::shared::util::fnv1a_64(entry.bytes);
+			const std::vector<std::uint8_t>* whole = accept_chunk(resource, entry);
+			if (whole == nullptr)
+			{
+				continue; // a partial resource, or a refused stream
+			}
+			const std::uint64_t hash = hb::shared::util::fnv1a_64(*whole);
+			if (hash != entry.server_hash && whole != &entry.bytes)
+			{
+				// a reassembled resource that fails its hash is discarded whole; the old copy stays
+				hb::log::warning("cache: reassembled '{}' hashes {:016x} but the server claimed {:016x} - discarded",
+				                 resource_label(resource), hash, entry.server_hash);
+				m_unmatched[resource] = entry.server_hash;
+				m_pending.erase(resource);
+				continue;
+			}
 			if (hash != entry.server_hash)
 			{
 				// the file is named by the hash computed here; the claimed hash is not asked for again this session
@@ -367,13 +430,16 @@ namespace hb::client
 				                 hash, entry.server_hash);
 				m_unmatched[resource] = entry.server_hash;
 			}
-			if (!store(resource, entry.bytes, hash))
+			const std::size_t whole_size = whole->size();
+			const bool stored = store(resource, *whole, hash);
+			m_pending.erase(resource); // the assembled copy is held now (or was a duplicate): free the buffer
+			if (!stored)
 			{
 				continue;
 			}
 			changed.push_back(resource);
 			hb::log::info("cache: refreshed '{}' ({} byte(s), hash {:016x})", resource_label(resource),
-			              entry.bytes.size(), hash);
+			              whole_size, hash);
 		}
 		rebuild_views(changed);
 		return !changed.empty();
@@ -528,6 +594,7 @@ namespace hb::client
 		m_items.clear();
 		m_item_effects.clear();
 		m_item_sets.clear();
+		m_unique_groups.clear();
 		m_gold_item_id = 0;
 		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::items);
 		if (bytes == nullptr)
@@ -556,6 +623,15 @@ namespace hb::client
 			               gold_finder.count());
 		}
 		m_item_sets = std::move(catalog.sets);
+		m_unique_groups = std::move(catalog.unique_groups);
+	}
+
+	const hb::shared::net::unique_group_cache_row* content_cache::unique_group_of(std::uint16_t group_id) const
+	{
+		const auto found = std::lower_bound(m_unique_groups.begin(), m_unique_groups.end(), group_id,
+		                                    [](const hb::shared::net::unique_group_cache_row& row, std::uint16_t id)
+		                                    { return row.id < id; });
+		return found != m_unique_groups.end() && found->id == group_id ? &*found : nullptr;
 	}
 
 	void content_cache::rebuild_creatures()
@@ -1262,6 +1338,45 @@ namespace hb::client
 			content_cache world_only(direct);
 			static_cast<void>(world_only.reconcile(self_test_ledger({{res_a, kept_hash}}), phase::world));
 			check(self_test_exists(direct / stray_guid_file), "sweep: a direct-to-world session skips it");
+		}
+		{
+			// HB-0557: chunked resources reassemble in order and apply only when whole and hash-true
+			const auto chunk = [&](std::uint32_t offset, std::span<const std::uint8_t> part, std::uint32_t total,
+			                       std::uint64_t claimed)
+			{
+				net::cache_sync_response response =
+					self_test_response(res_a, std::vector<std::uint8_t>(part.begin(), part.end()), claimed);
+				response.resources[0].chunk_offset = offset;
+				response.resources[0].total_size = total;
+				return response;
+			};
+			const auto total = static_cast<std::uint32_t>(kept.size());
+			const std::size_t half = kept.size() / 2;
+			const auto half_offset = static_cast<std::uint32_t>(half);
+			const std::span<const std::uint8_t> first_half(kept.data(), half);
+			const std::span<const std::uint8_t> second_half(kept.data() + half, kept.size() - half);
+			content_cache in_order(scratch / "chunks");
+			const bool early = in_order.apply(chunk(0, first_half, total, kept_hash));
+			const bool done = in_order.apply(chunk(half_offset, second_half, total, kept_hash));
+			check(!early && done && in_order.localization().resolve("k", {}) == "kept",
+			      "chunks: in-order chunks apply once complete, not before");
+			content_cache gap(scratch / "chunks_gap");
+			static_cast<void>(gap.apply(chunk(0, first_half, total, kept_hash)));
+			check(!gap.apply(chunk(half_offset + 1, second_half, total, kept_hash)) &&
+			          !gap.apply(chunk(half_offset, second_half, total, kept_hash)),
+			      "chunks: an out-of-order chunk drops the partial copy");
+			content_cache changed(scratch / "chunks_total");
+			static_cast<void>(changed.apply(chunk(0, first_half, total, kept_hash)));
+			check(!changed.apply(chunk(half_offset, second_half, total + 1, kept_hash)),
+			      "chunks: a total that changes mid-stream is refused");
+			content_cache over(scratch / "chunks_over");
+			static_cast<void>(over.apply(chunk(0, first_half, total, kept_hash)));
+			check(!over.apply(chunk(half_offset, kept, total, kept_hash)),
+			      "chunks: a chunk running past the total is refused");
+			content_cache bad(scratch / "chunks_bad");
+			static_cast<void>(bad.apply(chunk(0, first_half, total, other_hash)));
+			static_cast<void>(bad.apply(chunk(half_offset, second_half, total, other_hash)));
+			check(!bad.localization().has("k"), "chunks: a reassembled resource that fails its hash is discarded");
 		}
 		std::filesystem::remove_all(scratch, ec);
 		return check.ok();

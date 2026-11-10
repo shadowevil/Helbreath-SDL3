@@ -122,6 +122,7 @@ namespace hb::client
 		std::uint64_t m_rows_revision = never_built;
 		std::string m_view_name;          // the conversation the bubbles were built from
 		std::uint64_t m_view_revision = 0; // and its revision then
+		std::uint64_t m_links_revision = 0; // HB-0844: the chat link book's revision the bubbles were wrapped at
 		bool m_view_follow = true;        // the conversation sits at its newest line; a new line keeps it there
 		int m_view_content = 0;           // the content height last set, to see the column grow
 

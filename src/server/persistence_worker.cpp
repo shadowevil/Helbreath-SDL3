@@ -200,6 +200,16 @@ namespace hb::server
 		m_stats.oldest_pending_seconds =
 			oldest.has_value() ? std::chrono::duration<double>(now - *oldest).count() : 0.0;
 		m_stats.unreachable = m_report.unreachable;
+		if (!m_stats.unreachable)
+		{
+			m_unreachable_since.reset();
+		}
+		else if (!m_unreachable_since.has_value())
+		{
+			m_unreachable_since = now;
+		}
+		m_stats.unreachable_seconds =
+			m_unreachable_since.has_value() ? std::chrono::duration<double>(now - *m_unreachable_since).count() : 0.0;
 		m_stats.committed_ops = m_report.committed_ops;
 		m_stats.dropped_ops = m_report.dropped_ops;
 		m_stats.transactions = m_report.transactions;
@@ -742,6 +752,14 @@ namespace hb::server
 				const std::size_t ops = unit->ops.size() - (head ? m_head_offset : 0);
 				ops_by_label[unit->label] += ops;
 				dropped += ops;
+				// HB-0845: each unit lost, with whose rows it held, so the rollback can be explained to a player
+				std::string characters;
+				for (const std::int64_t character : unit->characters)
+				{
+					characters += std::format("{}{}", characters.empty() ? "" : ", ", character);
+				}
+				log::error("persistence: dropped unsaved '{}' ({} statement(s)) for character(s) {}", unit->label, ops,
+				           characters.empty() ? "none named" : characters);
 			}
 			else
 			{
@@ -1188,7 +1206,10 @@ namespace hb::server
 			const scripted_persistence_backend& fake = *backend;
 			persistence_worker worker(std::move(backend), patient);
 			check(worker.start(), "persistence outage: the worker starts");
-			worker.enqueue(unit_of("o", 1, 2, false));
+			constexpr std::int64_t outage_character = 845;
+			write_unit held = unit_of("o", 1, 2, false);
+			held.characters = {outage_character};
+			worker.enqueue(std::move(held));
 			worker.pump();
 			constexpr std::chrono::seconds report_wait{5};
 			const auto give_up = std::chrono::steady_clock::now() + report_wait;
@@ -1199,11 +1220,60 @@ namespace hb::server
 			}
 			check(worker.stats().unreachable && !worker.admits_new_logins(),
 			      "persistence outage: a lost connection is reported and new logins are refused");
+			// HB-0845: the outage's length grows while it lasts (the economy pause reads it)
+			const double outage_then = worker.stats().unreachable_seconds;
+			std::this_thread::sleep_for(std::chrono::milliseconds{2});
+			worker.pump();
+			check(worker.stats().unreachable_seconds > outage_then,
+			      "persistence outage: the time out of reach is counted while it lasts");
+			// HB-0845: a shutdown that drops a unit names it and its characters at ERROR
+			struct drop_capture
+			{
+				std::mutex guard;
+				std::vector<std::string> errors;
+				static void on_line(void* context, log::level entry_level, std::string_view message)
+				{
+					auto* capture = static_cast<drop_capture*>(context);
+					if (entry_level == log::level::error)
+					{
+						const std::scoped_lock lock(capture->guard);
+						capture->errors.emplace_back(message);
+					}
+				}
+			};
+			drop_capture dropped_lines;
+			log::set_observer(&drop_capture::on_line, &dropped_lines);
 			const auto drain_started = std::chrono::steady_clock::now();
 			worker.stop_and_drain();
+			log::set_observer(nullptr, nullptr);
 			const bool prompt = std::chrono::steady_clock::now() - drain_started < report_wait;
 			check(prompt && fake.landed().empty() && worker.stats().dropped_ops == 2,
 			      "persistence outage: the shutdown drain cuts the retry wait short and drops what cannot land");
+			const bool named = std::ranges::any_of(dropped_lines.errors, [](const std::string& line)
+			{
+				return line.find("dropped unsaved 'o'") != std::string::npos &&
+				       line.find(std::to_string(outage_character)) != std::string::npos;
+			});
+			check(named, "persistence outage (HB-0845): each unit dropped at shutdown is logged at ERROR with its "
+			             "label and characters");
+		}
+
+		// HB-0845: a lost connection is never a refusal - the atomic unit is held, retried and lands; nobody is told
+		{
+			auto backend = std::make_unique<scripted_persistence_backend>(
+				script{{call::execute, 1, failure_kind::connection_lost, 0}});
+			const scripted_persistence_backend& fake = *backend;
+			persistence_worker worker(std::move(backend), fast);
+			check(worker.start(), "persistence lost connection: the worker starts");
+			int refused_told = 0;
+			write_unit held = unit_of("l", 1, 2, true);
+			held.on_refused = [&refused_told] { ++refused_told; };
+			worker.enqueue(std::move(held));
+			worker.pump();
+			worker.stop_and_drain();
+			check(fake.landed() == keys({1, 2}) && refused_told == 0 && worker.stats().dropped_ops == 0,
+			      "persistence lost connection (HB-0845): an atomic unit whose connection dropped is retried and lands "
+			      "whole; its on_refused never runs");
 		}
 
 		// Back-pressure: past the soft limit the world refuses new logins, with no thread involved.

@@ -71,6 +71,7 @@ namespace hb::server
 		constexpr double shop_rate_high = 10.0;
 		constexpr double experience_base_high = 1.0e9;
 		constexpr double chat_period_low_seconds = 0.1;
+		constexpr double link_cache_low_seconds = 1.0; // 0 would read the database on every hover
 		constexpr double state_save_low_seconds = 5.0; // below it every script state file is rewritten near constantly
 		constexpr double statistics_flush_low_seconds = 5.0; // below it every online statistics is rewritten near constantly
 		constexpr double statistics_sessions_kept_high = 100.0; // each kept session is a whole block in the player's file
@@ -704,6 +705,16 @@ namespace hb::server
 			                          "A player earns back one chat line this often.", "seconds"));
 			keys.push_back(integer_key("chat.rate_burst", chat.rate_burst, 1.0, weight_high, reload_class::live,
 			                           "Chat lines a player may send at once before the rate limit bites."));
+			keys.push_back(number_key("chat.link_cache_seconds", chat.link_cache_seconds, link_cache_low_seconds,
+			                          one_day_seconds, reload_class::live,
+			                          "How long a linked chat item, once hovered or read from the database, answers "
+			                          "hovers before it is read again.",
+			                          "seconds"));
+			keys.push_back(number_key("chat.link_precache_seconds", chat.link_precache_seconds, link_cache_low_seconds,
+			                          one_hour_seconds, reload_class::live,
+			                          "How long a linked chat item is kept from its sender's live copy when the line "
+			                          "is delivered, if nobody hovers it.",
+			                          "seconds"));
 
 			keys.push_back(number_key("scripts.state_save_seconds", script_tuning{}.state_save_seconds,
 			                          state_save_low_seconds, one_hour_seconds, reload_class::live,
@@ -744,6 +755,13 @@ namespace hb::server
 			                           "How often the stack ledger's server-wide audit and orphan sweep run, also once "
 			                           "at boot. A change applies from the next cycle. Server-only.",
 			                           "minutes"));
+			keys.push_back(number_key("persistence.economy_pause_seconds", world_config::default_economy_pause_seconds,
+			                          world_config::economy_pause_seconds_min, world_config::economy_pause_seconds_max,
+			                          reload_class::live,
+			                          "How long the database may stay out of reach before buying, selling, buy-back, "
+			                          "mail, dropping, picking up and the warehouse answer \"try again\"; they resume as "
+			                          "soon as it answers. Saves are never dropped while it is out. Server-only.",
+			                          "seconds"));
 
 			const statistics_tuning statistics;
 			keys.push_back(number_key("statistics.flush_seconds", statistics.flush_seconds, statistics_flush_low_seconds,
@@ -974,6 +992,8 @@ namespace hb::server
 		const nlohmann::json& chat = block("chat");
 		built.chat.rate_period_seconds = chat.value("rate_period_seconds", built.chat.rate_period_seconds);
 		built.chat.rate_burst = chat.value("rate_burst", built.chat.rate_burst);
+		built.chat.link_cache_seconds = chat.value("link_cache_seconds", built.chat.link_cache_seconds);
+		built.chat.link_precache_seconds = chat.value("link_precache_seconds", built.chat.link_precache_seconds);
 		built.summons.lifetime_minutes = block("summons").value("lifetime_minutes", built.summons.lifetime_minutes);
 		built.city_hall.switch_cooldown_minutes =
 			block("city_hall").value("switch_cooldown_minutes", built.city_hall.switch_cooldown_minutes);
@@ -998,6 +1018,9 @@ namespace hb::server
 		built.ledger_audit_minutes = std::clamp(block("ledger").value("audit_minutes", built.ledger_audit_minutes),
 		                                        world_config::ledger_audit_minutes_min,
 		                                        static_cast<int>(one_day_minutes)); // HB-0889
+		built.economy_pause_seconds =
+			std::clamp(block("persistence").value("economy_pause_seconds", built.economy_pause_seconds),
+			           world_config::economy_pause_seconds_min, world_config::economy_pause_seconds_max); // HB-0845
 		built.max_players = document.value("max_players", built.max_players);
 		return built;
 	}
@@ -1202,6 +1225,7 @@ namespace hb::server
 			       left.shop == right.shop && left.city_tax_percent == right.city_tax_percent &&
 			       left.buyback_pool_max == right.buyback_pool_max && left.ledger_enforce == right.ledger_enforce &&
 			       left.ledger_audit_minutes == right.ledger_audit_minutes &&
+			       left.economy_pause_seconds == right.economy_pause_seconds &&
 			       left.city_hall == right.city_hall &&
 			       left.max_players == right.max_players;
 		}

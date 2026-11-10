@@ -145,7 +145,8 @@ namespace hb::client
 		// HB-0481: speech is a player's typed text (bold, italic, emoji); a cast names a server spell, so it is
 		// never parsed and every run of it is bold
 		std::vector<rich_text::span> spans =
-			rich_text::parse(text, {}, cast ? rich_text::no_syntax : rich_text::typed_syntax);
+			!cast && m_links != nullptr ? m_links->parse_text(text, rich_text::typed_syntax)
+			                            : rich_text::parse(text, {}, cast ? rich_text::no_syntax : rich_text::typed_syntax);
 		if (cast)
 		{
 			for (rich_text::span& part : spans)
@@ -301,11 +302,14 @@ namespace hb::client
 	void say_bubbles::sync_face()
 	{
 		const int wanted = clamp_chat_font_offset(m_context.game.chat_font_offset);
-		if (wanted == m_face_offset)
+		// HB-0844: a link's name arriving wraps the queued speech again, as a face change does
+		const std::uint64_t links_revision = m_links != nullptr ? m_links->revision() : 0;
+		if (wanted == m_face_offset && links_revision == m_links_revision)
 		{
 			return;
 		}
 		m_face_offset = wanted;
+		m_links_revision = links_revision;
 		for (speaker& who : m_speakers)
 		{
 			for (bubble_message& message : who.queue)

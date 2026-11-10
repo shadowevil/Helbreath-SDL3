@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "persistence_player.h"
 #include "persistence_provenance.h"
@@ -47,12 +48,12 @@ namespace hb::server
 		constexpr std::int64_t buyback_floor = 88500;
 		constexpr std::int64_t quarantine_floor = 8850;
 		constexpr std::int64_t flag_floor = 8860;
-		constexpr int sword_id = 990851;   // whole equipment (a one-handed weapon)
-		constexpr int trinket_id = 990852; // whole, not equipment
+		constexpr int sword_id = self_test_ids::provenance_sword_id;   // whole equipment (a one-handed weapon)
+		constexpr int trinket_id = self_test_ids::provenance_trinket_id; // whole, not equipment
 		constexpr int sword_value = 100;
 		constexpr int sword_durability = 100;
 		constexpr int shop_id = 98851;
-		constexpr std::uint32_t keeper_guid = creature_guid_base + 98851;
+		constexpr std::uint32_t keeper_ucid = creature_ucid_base + 98851;
 		constexpr std::uint64_t sword_row_id = 885101;
 		constexpr std::uint64_t trinket_row_id = 885102;
 		constexpr std::uint64_t gold_row_id = 885103;
@@ -63,7 +64,7 @@ namespace hb::server
 		constexpr std::int64_t injected_buyback_id = 88599;
 		constexpr std::int64_t injected_ground_id = 0x30FF0001;
 		constexpr std::uint32_t gold_carried = 10000;
-		constexpr int gem_id = 990853; // whole, not equipment, never held at the start
+		constexpr int gem_id = self_test_ids::provenance_gem_id; // whole, not equipment, never held at the start
 		constexpr int split_units = 3;  // a legacy whole row of this many units
 		constexpr int split_sale_value = 31; // not a multiple of split_units: the rounding stays on one row
 		constexpr std::uint64_t split_row_id = 885108;
@@ -302,14 +303,14 @@ namespace hb::server
 		      "taker");
 
 		// --- 2. sell, then buy back: the pool row carries the id and the buy-back returns it ---
-		static_cast<void>(sim.add_npc(self_test_creature(keeper_guid, field->identity.id, bob.entity.tile_x() + 1,
+		static_cast<void>(sim.add_npc(self_test_creature(keeper_ucid, field->identity.id, bob.entity.tile_x() + 1,
 		                                                 bob.entity.tile_y()),
 		                              0.0));
-		bob.talk_npc_guid = keeper_guid;
+		bob.talk_npc_ucid = keeper_ucid;
 		bob.shop_id = static_cast<std::uint32_t>(shop_id);
 		hold(bob, gold_row_id, *gold_def, gold_carried);
 		net::shop_sell_request sell;
-		sell.npc_guid = keeper_guid;
+		sell.npc_ucid = keeper_ucid;
 		const hb::shared::db::where sword_link{{std::string(item_provenance_link), provenance_id_of(sword_uiid)}};
 		sell.row_id = static_cast<std::uint64_t>(picked_row_id);
 		sell.quantity = 1;
@@ -324,7 +325,7 @@ namespace hb::server
 		      "provenance sale: the buy-back row links the uiid, the bag row is gone; provenance 1 -> 3, in the sale's "
 		      "unit");
 		net::shop_buyback_request back;
-		back.npc_guid = keeper_guid;
+		back.npc_ucid = keeper_ucid;
 		back.buyback_id = pooled != bob.buyback_pool.end() ? static_cast<std::uint64_t>(pooled->id) : 0;
 		sim.handle_shop_buyback(bob, back);
 		const std::optional<write_unit> bought_back = last_unit(unit_shop_buyback);
@@ -586,6 +587,50 @@ namespace hb::server
 			}
 			check(pulled && removed && !holds(alice, unlinked_row_id),
 			      "provenance unlinked: a whole bag row with no link is quarantined at the entry and leaves the bag");
+		}
+		{
+			// HB-0894: once every legacy row is deleted, a whole pool row with no link is forged: quarantined
+			constexpr std::int64_t forged_pool_id = 88592;
+			buyback_pool_row forged_pool;
+			forged_pool.id = forged_pool_id;
+			forged_pool.shop_id = shop_id;
+			forged_pool.item_id = trinket_id;
+			forged_pool.quantity = 1;
+			forged_pool.sale_value = split_sale_value;
+			const auto pool_entry = [&](bool legacy_dropped)
+			{
+				alice.buyback_pool.push_back(forged_pool);
+				sim.m_buyback_legacy_dropped = legacy_dropped;
+				item_presence recorded;
+				for (const net::inventory_item& row : alice.inventory)
+				{
+					if (row.uiid != 0)
+					{
+						recorded.provenance[uiid_of(row)] = item_holder::player_items;
+					}
+				}
+				write_unit entry;
+				sim.check_entry_items(alice, recorded, entry);
+				sim.m_buyback_legacy_dropped = false;
+				std::size_t pulled = 0;
+				std::size_t flagged = 0;
+				bool removed = false;
+				for (const write_op& op : entry.ops)
+				{
+					pulled += op.table == item_quarantine_table && op.kind == write_kind::insert ? 1 : 0;
+					flagged += op.table == flag_events_table ? 1 : 0;
+					removed = removed || (op.table == buyback_history_table && op.kind == write_kind::remove && op.must_match);
+				}
+				const bool still_pooled = std::ranges::any_of(alice.buyback_pool, [](const buyback_pool_row& row)
+				                                              { return row.id == forged_pool_id; });
+				std::erase_if(alice.buyback_pool, [](const buyback_pool_row& row) { return row.id == forged_pool_id; });
+				return pulled == 1 && flagged == 1 && removed && !still_pooled;
+			};
+			const bool pool_quarantined = pool_entry(true);
+			const bool adopted_before = !pool_entry(false);
+			check(pool_quarantined && adopted_before,
+			      "provenance unlinked pool (HB-0894): with the deletion applied a whole buy-back row with no link is "
+			      "quarantined, its holder flagged, and leaves the pool; before it, it is adopted as a legacy row");
 		}
 
 		// --- 9. a frozen id goes nowhere: the drop is refused and nothing is queued ---
@@ -852,6 +897,106 @@ namespace hb::server
 		                              { return row.id == resold_id && row.uiid == resold_uiid; }),
 		      "provenance refused buy-back: the gold and the pool row come back, the bag gives the copy up");
 
+		// --- 13b. HB-0845 the review's sale: Q arrows held, N more granted but not landed, a sale of Q+N ---
+		{
+			constexpr int arrows_id = self_test_ids::provenance_arrows_id;
+			constexpr int arrows_stack = 100;
+			constexpr int arrows_value = 10;
+			constexpr std::uint64_t arrows_row_id = 885127;
+			constexpr std::uint32_t arrows_q = 30;
+			constexpr int arrows_n = 20;
+			item_definition arrows;
+			arrows.id = arrows_id;
+			arrows.item_name = "provenance_test_arrows";
+			arrows.item_type = static_cast<int>(game::item_type::resource);
+			arrows.max_stack = arrows_stack;
+			arrows.value = arrows_value;
+			arrows.is_sellable = true;
+			rig.items.self_test_define(arrows);
+			sim.m_self_test_units_settle_at_once = false; // the hold as the world runs it
+			const std::size_t settles_before = rig.writer.self_test_outgoing_reads(job_starter_grant_settle).size();
+			hold(bob, arrows_row_id, arrows, arrows_q);
+			const auto arrows_held = [&bob, arrows_row_id]()
+			{
+				const auto row = std::ranges::find(bob.inventory, arrows_row_id, &net::inventory_item::id);
+				return row != bob.inventory.end() ? row->quantity : 0U;
+			};
+			static_cast<void>(sim.give_item(bob_character, arrows_id, arrows_n)); // U1: never lands
+			const std::optional<write_unit> arrows_grant = last_unit(unit_world_control_grant);
+			const std::int64_t gold_before = sim.player_gold(bob);
+			const auto sales_before = count_units(unit_shop_sell);
+			sell.row_id = arrows_row_id;
+			sell.quantity = arrows_q + arrows_n;
+			sim.handle_shop_sell(bob, sell); // U2 would be built on the N that may never land
+			const bool sale_refused = count_units(unit_shop_sell) == sales_before && sim.player_gold(bob) == gold_before &&
+			                          arrows_held() == arrows_q + arrows_n;
+			if (arrows_grant.has_value() && arrows_grant->on_refused)
+			{
+				sim.undo_ledger_postings(arrows_grant->ledger);
+				arrows_grant->on_refused(); // the database refuses U1
+			}
+			// every settle barrier since the sale: the grant's and its fix's, each held behind its own unit
+			const std::vector<read_job> settles = rig.writer.self_test_outgoing_reads(job_starter_grant_settle);
+			scripted_persistence_backend settle_backend(std::vector<scripted_persistence_backend::scripted_failure>{});
+			for (std::size_t at = settles_before; at < settles.size(); ++at)
+			{
+				const persistence_completion settled = settle_backend.run_read(settles[at].work);
+				if (settled)
+				{
+					settled();
+				}
+			}
+			const bool back_to_q = arrows_held() == arrows_q && bob.starter_grants_pending == 0;
+			sell.quantity = arrows_q;
+			sim.handle_shop_sell(bob, sell); // the Q the database holds: sold, paid for Q
+			const bool q_sold = count_units(unit_shop_sell) == sales_before + 1 && arrows_held() == 0 &&
+			                    sim.player_gold(bob) > gold_before;
+			sim.m_self_test_units_settle_at_once = true;
+			sim.self_test_land_shop_sales();
+			sell.quantity = 1; // as the tests below expect it
+			check(arrows_grant.has_value() && sale_refused && back_to_q && q_sold,
+			      "provenance (HB-0845): with N arrows granted and not landed a sale of Q+N is refused, nothing paid; once "
+			      "the grant is refused and settled only Q can be sold - never gold for Q+N");
+
+			// --- 13c. a refused sale whose fix is refused too: the restored row leaves play, it is never sold twice ---
+			constexpr std::uint64_t resold_arrows_row_id = arrows_row_id + 1;
+			hold(bob, resold_arrows_row_id, arrows, arrows_q);
+			const std::int64_t gold_before_double = sim.player_gold(bob);
+			sell.row_id = resold_arrows_row_id;
+			sell.quantity = arrows_q;
+			sim.handle_shop_sell(bob, sell);
+			const std::optional<write_unit> double_sale = last_unit(unit_shop_sell);
+			if (double_sale.has_value() && double_sale->on_refused)
+			{
+				sim.undo_ledger_postings(double_sale->ledger);
+				double_sale->on_refused(); // the database refuses the sale
+			}
+			const std::optional<write_unit> sale_fix = last_unit(unit_shop_sell);
+			const bool fix_guarded = sale_fix.has_value() && sale_fix->holds_items && static_cast<bool>(sale_fix->on_refused);
+			const auto row_held = [&bob, resold_arrows_row_id]()
+			{
+				return std::ranges::find(bob.inventory, resold_arrows_row_id, &net::inventory_item::id) != bob.inventory.end();
+			};
+			const bool restored = row_held() && sim.player_gold(bob) == gold_before_double;
+			const auto fixes_before = count_units(unit_refusal_fix);
+			if (fix_guarded)
+			{
+				sim.undo_ledger_postings(sale_fix->ledger);
+				sale_fix->on_refused(); // and refuses its fix
+			}
+			const std::optional<write_unit> rewrite = last_unit(unit_refusal_fix);
+			const bool rewritten = count_units(unit_refusal_fix) == fixes_before + 1 && rewrite.has_value() &&
+			                       rewrite->holds_items && static_cast<bool>(rewrite->on_refused);
+			const auto sales_before_double = count_units(unit_shop_sell);
+			sim.handle_shop_sell(bob, sell); // the row is out of play: nothing to sell
+			const bool not_resold = !row_held() && count_units(unit_shop_sell) == sales_before_double &&
+			                        sim.player_gold(bob) == gold_before_double;
+			sell.quantity = 1;
+			check(fix_guarded && restored && rewritten && not_resold,
+			      "provenance (HB-0845): a refused sale's fix holds the seller; refused too, the restored row leaves play "
+			      "(a loss logged at ERROR), the purse is written again, and the row cannot be sold a second time");
+		}
+
 		// --- 14. R4: a full tile takes no part of a whole drop; the walk puts every unit elsewhere ---
 		{
 			const int corpse_x = field->centre.x + 2;
@@ -982,7 +1127,7 @@ namespace hb::server
 		{
 			// offline: the leave parks the gold stack with the credit in it; the refusal takes it from there
 			client_session& carol = enter(carol_character, carol_account, "Carol", 2);
-			carol.talk_npc_guid = keeper_guid;
+			carol.talk_npc_ucid = keeper_ucid;
 			carol.shop_id = static_cast<std::uint32_t>(shop_id);
 			hold(carol, carol_gold_row_id, *gold_def, carol_gold);
 			hold(carol, carol_sword_row_id, sword, 1);

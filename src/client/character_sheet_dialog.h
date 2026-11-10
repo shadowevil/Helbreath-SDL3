@@ -40,6 +40,8 @@ namespace hb::client
 		void set_items(std::span<const panel_item> items);
 		// the worn item under a screen point, slot OR doll, or 0 (a drag source, and an armed dye's target; HB-0597)
 		[[nodiscard]] std::uint64_t worn_item_at(int local_x, int local_y, screen_context& ctx) const;
+		// the same from a SCREEN point (undoes the window scale first; an armed dye's target pick)
+		[[nodiscard]] std::uint64_t worn_item_at_screen(int screen_x, int screen_y, screen_context& ctx) const;
 		void set_unequip_handler(std::function<void(std::uint64_t)> handler) { m_on_unequip = std::move(handler); }
 		// (row_id, target_slot): target_slot names the finger a ring was dropped on, 0 lets the server choose
 		void set_equip_handler(std::function<void(std::uint64_t, std::uint8_t)> handler)
@@ -77,6 +79,8 @@ namespace hb::client
 			// the seven primary attributes in canonical order and the unspent level-up points, from the
 			// authoritative world-enter / stats-updated data
 			std::array<int, attribute_count> attributes{};
+			// HB-0776: the same seven with the worn stat bonuses added; the Character rows and the STR ramp read it
+			std::array<int, attribute_count> full_attributes{};
 			int unspent_points = 0;
 			// combat-scaling server config streamed by world_rules (these defaults hold until it lands): the STR
 			// ramp bounds, the bare-hand range and the STR damage multiplier in ppm per point (2000 = STR/500)

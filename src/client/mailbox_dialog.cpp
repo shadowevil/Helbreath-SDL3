@@ -20,6 +20,8 @@
 #include "yes_no_dialog.h" // the delete confirm
 
 #include "shared/game/item.h"   // item_bind - a soulbound item never travels
+#include "shared/game/loc_reference.h" // HB-0843: a system letter's localized text
+#include "shared/net/protocol.h"
 #include "shared/util/ascii.h"  // iequals - a "Re:" already there is not doubled
 #include "shared/util/unix_time.h" // now_unix_seconds - the clock the times shown are read against
 
@@ -28,6 +30,8 @@
 #include <chrono>
 #include <format>
 #include <limits>
+#include <optional>
+#include <string>
 #include <utility>
 
 namespace hb::client
@@ -37,6 +41,40 @@ namespace hb::client
 	{
 		namespace net = hb::shared::net;
 		namespace util = hb::shared::util;
+
+		// HB-0843: a SYSTEM letter's subject or body may be a localization reference (shared/game/loc_reference.h);
+		// its phrase comes from lang.json and its item / group names from the content cache. Anything else, and every
+		// player's letter, is shown as it is. The result is markup: server names go in escaped.
+		std::string letter_text(const screen_context& ctx, mail_sender_kind sender, const std::string& text)
+		{
+			namespace ref = hb::shared::game::loc_reference;
+			if (sender != mail_sender_kind::system)
+			{
+				return text;
+			}
+			const std::optional<ref::reference> parsed = ref::parse(text);
+			if (!parsed.has_value())
+			{
+				return text;
+			}
+			std::string phrase = lang::localized(parsed->key);
+			for (const ref::argument& argument : parsed->arguments)
+			{
+				std::string value = argument.value;
+				if (argument.kind == ref::argument_kind::item)
+				{
+					value = item_text::display_name(ctx.content, argument.value);
+				}
+				else if (argument.kind == ref::argument_kind::unique_group)
+				{
+					net::unique_group_cache_row group;
+					group.internal_name = argument.value;
+					value = item_text::unique_group_name(ctx.content, group);
+				}
+				lang::inject(phrase, "{" + argument.name + "}", rich_text::escape(value));
+			}
+			return phrase;
+		}
 
 		// lang.json ids
 		constexpr std::string_view id_title = "world.mailbox.title";
@@ -314,8 +352,9 @@ namespace hb::client
 			}
 			row.when_width = row.when.empty() ? 0 : small.measure_text(row.when);
 			// one row, never wrapped: a long subject is clipped where the row ends
+			const std::string row_subject = letter_text(ctx, letter->sender_kind, letter->subject);
 			const std::string_view subject = letter->subject.empty() ? lang::get(id_no_subject)
-			                                                         : std::string_view(letter->subject);
+			                                                         : std::string_view(row_subject);
 			const rich_text::allowed_syntax allowed = letter->subject.empty() ? rich_text::no_syntax
 			                                                                  : rich_text::typed_syntax;
 			row.subject = rich_text::layout(rich_text::parse(subject, {}, allowed),
@@ -407,8 +446,9 @@ namespace hb::client
 			m_letter_expiry = lang::format(id_expires, {span_text(std::max<std::int64_t>(0, listed->expires_at - now), false,
 			                                               span_rounding::up)});
 		}
+		const std::string listed_subject = letter_text(ctx, listed->sender_kind, listed->subject);
 		const std::string_view subject = listed->subject.empty() ? lang::get(id_no_subject)
-		                                                         : std::string_view(listed->subject);
+		                                                         : std::string_view(listed_subject);
 		m_letter_subject = rich_text::layout(
 			rich_text::parse(subject, {}, listed->subject.empty() ? rich_text::no_syntax : rich_text::typed_syntax),
 			rich_text::faces{ctx.dialog_font_bold, nullptr, nullptr, &emoji_face(ctx)}, width);
@@ -422,7 +462,8 @@ namespace hb::client
 		// does not carry across a break
 		const rich_text::faces body_faces{ctx.dialog_font_regular, nullptr, nullptr, &emoji_face(ctx)};
 		const int body_width = std::max(1, width - scroll_view::scrollbar_width);
-		std::string_view rest = letter->body;
+		const std::string body_text = letter_text(ctx, listed->sender_kind, letter->body);
+		std::string_view rest = body_text;
 		while (true)
 		{
 			const std::size_t cut = rest.find('\n');

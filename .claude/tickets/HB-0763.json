@@ -1,7 +1,7 @@
 {
   "id": "HB-0763",
   "summary": "check_server_lang_keys.py cannot replay join-UPDATE migrations (0151, 0155), so it judges map keys against stale names",
-  "status": "open",
+  "status": "wont_do",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-10-28T22:36:02Z",
-  "updated": "2026-10-28T22:36:02Z",
+  "updated": "2026-11-09T04:56:32Z",
   "links": {
     "commits": [],
     "files": [
@@ -21,5 +21,12 @@
       "HB-0762"
     ]
   },
-  "body": ""
+  "body": "",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:32Z",
+      "body": "PM audit 2026-11-08 (ticket sweep): check_server_lang_keys.py replays only after the newest -- baseline (0201), so 0151/0155 are no longer replayed; the checker runs clean (851 keys, 0 missing). Closed."
+    }
+  ]
 }

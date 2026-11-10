@@ -1,6 +1,7 @@
 #include "in_game_screen.h"
 
 #include "attribute_labels.h" // the attribute indices own_full_stats reads
+#include "content_box.h" // draw_hint_tooltip: a link's short status line
 #include "content_cache.h"
 #include "dialogs.h"
 #include "item_art.h"  // color_of_copy: the drop prompt's name ink
@@ -13,6 +14,7 @@
 #include "shared/util/log.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -66,8 +68,7 @@ namespace hb::client
 		entry.sellable = def.is_sellable != 0;
 		entry.mastery_id = static_cast<int>(def.mastery_id);
 		entry.profession_id = static_cast<int>(def.profession_id);
-		entry.unique_equipped_limit = static_cast<int>(def.unique_equipped_limit);
-		entry.is_unique = def.is_unique != 0;
+		entry.unique_group_id = static_cast<int>(def.unique_group_id);
 		entry.bind_type = static_cast<int>(def.bind_type);
 		entry.is_dyable = def.is_dyable != 0;
 		// HB-0775: the server's own rule, so the pre-check and the tooltip judge what the server does
@@ -85,10 +86,20 @@ namespace hb::client
 		                                   .magic = m_stats.attributes[attribute_magic],
 		                                   .spirit = m_stats.attributes[attribute_spirit],
 		                                   .agility = m_stats.attributes[attribute_agility]};
-		// No item effect or status grants a stat yet (HB-0775, as the server's full_stats_of): their sums join here.
-		constexpr game::requirement_stats no_gear_bonus{};
+		// HB-0776: worn stat-bonus effects (kinds 52-58) fold through add_stat_bonus as the server's combat profile
+		// does; a broken piece gives nothing (worn_effect_total). No status grants a stat yet (HB-0775).
+		constexpr std::array stat_bonus_kinds{game::item_effect::strength_bonus,     game::item_effect::vitality_bonus,
+		                                      game::item_effect::dexterity_bonus,    game::item_effect::intelligence_bonus,
+		                                      game::item_effect::magic_bonus,        game::item_effect::spirit_bonus,
+		                                      game::item_effect::agility_bonus};
+		game::requirement_stats gear_bonus{};
+		for (const game::item_effect kind : stat_bonus_kinds)
+		{
+			static_cast<void>(
+				game::add_stat_bonus(gear_bonus, kind, worn_effect_total(m_context.content, m_equipped_items, kind)));
+		}
 		constexpr game::requirement_stats no_status_bonus{};
-		return game::full_stats(base, no_gear_bonus, no_status_bonus);
+		return game::full_stats(base, gear_bonus, no_status_bonus);
 	}
 
 	std::string in_game_screen::cached_item_name(std::uint32_t item_id) const
@@ -582,7 +593,7 @@ namespace hb::client
 		if (front->id() == dialog_id::character_sheet)
 		{
 			return m_dialogs.find_as<character_sheet_dialog>(dialog_id::character_sheet)
-				->worn_item_at(screen_x, screen_y, m_context);
+				->worn_item_at_screen(screen_x, screen_y, m_context);
 		}
 		return 0;
 	}
@@ -625,5 +636,120 @@ namespace hb::client
 		request.target_row_id = target_row_id;
 		m_connection.queue(request.serialize());
 		m_dye_tool_row_id = 0;
+	}
+
+	//==========================================================================
+	// chat item links (HB-0844)
+	//==========================================================================
+
+	namespace
+	{
+		// lang.json: the short line a link's tooltip shows while it waits, and for each answer that has no copy
+		constexpr std::string_view id_link_looking_up = "chat.item_link.looking_up";
+		constexpr std::string_view id_link_gone = "chat.item_link.gone";
+		constexpr std::string_view id_link_unavailable = "chat.item_link.unavailable";
+		constexpr std::string_view id_link_not_seen = "chat.item_link.not_seen";
+		constexpr std::string_view id_link_rate_limited = "chat.item_link.rate_limited";
+	} // namespace
+
+	void in_game_screen::wire_chat_links()
+	{
+		chat_link_book& links = m_chat.links();
+		links.m_on_lookup = [this](std::uint32_t uiid)
+		{
+			if (!m_networked)
+			{
+				return; // a local test has no server to ask
+			}
+			hb::shared::net::chat_item_lookup_request request;
+			request.uiid = uiid;
+			m_connection.queue(request.serialize());
+		};
+		m_say.set_links(&links);
+		links.m_own_copy = [this](std::uint32_t uiid) { return own_copy_by_uiid(uiid); };
+		// Shift+click on a bag or worn copy puts its link in the open chat input
+		m_context.insert_chat_item_link = [this](std::uint32_t uiid) { return m_chat.insert_item_link(uiid); };
+	}
+
+	const panel_item* in_game_screen::own_copy_by_uiid(std::uint32_t uiid) const
+	{
+		if (uiid == 0)
+		{
+			return nullptr;
+		}
+		for (const std::vector<panel_item>* list : {&m_owned_items, &m_equipped_items})
+		{
+			const auto found = std::ranges::find_if(*list, [uiid](const panel_item& item) { return item.uiid == uiid; });
+			if (found != list->end())
+			{
+				return &*found;
+			}
+		}
+		return nullptr;
+	}
+
+	panel_item in_game_screen::link_item_from_answer(const hb::shared::net::chat_item_lookup_result& answer) const
+	{
+		// the same per-copy state a bag row carries; the definition resolves from the items cache
+		panel_item entry;
+		entry.uiid = answer.uiid;
+		entry.item_id = static_cast<int>(answer.item_id);
+		entry.location = static_cast<int>(game::item_location::inventory);
+		entry.current_durability = static_cast<int>(answer.current_durability);
+		entry.max_durability = static_cast<int>(answer.max_durability);
+		entry.is_soulbound = answer.is_soulbound != 0;
+		entry.color_id = answer.color_id;
+		entry.apply_affix_block(hb::shared::net::item_affix_block{answer.affix_id}, answer.unit_value);
+		if (const hb::shared::net::item_cache_row* def =
+		        answer.item_id <= std::numeric_limits<std::uint16_t>::max()
+		            ? m_context.content.item_of(static_cast<std::uint16_t>(answer.item_id))
+		            : nullptr;
+		    def != nullptr)
+		{
+			apply_item_definition(entry, *def);
+		}
+		return entry;
+	}
+
+	void in_game_screen::render_chat_link_tooltip(renderer& target, const tooltip_style::scope& tip)
+	{
+		const chat_link_book& links = m_chat.links();
+		const std::uint32_t uiid = links.hovered();
+		if (uiid == 0)
+		{
+			return;
+		}
+		if (const panel_item* own = own_copy_by_uiid(uiid); own != nullptr)
+		{
+			inventory_panel::render_item_tooltip(target, m_context, tip, *own); // the bag copy's own tooltip
+			return;
+		}
+		std::string_view line_id = id_link_looking_up;
+		switch (links.phase_of(uiid))
+		{
+		case chat_link_book::phase::ready:
+			if (const auto* answer = links.held(uiid); answer != nullptr)
+			{
+				inventory_panel::render_item_tooltip(target, m_context, tip, link_item_from_answer(*answer));
+				return;
+			}
+			break;
+		case chat_link_book::phase::gone:
+			line_id = id_link_gone;
+			break;
+		case chat_link_book::phase::unavailable:
+			line_id = id_link_unavailable;
+			break;
+		case chat_link_book::phase::not_seen:
+			line_id = id_link_not_seen;
+			break;
+		case chat_link_book::phase::rate_limited:
+			line_id = id_link_rate_limited;
+			break;
+		case chat_link_book::phase::looking_up:
+			break;
+		}
+		draw_hint_tooltip(target, tip, m_context.dialog_font_regular, lang::get(line_id), m_context.mouse_x,
+		                  m_context.mouse_y, m_context.target.ui_width(), native_height);
 	}
 } // namespace hb::client

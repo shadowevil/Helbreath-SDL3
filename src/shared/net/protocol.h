@@ -301,6 +301,11 @@ namespace hb::shared::net
 		warehouse_expand_request = 0x024D, // client: buy the next stage of a tab
 		warehouse_tab_update = 0x024E,     // server -> the OWNER ONLY: one tab's fresh snapshot after a change
 		warehouse_closed = 0x024F,         // server -> the OWNER ONLY: the interaction ended; close the dialog
+		// HB-0900 (layout at the struct). Id MEASURED free on 2026-11-08.
+		session_ended = 0x0250, // server -> the OWNER ONLY, just before the close: why the world ended this session
+		// HB-0844 chat item links (layouts at the structs). Ids MEASURED free on 2026-11-09.
+		chat_item_lookup_request = 0x0251, // client: show me the linked copy with this uiid, as it is now
+		chat_item_lookup_result = 0x0252,  // server -> the CALLER ONLY: that copy's state, or why not
 #ifdef DEF_CLAUDE_TESTING
 		// Debug-only id. Every id is explicit, so Release keeps every other id unchanged. Compiled on both sides in
 		// Debug builds only.
@@ -863,10 +868,17 @@ namespace hb::shared::net
 		std::optional<client_build_token> build; // HB-0573
 		// HB-0886: the ledger_id the login reply carried, after the build token and only with one
 		std::optional<std::uint64_t> ledger_id;
+		// HB-0900: u8 after ledger_id (only with one; absent = false): log out this account's character in the world
+		// first. Any value but 0 / 1 refuses the request.
+		bool force_logout = false;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<enter_game_request> deserialize(const message& received);
 	};
+
+	// enter_game_request.force_logout on the wire (HB-0900): the only two values a reader accepts.
+	inline constexpr std::uint8_t enter_force_logout_off = 0;
+	inline constexpr std::uint8_t enter_force_logout_on = 1;
 
 	enum class enter_game_result : std::uint8_t
 	{
@@ -875,6 +887,7 @@ namespace hb::shared::net
 		not_owner = 2,        // the account does not own a character by that name
 		position_invalid = 3, // the world rejected the stored spawn position
 		world_full = 4,
+		// HB-0900: a character of this account is in the world (a reservation does not count); the reply names it
 		already_in_game = 5,
 		world_unavailable = 6, // the world server did not answer in time
 		server_error = 7,
@@ -886,7 +899,8 @@ namespace hb::shared::net
 
 	// On ok the client leaves the login server and presents ticket at world_host:world_port; on failure the
 	// host/port/ticket fields are unused. The trailing field is chosen BY RESULT (HB-0886): clock_skew -> u32
-	// server_window, account_suspended -> i64 suspended_until, anything else -> nothing.
+	// server_window, account_suspended -> i64 suspended_until, already_in_game -> fixed in_use_character (HB-0900),
+	// anything else -> nothing.
 	struct enter_game_response
 	{
 		static constexpr message_id id = message_id::enter_game_response;
@@ -896,6 +910,8 @@ namespace hb::shared::net
 		std::uint32_t server_window = 0;
 		// HB-0886: the temporary ban's end, Unix seconds UTC, only with account_suspended
 		std::int64_t suspended_until = 0;
+		// HB-0900: the account's character in the world, RAW as stored, only with already_in_game
+		std::string in_use_character; // <= character_name_size
 		std::string world_host; // <= host_name_size
 		std::uint16_t world_port = 0;
 		std::string ticket;     // ticket_hex_size
@@ -1162,7 +1178,6 @@ namespace hb::shared::net
 		std::int32_t hand_str_per_damage_side = 0;      // bare hands roll one die of full STR / this sides
 		std::int32_t str_damage_ppm_per_point = 0;      // melee damage per STR point, parts per million (2000 = +0.2%)
 		// (HB-0770: defense_k / defense_cap_per_mille removed; combat_stats carries the defensive totals)
-		std::int32_t shop_buyback_markup_per_mille = 0; // unused, always 1000: a buy-back costs the sale value (HB-0565 retires it)
 		std::int32_t shop_repair_rate_per_mille = 0;    // a full repair costs the sell price times this, 500 = 0.5
 		// a bow shot's farthest reach in tiles (Euclidean), inside the shared attack circle (game/attack_reach.h)
 		std::int32_t ranged_max_range_tiles = 0;
@@ -1357,7 +1372,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::npc_interact_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<npc_interact_request> deserialize(const message& received);
@@ -1368,7 +1383,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::npc_interact_open;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint32_t greeting_id = 0; // npc_greetings.id (the client resolves its text via the cache)
 
 		[[nodiscard]] message serialize() const;
@@ -1380,7 +1395,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::npc_offering_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint32_t offering_id = 0; // npc_offerings.id (must belong to this NPC)
 
 		[[nodiscard]] message serialize() const;
@@ -1393,7 +1408,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::npc_talk_state;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint32_t node_id = 0; // npc_talk_nodes.id
 
 		[[nodiscard]] message serialize() const;
@@ -1405,7 +1420,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::npc_choice_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint32_t choice_id = 0; // npc_talk_choices.id (must belong to the current node)
 
 		[[nodiscard]] message serialize() const;
@@ -1417,7 +1432,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::npc_leave_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<npc_leave_request> deserialize(const message& received);
@@ -1429,7 +1444,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::npc_interact_end;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<npc_interact_end> deserialize(const message& received);
@@ -1488,7 +1503,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::shop_open_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint32_t offering_id = 0; // npc_offerings.id (kind = shop; its shop_id names the shop)
 
 		[[nodiscard]] message serialize() const;
@@ -1501,7 +1516,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::shop_open;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint32_t shop_id = 0;
 		std::uint8_t can_buy = 0;
 		std::uint8_t can_sell = 0;
@@ -1519,7 +1534,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::shop_buy_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint32_t item_id = 0;
 		std::uint32_t quantity = 1;
 
@@ -1532,7 +1547,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::shop_sell_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint64_t row_id = 0;     // hb_player player_items.id of the item to sell
 		std::uint32_t quantity = 0; // how many of the stack to sell; 0 (or over the stack) = the whole stack
 
@@ -1545,7 +1560,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::shop_buyback_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint64_t buyback_id = 0; // hb_gamedata buyback_history.id (from shop_open / shop_state)
 
 		[[nodiscard]] message serialize() const;
@@ -1558,7 +1573,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::shop_repair_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint64_t row_id = 0;      // the item to repair (0 with repair_all)
 		std::uint8_t repair_all = 0; // 1 = repair everything damaged, charge the summed cost
 
@@ -1572,14 +1587,14 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::shop_state;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::vector<shop_sold_row> sold; // <= max_shop_sold, newest first
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<shop_state> deserialize(const message& received);
 	};
 
-	// shop_sell_offers (HB-0588): u16 id + u32 npc_guid + u16 count, then 13 bytes per row (u64 row_id, i32 unit_offer,
+	// shop_sell_offers (HB-0588): u16 id + u32 npc_ucid + u16 count, then 13 bytes per row (u64 row_id, i32 unit_offer,
 	// u8 sellable)
 	inline constexpr std::size_t shop_sell_offers_header_size = 8;
 	inline constexpr std::size_t shop_sell_offer_wire_size = 13;
@@ -1605,7 +1620,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::shop_sell_offers;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::vector<shop_sell_offer_row> offers; // <= max_shop_sell_offers
 
 		[[nodiscard]] bool fits() const
@@ -1631,7 +1646,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::spell_shop_open_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint32_t offering_id = 0; // npc_offerings.id (kind = spell_shop; its spell_shop_id names the spell shop)
 
 		[[nodiscard]] message serialize() const;
@@ -1651,7 +1666,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::spell_shop_open;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint32_t spell_shop_id = 0;   // hb_world spell_shops.id
 		std::vector<spell_shop_row> spells; // <= max_spell_shop_rows, u16 count, 6 bytes each
 
@@ -1665,7 +1680,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::spell_learn_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint16_t spell_id = 0;
 
 		[[nodiscard]] message serialize() const;
@@ -1931,6 +1946,56 @@ namespace hb::shared::net
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<whisper_presence> deserialize(const message& received);
 	};
+
+	// --- chat item links (HB-0844; the token is shared/game/chat_item_link.h) ---
+
+	// Client -> server: the hovered link's copy. Layout: u32 uiid (6 bytes with the id); trailing bytes are refused.
+	struct chat_item_lookup_request
+	{
+		static constexpr message_id id = message_id::chat_item_lookup_request;
+
+		std::uint32_t uiid = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<chat_item_lookup_request> deserialize(const message& received);
+	};
+
+	// How a lookup went. Never renumber a value.
+	enum class chat_item_lookup_status : std::uint8_t
+	{
+		ok = 0,           // the owner holds the copy (bag or worn): live state online, the stored row offline
+		gone = 1,         // the owner no longer holds it (sold, destroyed, dropped, traded, stored), online or not
+		unavailable = 2,  // the copy is held by an item verdict, or the offline owner's row could not be read
+		not_seen = 3,     // the asker was never delivered that link (or it fell out of their record)
+		rate_limited = 4, // over the lookup rate; ask again shortly
+	};
+
+	// Server -> the CALLER ONLY. Layout: u32 uiid (the request's), u8 status, u32 item_id, u16 affix_id, u16 color_id,
+	// u16 current_durability, u16 max_durability, i32 unit_value, u8 is_soulbound: 24 bytes with the id. Every item
+	// field is 0 unless status is ok; they mean what the same inventory_item fields mean.
+	struct chat_item_lookup_result
+	{
+		static constexpr message_id id = message_id::chat_item_lookup_result;
+
+		std::uint32_t uiid = 0;
+		chat_item_lookup_status status = chat_item_lookup_status::not_seen;
+		std::uint32_t item_id = 0;
+		std::uint16_t affix_id = 0;
+		std::uint16_t color_id = 0;
+		std::uint16_t current_durability = 0;
+		std::uint16_t max_durability = 0;
+		std::int32_t unit_value = 0;
+		std::uint8_t is_soulbound = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<chat_item_lookup_result> deserialize(const message& received);
+	};
+	inline constexpr std::size_t chat_item_lookup_request_wire_size = message_id_size + sizeof(std::uint32_t);
+	// id, uiid, status, item_id, affix_id, color_id, current_durability, max_durability, unit_value, is_soulbound
+	inline constexpr std::size_t chat_item_lookup_result_wire_size =
+		message_id_size + sizeof(std::uint32_t) + sizeof(std::uint8_t) + sizeof(std::uint32_t) + sizeof(std::uint16_t) +
+		sizeof(std::uint16_t) + sizeof(std::uint16_t) + sizeof(std::uint16_t) + sizeof(std::int32_t) +
+		sizeof(std::uint8_t);
 
 	// --- friends and ignores (HB-0563) ---
 
@@ -2277,9 +2342,11 @@ namespace hb::shared::net
 		// APPENDED (HB-0857 W.3): 26 bytes a row (was 20). An on_equipped_use row's wait after it ends; 0 elsewhere.
 		std::uint32_t cooldown_ms = 0;
 		std::uint16_t creature_category_id = 0; // item_effects.creature_category_id (kind 41); 0 = NULL
+		// APPENDED (HB-0843): 28 bytes a row (was 26). item_effects.unique_group_id, a unique_group_cache_row id; 0 = none
+		std::uint16_t unique_group_id = 0;
 	};
 	// The bytes one item_effect_cache_row takes in the items blob (the cache ledger's figure).
-	inline constexpr std::size_t item_effect_cache_row_bytes = 26;
+	inline constexpr std::size_t item_effect_cache_row_bytes = 28;
 
 	// One item DEFINITION as the items cache carries it: everything to render an item from its item_id, with the
 	// server-authority fields left out. Sorted by id in the blob.
@@ -2314,7 +2381,8 @@ namespace hb::shared::net
 		std::uint8_t faction_restriction = 0;
 		// APPENDED (HB-0493): items.mastery_id, signed; mastery_not_applicable (-1) = no weapon or shield
 		std::int8_t mastery_id = 0;
-		// APPENDED (HB-0502): how many may be worn (0 = no limit), at most one held, and game::item_bind
+		// APPENDED (HB-0502): game::item_bind. The two bytes before it are retired by HB-0843 (uniqueness groups) and
+		// always written 0; they stay so the row layout does not shift.
 		std::uint8_t unique_equipped_limit = 0;
 		std::uint8_t is_unique = 0;
 		std::uint8_t bind_type = 0;
@@ -2342,6 +2410,21 @@ namespace hb::shared::net
 		std::uint8_t damage_dice = hb::shared::game::single_damage_die;
 		// APPENDED (HB-0858 W.4), last on the row: items.glow, game::item_glow; the owner's own world sprite reads it
 		std::uint8_t glow = 0;
+		// APPENDED (HB-0843), last on the row: items.unique_group_id, a unique_group_cache_row id; 0 = none
+		std::uint16_t unique_group_id = 0;
+	};
+
+	// One UNIQUENESS GROUP as the items cache carries it (HB-0843, hb_world unique_groups): a copy reaching it by its
+	// type, a type effect, its affix or an affix effect counts once toward max_count. Name key
+	// item.unique_group.<internal_name>.name in loc_item.
+	struct unique_group_cache_row
+	{
+		std::uint16_t id = 0;
+		std::string internal_name;
+		std::uint8_t scope = 0;     // game::unique_scope: 1 owned (bag + worn), 2 equipped (worn)
+		std::uint8_t max_count = 1; // 1..255
+
+		[[nodiscard]] bool operator==(const unique_group_cache_row&) const = default;
 	};
 
 	// One ITEM SET as the items cache carries it (HB-0465): its pieces and the bonus a full set grants. The name
@@ -2461,6 +2544,11 @@ namespace hb::shared::net
 		// read by nothing server-side
 		std::uint8_t masks_identity = 0; // 1 = every OTHER entity the carrier sees wears the carrier's look,
 		                                 //     and no name is drawn over any of them
+		// APPENDED (HB-0542), last on the row: the status's visuals, authored on the row instead of bound by name in the
+		// client. "" / 0 = none (the plate draws alone; the HP bar is unchanged).
+		std::string icon_frame_name;        // frame NAME in the status icon sheet's manifest (data/frames/status_icons_00.json)
+		std::string hp_bar_fill_frame_name; // frame NAME of the HP bar fill this status swaps in
+		std::uint32_t hp_bar_tint = 0;      // RGBA 0xRRGGBBAA overlay on the HP bar fill; alpha 0 = no overlay
 	};
 
 	// One click-to-use object TYPE as the gameobject_interactions cache carries it (HB-0326): what the client needs for
@@ -2587,6 +2675,7 @@ namespace hb::shared::net
 		std::vector<item_effect_cache_row> effects;
 		std::vector<item_cache_row> items;
 		std::vector<item_set_cache_row> sets; // APPENDED (HB-0465): third section, sorted by id
+		std::vector<unique_group_cache_row> unique_groups; // APPENDED (HB-0843): fourth section, sorted by id
 	};
 	[[nodiscard]] std::vector<std::uint8_t> serialize_items_blob(const item_catalog_cache& catalog);
 	[[nodiscard]] item_catalog_cache parse_items_blob(std::span<const std::uint8_t> bytes);
@@ -2720,6 +2809,7 @@ namespace hb::shared::net
 		std::uint8_t version = 0;       // 1..255: the "Sharp (v3)" label
 		// item_effect_cache_row ids in slot order (G.8, affixes.effect_id1..4): the affix's dedicated effects; 0 = empty
 		std::array<std::uint16_t, hb::shared::game::item_effect_slot_count> effect_ids{};
+		std::uint16_t unique_group_id = 0; // APPENDED (HB-0843): affixes.unique_group_id; 0 = none
 
 		[[nodiscard]] bool operator==(const affix_cache_row&) const = default;
 	};
@@ -2734,7 +2824,7 @@ namespace hb::shared::net
 	};
 	// u16 attribute_count, then per attribute: u16 id, string internal_name, u8 affix_kind, u8 item_classes,
 	// u16 color_id; then u16 affix_count, then per affix: u16 id, string internal_name, u16 attribute_id, u8 version,
-	// four u16 effect ids (G.8, 0 = empty). A malformed blob parses as no rows of either.
+	// four u16 effect ids (G.8, 0 = empty), u16 unique_group_id (HB-0843). A malformed blob parses as no rows of either.
 	[[nodiscard]] std::vector<std::uint8_t> serialize_affixes_blob(const affix_catalog_cache& catalog);
 	[[nodiscard]] affix_catalog_cache parse_affixes_blob(std::span<const std::uint8_t> bytes);
 
@@ -2898,7 +2988,12 @@ namespace hb::shared::net
 			std::uint16_t resource = 0;      // cache_resource
 			bool changed = false;            // false = the client's copy is current (bytes omitted)
 			std::uint64_t server_hash = 0;   // the authoritative hash (sent either way, for the client's record)
-			std::vector<std::uint8_t> bytes; // the canonical resource bytes (present only when changed)
+			// HB-0557: `bytes` is one CHUNK of the resource, at chunk_offset of total_size bytes (present only when
+			// changed). A resource under the cap is one chunk (offset 0, total = size). On serialize, total_size 0
+			// means "this chunk is the whole resource".
+			std::uint32_t chunk_offset = 0;
+			std::uint32_t total_size = 0;
+			std::vector<std::uint8_t> bytes;
 		};
 
 		std::vector<entry> resources; // <= max_cache_resources
@@ -2906,6 +3001,13 @@ namespace hb::shared::net
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<cache_sync_response> deserialize(const message& received);
 	};
+
+	// A resource larger than this never ships (a malformed total_size is refused past it).
+	inline constexpr std::size_t max_cache_resource_bytes = 4u * 1024u * 1024u;
+
+	// One answer as several responses, each under max_payload_size. A changed resource too big for one response goes
+	// as consecutive chunks, in offset order, each its own response; no other resource's entry sits between them.
+	[[nodiscard]] std::vector<cache_sync_response> split_cache_sync_response(cache_sync_response response);
 
 	// Server -> a connected client: a resource changed on the server; the new bytes refresh it without a handshake
 	struct cache_update
@@ -3414,14 +3516,14 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<swing_resolutions> deserialize(const message& received);
 	};
 
-	// Client -> server (HB-0629): choose a path at the path NPC whose conversation is open. Layout: u32 npc_guid,
+	// Client -> server (HB-0629): choose a path at the path NPC whose conversation is open. Layout: u32 npc_ucid,
 	// u8 archetype_id. A forged request (no open conversation, no path offering, an unknown or creation-only
 	// archetype) is dropped with no reply. Deserialize refuses trailing bytes.
 	struct path_choice_request
 	{
 		static constexpr message_id id = message_id::path_choice_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint8_t archetype_id = 0;
 
 		[[nodiscard]] message serialize() const;
@@ -3502,13 +3604,13 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<profession_skills> deserialize(const message& received);
 	};
 
-	// Client -> server (HB-0645): learn a profession at the trainer whose conversation is open. Layout: u32 npc_guid,
+	// Client -> server (HB-0645): learn a profession at the trainer whose conversation is open. Layout: u32 npc_ucid,
 	// u16 profession_id. Deserialize refuses trailing bytes.
 	struct profession_learn_request
 	{
 		static constexpr message_id id = message_id::profession_learn_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint16_t profession_id = 0;
 
 		[[nodiscard]] message serialize() const;
@@ -3724,8 +3826,11 @@ namespace hb::shared::net
 		                     // or a two-handed weapon blocks. Acts like status_forbids on the arm state
 		item_wrong_faction = 27, // equip, shop buy or pickup refused: the item serves another faction (HB-0463)
 		item_bound = 28,         // drop refused: the item is soulbound or account-bound (HB-0502)
-		item_equip_limit = 29,   // equip refused: unique_equipped_limit of this item already worn (HB-0502)
-		item_unique_held = 30,   // pickup, shop buy or grant refused: a unique item already held (HB-0502)
+		// HB-0843 uniqueness groups: subject_item_id = the item refused, required_value = the unique group id (its name,
+		// scope and max_count come from the items cache). 29: an equip would pass an equipped group's limit. 30: a
+		// pickup, buy, buy-back, mail take, warehouse take, craft, gather or grant would pass an owned group's limit.
+		item_equip_limit = 29,
+		item_unique_held = 30,
 		// HB-0515 citizenship at a city hall officer:
 		citizenship_granted = 31, // you are now a citizen of the hall's town (your faction changed)
 		not_traveler = 32,        // refused: only a traveler may request citizenship
@@ -3802,8 +3907,8 @@ namespace hb::shared::net
 		brew_interrupted = 79,
 		// HB-0857 special abilities: the request found no worn ability item (80, subject 0); the ability is cooling
 		// (81, required_value = seconds until ready, clamped) or already on (82, required_value = seconds left); a second
-		// ability item was refused (83, subject = the worn ability item); an ability item was moved off at load (84,
-		// subject = the item moved). required_value 0 where not named.
+		// ability item was refused (83); an ability item was moved off at load (84). required_value 0 where not named.
+		// 83 and 84 are RETIRED by HB-0843 (the special_ability uniqueness group sends 29 and 91): never sent.
 		special_ability_none = 80,
 		special_ability_cooling = 81,
 		special_ability_already_active = 82,
@@ -3818,6 +3923,15 @@ namespace hb::shared::net
 		warehouse_cannot_afford = 87,
 		warehouse_bag_full = 88,
 		warehouse_not_open = 89,
+		// HB-0845: the world cannot save just now (the database has been out of reach past
+		// persistence.economy_pause_seconds); a buy, sale, buy-back, drop, pickup or warehouse move is refused, nothing
+		// changed. subject_item_id 0, required_value 0.
+		try_again_later = 90,
+		// HB-0843: at world entry or a reload a character was over a uniqueness group's limit. 91: a worn extra went
+		// into the bag (equipped scope). 92: a carried extra went to the mailbox as a system letter (owned scope).
+		// subject_item_id = the item moved, required_value = the unique group id.
+		unique_unequipped = 91,
+		unique_mailed = 92,
 	};
 
 	// Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
@@ -3947,6 +4061,7 @@ namespace hb::shared::net
 		not_gm = 17,                // as_gm asked by a session not in GM mode
 		try_again = 18,             // the server could not check just now; nothing changed
 		stack_full = 19,            // take: the player already carries a full stack of this item
+		unique_held = 20,           // take (HB-0843): the item would pass an owned uniqueness group's limit
 	};
 
 	// mail_inbox_entry.flags
@@ -5110,6 +5225,26 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<warehouse_closed> deserialize(const message& received);
 	};
 
+	// Why the world ended a session (HB-0900). Never renumber a value; new reasons append. A reader keeps an unknown
+	// value as-is and shows its generic disconnect.
+	enum class session_end_reason : std::uint8_t
+	{
+		unspecified = 0,         // never sent
+		logged_in_elsewhere = 1, // another login of the account forced this character out
+	};
+
+	// Server -> the OWNER ONLY, queued just before the world closes the session; the close flushes it. 3 bytes: id +
+	// u8 reason. Deserialize refuses trailing bytes.
+	struct session_ended
+	{
+		static constexpr message_id id = message_id::session_ended;
+
+		session_end_reason reason = session_end_reason::unspecified;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<session_ended> deserialize(const message& received);
+	};
+
 	// The server warped the player to another map: load it, reset world state and snap to (x, y). Coords are
 	// already resolved and the object id is unchanged.
 	struct world_warp
@@ -5245,7 +5380,6 @@ namespace hb::shared::net
 		std::uint16_t tile_x = 0;
 		std::uint16_t tile_y = 0;
 		std::uint16_t offset_ms = 0; // from the RESOLVE, not from the begin
-		std::uint8_t variant = 0;    // which of several authored looks; 0 = default
 		std::uint32_t target_id = 0; // 0 = a ground beat. An id the viewer does not know is drawn at its tile
 		                             // with the id ignored - it is an ANCHOR, never a hit list.
 	};
@@ -5483,10 +5617,16 @@ namespace hb::shared::net
 		std::string character_name;    // <= character_name_size
 		// HB-0886: the session's connection_ledger row; required (both servers ship in one server_release)
 		std::uint64_t connection_id = 0;
+		// HB-0900: u8 flags after connection_id, required; bit 0 = this. Any other bit set refuses the request.
+		bool force_logout = false;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<preload_request> deserialize(const message& received);
 	};
+
+	// preload_request's flag bits (HB-0900).
+	inline constexpr std::uint8_t preload_flag_force_logout = 0x01;
+	inline constexpr std::uint8_t preload_flags_known = preload_flag_force_logout;
 
 	enum class preload_result : std::uint8_t
 	{
@@ -5495,7 +5635,8 @@ namespace hb::shared::net
 		character_not_found = 2,
 		world_full = 3,
 		server_error = 4,
-		already_in_game = 5, // the character is still in the world on another session (HB-0329)
+		// a character of the account is in the world, a reservation not counted (HB-0329; HB-0900: any of its characters)
+		already_in_game = 5,
 	};
 
 	struct preload_response
@@ -5504,6 +5645,8 @@ namespace hb::shared::net
 
 		std::string ticket; // echoes the request ticket so the login server can correlate
 		preload_result result = preload_result::server_error;
+		// HB-0900: fixed after result, only with already_in_game: the character in the world, RAW
+		std::string in_use_character; // <= character_name_size
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<preload_response> deserialize(const message& received);

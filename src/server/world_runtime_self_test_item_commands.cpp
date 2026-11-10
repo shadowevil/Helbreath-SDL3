@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "persistence_player.h"
 
@@ -31,6 +32,20 @@ namespace hb::server
 		using chat_commands::chat_command_id;
 		using chat_commands::chat_command_item_direction;
 		using chat_commands::chat_command_result;
+
+		using chat_commands::content_ref;
+		using chat_commands::loc_argument_kind;
+
+		// HB-0902: the typed token a reply carries for an item or an affix name
+		[[nodiscard]] std::string typed_item(const std::string& internal_name)
+		{
+			return content_ref(loc_argument_kind::item, internal_name);
+		}
+
+		[[nodiscard]] std::string typed_affix(const std::string& internal_name)
+		{
+			return content_ref(loc_argument_kind::affix, internal_name);
+		}
 
 		// /createitem <item:item_ref> [amount:uint] [player:player_name] [force:boolean], as hb_world defines it
 		game::chat_command_def create_item_def()
@@ -509,8 +524,8 @@ namespace hb::server
 		// HB-0840 F.5: /createitem --store / --affix over hand-built rows, ids past anything seeded
 		item_service& items = rig.items;
 		const int stacking_item_id = stacking->id;
-		constexpr int blade_id = 908400;
-		constexpr int storeless_id = 908401;
+		constexpr int blade_id = self_test_ids::item_commands_blade_id;
+		constexpr int storeless_id = self_test_ids::item_commands_storeless_id;
 		constexpr int sharp_id = 60840;
 		constexpr int plate_id = 60841;
 		constexpr int certain_store_id = 60840;
@@ -520,11 +535,11 @@ namespace hb::server
 		constexpr std::uint32_t affixer_object = 0x7F000124;
 		constexpr std::int64_t affixer_character = 9124;
 		constexpr int sharp_bonus = 2;
-		constexpr int sharp_effect_id = 908440;
-		constexpr int plate_effect_id = 908441;
-		constexpr int poisonous_effect_id = 908445;
-		constexpr int agile_effect_id = 908446;
-		constexpr int ancient_effect_id = 908447;
+		constexpr int sharp_effect_id = self_test_ids::item_commands_sharp_effect_id;
+		constexpr int plate_effect_id = self_test_ids::item_commands_plate_effect_id;
+		constexpr int poisonous_effect_id = self_test_ids::item_commands_poisonous_effect_id;
+		constexpr int agile_effect_id = self_test_ids::item_commands_agile_effect_id;
+		constexpr int ancient_effect_id = self_test_ids::item_commands_ancient_effect_id;
 		constexpr int poison_tick = 1;
 
 		// F.9: each test affix acts through its own effect row (ids past anything seeded)
@@ -591,19 +606,26 @@ namespace hb::server
 		check(refused({blade_ref, "--store", "--affix", "hb0840_sharp"}, "chatcmd.item_create.fail.store_and_affix"),
 		      "createitem affix: --store with --affix is refused");
 		check(refused_with({std::to_string(stacking_item_id), "--store"},
-		                   {"chatcmd.item_create.fail.item_class", items.definition_of(stacking_item_id)->item_name}) &&
+		                   {"chatcmd.item_create.fail.item_class", typed_item(items.definition_of(stacking_item_id)->item_name)}) &&
 		          refused_with({std::to_string(storeless_id), "--store"},
-		                       {"chatcmd.item_create.fail.no_store", "hb0840_storeless"}),
+		                       {"chatcmd.item_create.fail.no_store", typed_item("hb0840_storeless")}),
 		      "createitem affix: a stacking item, and a bare --store on an item with no store, are refused by name");
 		check(refused_with({blade_ref, "--store", "60999"}, {"chatcmd.item_create.fail.store", "60999"}) &&
 		          refused_with({blade_ref, "--store", std::to_string(armor_store_id)},
-		                       {"chatcmd.item_create.fail.store_item", "hb0840_armor", "hb0840_blade"}),
+		                       {"chatcmd.item_create.fail.store_item", "hb0840_armor", typed_item("hb0840_blade")}),
 		      "createitem affix: an unknown store, and a store with nothing the item admits, are refused");
 		check(refused_with({blade_ref, "--affix", "no_such_affix"},
 		                   {"chatcmd.item_create.fail.affix", "no_such_affix"}) &&
 		          refused_with({blade_ref, "--affix", "hb0840_plate"},
-		                       {"chatcmd.item_create.fail.affix_item", "hb0840_plate", "hb0840_blade"}),
+		                       {"chatcmd.item_create.fail.affix_item", typed_affix("hb0840_plate"), typed_item("hb0840_blade")}),
 		      "createitem affix: an unknown affix, and one the item's class excludes, are refused");
+		// HB-0902: typed text a player echoes stays plain, so it never resolves as content
+		const std::string forged = "@ref|item,hb0840_blade";
+		const std::string echoed = chat_commands::plain_arg(forged);
+		check(echoed == " " + forged && !game::loc_reference::parse_typed_argument(echoed).has_value() &&
+		          chat_commands::plain_arg("Bob") == "Bob" &&
+		          game::loc_reference::parse_typed_argument(typed_item("hb0840_blade")).has_value(),
+		      "createitem: a typed @ref| echo comes back untyped, only content_ref makes a token");
 		check(affixer.inventory.empty(), "createitem affix: no refusal granted anything");
 
 		const auto sharp_rows = [&affixer]()
@@ -616,15 +638,15 @@ namespace hb::server
 			stored.created_items.size() == 2 &&
 			std::ranges::all_of(stored.created_items, [](const auto& item) { return item.affix_id == sharp_id; });
 		// the notice names the player as typed (resolve_command_target)
-		const std::vector<std::string> store_notice = {"chatcmd.item_create.ok_store", "2", "hb0840_blade", "2",
+		const std::vector<std::string> store_notice = {"chatcmd.item_create.ok_store", "2", typed_item("hb0840_blade"), "2",
 		                                               "affixer"};
 		check(stored.code == net::chat_command_notice::ok && stored.args == store_notice && sharp_rows() == 2 &&
 		          affixer.item_affixes.size() == 2 && audited,
 		      "createitem affix: --store rolls each copy into its own row and reports how many rolled");
 		const chat_command_result placed =
 			run(create, affix_def, {blade_ref, "1", "affixer", "--affix", std::to_string(sharp_id)});
-		const std::vector<std::string> affix_notice = {"chatcmd.item_create.ok_affix", "1", "hb0840_blade",
-		                                               "hb0840_sharp", "affixer"};
+		const std::vector<std::string> affix_notice = {"chatcmd.item_create.ok_affix", "1", typed_item("hb0840_blade"),
+		                                               typed_affix("hb0840_sharp"), "affixer"};
 		check(placed.code == net::chat_command_notice::ok && placed.args == affix_notice && sharp_rows() == 3,
 		      "createitem affix: --affix <id> places that affix, named in the notice");
 		const chat_command_result plain = run(create, affix_def, {blade_ref, "1", "affixer"});
@@ -633,7 +655,7 @@ namespace hb::server
 		          affixer.inventory.size() == static_cast<std::size_t>(bag_limit),
 		      "createitem affix: no flag grants a plain copy (D4: no roll)");
 		// E.2 (user, 2026-11-03): a bow is ranged; Poisonous is melee only, the damage and speed affixes take a bow too
-		constexpr int bow_id = 908403;
+		constexpr int bow_id = self_test_ids::item_commands_bow_id;
 		constexpr int bow_ammo = 1; // any ammo sub-type: the weapon fires something
 		constexpr int bow_poison_id = 60845;
 		constexpr int bow_agile_id = 60846;
@@ -681,7 +703,7 @@ namespace hb::server
 		          item_service::affix_class_of(blade) == game::affix_item_class::weapon,
 		      "createitem affix: a bow is the ranged class, a blade the melee one");
 		check(bow_request("hb0840_poisonous") ==
-		              std::vector<std::string>{"chatcmd.item_create.fail.affix_item", "hb0840_poisonous", "hb0840_bow"} &&
+		              std::vector<std::string>{"chatcmd.item_create.fail.affix_item", typed_affix("hb0840_poisonous"), typed_item("hb0840_bow")} &&
 		          bow_request("hb0840_agile").empty() && bow_request("hb0840_ancient").empty(),
 		      "createitem affix: --affix poisonous on a bow is refused; Agile and Ancient on a bow are accepted");
 		const affix_store_definition poison_store{.id = 0, .internal_name = "hb0840_poison_only",
@@ -724,7 +746,7 @@ namespace hb::server
 		}
 		constexpr int keen_id = 60842;
 		constexpr int keen_bonus = 2;
-		constexpr int keen_blade_id = 908402;
+		constexpr int keen_blade_id = self_test_ids::item_commands_keen_blade_id;
 		constexpr std::uint32_t wearer_object = 0x7F000125;
 		constexpr std::int64_t wearer_character = 9125;
 		constexpr int wearer_level = 35; // a level cap of 3 (one strike per 10 levels)
@@ -733,7 +755,7 @@ namespace hb::server
 		affix_definition keen = sharp;
 		keen.id = keen_id;
 		keen.internal_name = "hb0840_keen";
-		constexpr int keen_effect_id = 908442;
+		constexpr int keen_effect_id = self_test_ids::item_commands_keen_effect_id;
 		keen.effect_ids[0] = own_effect(keen_effect_id, game::item_effect::critical_strike_capacity, keen_bonus);
 		items.self_test_define_affix(keen);
 		item_definition keen_blade = *weapon;
@@ -749,7 +771,7 @@ namespace hb::server
 		keen_blade.required_mag = 0;
 		keen_blade.faction_restriction = 0;
 		keen_blade.sex_restriction = 0;
-		keen_blade.unique_equipped_limit = 0;
+		keen_blade.unique_group_id = 0;
 		keen_blade.affix_store_id = 0;
 		keen_blade.max_durability = blade_durability;
 		items.self_test_define(keen_blade);

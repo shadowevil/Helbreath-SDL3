@@ -133,20 +133,7 @@ namespace hb::server
 		// The rows as the load returned them, a new one last: the client orders its own view (user ruling, 2026-11-08).
 		for (const warehouse_row& row : warehouse_rows_of(held, session, tab))
 		{
-			hb::shared::net::inventory_item wire = row.item;
-			wire.affix = {};
-			wire.unit_value = 0;
-			const item_definition* def = m_items.definition_of(static_cast<int>(row.item.item_id));
-			if (def != nullptr && row.affix.has_value())
-			{
-				// HB-0840: the roll read against the current catalog, as resolve_item_affix reads a bag row
-				const item_affix_copy copy = affix_copy_of(*def, *row.affix);
-				wire.affix = copy.block;
-				wire.unit_value = copy.block.affix_id != 0 ? copy.unit_value : 0;
-				wire.max_durability = static_cast<std::uint16_t>(copy.max_durability);
-				wire.current_durability = std::min(wire.current_durability, wire.max_durability);
-			}
-			state.rows.push_back(wire);
+			state.rows.push_back(warehouse_wire_of(row));
 		}
 		return state;
 	}
@@ -318,7 +305,7 @@ namespace hb::server
 	{
 		namespace game = hb::shared::game;
 		// mirrors handle_shop_open: the warehouse opens INSIDE an already-open interaction with Howard
-		if (session.dead || session.talk_npc_guid == 0)
+		if (session.dead || session.talk_npc_ucid == 0)
 		{
 			return;
 		}
@@ -455,7 +442,7 @@ namespace hb::server
 			log::info("warehouse refused: '{}' (character {}) is dead", session.name, session.character_id);
 			return nullptr;
 		}
-		if (session.warehouse_offering_id == 0 || session.talk_npc_guid == 0)
+		if (session.warehouse_offering_id == 0 || session.talk_npc_ucid == 0)
 		{
 			log::info("warehouse refused: '{}' (character {}) has no warehouse open - a stale or forged request",
 			          session.name, session.character_id);
@@ -525,6 +512,24 @@ namespace hb::server
 		row.usage_count = static_cast<int>(stored.item.usage_count);
 		row.stored_at = stored.stored_at;
 		return row;
+	}
+
+	hb::shared::net::inventory_item world_runtime::warehouse_wire_of(const warehouse_row& row) const
+	{
+		hb::shared::net::inventory_item wire = row.item;
+		wire.affix = {};
+		wire.unit_value = 0;
+		const item_definition* def = m_items.definition_of(static_cast<int>(row.item.item_id));
+		if (def != nullptr && row.affix.has_value())
+		{
+			// HB-0840: the roll read against the current catalog, as resolve_item_affix reads a bag row
+			const item_affix_copy copy = affix_copy_of(*def, *row.affix);
+			wire.affix = copy.block;
+			wire.unit_value = copy.block.affix_id != 0 ? copy.unit_value : 0;
+			wire.max_durability = static_cast<std::uint16_t>(copy.max_durability);
+			wire.current_durability = std::min(wire.current_durability, wire.max_durability);
+		}
+		return wire;
 	}
 
 	void world_runtime::place_in_stored_order(std::vector<warehouse_row>& rows, warehouse_row row)
@@ -625,6 +630,8 @@ namespace hb::server
 		}
 		write_unit opening = atomic_unit(unit_ledger_open);
 		std::erase_if(m_ledger_untrusted, [&storage](const ledger_key& key) { return key.account == storage; });
+		std::erase_if(m_ledger_kept_stamps, [&storage](const auto& kept) { return kept.first.account == storage; });
+		std::erase_if(m_ledger_stamp_settles, [&storage](const auto& settle) { return settle.first.account == storage; });
 		m_ledger_load_generations[storage] = ++m_ledger_load_serial;
 		for (const stored_balance& stored : loaded.ledger)
 		{
@@ -778,6 +785,11 @@ namespace hb::server
 		account_warehouse* held = validate_warehouse_action(session);
 		if (held == nullptr)
 		{
+			return;
+		}
+		if (!items_may_leave(session, "warehouse move") || economy_paused(session, "warehouse move")) // HB-0845
+		{
+			send_action_notice(session, notice_code::try_again_later);
 			return;
 		}
 		const auto refuse = [this, &session, &request](notice_code code, std::string_view why)
@@ -1009,6 +1021,7 @@ namespace hb::server
 		log::warning("warehouse: the database refused a store of character {} (row {}) - the bag and the tab are put "
 		             "back",
 		             undo.character_id, undo.source.item.id);
+		const bag_mark corrected_from = mark_bag_of(undo.character_id);
 		write_unit fix = atomic_unit(unit_warehouse_revert);
 		client_session* session = find_session_by_character(undo.character_id);
 		const auto held = m_warehouses.find(undo.account_id);
@@ -1060,6 +1073,7 @@ namespace hb::server
 				store_overflow(undo, *def, unpaid, fix);
 			}
 		}
+		guard_correction(fix, corrected_from); // HB-0845
 		enqueue_player_unit(undo.character_id, std::move(fix));
 		if (session != nullptr)
 		{
@@ -1126,6 +1140,11 @@ namespace hb::server
 		{
 			return;
 		}
+		if (!items_may_leave(session, "warehouse move") || economy_paused(session, "warehouse move")) // HB-0845
+		{
+			send_action_notice(session, notice_code::try_again_later);
+			return;
+		}
 		const auto refuse = [this, &session, &request](notice_code code, std::string_view why)
 		{
 			send_action_notice(session, code);
@@ -1171,9 +1190,14 @@ namespace hb::server
 			send_warehouse_tab(session, *held, request.tab, 0);
 			return;
 		}
-		if (!item_may_obtain(session, *def))
+		// HB-0843: a withdraw past an owned uniqueness group is refused (a deposit never is)
+		if (const std::optional<int> group =
+		        owned_limit_breach(session, *def, found->affix.has_value() ? found->affix->affix_id : 0, 1))
 		{
-			refuse(notice_code::item_unique_held, "a unique item already held");
+			log::info("warehouse: '{}' (character {}) take of row {} refused - past unique group {}", session.name,
+			          session.character_id, request.row_id, *group);
+			send_unique_refusal(session, notice_code::item_unique_held, def->id, *group);
+			send_warehouse_tab(session, *held, request.tab, 0);
 			return;
 		}
 		const int row_quantity = std::max(1, static_cast<int>(found->item.quantity));
@@ -1263,6 +1287,7 @@ namespace hb::server
 		}
 		world_runtime* const runtime = this;
 		unit.on_refused = [runtime, undo = std::move(undo)]() { runtime->revert_warehouse_take(undo); };
+		unit.holds_items = true; // HB-0845: what is taken leaves the bag only once the take has landed
 		if (watched_uiid != item_uiid::none)
 		{
 			watch_handoff(unit, watched_uiid); // after the undo: it runs first, then the verdict reads
@@ -1280,6 +1305,7 @@ namespace hb::server
 		log::warning("warehouse: the database refused a take of character {} (row {}) - the tab and the bag are put "
 		             "back",
 		             undo.character_id, undo.row.item.id);
+		const bag_mark corrected_from = mark_bag_of(undo.character_id);
 		write_unit fix = atomic_unit(unit_warehouse_revert);
 		warehouse_row restored = undo.row;
 		if (undo.whole)
@@ -1342,6 +1368,7 @@ namespace hb::server
 				send_warehouse_tab(*session, held->second, undo.tab, 0);
 			}
 		}
+		guard_correction(fix, corrected_from); // HB-0845
 		enqueue_player_unit(undo.character_id, std::move(fix));
 		if (client_session* session = find_session_by_character(undo.character_id))
 		{
@@ -1359,6 +1386,11 @@ namespace hb::server
 		account_warehouse* held = validate_warehouse_action(session);
 		if (held == nullptr)
 		{
+			return;
+		}
+		if (!items_may_leave(session, "warehouse move") || economy_paused(session, "warehouse move")) // HB-0845
+		{
+			send_action_notice(session, notice_code::try_again_later);
 			return;
 		}
 		const auto refuse = [this, &session, &request](notice_code code, std::uint32_t subject, std::string_view why)
@@ -1506,6 +1538,7 @@ namespace hb::server
 	{
 		log::warning("warehouse: the database refused character {}'s {} tab stage {} - the stage and the cost are put back",
 		             undo.character_id, tab_name(undo.tab), undo.stage_after);
+		const bag_mark corrected_from = mark_bag_of(undo.character_id);
 		write_unit fix = atomic_unit(unit_warehouse_revert);
 		client_session* session = find_session_by_character(undo.character_id);
 		const auto held = m_warehouses.find(undo.account_id);
@@ -1544,6 +1577,7 @@ namespace hb::server
 				           undo.cost_quantity - unpaid, undo.cost_quantity);
 			}
 		}
+		guard_correction(fix, corrected_from); // HB-0845
 		enqueue_player_unit(undo.character_id, std::move(fix));
 		if (session != nullptr)
 		{

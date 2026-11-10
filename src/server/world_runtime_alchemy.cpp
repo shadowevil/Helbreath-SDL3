@@ -531,6 +531,10 @@ namespace hb::server
 				stop_brewing(session, hb::shared::net::brew_end_reason::interrupted, std::nullopt);
 				continue;
 			}
+			if (!items_may_leave(session, "brew"))
+			{
+				continue; // HB-0845: the inputs wait until the unit that added to the bag has landed or been put back
+			}
 			complete_brew(session, *recipe, now);
 		}
 	}
@@ -558,6 +562,7 @@ namespace hb::server
 		// Inputs go on success AND failure; the output and a discovery land in the same unit.
 		write_unit unit = atomic_unit(unit_brew);
 		const hb::shared::util::unix_seconds stamp = hb::shared::util::now_unix_seconds();
+		const bag_mark before = mark_bag(session); // HB-0845: a refusal gives the inputs back and takes the output
 		take_recipe_inputs(session, recipe, stamp, unit);
 		if (succeeded)
 		{
@@ -568,6 +573,12 @@ namespace hb::server
 			record_recipe(session, recipe.id, hb::shared::util::to_db(stamp), unit);
 		}
 		m_statistics.add(session.character_id, succeeded ? statistic::crafts_succeeded : statistic::crafts_failed);
+		undo_bag_on_refusal(unit, session, before);
+		if (discovered)
+		{
+			// HB-0845: a refused brew forgets the recipe it discovered
+			undo_learning_on_refusal(unit, session.character_id, learned_undo{.recipes = {recipe.id}});
+		}
 		enqueue_player_unit(session.character_id, std::move(unit));
 
 		client_session::brew_job& job = *session.brew;

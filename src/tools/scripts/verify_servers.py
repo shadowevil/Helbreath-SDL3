@@ -340,6 +340,39 @@ def get_verify_seed_header(data_directory):
 	return baseline
 
 
+def get_verify_world_header_problem(world_data_directory):
+	"""None when the newest world data migration (baseline onward) states a '-- content sha256:' header,
+	else a message naming the file (HB-0553: a migration without one passed db_migrate_verify and failed
+	world_boot_verify)."""
+	seed = get_verify_seed_header(world_data_directory)
+	if seed is None:
+		return f"no -- baseline world seed under {world_data_directory}"
+	if not seed.content_sha256:
+		return f"{seed.file.name} states no '-- content sha256:' header"
+	return None
+
+
+def get_verify_world_hash_problem(world_data_directory, world_schema, config_path):
+	"""None when the world content hash measured on `world_schema` (extract_world_seed.py --hash --mysql)
+	equals the newest data migration's header, else a message. `config_path` is a worldserver.json that
+	names the schema's database connection."""
+	problem = get_verify_world_header_problem(world_data_directory)
+	if problem is not None:
+		return problem
+	seed = get_verify_seed_header(world_data_directory)
+	hashed = subprocess.run([sys.executable, str(SCRIPTS_DIR / "extract_world_seed.py"), "--hash", "--mysql", world_schema,
+		"--config", str(config_path)], capture_output=True, text=True, errors="replace")
+	output = (hashed.stdout + hashed.stderr).splitlines()
+	summary = [re.match(r"^content sha256 ([0-9a-f]{64}) ", line) for line in output]
+	summary = [match for match in summary if match]
+	if hashed.returncode != 0 or len(summary) != 1:
+		return f"extract_world_seed.py --hash --mysql {world_schema} failed (exit {hashed.returncode}): {' | '.join(output[-3:])}"
+	measured = summary[0].group(1)
+	if measured != seed.content_sha256:
+		return f"world content hash {measured} != {seed.id}'s header {seed.content_sha256} - the seed did not land whole"
+	return None
+
+
 # ---- helpers shared by the verify scripts' main() flows -------------------------------------------------
 
 DEFAULT_MSBUILD = r"C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe"

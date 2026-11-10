@@ -46,7 +46,8 @@ namespace hb::client
 		int offset = 0;
 		for (bubble& each : m_lines)
 		{
-			const std::vector<rich_text::span> spans = rich_text::parse(each.line.text, {}, rich_text::typed_syntax);
+			const std::vector<rich_text::span> spans =
+				m_parse_text ? m_parse_text(each.line.text) : rich_text::parse(each.line.text, {}, rich_text::typed_syntax);
 			each.text = rich_text::layout(spans, text_faces, inner_max);
 			int text_width = 0;
 			for (const rich_text::row& row : each.text.rows)

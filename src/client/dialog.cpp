@@ -1162,6 +1162,10 @@ namespace hb::client
 			{
 				option = local_to_screen(scale, option);
 			}
+			if (widget.aim.has_value())
+			{
+				widget.aim = local_to_screen(scale, *widget.aim);
+			}
 		}
 		set_widget_owner(out, 0, agent_owner());
 		return out;
@@ -2270,6 +2274,26 @@ namespace hb::client
 			}
 		}
 		return nullptr;
+	}
+
+	std::vector<std::string> dialog_manager::agent_close_windows(std::string_view name)
+	{
+		std::vector<dialog_id> targets;
+		for (const std::unique_ptr<dialog>& window : m_dialogs)
+		{
+			const bool named = name == close_target::all || dialog_id_name(window->id()) == name;
+			if (named && window->id() != dialog_id::minimap && window->can_close())
+			{
+				targets.push_back(window->id());
+			}
+		}
+		std::vector<std::string> closed;
+		for (const dialog_id id : targets)
+		{
+			closed.emplace_back(dialog_id_name(id));
+			close_by_id(id);
+		}
+		return closed;
 	}
 
 	std::vector<dialog_manager::agent_window> dialog_manager::agent_open_windows(const screen_context& ctx) const

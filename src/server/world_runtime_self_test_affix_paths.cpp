@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "persistence_character.h"
 #include "persistence_player.h"
@@ -123,9 +124,11 @@ namespace hb::server
 			constexpr std::size_t string_length_bytes = sizeof(std::uint16_t);
 			constexpr std::size_t attribute_fixed_bytes = sizeof(std::uint16_t) + string_length_bytes +
 			                                              2 * sizeof(std::uint8_t) + sizeof(std::uint16_t);
+			// HB-0843 appended the u16 unique_group_id to each affix
 			constexpr std::size_t affix_fixed_bytes = sizeof(std::uint16_t) + string_length_bytes + sizeof(std::uint16_t) +
 			                                          sizeof(std::uint8_t) +
-			                                          game::affix_effect_slot_count * sizeof(std::uint16_t);
+			                                          game::affix_effect_slot_count * sizeof(std::uint16_t) +
+			                                          sizeof(std::uint16_t);
 			const net::affix_catalog_cache parsed = net::parse_affixes_blob(blob);
 			const net::affix_catalog_cache short_parsed = net::parse_affixes_blob(truncated);
 			check(parsed == affix_catalog &&
@@ -149,12 +152,13 @@ namespace hb::server
 				.proc_chance = chance_ticks, .lifetime_seconds = lifetime, .status_effect_id = status_id});
 			const std::vector<std::uint8_t> items_blob = net::serialize_items_blob(catalog);
 			const net::item_catalog_cache items_back = net::parse_items_blob(items_blob);
-			check(items_blob.size() == effect_count_bytes + effect_row_bytes + empty_list_bytes + empty_list_bytes &&
+			// the empty items, sets and unique groups (HB-0843) lists
+			check(items_blob.size() == effect_count_bytes + effect_row_bytes + 3 * empty_list_bytes &&
 			          items_back.effects.size() == 1 && items_back.effects[0].proc_chance == chance_ticks &&
 			          items_back.effects[0].lifetime_seconds == lifetime &&
 			          items_back.effects[0].status_effect_id == status_id,
-			      "affix wire: an item-effect cache row is 26 bytes and carries proc_chance, lifetime_seconds and "
-			      "status_effect_id");
+			      "affix wire: an item-effect cache row (28 bytes since HB-0843) carries proc_chance, lifetime_seconds "
+			      "and status_effect_id");
 
 			// G.6: the item cache row carries damage_dice, the last byte of its row
 			constexpr std::uint8_t three_dice = 3;
@@ -247,7 +251,7 @@ namespace hb::server
 		      "with it");
 
 		// --- the test catalog: a weapon and one affix of each kind these paths read ---
-		constexpr int blade_id = 908410;
+		constexpr int blade_id = self_test_ids::affix_paths_blade_id;
 		constexpr int blade_value = 100;
 		constexpr int blade_durability = 100;
 		constexpr int sharp_id = 60850;
@@ -274,7 +278,7 @@ namespace hb::server
 			rig.items.self_test_define_effect(effect);
 			return effect_id;
 		};
-		constexpr int sharp_effect_id = 908450;
+		constexpr int sharp_effect_id = self_test_ids::affix_paths_sharp_effect_id;
 		sharp.effect_ids[0] = own_effect(sharp_effect_id, game::item_effect::weapon_damage_bonus, sharp_value, sharp_value);
 		rig.items.self_test_define_affix(sharp);
 		item_definition blade;
@@ -301,8 +305,8 @@ namespace hb::server
 		constexpr std::int64_t player_character = 9140;
 		constexpr std::uint32_t victim_object = 0x7F000141;
 		constexpr std::int64_t victim_character = 9141;
-		constexpr std::uint32_t keeper_guid = 0x7F000142;
-		constexpr int sell_shop_id = 908410;
+		constexpr std::uint32_t keeper_ucid = 0x7F000142;
+		constexpr int sell_shop_id = self_test_ids::affix_paths_blade_id;
 		constexpr std::size_t sessions = 2;
 		sim.m_clients.reserve(sessions);
 		const game::tile_coord centre = field->centre;
@@ -376,11 +380,11 @@ namespace hb::server
 			return check.ok();
 		}
 
-		static_cast<void>(sim.add_npc(self_test_creature(keeper_guid, field->identity.id, centre.x, centre.y + 1), 0.0));
-		player.talk_npc_guid = keeper_guid;
+		static_cast<void>(sim.add_npc(self_test_creature(keeper_ucid, field->identity.id, centre.x, centre.y + 1), 0.0));
+		player.talk_npc_ucid = keeper_ucid;
 		player.shop_id = static_cast<std::uint32_t>(sell_shop_id);
 		net::shop_sell_request sell;
-		sell.npc_guid = keeper_guid;
+		sell.npc_ucid = keeper_ucid;
 		sell.row_id = picked_row->id;
 		sell.quantity = 1;
 		sim.handle_shop_sell(player, sell);
@@ -388,7 +392,7 @@ namespace hb::server
 		const bool sold =!held_roll().has_value() && !player.buyback_pool.empty() &&
 		                  player.buyback_pool.back().affix == minted;
 		net::shop_buyback_request back;
-		back.npc_guid = keeper_guid;
+		back.npc_ucid = keeper_ucid;
 		back.buyback_id = sold ? static_cast<std::uint64_t>(player.buyback_pool.back().id) : 0;
 		sim.handle_shop_buyback(player, back);
 		check(sold && held_roll() == minted,
@@ -525,10 +529,10 @@ namespace hb::server
 
 		// --- a swing whose wear breaks the weapon still poisons (PM ruling: it was made with the unbroken weapon) ---
 		constexpr int venom_id = 60851;
-		constexpr int venom_blade_id = 908411;
-		constexpr int bow_like_id = 908412;
+		constexpr int venom_blade_id = self_test_ids::affix_paths_venom_blade_id;
+		constexpr int bow_like_id = self_test_ids::affix_paths_bow_like_id;
 		constexpr int bow_ammo = 1; // any ammo sub-type
-		constexpr std::uint32_t target_guid = 0x7F000143;
+		constexpr std::uint32_t target_ucid = 0x7F000143;
 		constexpr int target_hp = 100000;
 		constexpr std::uint16_t last_durability = 1; // one more hit breaks it
 		constexpr int one_tile = 1;
@@ -537,7 +541,7 @@ namespace hb::server
 		venom.internal_name = "hb0840_paths_venom";
 		venom.item_classes = game::affix_kind_classes(game::item_effect::poison_on_hit);
 		// F.9: the poison row - status, lifetime_seconds the duration, value band the tick, proc_chance the chance
-		constexpr int venom_effect_id = 908451;
+		constexpr int venom_effect_id = self_test_ids::affix_paths_venom_effect_id;
 		effect_definition venom_effect;
 		venom_effect.id = venom_effect_id;
 		venom_effect.kind = static_cast<int>(game::item_effect::poison_on_hit);
@@ -570,7 +574,7 @@ namespace hb::server
 		{
 			venom_row->current_durability = last_durability;
 		}
-		npc venom_target = self_test_creature(target_guid, field->identity.id, centre.x - 1, centre.y);
+		npc venom_target = self_test_creature(target_ucid, field->identity.id, centre.x - 1, centre.y);
 		venom_target.max_hp = target_hp;
 		venom_target.current_hp = target_hp;
 		npc& target = sim.add_npc(std::move(venom_target), at);
@@ -613,7 +617,7 @@ namespace hb::server
 		// --- user ruling 2026-11-03: an affix tints weapons only; armour keeps its own colour, a dye still wins ---
 		constexpr int strong_id = 60853;
 		constexpr int strong_color = 40; // an appearance_colors usage-6 id
-		constexpr int chest_id = 908415;
+		constexpr int chest_id = self_test_ids::affix_paths_chest_id;
 		constexpr int chest_color = 12;
 		constexpr int sword_color = 7;
 		constexpr int dye_color = 3;
@@ -648,8 +652,8 @@ namespace hb::server
 
 		// --- D12 on a plain copy: a type slotting durability_percent mints and loads at the raised maximum, through
 		// the one rule an affixed copy uses (item_service::copy_max_durability) ---
-		constexpr int sturdy_id = 908414;
-		constexpr int sturdy_effect_id = 908453;
+		constexpr int sturdy_id = self_test_ids::affix_paths_sturdy_id;
+		constexpr int sturdy_effect_id = self_test_ids::affix_paths_sturdy_effect_id;
 		constexpr int sturdy_pct = 50;
 		constexpr int sturdy_max = blade_durability * (game::percent_whole + sturdy_pct) / game::percent_whole;
 		item_definition sturdy = blade;
@@ -673,10 +677,10 @@ namespace hb::server
 		      "an affixed copy of it keeps the type's raise");
 
 		// --- an affixed row is never "the stack": a top-up joins the plain row ---
-		constexpr int stacking_id = 908413;
+		constexpr int stacking_id = self_test_ids::affix_paths_stacking_id;
 		constexpr int stack_cap_units = 10;
 		constexpr std::uint64_t affixed_row_id = 0x7F001001;
-		constexpr std::uint64_t plain_guid = 0x7F001002;
+		constexpr std::uint64_t plain_ucid = 0x7F001002;
 		item_definition stacking;
 		stacking.id = stacking_id;
 		stacking.item_name = "hb0840_paths_stacking";
@@ -693,7 +697,7 @@ namespace hb::server
 			return row;
 		};
 		player.inventory.push_back(stack_row(affixed_row_id));
-		player.inventory.push_back(stack_row(plain_guid));
+		player.inventory.push_back(stack_row(plain_ucid));
 		player.item_affixes[affixed_row_id] = sharp_roll;
 		const net::inventory_item* stack = bag_stack_of(player, stacking_id);
 		write_unit stack_unit;
@@ -704,12 +708,12 @@ namespace hb::server
 			const auto found = find_inventory_item(player, row_id);
 			return found != player.inventory.end() ? static_cast<int>(found->quantity) : -1;
 		};
-		check(stack != nullptr && stack->id == plain_guid && topped == 1 && quantity_of(plain_guid) == 2 &&
+		check(stack != nullptr && stack->id == plain_ucid && topped == 1 && quantity_of(plain_ucid) == 2 &&
 		          quantity_of(affixed_row_id) == 1,
 		      "affix stacks: bag_stack_of and a grant's top-up pass over an affixed row to the plain one");
 
 		// --- F.8: the affix's row is deleted and a reload drops it: the copy is the base item and stacks again ---
-		const auto full_plain = find_inventory_item(player, plain_guid);
+		const auto full_plain = find_inventory_item(player, plain_ucid);
 		if (full_plain != player.inventory.end())
 		{
 			full_plain->quantity = static_cast<std::uint32_t>(stack_cap_units); // only the reverted row has room
@@ -726,7 +730,7 @@ namespace hb::server
 		// --- F.8 on the sweep: an affix row deleted in hb_world reverts its copy on the next check, the items group
 		// unchanged, and the sale after it writes a NULL affix_id, never the gone id (F.10) ---
 		constexpr std::int64_t gone_id = 60852;
-		constexpr std::int64_t gone_effect_id = 908452;
+		constexpr std::int64_t gone_effect_id = self_test_ids::affix_paths_gone_effect_id;
 		constexpr std::int64_t gone_value = 2;
 		const game::item_effect gone_kind = game::item_effect::weapon_damage_bonus;
 		// #2: the row is a version of the seeded Sharp attribute, at a version no seed uses

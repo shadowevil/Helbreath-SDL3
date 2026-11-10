@@ -44,6 +44,7 @@ Windows only (tasklist / taskkill, kernel32).
 import argparse
 import ctypes
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -77,6 +78,39 @@ PATH_BUFFER_CHARS = 1024
 CREATE_NO_WINDOW = 0x08000000
 UINT32_RANGE = 1 << 32
 INT32_MAX = (1 << 31) - 1
+# The generated hb_schema header's constant, and how much of a hash a message shows.
+SCHEMA_HASH_PATTERN = re.compile(r'library_hash\s*=\s*"([0-9a-f]{64})"')
+SCHEMA_HASH_SHOWN = 8
+
+
+def read_generated_schema_hash(configuration: str, repo_root: Path = REPO_ROOT) -> str:
+	"""The hb_schema library hash the last build of `configuration` generated (hash_library.py), or ''."""
+	header = repo_root / "build" / "generated" / configuration / "hb_schema" / "hb_schema_hash.h"
+	try:
+		match = SCHEMA_HASH_PATTERN.search(header.read_text(encoding="utf-8", errors="replace"))
+	except OSError:
+		return ""
+	return match.group(1) if match else ""
+
+
+def get_schema_mismatch(login_exe: Path, world_exe: Path, expected_hash: str) -> str:
+	"""Why the login and world exes cannot agree on hb_schema, or '' (HB-0731). Read-only: the generated hash is a
+	string constant compiled into each exe, so an exe that lacks the current hash was linked against an older
+	hb_schema. One stale exe is a certain mismatch; both stale cannot be compared here and is let through."""
+	if not expected_hash:
+		return ""
+	needle = expected_hash.encode("ascii")
+	stale = []
+	for exe in (login_exe, world_exe):
+		try:
+			if needle not in exe.read_bytes():
+				stale.append(exe.name)
+		except OSError as error:
+			return f"cannot read {exe} to check its hb_schema hash: {error}"
+	if len(stale) == 1:
+		return (f"hb_schema mismatch: {stale[0]} was built before the current hb_schema ({expected_hash[:SCHEMA_HASH_SHOWN]}...) "
+			f"while the other server carries it - the world refuses the login link. Rebuild {stale[0]} (or both).")
+	return ""
 
 
 class Supervisor:
@@ -129,6 +163,14 @@ class Supervisor:
 			self.log(f"MySQL NOT REACHABLE at {host}:{port} - start the MySQL service (or fix the \"database\" block of "
 				"bin\\server\\worldserver.json); supervisor exiting without starting the servers")
 			sys.exit(1)
+
+	def schema_mismatch(self, exe_dir: Path) -> bool:
+		"""True (after logging why) when the exes in exe_dir disagree on hb_schema; the supervisor then exits."""
+		problem = get_schema_mismatch(exe_dir / "loginserver.exe", exe_dir / "worldserver.exe",
+			read_generated_schema_hash(self.args.configuration))
+		if problem:
+			self.log(f"{problem} Supervisor exiting without starting the servers.")
+		return bool(problem)
 
 	def stop_rival_supervisor(self) -> None:
 		# Another running instance of this script would just resurrect the servers we are about to kill (the two then
@@ -195,6 +237,11 @@ class Supervisor:
 			return 1
 		self.assert_mysql_reachable()
 
+		# HB-0731: a login/world pair built from different hb_schema sources refuses its link; catch it now, before
+		# anything is stopped, and name the stale exe. The exes that would run: the build's, or bin/server's copies.
+		if self.schema_mismatch(self.server_dir if self.args.no_deploy else self.bin_dir):
+			return 1
+
 		# clean slate, in order: a rival supervisor, then the servers
 		self.stop_rival_supervisor()
 		self.stop_leftover_servers()
@@ -216,6 +263,8 @@ class Supervisor:
 
 			# a MySQL that went away since the last start would otherwise turn into a crash loop
 			self.assert_mysql_reachable()
+			if self.schema_mismatch(self.server_dir):
+				return 1
 
 			# together: each waits for the other's schemas, and the login server retries its link until the world answers
 			world, login = self.start_servers()

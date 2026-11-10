@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "shared/game/caster_gear.h"
 #include "shared/game/entity_action.h"
@@ -35,22 +36,22 @@ namespace hb::server
 		constexpr int field_half = battle_staff_critical_reach_tiles + 2; // room for a target one past the staff's reach
 		constexpr std::uint32_t player_id = 0x7F000141;
 		constexpr std::int64_t player_character = 9141;
-		constexpr std::uint32_t target_guid = creature_guid_base + 141;
-		constexpr std::uint32_t unknown_target = creature_guid_base + 142; // never placed
+		constexpr std::uint32_t target_ucid = creature_ucid_base + 141;
+		constexpr std::uint32_t unknown_target = creature_ucid_base + 142; // never placed
 		// ids above any seeded row
-		constexpr int cast_effect_id = 990141;
-		constexpr int bonus_effect_id = 990142;
-		constexpr int staff_item_id = 990141;
-		constexpr int ring_item_id = 990142;
+		constexpr int cast_effect_id = self_test_ids::cast_on_attack_cast_effect_id;
+		constexpr int bonus_effect_id = self_test_ids::cast_on_attack_bonus_effect_id;
+		constexpr int staff_item_id = self_test_ids::cast_on_attack_cast_effect_id;
+		constexpr int ring_item_id = self_test_ids::cast_on_attack_bonus_effect_id;
 		constexpr std::uint64_t staff_row_id = 0x6001;
 		constexpr std::uint64_t ring_row_id = 0x6002;
 		constexpr std::uint64_t cast_ring_row_id = 0x6003;
-		constexpr int cast_ring_item_id = 990143;
-		constexpr int sword_item_id = 990144;
+		constexpr int cast_ring_item_id = self_test_ids::cast_on_attack_cast_ring_item_id;
+		constexpr int sword_item_id = self_test_ids::cast_on_attack_sword_item_id;
 		constexpr int bolt_mana_cost = 7; // a cost a test pool can just meet or miss
 		constexpr std::uint64_t sword_row_id = 0x6004;
-		constexpr int missing_effect_id = 990199; // no item_effects row
-		constexpr int missing_spell_id = 990199;  // no spells row
+		constexpr int missing_effect_id = self_test_ids::cast_on_attack_missing_effect_id; // no item_effects row
+		constexpr int missing_spell_id = self_test_ids::cast_on_attack_missing_effect_id;  // no spells row
 		constexpr int staff_and_wand_mastery_id = 6; // hb_world masteries 'staff_and_wand' (0050)
 		constexpr int staff_damage = 1;
 		constexpr int staff_durability = 300;
@@ -140,7 +141,7 @@ namespace hb::server
 		};
 		wear(staff_row_id, staff);
 		wear(ring_row_id, ring);
-		npc placed = self_test_creature(target_guid, field->identity.id, centre.x + 1, centre.y);
+		npc placed = self_test_creature(target_ucid, field->identity.id, centre.x + 1, centre.y);
 		placed.entity.set_faction(game::faction::enemy);
 		placed.max_hp = sturdy_hp;
 		placed.current_hp = sturdy_hp;
@@ -360,7 +361,7 @@ namespace hb::server
 
 		// 5. A bolt swing cannot kill: a 1-hp target outlives the blow and the bolt is cast at it. Short of INT, the
 		//    melee blow kills and nothing casts.
-		npc fresh = self_test_creature(target_guid + 1, field->identity.id, centre.x - 1, centre.y);
+		npc fresh = self_test_creature(target_ucid + 1, field->identity.id, centre.x - 1, centre.y);
 		fresh.entity.set_faction(game::faction::enemy);
 		fresh.max_hp = one_blow_hp;
 		fresh.current_hp = one_blow_hp;
@@ -368,7 +369,7 @@ namespace hb::server
 		check(swing(frail_id, stance_combat) == 1 && !sim.find_npc(frail_id)->dead,
 		      "cast on attack: a bolt swing leaves a 1-hp target standing and casts at it");
 		sim.advance_pending_casts(at + between_swings);
-		npc fresh_two = self_test_creature(target_guid + 2, field->identity.id, centre.x, centre.y - 1);
+		npc fresh_two = self_test_creature(target_ucid + 2, field->identity.id, centre.x, centre.y - 1);
 		fresh_two.entity.set_faction(game::faction::enemy);
 		fresh_two.max_hp = one_blow_hp;
 		fresh_two.current_hp = one_blow_hp;
@@ -380,7 +381,7 @@ namespace hb::server
 		// 6. The target gates (last: adding a creature may move the ones held by reference above): a Ctrl-forced hit on a same-faction creature bolts only when the spell may strike a
 		//      friendly (can_target_friendly); otherwise it is a melee hit.
 		{
-			npc friendly_rolled = self_test_creature(target_guid + 3, field->identity.id, centre.x, centre.y + 1);
+			npc friendly_rolled = self_test_creature(target_ucid + 3, field->identity.id, centre.x, centre.y + 1);
 			friendly_rolled.entity.set_faction(game::faction::aresden);
 			player.entity.set_faction(game::faction::aresden);
 			friendly_rolled.max_hp = sturdy_hp;
@@ -399,9 +400,9 @@ namespace hb::server
 
 		// 7. The battle staff's critical (user, 2026-10-18): reach to battle_staff_critical_reach_tiles, no damage bonus,
 		//    the charge spent. The reach wins over the bolt spell's own cast range, which the bolt never checks.
-		const auto place_at = [&sim, &field](std::uint32_t guid, int x, int y)
+		const auto place_at = [&sim, &field](std::uint32_t ucid, int x, int y)
 		{
-			npc rolled = self_test_creature(guid, field->identity.id, x, y);
+			npc rolled = self_test_creature(ucid, field->identity.id, x, y);
 			rolled.entity.set_faction(game::faction::enemy);
 			rolled.max_hp = sturdy_hp;
 			rolled.current_hp = sturdy_hp;
@@ -409,9 +410,9 @@ namespace hb::server
 		};
 		const auto hp_of = [&sim](std::uint32_t id) { return sim.find_npc(id)->current_hp; };
 		player.stats.intelligence = missile->required_int;
-		const std::uint32_t at_reach = place_at(target_guid + 4, centre.x - battle_staff_critical_reach_tiles, centre.y);
+		const std::uint32_t at_reach = place_at(target_ucid + 4, centre.x - battle_staff_critical_reach_tiles, centre.y);
 		const std::uint32_t past_reach =
-			place_at(target_guid + 5, centre.x, centre.y - (battle_staff_critical_reach_tiles + 1));
+			place_at(target_ucid + 5, centre.x, centre.y - (battle_staff_critical_reach_tiles + 1));
 		player.critical_strikes = 1;
 		check(swing(at_reach, stance_combat, attack_type_critical) == 1 && player.critical_strikes == 0,
 		      std::format("cast on attack: a staff critical bolts at {} tiles and spends the charge (spell range {})",
@@ -422,7 +423,7 @@ namespace hb::server
 		      "cast on attack: a staff critical one tile past its reach is refused, nothing spent");
 
 		// The melee fallback (short of INT) adds no critical bonus: an adjacent critical deals what a basic does.
-		const std::uint32_t adjacent = place_at(target_guid + 6, centre.x + 1, centre.y + 1);
+		const std::uint32_t adjacent = place_at(target_ucid + 6, centre.x + 1, centre.y + 1);
 		player.stats.intelligence = missile->required_int - 1;
 		const int before_basic = hp_of(adjacent);
 		static_cast<void>(swing(adjacent, stance_combat, attack_type_basic));
@@ -438,7 +439,7 @@ namespace hb::server
 		// A dash needs full mastery too (HB-0777, user 2026-10-29): below it the request is a basic swing, which at the
 		// dash's two tiles is out of reach and dropped (the wielder stays put); at full mastery the lunge steps in.
 		{
-			const std::uint32_t dash_target = place_at(target_guid + 9, centre.x + dash_distance_tiles, centre.y);
+			const std::uint32_t dash_target = place_at(target_ucid + 9, centre.x + dash_distance_tiles, centre.y);
 			check(sim.set_mastery(player, staff_and_wand_mastery_id, hb::shared::net::mastery_max - 1, 0),
 			      "dash: the staff's mastery is lowered below full");
 			static_cast<void>(swing(dash_target, stance_combat, attack_type_dash));
@@ -585,7 +586,7 @@ namespace hb::server
 
 			// Safe mode turned on mid-swing is honoured: a Ctrl-forced swing at a friendly, then safe mode and no Ctrl.
 			player.entity.set_faction(game::faction::aresden);
-			npc friend_rolled = self_test_creature(target_guid + 8, field->identity.id, centre.x + 1, centre.y - 1);
+			npc friend_rolled = self_test_creature(target_ucid + 8, field->identity.id, centre.x + 1, centre.y - 1);
 			friend_rolled.entity.set_faction(game::faction::aresden);
 			friend_rolled.max_hp = sturdy_hp;
 			friend_rolled.current_hp = sturdy_hp;
@@ -616,7 +617,7 @@ namespace hb::server
 			      "cast on attack: a target dead before the fire point gets no bolt, no mana spent");
 
 			// A target out of reach by the fire point: no bolt, no mana.
-			const std::uint32_t walker = place_at(target_guid + 7, centre.x - 1, centre.y - 1);
+			const std::uint32_t walker = place_at(target_ucid + 7, centre.x - 1, centre.y - 1);
 			at += between_swings;
 			casts = sim.m_pending_casts.size();
 			raw_swing(walker, at);

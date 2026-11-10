@@ -1,6 +1,5 @@
 #include "object_animations.h"
 
-#include "asset_archives.h"
 #include "client_config.h"
 
 #include "shared/util/log.h"
@@ -33,28 +32,10 @@ namespace hb::client::object_animations
 			return data;
 		}
 
-		art_sheet parse_sheet(const std::string& name)
-		{
-			if (name == "trees")
-			{
-				return art_sheet::trees;
-			}
-			if (name == "objects")
-			{
-				return art_sheet::objects;
-			}
-			throw std::runtime_error("unknown sheet '" + name + "'");
-		}
-
 		animation parse_animation(const nlohmann::json& node)
 		{
 			animation anim;
 			anim.display_id = node.at("display_id").get<std::uint16_t>();
-			anim.sheet = parse_sheet(node.at("sheet").get<std::string>());
-			if (node.contains("first_frame"))
-			{
-				anim.first_frame = node.at("first_frame").get<std::size_t>();
-			}
 			anim.frame_count = node.at("frame_count").get<int>();
 			anim.fps = node.at("fps").get<double>();
 			anim.rate_spread = node.at("rate_spread").get<double>();
@@ -84,15 +65,9 @@ namespace hb::client::object_animations
 			{
 				data.trees.insert(id.get<std::uint16_t>());
 			}
-			std::size_t tree_count = 0;
 			for (const auto& node : document.at("animations"))
 			{
-				animation anim = parse_animation(node);
-				if (anim.sheet == art_sheet::trees)
-				{
-					anim.tree_slot = tree_count * tree_slots_per_tree; // load order = slot order (load_tree_sheets)
-					++tree_count;
-				}
+				const animation anim = parse_animation(node);
 				if (anim.follows_tree_sway)
 				{
 					data.settle_seconds = std::max(
@@ -111,29 +86,6 @@ namespace hb::client::object_animations
 			data = table{};
 			return false;
 		}
-	}
-
-	std::vector<loaded_sprite> load_tree_sheets(const asset_archives& archives, std::string_view group)
-	{
-		std::vector<loaded_sprite> sheets;
-		for (const animation& anim : store().animations)
-		{
-			if (anim.sheet != art_sheet::trees)
-			{
-				continue;
-			}
-			std::vector<loaded_sprite> own = archives.load_group(std::string(group) + "/" + std::to_string(anim.display_id));
-			if (own.empty())
-			{
-				log::warning("tree {}: no sheets in '{}'", anim.display_id, group);
-			}
-			sheets.resize(std::max(sheets.size(), anim.tree_slot + tree_slots_per_tree));
-			for (std::size_t i = 0; i < own.size() && i < tree_slots_per_tree; ++i)
-			{
-				sheets[anim.tree_slot + i] = std::move(own[i]);
-			}
-		}
-		return sheets;
 	}
 
 	const animation* find(std::uint16_t display_id)

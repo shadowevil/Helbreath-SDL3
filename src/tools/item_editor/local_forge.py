@@ -526,7 +526,8 @@ def seed_items(store, reseed):
 				effect = effects[effect_id]
 				used = forge_drift.LEGACY_NAMED_BY_KIND.get(effect["kind"], ())
 				doc["effects"].append({field: effect[column] for field, column in forge_drift.EFFECT_FIELDS
-					if column not in forge_drift.NAMED_EFFECT_COLUMNS or column in used})
+					if (column not in forge_drift.NAMED_EFFECT_COLUMNS or column in used or effect[column])
+					and effect[column] != forge_drift.EFFECT_DECIMAL_COLUMNS.get(column, object())})
 		doc["proposals"] = []
 		doc["status"] = SEED_STATUS
 		doc_id = str(item_id).zfill(ITEM_ID_WIDTH)

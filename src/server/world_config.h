@@ -100,6 +100,12 @@ namespace hb::server
 	{
 		double rate_period_seconds = 2.0; // one line is earned back this often
 		int rate_burst = 3;               // lines a player may send at once
+		// HB-0844: how long an offline owner's linked copy, once read, answers lookups before it is read again (user,
+		// 2026-11-09: "Read from database and cache for 30 minutes")
+		double link_cache_seconds = 1800.0;
+		// HB-0844: how long a linked copy precached at delivery lives if nobody hovers it (user, 2026-11-09: "precache
+		// for 15 seconds, then drop if no one looks at it")
+		double link_precache_seconds = 15.0;
 
 		[[nodiscard]] bool operator==(const chat_tuning&) const = default;
 	};
@@ -144,6 +150,12 @@ namespace hb::server
 		static constexpr int default_ledger_audit_minutes = 15;
 		static constexpr int ledger_audit_minutes_min = 1;
 		int ledger_audit_minutes = default_ledger_audit_minutes;
+		// HB-0845: persistence.economy_pause_seconds - how long MySQL may stay out of reach before buys, sales, mail,
+		// drops, pickups and warehouse moves answer "try again" (two connection retries of 5 s by default)
+		static constexpr double default_economy_pause_seconds = 10.0;
+		static constexpr double economy_pause_seconds_min = 1.0;
+		static constexpr double economy_pause_seconds_max = 600.0;
+		double economy_pause_seconds = default_economy_pause_seconds;
 		std::size_t max_players = 500;
 	};
 

@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "persistence_player.h"
 
@@ -35,25 +36,25 @@ namespace hb::server
 		constexpr std::int64_t player_character = 90'834;
 		constexpr std::int64_t minted_row_id_floor = 834'000;
 		// Fixture ids, outside every seeded row (990834..990849 grepped unused in src/ on 2026-11-02).
-		constexpr int bowl_item_id = 990'834;
-		constexpr int bowl_effect_id = 990'834;
-		constexpr int herb_a_id = 990'835;
-		constexpr int herb_b_id = 990'836;
-		constexpr int herb_c_id = 990'837;
-		constexpr int potion_id = 990'838;
-		constexpr int note_item_id = 990'839;
-		constexpr int note_effect_id = 990'839;
-		constexpr std::int64_t starter_recipe_id = 990'840; // A + B, starter, skill 1
-		constexpr std::int64_t discover_recipe_id = 990'841; // A x2, discover, skill 1
-		constexpr std::int64_t note_recipe_id = 990'842;     // B, note only, skill 300
-		constexpr std::int64_t hard_recipe_id = 990'843;     // C, discover, skill 300
-		constexpr std::uint64_t bowl_row_id = 990'834;
-		constexpr std::uint64_t herb_a_row_id = 990'835;
-		constexpr std::uint64_t herb_b_row_id = 990'836;
-		constexpr std::uint64_t herb_c_row_id = 990'837;
-		constexpr std::uint64_t note_row_id = 990'839;
-		constexpr std::uint64_t second_note_row_id = 990'844;
-		constexpr std::uint64_t far_row_id = 990'845; // an item id the bag does not hold
+		constexpr int bowl_item_id = self_test_ids::alchemy_bowl_item_id;
+		constexpr int bowl_effect_id = self_test_ids::alchemy_bowl_item_id;
+		constexpr int herb_a_id = self_test_ids::alchemy_herb_a_id;
+		constexpr int herb_b_id = self_test_ids::alchemy_herb_b_id;
+		constexpr int herb_c_id = self_test_ids::alchemy_herb_c_id;
+		constexpr int potion_id = self_test_ids::alchemy_potion_id;
+		constexpr int note_item_id = self_test_ids::alchemy_note_item_id;
+		constexpr int note_effect_id = self_test_ids::alchemy_note_item_id;
+		constexpr std::int64_t starter_recipe_id = self_test_ids::alchemy_starter_recipe_id; // A + B, starter, skill 1
+		constexpr std::int64_t discover_recipe_id = self_test_ids::alchemy_discover_recipe_id; // A x2, discover, skill 1
+		constexpr std::int64_t note_recipe_id = self_test_ids::alchemy_note_recipe_id;     // B, note only, skill 300
+		constexpr std::int64_t hard_recipe_id = self_test_ids::alchemy_hard_recipe_id;     // C, discover, skill 300
+		constexpr std::uint64_t bowl_row_id = self_test_ids::alchemy_bowl_item_id;
+		constexpr std::uint64_t herb_a_row_id = self_test_ids::alchemy_herb_a_id;
+		constexpr std::uint64_t herb_b_row_id = self_test_ids::alchemy_herb_b_id;
+		constexpr std::uint64_t herb_c_row_id = self_test_ids::alchemy_herb_c_id;
+		constexpr std::uint64_t note_row_id = self_test_ids::alchemy_note_item_id;
+		constexpr std::uint64_t second_note_row_id = self_test_ids::alchemy_second_note_row_id;
+		constexpr std::uint64_t far_row_id = self_test_ids::alchemy_far_row_id; // an item id the bag does not hold
 		constexpr int hard_skill = 300;
 		constexpr int alchemy_skill_max = 400;
 		constexpr int alchemy_top_cost = 2500;
@@ -67,20 +68,20 @@ namespace hb::server
 		constexpr std::uint16_t batch_count = 3;
 		constexpr std::uint16_t over_stock = herb_stock + 1;
 		// P3b fixtures (990850..990860 grepped unused in src/ on 2026-11-02).
-		constexpr int trainer_creature_id = 990'850;
-		constexpr int trainer_offering_id = 990'850;
-		constexpr std::uint32_t trainer_guid = creature_guid_base + 990'850;
+		constexpr int trainer_creature_id = self_test_ids::alchemy_trainer_creature_id;
+		constexpr int trainer_offering_id = self_test_ids::alchemy_trainer_creature_id;
+		constexpr std::uint32_t trainer_ucid = creature_ucid_base + self_test_ids::alchemy_trainer_creature_id;
 		constexpr std::uint8_t test_path_id = 200; // a chosen non-Traveler path may learn (HB-0661)
-		constexpr std::int64_t late_starter_recipe_id = 990'851; // B + C, a starter added after the learn
-		constexpr int rejuvenate_item_id = 990'852;
-		constexpr int rejuvenate_effect_id = 990'852;
-		constexpr int unfreeze_item_id = 990'853;
-		constexpr int unfreeze_effect_id = 990'853;
-		constexpr int ward_item_id = 990'854;
-		constexpr int ward_effect_id = 990'854;
-		constexpr std::uint64_t rejuvenate_row_id = 990'852;
-		constexpr std::uint64_t unfreeze_row_id = 990'853;
-		constexpr std::uint64_t ward_row_id = 990'854;
+		constexpr std::int64_t late_starter_recipe_id = self_test_ids::alchemy_late_starter_recipe_id; // B + C, a starter added after the learn
+		constexpr int rejuvenate_item_id = self_test_ids::alchemy_rejuvenate_item_id;
+		constexpr int rejuvenate_effect_id = self_test_ids::alchemy_rejuvenate_item_id;
+		constexpr int unfreeze_item_id = self_test_ids::alchemy_unfreeze_item_id;
+		constexpr int unfreeze_effect_id = self_test_ids::alchemy_unfreeze_item_id;
+		constexpr int ward_item_id = self_test_ids::alchemy_ward_item_id;
+		constexpr int ward_effect_id = self_test_ids::alchemy_ward_item_id;
+		constexpr std::uint64_t rejuvenate_row_id = self_test_ids::alchemy_rejuvenate_item_id;
+		constexpr std::uint64_t unfreeze_row_id = self_test_ids::alchemy_unfreeze_item_id;
+		constexpr std::uint64_t ward_row_id = self_test_ids::alchemy_ward_item_id;
 		constexpr std::uint64_t filler_row_id_floor = 990'855'000; // the bag-filling stacks of the full-bag test
 		constexpr int rejuvenate_percent = 15;
 		constexpr int pool_max = 200;
@@ -339,13 +340,13 @@ namespace hb::server
 			             .creature_id = trainer_creature_id,
 			             .kind = static_cast<int>(game::offering_kind::profession_trainer),
 			             .profession_id = static_cast<int>(alchemy_id)});
-		npc trainer = self_test_creature(trainer_guid, field->identity.id, centre.x - 1, centre.y);
+		npc trainer = self_test_creature(trainer_ucid, field->identity.id, centre.x - 1, centre.y);
 		trainer.creature_id = trainer_creature_id;
 		static_cast<void>(sim.add_npc(std::move(trainer), now));
 		sim.m_archetype_roster = {net::archetype_cache_row{.id = test_path_id, .internal_name = "self_test_path"}};
 		player.archetype_id = test_path_id;
-		player.talk_npc_guid = trainer_guid;
-		const net::profession_learn_request learn{.npc_guid = trainer_guid,
+		player.talk_npc_ucid = trainer_ucid;
+		const net::profession_learn_request learn{.npc_ucid = trainer_ucid,
 		                                          .profession_id = static_cast<std::uint16_t>(alchemy_id)};
 		std::size_t unit_from = unit_mark();
 		mark = mark_now();
@@ -372,7 +373,30 @@ namespace hb::server
 		check(kept_through_unlearn && learned_profession(player, alchemy_id) != nullptr && relearned_unit.has_value() &&
 		          !inserts_recipe(*relearned_unit, starter_recipe_id),
 		      "alchemy book: an unlearn keeps the book, and a relearn at the trainer duplicates no starter");
-		player.talk_npc_guid = 0;
+		{
+			// HB-0845: a refused learn forgets the profession (and resends the skills); learned again after
+			sim.handle_profession_unlearn(
+				player, net::profession_unlearn_request{.profession_id = static_cast<std::uint16_t>(alchemy_id)});
+			unit_from = unit_mark();
+			sim.handle_profession_learn(player, learn);
+			const std::optional<write_unit> refused_learn = only_unit(unit_from, unit_profession_learn);
+			const bool learned_then = learned_profession(player, alchemy_id) != nullptr;
+			const bool watched = refused_learn.has_value() && static_cast<bool>(refused_learn->on_refused);
+			const std::size_t refused_mark = mark_now();
+			if (watched)
+			{
+				sim.undo_ledger_postings(refused_learn->ledger);
+				refused_learn->on_refused();
+			}
+			const std::optional<net::profession_skills> resent =
+				first_of(self_test_queued_messages(player, refused_mark), static_cast<net::profession_skills*>(nullptr));
+			check(learned_then && watched && learned_profession(player, alchemy_id) == nullptr && resent.has_value() &&
+			          knows_recipe(player, starter_recipe_id),
+			      "alchemy book (HB-0845): a refused profession learn forgets the profession and resends the skills; "
+			      "starters recorded by an earlier landed learn stay");
+			sim.handle_profession_learn(player, learn);
+		}
+		player.talk_npc_ucid = 0;
 		const net::known_recipes book = sim.build_known_recipes(player, alchemy_id, net::recipe_learned_how::sync, 0);
 		const std::vector<std::uint16_t> unknown_skills{1, static_cast<std::uint16_t>(hard_skill),
 		                                                static_cast<std::uint16_t>(hard_skill)};
@@ -561,6 +585,30 @@ namespace hb::server
 		const std::optional<write_unit> discovery_unit = only_unit(unit_from, unit_brew);
 		check(discovery_unit.has_value() && discovery_unit->atomic && inserts_recipe(*discovery_unit, discover_recipe_id),
 		      "alchemy discovery: the recipe row lands in the brew's own atomic unit, with the inputs and the output");
+		{
+			// HB-0845: the database refuses that brew - the recipe is forgotten, the inputs come back, the potion goes.
+			// Memory is put back as it was after the landed brew for the tests below.
+			const std::vector<net::inventory_item> bag_landed = player.inventory;
+			const std::vector<std::int64_t> book_landed = player.known_recipe_ids;
+			const std::int64_t potions_landed = units(potion_id);
+			const std::int64_t herbs_landed = units(herb_a_id);
+			const std::size_t refused_mark = mark_now();
+			const bool watched = discovery_unit.has_value() && static_cast<bool>(discovery_unit->on_refused);
+			if (watched)
+			{
+				sim.undo_ledger_postings(discovery_unit->ledger);
+				discovery_unit->on_refused();
+			}
+			const std::optional<net::known_recipes> resynced =
+				first_of(self_test_queued_messages(player, refused_mark), static_cast<net::known_recipes*>(nullptr));
+			check(watched && !knows_recipe(player, discover_recipe_id) && units(potion_id) == potions_landed - 1 &&
+			          units(herb_a_id) == herbs_landed + 2 && resynced.has_value() &&
+			          resynced->learned_how == net::recipe_learned_how::sync,
+			      "alchemy discovery (HB-0845): a refused discovering brew forgets the recipe, gives the herbs back, "
+			      "takes the potion and resends the book");
+			player.inventory = bag_landed;
+			player.known_recipe_ids = book_landed;
+		}
 
 		// 12. THE BAG CHANGES UNDER A BREW (A.4 gates 1, 5, 6 at completion): refused, nothing consumed.
 		const auto take_out = [&player](std::uint64_t row_id)
@@ -618,9 +666,9 @@ namespace hb::server
 		check(brewing_before_unlearn && !player.brew.has_value() &&
 		          notice_sent(mark, net::notice_code::brew_interrupted) && units(herb_a_id) == a_before,
 		      "alchemy job: unlearning Alchemy ends the brew in hand (79), nothing consumed");
-		player.talk_npc_guid = trainer_guid;
+		player.talk_npc_ucid = trainer_ucid;
 		sim.handle_profession_learn(player, learn);
-		player.talk_npc_guid = 0;
+		player.talk_npc_ucid = 0;
 
 		// 13. WORLD ENTRY (C.6): a starter added after the learn is recorded once, then known_recipes(sync).
 		sim.m_recipes.self_test_define(alchemy(late_starter_recipe_id, game::recipe_learn_mode::starter, 1,

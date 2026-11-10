@@ -1,7 +1,7 @@
 {
   "id": "HB-0899",
   "summary": "Rename creature and NPC guid identifiers to ucid (Unique Creature Identifier)",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -13,9 +13,11 @@
   ],
   "author": "pm",
   "created": "2026-11-08T21:32:05Z",
-  "updated": "2026-11-08T22:24:56Z",
+  "updated": "2026-11-10T05:27:21Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "f92bc3af"
+    ],
     "files": [],
     "tickets": [],
     "relates_to": [
@@ -33,6 +35,11 @@
       "author": "user",
       "at": "2026-11-08T22:24:56Z",
       "body": "Correction (user, 2026-11-08): \"Or UCID*\". The name is `ucid`, the Unique Creature Identifier, matching `uiid` (Unique Item Identifier). It replaces `cuid` from the previous comment."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-10T05:27:20Z",
+      "body": "Done in f92bc3af (merged b12ca38f into dev-58-ticket-sweep).\n\n- Rename: creature/NPC identity guid -> ucid across server, shared protocol (npc_ucid on 20 structs, bytes unchanged), client and self-tests; spawned_creatures.ucid via renamed_from(\"guid\"). HB-0898 item leftovers in self-tests -> row id. Naming rule (id / uiid / ucid / guid) added to coding_standards/formatting-and-naming.md; creature docs say ucid, item docs row_id.\n- Review: PASS (no defects). Gate: only true GUIDs, ProjectGuid and the two renamed_from(\"guid\") remain.\n- Verified: world self-test PASS, world_boot_verify PASS, check_self_test_fixture_ids ok, db_migrate_verify PASS (incl. live-copy upgrade), client Debug + Release build.\n- DEV upgrade boot (snapshot 20261109-230931-hb0899-before): \"rename column 'guid' on 'spawned_creatures' to 'ucid', keeping its rows\"; 3669 resumed = 3669 before; MIN/MAX ucid = old MIN/MAX guid; 0 ERROR.\n- Live (pool01): NPC talk / choice / leave, shop buy + sell, warehouse open/close, profession learn confirm, queued walk-to-talk abandoned on /goto warp - all verified; 0 ERROR in world and client logs."
     }
   ]
 }

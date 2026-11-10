@@ -1,7 +1,7 @@
 {
   "id": "HB-0882",
   "summary": "GM /kill command that credits the GM (boss drop testing)",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -12,9 +12,11 @@
   ],
   "author": "pm",
   "created": "2026-11-05T13:10:01Z",
-  "updated": "2026-11-05T13:10:01Z",
+  "updated": "2026-11-09T06:51:22Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "9e2fb6b3"
+    ],
     "files": [],
     "tickets": [],
     "relates_to": [

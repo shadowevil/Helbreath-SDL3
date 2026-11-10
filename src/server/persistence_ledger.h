@@ -51,8 +51,10 @@ namespace hb::server
 
 	// stack_balances as one shape: a posting's two sides go to the database as one multi-row upsert.
 	[[nodiscard]] const row_shape& balance_row_shape();
-	// The balance as it now stands: an upsert of the absolute value, or the row's removal at 0.
-	[[nodiscard]] write_op balance_row_write(const ledger_key& key, std::int64_t quantity, std::int64_t now);
+	// The balance as it now stands: an upsert of the absolute value, or the row's removal at 0. `written_at` is its
+	// updated_at; nullopt keeps it an opening row (HB-0891: a kept reused-id row).
+	[[nodiscard]] write_op balance_row_write(const ledger_key& key, std::int64_t quantity,
+	                                         std::optional<std::int64_t> written_at);
 	[[nodiscard]] write_op stack_correction_insert(const stack_correction& correction);
 	// A flag_events row of kind 2 naming the correction (flag_events.account_id is required, so only a holder with an
 	// account is flagged).

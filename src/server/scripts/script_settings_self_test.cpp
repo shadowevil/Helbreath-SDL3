@@ -60,8 +60,8 @@ namespace hb::server::scripts
 		constexpr std::string_view default_locale = "enUS";
 		constexpr int partial_creature_id = 7;
 		constexpr int live_weight = 30;
-		constexpr std::uint32_t fixed_guid = 0x20000101;
-		constexpr std::uint32_t random_guid = 0x20000202;
+		constexpr std::uint32_t fixed_ucid = 0x20000101;
+		constexpr std::uint32_t random_ucid = 0x20000202;
 		constexpr std::uint64_t saved_calls = 3;
 		constexpr double debounce_short_of_due = 0.5;
 		constexpr double debounce_past_due = 1.5;
@@ -409,13 +409,13 @@ namespace hb::server::scripts
 			script_strings strings;
 			script_text_layer text(strings);
 			constexpr subtitle_colour red = {.r = enraged_red, .g = enraged_green, .b = enraged_blue};
-			text.set_subtitle(fixed_guid, behavior_entry, "Hunter", std::nullopt);
-			text.set_subtitle(fixed_guid, entity_entry, "Enraged", red);
-			text.set_subtitle(fixed_guid, modifier_entry, "Explosive", std::nullopt);
-			text.set_subtitle(fixed_guid, world_entry, "Nowhere", std::nullopt);
-			const script_text_layer::subtitle_lines before_push = text.appear_lines(fixed_guid);
+			text.set_subtitle(fixed_ucid, behavior_entry, "Hunter", std::nullopt);
+			text.set_subtitle(fixed_ucid, entity_entry, "Enraged", red);
+			text.set_subtitle(fixed_ucid, modifier_entry, "Explosive", std::nullopt);
+			text.set_subtitle(fixed_ucid, world_entry, "Nowhere", std::nullopt);
+			const script_text_layer::subtitle_lines before_push = text.appear_lines(fixed_ucid);
 			strings.mark_published();
-			const script_text_layer::subtitle_lines lines = text.appear_lines(fixed_guid);
+			const script_text_layer::subtitle_lines lines = text.appear_lines(fixed_ucid);
 			const std::vector<script_text_layer::line_change> changes = text.take_line_changes();
 			const auto id_of = [&strings](std::string_view raw) { return strings.resolve("any", raw).value_or(0); };
 			check(before_push[0].subtitle_id == 0 && before_push[2].subtitle_id == 0 &&
@@ -425,23 +425,23 @@ namespace hb::server::scripts
 			      "script text: one line per script kind, stacked entity, modifier, behavior; a line waits for its id's "
 			      "push before an appear carries it; a world script has no creature line");
 
-			text.clear_subtitle(fixed_guid, entity_entry);
+			text.clear_subtitle(fixed_ucid, entity_entry);
 			const std::vector<script_text_layer::line_change> cleared = text.take_line_changes();
-			text.set_subtitle(fixed_guid, modifier_entry, "Explosive", std::nullopt);
+			text.set_subtitle(fixed_ucid, modifier_entry, "Explosive", std::nullopt);
 			const bool same_line_is_quiet = text.take_line_changes().empty();
-			text.set_subtitle(fixed_guid, entity_entry, "Enraged", red);
-			text.creature_removed(fixed_guid);
+			text.set_subtitle(fixed_ucid, entity_entry, "Enraged", red);
+			text.creature_removed(fixed_ucid);
 			check(cleared.size() == 1 && cleared[0].slot == net::subtitle_slot::entity &&
 			          same_line_is_quiet && !text.has_pending() &&
-			          text.line_of(fixed_guid, net::subtitle_slot::entity_modifier).subtitle_id == 0 &&
-			          text.appear_lines(fixed_guid)[1].subtitle_id == 0,
+			          text.line_of(fixed_ucid, net::subtitle_slot::entity_modifier).subtitle_id == 0 &&
+			          text.appear_lines(fixed_ucid)[1].subtitle_id == 0,
 			      "script text: a clear queues one change, setting the same line again none, and a removed creature "
 			      "takes its lines and queued changes with it");
 
-			text.notify(fixed_guid, entity_entry, "Welcome");
+			text.notify(fixed_ucid, entity_entry, "Welcome");
 			text.announce(entity_entry, "Started");
 			const std::vector<script_text_layer::notice> notices = text.take_notices();
-			check(notices.size() == 2 && notices[0].player_id == fixed_guid &&
+			check(notices.size() == 2 && notices[0].player_id == fixed_ucid &&
 			          notices[0].audience == net::script_text_audience::notify &&
 			          notices[1].audience == net::script_text_audience::announce && notices[1].string_id == id_of("Started"),
 			      "script text: a notice is addressed to one player and an announcement to everyone, by string id");
@@ -449,12 +449,12 @@ namespace hb::server::scripts
 			// The wire: the appended appear lines, the change notice and the text message round-trip.
 			net::entity_appeared appeared;
 			appeared.kind = net::entity_kind::creature;
-			appeared.object_id = fixed_guid;
+			appeared.object_id = fixed_ucid;
 			appeared.subtitles = lines;
 			const std::optional<net::entity_appeared> appeared_back =
 				net::entity_appeared::deserialize(appeared.serialize());
 			net::entity_subtitle_changed changed;
-			changed.object_id = fixed_guid;
+			changed.object_id = fixed_ucid;
 			changed.slot = static_cast<std::uint8_t>(net::subtitle_slot::entity);
 			changed.line = lines[0];
 			const net::message changed_packed = changed.serialize();
@@ -532,10 +532,10 @@ namespace hb::server::scripts
 				const nlohmann::json loaded = nlohmann::json::parse(calls_state);
 				const bool primed = fixed->load_state(loaded) && shared->load_state(loaded);
 				world.instances.push_back({.entry = &entity_entry,
-				                           .key = {.durable_id = fixed_guid, .persisted = true},
+				                           .key = {.durable_id = fixed_ucid, .persisted = true},
 				                           .instance = std::move(fixed)});
 				world.instances.push_back({.entry = &random_entry,
-				                           .key = {.durable_id = random_guid, .persisted = false},
+				                           .key = {.durable_id = random_ucid, .persisted = false},
 				                           .instance = random_entry.create()});
 				world.instances.push_back(
 					{.entry = &world_entry, .key = {.durable_id = 0, .persisted = true}, .instance = std::move(shared)});
@@ -552,13 +552,13 @@ namespace hb::server::scripts
 			{
 				script_state_store store;
 				store.open(state_folder, entries);
-				const nlohmann::json* fixed_saved = store.saved_state(entity_entry, fixed_guid);
+				const nlohmann::json* fixed_saved = store.saved_state(entity_entry, fixed_ucid);
 				const nlohmann::json* shared_saved = store.saved_state(world_entry, 0);
 				std::unique_ptr<script> reborn = entity_entry.create();
 				const bool loads = fixed_saved != nullptr && reborn->load_state(*fixed_saved);
 				check(loads && reborn->save_state() == nlohmann::json::parse(calls_state) && shared_saved != nullptr &&
 				          *shared_saved == nlohmann::json::parse(calls_state) &&
-				          store.saved_state(random_entry, random_guid) == nullptr,
+				          store.saved_state(random_entry, random_ucid) == nullptr,
 				      "script state: save, reboot and load_state round-trips an instance's state and the shared state");
 			}
 			{
@@ -566,7 +566,7 @@ namespace hb::server::scripts
 				captured.clear();
 				script_state_store store;
 				store.open(state_folder, entries);
-				check(store.saved_state(entity_entry, fixed_guid) == nullptr && captured.count("is broken") == 1,
+				check(store.saved_state(entity_entry, fixed_ucid) == nullptr && captured.count("is broken") == 1,
 				      "script state: a broken state file logs one line and its instances start fresh");
 			}
 
@@ -591,7 +591,7 @@ namespace hb::server::scripts
 				const std::filesystem::path modifier_folder = folder / "modifier_state";
 				std::filesystem::create_directories(modifier_folder);
 				write_test_file(modifier_folder / "entity_modifier_state_modifier.state.json",
-				                std::format("{{ \"instances\": {{ \"{}\": {{}} }} }}", fixed_guid));
+				                std::format("{{ \"instances\": {{ \"{}\": {{}} }} }}", fixed_ucid));
 				write_test_file(modifier_folder / "entity_modifier_ripped_out.state.json", "{ \"instances\": {} }");
 				captured.clear();
 				script_state_store store;
@@ -600,15 +600,15 @@ namespace hb::server::scripts
 				                                 captured.count("") == 0;
 				host.set_state_source(&store);
 				npc resumed;
-				resumed.entity.set_id(fixed_guid);
+				resumed.entity.set_id(fixed_ucid);
 				resumed.creature_id = partial_creature_id;
 				host.build_creature(resumed, true);
 				npc plain;
-				plain.entity.set_id(random_guid);
+				plain.entity.set_id(random_ucid);
 				plain.creature_id = partial_creature_id;
 				host.build_creature(plain, true);
 				check(resumed.modifier == entity_modifier_id::probe_first && host.creature_table(resumed) != nullptr &&
-				          plain.modifier == entity_modifier_id{} && store.saved_modifier(random_guid) == std::nullopt &&
+				          plain.modifier == entity_modifier_id{} && store.saved_modifier(random_ucid) == std::nullopt &&
 				          orphan_gone_quietly,
 				      "script state: a resumed creature gets its saved modifier back, another comes back plain, and a "
 				      "state file owned by no script is deleted without a message");
@@ -616,25 +616,25 @@ namespace hb::server::scripts
 				// modifier_assigned: written about a second later, not at once and not only at the period.
 				fake_world world;
 				world.instances.push_back({.entry = modifier_entries.front(),
-				                           .key = {.durable_id = random_guid, .persisted = true},
+				                           .key = {.durable_id = random_ucid, .persisted = true},
 				                           .instance = modifier_entries.front()->create()});
 				store.set_walks(world.walks());
 				constexpr double start = 1000.0;
 				store.step(start, periodic_interval_seconds);
-				store.modifier_assigned(*modifier_entries.front(), random_guid);
+				store.modifier_assigned(*modifier_entries.front(), random_ucid);
 				store.step(start, periodic_interval_seconds);
 				store.step(start + debounce_short_of_due, periodic_interval_seconds);
 				store.drain();
 				const bool waited = read_text(modifier_folder / "entity_modifier_state_modifier.state.json")
-				                        .find(std::to_string(random_guid)) == std::string::npos;
+				                        .find(std::to_string(random_ucid)) == std::string::npos;
 				store.step(start + debounce_past_due, periodic_interval_seconds);
 				store.drain();
 				const std::string landed = read_text(modifier_folder / "entity_modifier_state_modifier.state.json");
-				check(waited && landed.find(std::to_string(random_guid)) != std::string::npos &&
-				          landed.find(std::to_string(fixed_guid)) == std::string::npos,
+				check(waited && landed.find(std::to_string(random_ucid)) != std::string::npos &&
+				          landed.find(std::to_string(fixed_ucid)) == std::string::npos,
 				      "script state: a modifier assignment is written about a second later, and a creature no longer in "
 				      "the world is dropped from the file");
-				check(store.saved_modifier(fixed_guid) == std::nullopt,
+				check(store.saved_modifier(fixed_ucid) == std::nullopt,
 				      "script state: the first write also drops what was read for a creature that no longer exists");
 				host.set_state_source(nullptr);
 			}
@@ -648,18 +648,18 @@ namespace hb::server::scripts
 				const std::filesystem::path empty_folder = folder / "empty_modifier_state";
 				std::filesystem::create_directories(empty_folder);
 				const std::filesystem::path emptied = empty_folder / "entity_modifier_empty_modifier.state.json";
-				write_test_file(emptied, std::format("{{ \"instances\": {{ \"{}\": {{}} }} }}", fixed_guid));
+				write_test_file(emptied, std::format("{{ \"instances\": {{ \"{}\": {{}} }} }}", fixed_ucid));
 				captured.clear();
 				script_state_store store;
 				store.open(empty_folder, only);
-				const bool read_back = store.saved_modifier(fixed_guid).has_value();
+				const bool read_back = store.saved_modifier(fixed_ucid).has_value();
 				fake_world nobody;
 				store.set_walks(nobody.walks());
 				store.save_and_drain();
 				const bool deleted = !std::filesystem::exists(emptied);
 				const bool silent = captured.count("") == 0;
 				const bool again_writes_nothing = store.serialize() == 0 && !std::filesystem::exists(emptied);
-				check(read_back && deleted && silent && again_writes_nothing && store.saved_modifier(fixed_guid) == std::nullopt,
+				check(read_back && deleted && silent && again_writes_nothing && store.saved_modifier(fixed_ucid) == std::nullopt,
 				      "script state: a modifier file with no live creature left is deleted at the first write, with no "
 				      "message, and the stem is not written again");
 			}

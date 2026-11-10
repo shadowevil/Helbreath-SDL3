@@ -11,6 +11,7 @@
 #include <array>
 #include <charconv>
 #include <cstdint>
+#include <cstdlib>
 #include <optional>
 #include <string_view>
 #include <system_error>
@@ -202,6 +203,50 @@ namespace hb::server
 		return static_cast<int>(ids.size());
 	}
 
+	int world_runtime::kill_creatures_near(std::int64_t character_id, int radius_tiles)
+	{
+		client_session* killer = find_session_by_character(character_id);
+		if (killer == nullptr || radius_tiles < 1)
+		{
+			return 0;
+		}
+		struct in_reach
+		{
+			std::uint32_t id = 0;
+			int distance = 0;
+		};
+		std::vector<in_reach> found;
+		for (const npc& subject : m_npcs)
+		{
+			if (subject.dead || subject.is_summon() || subject.map_id != killer->map_id || refuses_harm(subject))
+			{
+				continue;
+			}
+			const int distance = std::max(std::abs(subject.entity.tile_x() - killer->entity.tile_x()),
+			                              std::abs(subject.entity.tile_y() - killer->entity.tile_y()));
+			if (distance <= radius_tiles)
+			{
+				found.push_back({subject.entity.id(), distance});
+			}
+		}
+		// After the walk: a kill's hooks can grow the list it reads. Each is looked up again by id.
+		int killed = 0;
+		for (const in_reach& entry : found)
+		{
+			npc* victim = find_npc(entry.id);
+			if (victim == nullptr || victim->dead)
+			{
+				continue;
+			}
+			const int remaining = victim->current_hp;
+			const health_outcome outcome =
+				apply_health_delta(*victim, -remaining, struck_by(*killer), nullptr, m_now_seconds, damage_delivery::other);
+			killed += outcome.killed ? 1 : 0;
+		}
+		log::info("world control: character {} killed {} creature(s) within {} tile(s)", character_id, killed, radius_tiles);
+		return killed;
+	}
+
 	bool world_runtime::set_spawn_rate(double percent)
 	{
 		if (!(percent > 0.0))
@@ -242,8 +287,10 @@ namespace hb::server
 			return 0;
 		}
 		write_unit unit = atomic_unit(unit_world_control_grant);
+		const bag_mark before = mark_bag(*session); // HB-0845: a refused grant leaves the bag
 		const std::int64_t granted = grant_gold(*session, amount, gold_source::granted, unit);
 		ledger_mint(unit, bag_of(character_id), m_items.gold_item_id(), granted, ledger_source::gm_command); // HB-0887
+		undo_bag_on_refusal(unit, *session, before);
 		enqueue_player_unit(session->character_id, std::move(unit));
 		send_inventory_snapshot(*session);
 		return granted;
@@ -322,7 +369,7 @@ namespace hb::server
 
 	world_runtime::command_intake world_runtime::command_intake_of(const client_session& session,
 	                                                               const item_definition& def, int quantity,
-	                                                               bool overfill) const
+	                                                               bool overfill, int affix_id) const
 	{
 		using hb::shared::game::item_type;
 		command_intake intake;
@@ -357,6 +404,16 @@ namespace hb::server
 		const int rows_wanted = cap > 1 ? (rest + cap - 1) / cap : rest;
 		intake.new_rows = std::min(rows_wanted, free_slots);
 		intake.minted = std::min(rest, intake.new_rows * std::max(cap, 1));
+		// HB-0843: an owned uniqueness group caps the grant, --force included (it lifts the bag limit only). A grouped
+		// type never stacks, so one row is one copy.
+		const int unique_room = owned_unique_room(session, def, affix_id);
+		if (unique_room < intake.minted)
+		{
+			log::info("world: a grant of {}x '{}' to character {} is capped at {} by a unique group", quantity,
+			          def.item_name, session.character_id, unique_room);
+			intake.minted = unique_room;
+			intake.new_rows = std::min(intake.new_rows, unique_room);
+		}
 		return intake;
 	}
 
@@ -380,13 +437,14 @@ namespace hb::server
 		}
 		else
 		{
-			const command_intake intake = command_intake_of(*session, *def, quantity, overfill);
+			const command_intake intake = command_intake_of(*session, *def, quantity, overfill, hb::shared::game::no_affix);
 			if (intake.topped_up + intake.minted <= 0)
 			{
 				return 0;
 			}
 			write_unit unit = atomic_unit(unit_world_control_grant);
 			const hb::shared::util::unix_seconds now = hb::shared::util::now_unix_seconds();
+			const bag_mark marked = mark_bag(*session); // HB-0845: a refused grant leaves the bag
 			if (intake.topped_up > 0)
 			{
 				granted = grant_item(*session, *def, intake.topped_up, def->max_durability, m_item_ids, now, unit,
@@ -396,6 +454,7 @@ namespace hb::server
 			granted += mint_item_rows(*session, *def, intake.minted, intake.new_rows, def->max_durability, m_item_ids,
 			                          now, unit, item_origin::granted, false, 0, std::nullopt, identity);
 			ledger_mint(unit, bag_of(character_id), item_id, granted, ledger_source::gm_command); // HB-0887
+			undo_bag_on_refusal(unit, *session, marked);
 			enqueue_player_unit(session->character_id, std::move(unit));
 			send_inventory_snapshot(*session);
 		}
@@ -417,13 +476,15 @@ namespace hb::server
 		}
 		const std::unordered_map<std::uint64_t, std::int64_t> before = row_quantities(session->inventory, item_id);
 		const std::unordered_map<std::uint64_t, std::uint32_t> before_uiids = row_uiids(session->inventory, item_id);
-		const command_intake intake = command_intake_of(*session, *def, quantity, overfill);
+		const command_intake intake =
+			command_intake_of(*session, *def, quantity, overfill, grant.affix != nullptr ? grant.affix->id : hb::shared::game::no_affix);
 		if (intake.minted <= 0)
 		{
 			return 0;
 		}
 		write_unit unit = atomic_unit(unit_world_control_grant);
 		const hb::shared::util::unix_seconds now = hb::shared::util::now_unix_seconds();
+		const bag_mark marked = mark_bag(*session); // HB-0845: a refused grant leaves the bag
 		constexpr int one_copy = 1;
 		int granted = 0;
 		for (int copy = 0; copy < intake.minted; ++copy)
@@ -433,6 +494,15 @@ namespace hb::server
 				grant.store != nullptr ? roll_affix_from(*grant.store, *def)
 				: grant.affix != nullptr ? std::optional(hb::shared::game::item_affix_roll{.affix_id = grant.affix->id})
 				                         : std::nullopt;
+			// HB-0843: each copy against the groups its own affix reaches (a rolled one is known only now); the copies
+			// already minted are held, so they count
+			if (const std::optional<int> group =
+			        owned_limit_breach(*session, *def, roll.has_value() ? roll->affix_id : 0, one_copy))
+			{
+				log::info("world: an affixed grant of '{}' to character {} stops at {} - past unique group {}",
+				          def->item_name, character_id, granted, *group);
+				break;
+			}
 			const std::optional<item_affix_copy> affix =
 				roll.has_value() ? std::optional<item_affix_copy>(affix_copy_of(*def, *roll)) : std::nullopt;
 			const int minted = mint_item_rows(*session, *def, one_copy, one_copy, fresh_durability(*def, roll), m_item_ids,
@@ -443,6 +513,7 @@ namespace hb::server
 			}
 			granted += minted;
 		}
+		undo_bag_on_refusal(unit, *session, marked);
 		enqueue_player_unit(session->character_id, std::move(unit));
 		send_inventory_snapshot(*session);
 		collect_row_changes(before, before_uiids, session->inventory, item_id, rows);
@@ -468,6 +539,7 @@ namespace hb::server
 		const std::unordered_map<std::uint64_t, std::int64_t> before = row_quantities(session->inventory, item_id);
 		const std::unordered_map<std::uint64_t, std::uint32_t> before_uiids = row_uiids(session->inventory, item_id);
 		write_unit unit = atomic_unit(unit_item_remove);
+		const bag_mark marked = mark_bag(*session); // HB-0845: a refused removal gives the rows back
 		std::int64_t removed = 0;
 		bool worn_left = false;
 		if (static_cast<item_type>(def->item_type) == item_type::currency)
@@ -522,6 +594,7 @@ namespace hb::server
 		{
 			return 0;
 		}
+		undo_bag_on_refusal(unit, *session, marked);
 		enqueue_player_unit(session->character_id, std::move(unit));
 		send_inventory_snapshot(*session);
 		if (worn_left)

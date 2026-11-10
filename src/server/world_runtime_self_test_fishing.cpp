@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "fishing_rules.h"
 #include "persistence_player.h"
@@ -29,13 +30,13 @@ namespace hb::server
 	namespace
 	{
 		// Fixture ids, grepped unused across src/server and src/shared on 2026-10-22.
-		constexpr int rod_item_id = 990'715;
-		constexpr std::uint64_t rod_row_id = 990'715;
-		constexpr std::uint64_t pole_row_id = 990'716; // a rod of no profession: not a fishing rod
-		constexpr int pole_item_id = 990'716;
-		constexpr int cheap_fish_id = 990'717;
-		constexpr int middle_fish_id = 990'718;
-		constexpr int dear_fish_id = 990'719;
+		constexpr int rod_item_id = self_test_ids::fishing_rod_item_id;
+		constexpr std::uint64_t rod_row_id = self_test_ids::fishing_rod_item_id;
+		constexpr std::uint64_t pole_row_id = self_test_ids::fishing_pole_row_id; // a rod of no profession: not a fishing rod
+		constexpr int pole_item_id = self_test_ids::fishing_pole_row_id;
+		constexpr int cheap_fish_id = self_test_ids::fishing_cheap_fish_id;
+		constexpr int middle_fish_id = self_test_ids::fishing_middle_fish_id;
+		constexpr int dear_fish_id = self_test_ids::fishing_dear_fish_id;
 		constexpr int cheap_value = 200;  // the 1999 Crucian Carp
 		constexpr int middle_value = 1200; // the 1999 Red Carp
 		constexpr int dear_value = 3000;  // the 1999 Gold Carp
@@ -43,11 +44,11 @@ namespace hb::server
 		// Seeded raw fish (migration 0128), both stacking to 25: the loop runs on real items.
 		constexpr int crucian_carp_item_id = 137;
 		constexpr int golden_carp_item_id = 141;
-		constexpr std::uint64_t golden_stack_row_id = 990'720;
+		constexpr std::uint64_t golden_stack_row_id = self_test_ids::fishing_golden_stack_row_id;
 		constexpr int exploit_casts = 40; // both fish equally weighted: every one rolling golden is 2^-40
 		constexpr std::uint16_t seq_max = 0xFFFF;
 		constexpr std::uint32_t unknown_owner_id = 0x7F00071F; // a player the viewer does not know
-		constexpr int busy_npc_guid = 1;
+		constexpr int busy_npc_ucid = 1;
 		constexpr double almost_bite = 1.99; // three chance ticks (0.5, 1.0, 1.5 s) and before any first bite
 		constexpr int ticks_before_bite = 3;
 		constexpr double near_cap = 98.9;
@@ -289,19 +290,13 @@ namespace hb::server
 			rig.items.self_test_define(fish);
 		}
 		const gameobject_catalog served = maps.gameobjects();
-		const auto install_table = [&maps, &served](const std::vector<drop_entry>& entries)
+		const auto install_table = [&maps, &served](const std::vector<drop_list_entry>& entries)
 		{
 			gameobject_catalog with_table = served;
-			drop_table table;
-			table.weighted = entries;
-			for (const drop_entry& entry : entries)
-			{
-				table.total_weight += entry.weight;
-			}
-			with_table.self_test_define_drop_table(fishing::catch_table_id, table);
+			with_table.self_test_define_drop_table(fishing::catch_table_id, entries);
 			static_cast<void>(maps.replace_gameobjects(with_table));
 		};
-		const auto entry_of = [](int item_id) { return drop_entry{.item_id = item_id, .weight = 1, .qty_min = 1, .qty_max = 1}; };
+		const auto entry_of = [](int item_id) { return drop_list_entry{.item_id = item_id, .chance = drop_chance_scale, .qty_min = 1, .qty_max = 1}; };
 		install_table({entry_of(cheap_fish_id), entry_of(middle_fish_id), entry_of(dear_fish_id)});
 		check(sim.fishing_difficulty_of(cheap_fish_id) == 0 &&
 		          sim.fishing_difficulty_of(middle_fish_id) == middle_difficulty &&
@@ -741,10 +736,10 @@ namespace hb::server
 		cast();
 		const bool station_dropped = mark_of(player) == mark && !player.fishing.has_value();
 		player.station_locked = false;
-		player.talk_npc_guid = busy_npc_guid;
+		player.talk_npc_ucid = busy_npc_ucid;
 		cast();
 		const bool npc_dropped = mark_of(player) == mark && !player.fishing.has_value();
-		player.talk_npc_guid = 0;
+		player.talk_npc_ucid = 0;
 		check(station_dropped && npc_dropped,
 		      "fishing: a cast with a station or an NPC conversation open is dropped without a word");
 		cast_at(rod_row_id, water->stand.x, water->stand.y); // refused: land
@@ -756,10 +751,10 @@ namespace hb::server
 		      "fishing: a refused cast starts the flood guard too");
 		// A window opening AFTER the cast reels the line in: on the tick, and at a strike.
 		cast();
-		player.talk_npc_guid = busy_npc_guid;
+		player.talk_npc_ucid = busy_npc_ucid;
 		mark = mark_of(player);
 		sim.step_fishing(clock);
-		player.talk_npc_guid = 0;
+		player.talk_npc_ucid = 0;
 		const bool talk_reeled = ended_as(states_since(player, mark), net::fishing_line_state::cancelled,
 		                                  net::fishing_end_reason::interrupted);
 		cast();
@@ -800,7 +795,7 @@ namespace hb::server
 		          !player.fishing.has_value(),
 		      "fishing: the player's cancel reels in as cancelled/none");
 		// HB-0815: a cast ends a herb pick in hand, as a pick start reels a line in.
-		constexpr std::uint32_t picked_plant_id = 990'818; // no plant needs to exist: only the pick's end is read
+		constexpr std::uint32_t picked_plant_id = self_test_ids::fishing_picked_plant_id; // no plant needs to exist: only the pick's end is read
 		player.herb_gather = client_session::herb_gather_job{
 			.object_id = picked_plant_id, .map_id = player.map_id, .finishes_at_seconds = clock, .direction = 0};
 		mark = mark_of(player);
@@ -919,9 +914,28 @@ namespace hb::server
 			                    });
 		check(fish_row_ids.size() == static_cast<std::size_t>(catches_in_a_row) && row_ids_unique && row_ids_minted &&
 		          one_insert_each,
-		      std::format("fishing: {} catches in a row mint {} distinct guids from the shared allocator, each queued "
+		      std::format("fishing: {} catches in a row mint {} distinct row ids from the shared allocator, each queued "
 		                  "as one atomic unit with its player_items insert",
 		                  catches_in_a_row, fish_row_ids.size()));
+
+		// 12. HB-0845: a refused catch leaves the bag - its row never landed, so memory matches the database
+		{
+			const std::vector<write_unit> landed = catch_units();
+			const bool has_last = !landed.empty() && static_cast<bool>(landed.back().on_refused) && !fish_row_ids.empty();
+			const std::uint64_t refused_row = has_last ? fish_row_ids.back() : 0;
+			if (has_last)
+			{
+				sim.undo_ledger_postings(landed.back().ledger); // the worker's hook, then the unit's own handler
+				landed.back().on_refused();
+			}
+			const bool gone = std::ranges::none_of(player.inventory, [refused_row](const net::inventory_item& item)
+			                                       { return item.id == refused_row; });
+			const bool others_kept = std::ranges::count_if(player.inventory, [](const net::inventory_item& item)
+			                                               { return item.item_id == static_cast<std::uint32_t>(cheap_fish_id); }) ==
+			                         catches_in_a_row - 1;
+			check(has_last && gone && others_kept,
+			      "fishing (HB-0845): a refused catch's row leaves the bag; the catches that landed stay");
+		}
 
 		static_cast<void>(maps.replace_gameobjects(served));
 		return check.ok();

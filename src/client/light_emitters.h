@@ -16,7 +16,8 @@ namespace hb::client::light_emitters
 
 	// Data-driven fixture lights (data/light_emitters.json, plans/completed/tile_lighting.md sect. 3). An entry is keyed by
 	// an object display id ("object_id"), a ground-tile id on every map ("tile_id"), or one spot on one map ("map" +
-	// "tile_x"/"tile_y"); the map spot wins over a tile light at its cell. Radii are authored in TILES.
+	// "tile_x"/"tile_y"); the map spot wins over a tile light at its cell. The pool radii are authored in TILES;
+	// `halo_radius` is in world px.
 
 	// A flame's default colour, warm enough to out-argue the moon's blue floor; pulled a quarter back to
 	// neutral once the beam tier concentrated it (user 2026-07-29: "the tint is a bit much now").
@@ -67,8 +68,8 @@ namespace hb::client::light_emitters
 		float cone_facing_degrees = 90.0f;
 		float cone_softness = 0.45f;
 
-		// THE HALO around the source, apart from the ground pool: zero radius takes the built-in size, and an
-		// unauthored tint follows `tint`.
+		// THE HALO around the source, apart from the ground pool: `halo_radius` is in world px (not tiles); zero takes
+		// the built-in 46 px, and an unauthored tint follows `tint`.
 		float halo_radius = 0.0f;
 		bool halo_tint_authored = false;
 		color halo_tint = flame_tint_default;

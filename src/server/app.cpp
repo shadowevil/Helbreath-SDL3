@@ -20,6 +20,7 @@
 #include "shared/db/connection.h"
 #include "shared/db/database.h"
 #include "shared/db/schemas.h"
+#include "shared/game/loc_reference.h"
 #include "shared/game/rich_text_parse.h"
 #include "shared/game/spawn.h"
 #include "shared/net/cache_service.h"
@@ -260,7 +261,7 @@ namespace hb::server
 			check(map_service::self_test_object_footprints(),
 			      "object footprints: apply, overlap, removal, the cache blob and the boot refusal");
 			check(drop_table_catalog::self_test_roll(),
-			      "drop tables: always-only, weighted-only, mixed, rolls > 1, qty bounds, unknown id and NULL");
+			      "drop tables: the 1.0 entry, the 1.0 pool, rarest first, all failing, qty bounds, unknown id and NULL");
 			check(drop_list_catalog::self_test_roll(),
 			      "drop lists: rarest-first order, value tie break, first success stops, all-fail empty, the 1.0 pool");
 			check(map_service::self_test_catalog_reload(),
@@ -436,6 +437,8 @@ namespace hb::server
 			check(item_service::self_test_effect_slots(), "item effect slots: the trigger picks the slot");
 			check(item_service::self_test_gold_item(), "gold item: found by data, never by a fixed id");
 			check(item_service::self_test_item_sets(), "item sets: a full set grants its bonus, shared pieces count twice");
+			check(item_service::self_test_unique_groups(), "unique groups: a copy's groups from type, slots and affix");
+			check(hb::shared::game::loc_reference::self_test(), "loc reference: the system letter's localized text");
 			// HB-0840: the rarest-first roll (1.0 pool last, mid ties by value multiplier), values and load faults.
 			check(self_test_affix_roll(), "item affixes: the rarest-first store roll and its 1.0 pool");
 			check(self_test_affix_columns(), "item affixes: the affix_id column a copy is stored by");
@@ -520,7 +523,7 @@ namespace hb::server
 			check(world_runtime::self_test_map_respawn(world, maps),
 			      "map respawn: a player's map respawns, an empty one does not, the boot window, the fresh-spawn window");
 			check(world_runtime::self_test_preload_duplicate(world, maps),
-			      "preload: a character still in the world is refused as already_in_game");
+			      "preload: one character per account, named in the refusal; a forced logout marks and holds (HB-0900)");
 			check(world_runtime::self_test_entry_recall(world, maps),
 			      "entry recall: a bad saved position is recalled home, a total failure refused (HB-0483)");
 			check(world_runtime::self_test_entry_recall_round_trip(world, maps),
@@ -544,6 +547,10 @@ namespace hb::server
 			      "spawn command: by id and name, plain and modified, never persisted, each refusal named");
 			check(world_runtime::self_test_item_commands(world, maps),
 			      "item commands: chat_value wire, /createitem limit and force, /removeitem over-ask, query gate, audit");
+			check(world_runtime::self_test_kill_command(world, maps),
+			      "kill command: a bare /kill refused, --radius kills credit the GM, players and invulnerable spared, bad radius refused");
+			check(world_runtime::self_test_bag_overflow(world, maps),
+			      "bag overflow: newest rows past the ceiling mailed in letters of five, uiids kept, a refusal returns them");
 			check(world_runtime::self_test_affix_paths(world, maps),
 			      "affix paths: Agile, Poisonous, copy prices, drop / pickup and sell / buy-back rolls, the wire");
 			check(world_runtime::self_test_dyes(world, maps),
@@ -557,11 +564,15 @@ namespace hb::server
 			check(world_runtime::self_test_god_mode(world, maps),
 			      "god mode: every damage path lands 0, no death, no prey/retaliation/summons/strike, chase dropped, off restores");
 			check(world_runtime::self_test_special_items_wire(),
-			      "special items wire: 0x0248 10 bytes, 26-byte effect row, glow, worn_glow, creature categories");
+			      "special items wire: 0x0248 10 bytes, 28-byte effect row, glow, worn_glow, creature categories");
 			check(world_runtime::self_test_special_items(world, maps),
 			      "special items: ability states, one-ability rule, half-health, chill, break, untouchable, Blood, bonuses, reach");
+			check(world_runtime::self_test_unique_groups_paths(world, maps),
+			      "unique groups: equip limit, GM obeys, pickup, GM grant, entry shed, letter home, refused take and unit");
 			check(world_runtime::self_test_mana_recovery(world, maps),
 			      "mana recovery: profile sums, the converting funnel and its live cap, recovery percent per pool");
+			check(world_runtime::self_test_stat_absorb(world, maps),
+			      "stat absorb: element absorb per kind under the cap, stacking, broken pieces; pendant stats past 200");
 			check(world_runtime::self_test_damage_dice(),
 			      "damage dice: hammer 3d7, giant sword 2d11+3, demon slayer 4d7+2, bell-shaped rolls, STR 72 x1.144");
 			check(world_runtime::self_test_creature_drops(world, maps),
@@ -594,6 +605,8 @@ namespace hb::server
 			      "item requirements: equip refusals, half-STR swing, auto-unequip to bag and feet, AGI bow bonus");
 			check(world_runtime::self_test_whispers(world, maps),
 			      "whispers: wire, delivery and echo, to_self, unknown name, text gates, presence, chat log queue");
+			check(world_runtime::self_test_chat_links(world, maps),
+			      "chat links: token, wire, forged link stripped, delivery record, scope, rate, frozen, offline, gone");
 			check(world_runtime::self_test_social(world, maps),
 			      "social: wire, add refusals, caps, remove, visibility per field, presence push, ignore filtering");
 			check(world_runtime::self_test_mail(world, maps),
@@ -610,6 +623,8 @@ namespace hb::server
 			check(world_runtime::self_test_provenance(world, maps),
 			      "item provenance: id kept through drop/pickup and sale/buy-back, mint provenance, the hand-off "
 			      "compare-and-swap, dupe quarantine and flags, one-copy repair, deleted holder, destruction, entry check");
+			check(world_runtime::self_test_refusals(world, maps),
+			      "refusals: refused grants, gold, a removal, level gold and a craft leave memory equal to the database");
 			check(world_runtime::self_test_item_uiid(world, maps),
 			      "item uiid: the stack rule's guard, the sequences apart and their end, the boot sweep, S6 folding a type "
 			      "into the ledger, the wire's uiid fields");

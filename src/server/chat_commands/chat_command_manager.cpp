@@ -18,6 +18,9 @@ namespace hb::server::chat_commands
 		using hb::shared::game::chat_command_parameter_def;
 		using hb::shared::game::chat_value_kind;
 
+		// a parse notice is {parameter name key, the typed text}: only the text after the key is player input
+		constexpr std::size_t notice_echo_from = 1;
+
 		// the columns each read selects, and each column's position in it
 		struct command_columns
 		{
@@ -256,6 +259,11 @@ namespace hb::server::chat_commands
 			hb::shared::game::validate_chat_command(request.arguments, *command, role_level, resolved.args);
 		resolved.reply.code = parsed.code;
 		resolved.reply.arguments = std::move(parsed.notice_arguments);
+		// HB-0902: after the parameter's name key, a notice argument echoes what the player typed
+		for (std::size_t at = notice_echo_from; at < resolved.reply.arguments.size(); ++at)
+		{
+			resolved.reply.arguments[at] = plain_arg(resolved.reply.arguments[at]);
+		}
 		switch (parsed.code)
 		{
 		case chat_command_notice::ok:

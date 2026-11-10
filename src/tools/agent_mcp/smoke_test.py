@@ -366,7 +366,7 @@ class fake_bridge(threading.Thread):
         if cmd == "widgets":
             return {"id": rid, "ok": True, "result": {"ui_width": 853, "ui_height": 480, "widgets": [
                 {"id": "inventory.slot0", "kind": "slot", "label": "", "owner": "dialog:inventory", "x": 10, "y": 20,
-                 "w": 32, "h": 32, "enabled": True, "slot": 0, "item_id": 115, "quantity": 2},
+                 "w": 32, "h": 32, "enabled": True, "slot": 0, "item_id": 115, "quantity": 2, "aim": {"x": 14, "y": 26}},
                 {"id": "inventory.slot1", "kind": "slot", "label": "", "owner": "dialog:inventory", "x": 50, "y": 20,
                  "w": 32, "h": 32, "enabled": True, "slot": 1, "quantity": 0},
                 {"id": "inventory.slot30", "kind": "slot", "label": "", "owner": "dialog:inventory", "x": 50, "y": 900,
@@ -430,6 +430,8 @@ class fake_bridge(threading.Thread):
         if cmd == "set_god":
             on = bool((request.get("args") or {}).get("on"))
             return {"id": rid, "ok": True, "result": {"god": on, "flags_wanted": 3 if on else 1, "sent": True}}
+        if cmd == "close_window":
+            return {"id": rid, "ok": True, "result": {"closed": [(request.get("args") or {}).get("name")]}}
         if cmd == "set_staff_tags":
             return {"id": rid, "ok": True, "result": {"visible": bool((request.get("args") or {}).get("visible"))}}
         if cmd == "fishing_auto_strike":
@@ -468,7 +470,10 @@ class fake_bridge(threading.Thread):
                 "logical": [1, 2], "ui_width": 853, "output_size": [192, 108], "window_size": [192, 108],
                 "detail": {"player_tile": [5, 6], "bubble": {"active": False}, "illusion_masks_identity": False,
                            "tile_blocking": {"passable": True, "objects": [], "object_count": 0}},
-                "frame_times": {"window_frames": 600, "sections": {"render": {"p50_us": 900}}}}}
+                "frame_times": {"window_frames": 600, "sections": {"render": {"p50_us": 900}}},
+                "draw_stats": {"world_draws": 12, "ui_draws": 34}}}
+        if cmd in ("key", "mouse_move", "set_text"):
+            return {"id": rid, "ok": True, "result": {}}
         if cmd == "journal_config":
             return {"id": rid, "ok": True, "result": {
                 "channels": {"audio.sound": False, "client.warnings": True}, "capacity": 4096}}
@@ -762,9 +767,9 @@ stray = rpc("tools/call", {"name": "hb_journal_drain", "arguments": {"entity": 7
 check("hb_journal_drain refuses an unknown key", stray["result"].get("isError") is True
       and "entity" in stray["result"]["content"][0]["text"], stray)
 strict_batch = rpc("tools/call", {"name": "hb_batch", "arguments": {"steps": [
-    {"tool": "hb_ping", "arguments": {}}, {"tool": "hb_journal_drain", "arguments": {"limit": 5}}]}})
+    {"tool": "hb_ping", "arguments": {}}, {"tool": "hb_journal_drain", "arguments": {"count": 5}}]}})
 check("an unknown journal key in a batch is caught up front", strict_batch["result"].get("isError") is True
-      and "'limit' -> 'max'" in strict_batch["result"]["content"][0]["text"], strict_batch)
+      and "'count' -> 'max'" in strict_batch["result"]["content"][0]["text"], strict_batch)
 
 covered = rpc("tools/call", {"name": "hb_probe", "arguments": {"x": 99, "y": 2}})
 text = covered["result"]["content"][0]["text"]
@@ -877,6 +882,30 @@ for bad in ({}, {"visible": "no"}):
     refused_tags = rpc("tools/call", {"name": "hb_set_staff_tags", "arguments": bad})
     check("hb_set_staff_tags refuses {}".format(bad), refused_tags["result"].get("isError") is True, refused_tags)
 
+closed = rpc("tools/call", {"name": "hb_close_window", "arguments": {"name": "minimap"}})
+check("hb_close_window sends the name and reports what closed", [r for r in bridge.seen if r["cmd"] == "close_window"][-1]["args"] == {"name": "minimap"}
+      and "closed: minimap" in closed["result"]["content"][0]["text"], closed)
+refused_close = rpc("tools/call", {"name": "hb_close_window", "arguments": {}})
+check("hb_close_window refuses a missing name", refused_close["result"].get("isError") is True, refused_close)
+
+flat_batch = rpc("tools/call", {"name": "hb_batch", "arguments": {"steps": [{"tool": "hb_click", "x": 5, "y": 6}]}})
+check("hb_batch refuses flat step fields instead of clicking (0,0)", flat_batch["result"].get("isError") is True
+      and "arguments" in flat_batch["result"]["content"][0]["text"], flat_batch)
+
+seen_before = len(bridge.seen)
+drag = rpc("tools/call", {"name": "hb_drag_slot", "arguments": {"from": "inventory.slot0", "to_x": 300, "to_y": 200, "steps": 2}})
+drag_cmds = [(r["cmd"], r["args"].get("x"), r["args"].get("y")) for r in bridge.seen[seen_before:] if r["cmd"] in ("mouse_down", "mouse_move", "mouse_up")]
+check("hb_drag_slot presses on the aim point, moves in legs, releases at the drop",
+      drag_cmds == [("mouse_down", 14, 26), ("mouse_move", 157, 113), ("mouse_move", 300, 200), ("mouse_up", 300, 200)], drag_cmds)
+empty_drag = rpc("tools/call", {"name": "hb_drag_slot", "arguments": {"from": "inventory.slot1", "to_x": 1, "to_y": 1}})
+check("hb_drag_slot refuses an empty slot", empty_drag["result"].get("isError") is True, empty_drag)
+
+seen_before = len(bridge.seen)
+chat = rpc("tools/call", {"name": "hb_send_chat", "arguments": {"value": "/who", "open": True}})
+chat_cmds = [(r["cmd"], (r["args"] or {}).get("name") or (r["args"] or {}).get("value")) for r in bridge.seen[seen_before:] if r["cmd"] in ("key", "set_text")]
+check("hb_send_chat opens, clears and types, then submits", chat_cmds == [("key", "enter"), ("set_text", "/who"), ("key", "enter")], chat_cmds)
+check("hb_send_chat clears far more than the default", [r for r in bridge.seen[seen_before:] if r["cmd"] == "set_text"][-1]["args"].get("clear", 0) >= 256, chat)
+
 auto = rpc("tools/call", {"name": "hb_fishing_auto_strike", "arguments": {"on": "pull", "delay_ms": 120}})
 auto_wire = [r for r in bridge.seen if r["cmd"] == "fishing_auto_strike"][-1]["args"]
 check("hb_fishing_auto_strike sends {on, delay_ms} and reports them", auto_wire == {"on": "pull", "delay_ms": 120}
@@ -977,6 +1006,37 @@ check("hb_widgets shows an item slot, an empty slot, a hidden slot, a slider and
       "slot 0 item #115 x2" in text and "slot 1 empty" in text
       and "[HIDDEN - scrolled out of view" in text and "track (100,64 120x4) thumb (196,60 8x12)" in text
       and "options [English | Deutsch] selected 0" in text, text)
+flow_schema = next(t for t in agent_mcp.TOOLS if t["name"] == "hb_flow")["inputSchema"]["properties"]["flow"]["description"]
+from hb_driver import mcp_flows  # noqa: E402
+check("hb_flow's schema lists every valid flow (HB-0696)", all(name in flow_schema for name in mcp_flows.flow_names),
+      flow_schema)
+by_prefix = rpc("tools/call", {"name": "hb_widgets", "arguments": {"prefix": "inventory.slot3"}})
+text = by_prefix["result"]["content"][0]["text"]
+check("hb_widgets prefix keeps only matching ids and says it filtered (HB-0693)",
+      "inventory.slot30" in text and "inventory.slot0" not in text and "filtered from" in text, text)
+by_screen = rpc("tools/call", {"name": "hb_widgets", "arguments": {"screen": "nosuchscreen"}})
+check("hb_widgets screen filter with no match lists none",
+      "0 widget(s)" in by_screen["result"]["content"][0]["text"], by_screen)
+terse = rpc("tools/call", {"name": "hb_batch", "arguments": {"terse": True, "steps": [
+    {"tool": "hb_widgets", "arguments": {}},
+    {"tool": "hb_widgets", "arguments": {"prefix": "inventory.slot0"}, "return": True}]}})
+text = terse["result"]["content"][0]["text"]
+check("hb_batch terse drops step output unless the step says return:true (HB-0694)",
+      "step 0 [hb_widgets]: ok" in text and "slot 1 empty" not in text and "inventory.slot0" in text
+      and "batch complete: 2 step(s)" in text, text)
+for spelling in ("Enter", "Return", "ESC", "F5"):
+    rpc("tools/call", {"name": "hb_key", "arguments": {"name": spelling}})
+sent_keys = [r["args"]["name"] for r in bridge.seen if r["cmd"] == "key"][-4:]
+check("hb_key maps Enter/Return/ESC to the client's names and passes F-keys (HB-0696)",
+      sent_keys == ["enter", "enter", "escape", "f5"], sent_keys)
+rpc("tools/call", {"name": "hb_journal_drain", "arguments": {"limit": 7}})
+check("hb_journal_drain accepts limit as max (HB-0696)",
+      [r for r in bridge.seen if r["cmd"] == "journal_query"][-1]["args"].get("max") == 7)
+probe_plain = rpc("tools/call", {"name": "hb_probe", "arguments": {"x": 1, "y": 2}})
+probe_stats = rpc("tools/call", {"name": "hb_probe", "arguments": {"x": 1, "y": 2, "draw_stats": True}})
+check("hb_probe drops draw_stats unless asked (HB-0698)",
+      "draw_stats" not in probe_plain["result"]["content"][0]["text"]
+      and "draw_stats" in probe_stats["result"]["content"][0]["text"])
 scrolled = rpc("tools/call", {"name": "hb_click_widget", "arguments": {"id": "inventory.slot30"}})
 text = scrolled["result"]["content"][0]["text"]
 check("clicking a scrolled-out widget is refused with a scroll hint", scrolled["result"].get("isError") is True
@@ -1037,6 +1097,13 @@ check("hb_cast_at arms the spell, clicks the entity's window point and reports t
       and "spell_hit" in text and "spell book was opened for the arm and closed again" in text, text)
 check("the book is closed again afterwards (it would cover the aim point)", not bridge.book_open)
 check("a client without armed_spell is said to be judged by the journal only", "reports no armed spell" in text, text)
+named_cast = rpc("tools/call", {"name": "hb_cast_at", "arguments": {"name": "Gandalf", "spell": "heal"}})
+check("hb_cast_at resolves a target by name at call time (HB-0706)",
+      not named_cast["result"].get("isError") and "#19" in named_cast["result"]["content"][0]["text"], named_cast)
+stale_cast = rpc("tools/call", {"name": "hb_cast_at", "arguments": {"object_id": 9999, "spell": "heal"}})
+text = stale_cast["result"]["content"][0]["text"]
+check("hb_cast_at on an unknown id names the stale-id cause and the nearest names (HB-0706)",
+      stale_cast["result"].get("isError") is True and "go stale" in text and "gandalf" in text, text)
 bridge.cast_outcome = "refused"
 refused_cast = rpc("tools/call", {"name": "hb_cast_at", "arguments": {"object_id": 19, "spell": "Heal"}})
 text = refused_cast["result"]["content"][0]["text"]
@@ -1104,6 +1171,45 @@ for bad_burst, why in (({"burst": 99}, "99 frames"), ({"burst": 0}, "0 frames"),
 check("pick_burst_images: all when few, first/last/even when many",
       agent_mcp.pick_burst_images(3) == [0, 1, 2] and agent_mcp.pick_burst_images(4) == [0, 1, 2, 3]
       and agent_mcp.pick_burst_images(30) == [0, 10, 19, 29] and agent_mcp.pick_burst_images(5, 1) == [0])
+
+
+print("  -- HB-0718 tooling passes --")
+section_probe = rpc("tools/call", {"name": "hb_probe", "arguments": {"x": 1, "y": 2, "sections": ["render", "nope"]}})
+section_text = section_probe["result"]["content"][0]["text"]
+check("hb_probe sections implies frame_times, keeps only the named sections and lists unknown ones",
+      '"render"' in section_text and "frame_times_unknown_sections" in section_text and "nope" in section_text, section_text)
+none_probe = rpc("tools/call", {"name": "hb_probe", "arguments": {"x": 1, "y": 2, "sections": ["other"]}})
+check("hb_probe sections drops the sections that were not asked for", '"render"' not in none_probe["result"]["content"][0]["text"].split("frame_times_unknown")[0].split('"sections"')[-1],
+      none_probe)
+check("a walk wait that times out cancels the walk by default", "walk cancelled at (5,6)" in timed["result"]["content"][0]["text"], timed)
+kept = rpc("tools/call", {"name": "hb_walk_to", "arguments": {"x": 88, "y": 5, "wait": True, "timeout_ms": 500, "cancel_on_timeout": False}})
+check("cancel_on_timeout:false leaves the walk running", "cancelled" not in kept["result"]["content"][0]["text"], kept)
+mixed = {"events": [{"channel": "visual.damage", "type": "damage_number"},
+                    {"channel": "net.packet", "type": "packet_in", "data": {"message": "attack_event"}},
+                    {"channel": "net.packet", "type": "packet_in", "data": {"message": "motion_notice"}}], "raw": 3}
+check("combat keeps damage numbers and combat packets only", [e["type"] for e in agent_mcp.thin_to_combat(mixed)["events"]]
+      == ["damage_number", "packet_in"] and len(agent_mcp.thin_to_combat(mixed)["events"]) == 2, mixed)
+reuse_dir = os.path.join(SHOT_DIR, "reuse_probe")
+os.makedirs(reuse_dir, exist_ok=True)
+open(os.path.join(reuse_dir, "b_01.png"), "wb").close()
+check("burst_paths numbers around existing files, and reuses them when asked to replace",
+      agent_mcp.burst_paths(os.path.join(reuse_dir, "b.png"), 2)[0].endswith("b_01_1.png")
+      and agent_mcp.burst_paths(os.path.join(reuse_dir, "b.png"), 2, replace=True)[0].endswith("b_01.png"), reuse_dir)
+report = agent_mcp.cap_owner_report(SHOT_DIR)
+check("the cap refusal names who holds the bytes (subfolders and loose files)",
+      "Who holds it:" in report and "reuse_probe/" in report and "(loose files)" in report, report)
+shutil.rmtree(reuse_dir, ignore_errors=True)
+attempts = []
+
+
+def flaky():
+    attempts.append(1)
+    if len(attempts) < 3:
+        raise PermissionError("held")
+    return "ok"
+
+
+check("retry_io retries a held file and then succeeds", agent_mcp.retry_io(flaky) == "ok" and len(attempts) == 3, attempts)
 
 
 class stub_bridge:
@@ -1177,8 +1283,9 @@ for bad in ({"x": 1, "y": 2, "button": "fourth"}, {"x": 1, "y": 2, "right": True
 print("  -- hb_clients --")
 dup = rpc("tools/call", {"name": "hb_clients", "arguments": {"action": "register", "port": PORT, "client": "twin"}})
 text = dup["result"]["content"][0]["text"]
-check("registering a second handle on a held port names the holder", dup["result"].get("isError") is True
-      and "already held by handle 'c1'" in text, text)
+check("registering a second handle on a held port returns the held handle as success (HB-0695)",
+      not dup["result"].get("isError") and "already registered as 'c1'" in text and "twin" not in text.split("\n")[0],
+      text)
 
 ghost = rpc("tools/call", {"name": "hb_clients", "arguments": {"action": "register", "port": PORT + 6, "client": "ghost"}})
 check("registering a silent port says when it would be dropped",

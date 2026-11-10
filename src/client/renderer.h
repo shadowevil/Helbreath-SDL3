@@ -458,6 +458,12 @@ namespace hb::client
 		[[nodiscard]] virtual bool begin_occluder_stamp() = 0;
 		virtual void end_occluder_stamp() = 0;
 
+		// HB-0743: the player mask, read by the grass inside a live see-through bubble: red where the art in front was
+		// really faded, green on the local player's body, blue on every other body. Opens only while the bubble is available and faded in; draw
+		// into it only on true, end is always safe.
+		[[nodiscard]] virtual bool begin_player_mask() = 0;
+		virtual void end_player_mask() = 0;
+
 		// Wraps ONE whole silhouette draw into a stamp: each pixel takes the row of the tile column under it,
 		// looked up by x, so the art is never cut. False = stamp the single row as before.
 		[[nodiscard]] virtual bool begin_column_depth(const column_depth_rows& columns) = 0;
@@ -505,7 +511,9 @@ namespace hb::client
 		// end_water. False = nothing opened; draw nothing into it and skip end_water.
 		[[nodiscard]] virtual bool begin_water_mask() = 0;
 		// Draws one baked chunk into the open mask, replacing what is there: its alpha is data (room), not opacity.
-		virtual void draw_water_chunk(const texture& chunk, int dest_x, int dest_y) = 0;
+		// Only its top-left visible_width x visible_height px are drawn (a map-edge chunk is cropped to the map).
+		virtual void draw_water_chunk(const texture& chunk, int dest_x, int dest_y, int visible_width,
+		                              int visible_height) = 0;
 		// Closes the mask and runs the pass over the world layer drawn so far, back on the world layer.
 		virtual void end_water(const water_pass& pass) = 0;
 		// HB-0721: inside the world layer, before begin_water_mask: draws now go to the fish layer (world layer size,

@@ -151,6 +151,7 @@ namespace hb::server
 		m_statistics.set_sessions_kept(config.statistics.sessions_kept); // HB-0794: the boot value, not only a reload's
 		m_ledger_enforce = config.ledger_enforce; // HB-0887
 		m_ledger_audit_minutes = config.ledger_audit_minutes; // HB-0889
+		m_economy_pause_seconds = config.economy_pause_seconds; // HB-0845
 		// HB-0887: a refused unit's postings leave the mirror; set before the first pump applies a completion
 		world_runtime* const ledger_owner = this;
 		m_persistence.set_ledger_refusal([ledger_owner](const std::vector<ledger_delta>& postings)
@@ -351,10 +352,10 @@ namespace hb::server
 		for (const scripts::script_text_layer::line_change& change : m_script_text.take_line_changes())
 		{
 			net::entity_subtitle_changed message;
-			message.object_id = change.creature_guid;
+			message.object_id = change.creature_ucid;
 			message.slot = static_cast<std::uint8_t>(change.slot);
-			message.line = m_script_text.line_of(change.creature_guid, change.slot);
-			broadcast_to_observers_of(change.creature_guid, message.serialize(), false);
+			message.line = m_script_text.line_of(change.creature_ucid, change.slot);
+			broadcast_to_observers_of(change.creature_ucid, message.serialize(), false);
 		}
 		for (const scripts::script_text_layer::notice& notice : m_script_text.take_notices())
 		{
@@ -406,6 +407,7 @@ namespace hb::server
 		m_buyback_pool_max = config.buyback_pool_max; // a lower cap trims at the next sale or shop open
 		m_ledger_enforce = config.ledger_enforce;     // HB-0887: the next mismatch follows the new mode
 		m_ledger_audit_minutes = config.ledger_audit_minutes; // HB-0889: from the next cycle
+		m_economy_pause_seconds = config.economy_pause_seconds; // HB-0845: from the next request
 		m_ground = config.ground;
 		if (bag_limit_lowered)
 		{
@@ -554,7 +556,6 @@ namespace hb::server
 		rules.hand_str_per_damage_side = m_combat.hand_str_per_damage_side;
 		rules.str_damage_ppm_per_point =
 			static_cast<std::int32_t>(std::llround(m_combat.str_damage_per_point * parts_per_million));
-		rules.shop_buyback_markup_per_mille = m_shop_rates.buyback_markup_per_mille;
 		rules.shop_repair_rate_per_mille = m_shop_rates.repair_rate_per_mille;
 		rules.ranged_max_range_tiles = m_combat.ranged.max_range_tiles;
 		rules.spell_int_requirement_ignored = m_combat.spells.ignore_int_requirement ? 1 : 0;
@@ -782,6 +783,7 @@ namespace hb::server
 		// resume persisted ground items; not regenerable from hb_world, so a wiped gamedata starts clean
 		load_ground_items(gamedata);
 		load_town_treasuries(gamedata);
+		note_buyback_legacy_drop(gamedata); // HB-0894
 		// HB-0887: the ledger after every holder it opens (ground piles, treasuries)
 		if (!load_stack_ledger(player, gamedata))
 		{
@@ -946,6 +948,7 @@ namespace hb::server
 			// HB-0562: the chat log's queued lines go to the writer every few seconds; the 7-day purge runs hourly.
 			flush_chat_log(now, false);
 			purge_old_chat_messages(now);
+			sweep_linked_copy_cache(now); // HB-0844: offline owners' linked copies past chat.link_cache_seconds
 			step_mail_expiry(now); // HB-0605: letters past their 7 days go home, read off the tick
 
 			// Teleports fire on the 2 ms poll, not the 50 ms sim tick, so a ready warp does not wait a tick.

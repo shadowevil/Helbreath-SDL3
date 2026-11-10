@@ -71,10 +71,17 @@ namespace hb::client
 	void inventory_panel::add_binding_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item)
 	{
 		// binding and uniqueness read first, straight under the band; HB-0874: an on-activate ability is unique-equipped
-		const std::string ability_line =
-			item_text::has_activated_ability(ctx.content, item.effect_ids) ? item_text::unique_ability_line() : std::string{};
-		for (const std::string& line : {item_text::bind_line(item.bind_type, item.is_soulbound),
-		                                item_text::unique_line(item.is_unique, item.unique_equipped_limit), ability_line})
+		// HB-0843: the copy's uniqueness groups (the special-ability group carries that line once delivered)
+		std::vector<std::string> lines{item_text::bind_line(item.bind_type, item.is_soulbound)};
+		for (std::string& line : item_text::unique_lines(ctx.content, item.unique_group_id, item.effect_ids, item.affix_id))
+		{
+			lines.push_back(std::move(line));
+		}
+		if (lines.size() == 1 && item_text::has_activated_ability(ctx.content, item.effect_ids))
+		{
+			lines.push_back(item_text::unique_ability_line()); // groups not delivered yet: the HB-0874 line stands
+		}
+		for (const std::string& line : lines)
 		{
 			if (!line.empty())
 			{

@@ -103,6 +103,7 @@ namespace hb::server
 	bool world_runtime::recipe_outputs_fit(const client_session& session, const recipe_definition& recipe) const
 	{
 		int new_slots = 0;
+		std::vector<unique_incoming> incoming; // HB-0843: every output, against each owned group at once
 		for (const recipe_item& output : recipe.outputs)
 		{
 			const item_definition* def = m_items.definition_of(static_cast<int>(output.item_id));
@@ -116,8 +117,11 @@ namespace hb::server
 				return false;
 			}
 			new_slots += intake.slots;
+			incoming.push_back({.def = def, .copies = output.qty});
 		}
-		return new_slots <= std::max(0, m_ground.inventory_max - bag_slots_used(session));
+		// an output past an owned uniqueness group does not fit either
+		return !owned_limit_breach_of(session, incoming).has_value() &&
+		       new_slots <= std::max(0, m_ground.inventory_max - bag_slots_used(session));
 	}
 
 	std::optional<hb::shared::net::notice_code> world_runtime::cook_refusal(const client_session& session,
@@ -320,6 +324,10 @@ namespace hb::server
 				stop_cooking(session, hb::shared::net::cook_state::cancelled, std::nullopt);
 				continue;
 			}
+			if (!items_may_leave(session, "cook"))
+			{
+				continue; // HB-0845: the inputs wait until the unit that added to the bag has landed or been put back
+			}
 			complete_cook_craft(session, *recipe, now);
 		}
 	}
@@ -343,12 +351,14 @@ namespace hb::server
 		// The inputs go and the output lands as one unit; a failed craft loses the inputs and grants nothing.
 		write_unit unit = atomic_unit(unit_cook);
 		const hb::shared::util::unix_seconds stamp = hb::shared::util::now_unix_seconds();
+		const bag_mark before = mark_bag(session); // HB-0845: a refusal gives the inputs back and takes the output
 		take_recipe_inputs(session, recipe, stamp, unit);
 		if (succeeded)
 		{
 			grant_recipe_outputs(session, recipe, stamp, unit, item_origin_kind::cooking);
 		}
 		m_statistics.add(session.character_id, succeeded ? statistic::crafts_succeeded : statistic::crafts_failed);
+		undo_bag_on_refusal(unit, session, before);
 		enqueue_player_unit(session.character_id, std::move(unit));
 
 		// The skill, by the gap, scaled by the recipe's share (one profession_skills per pass, however many gains).

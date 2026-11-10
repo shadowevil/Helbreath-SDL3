@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "shared/game/item.h"
 #include "shared/game/shop.h"
@@ -122,12 +123,12 @@ namespace hb::server
 		constexpr std::size_t sessions_reserved = 1;
 		constexpr std::uint32_t object_id_floor = 395;
 		constexpr std::int64_t character_id = 3951;
-		constexpr std::uint32_t keeper_guid = creature_guid_base + 3951;
+		constexpr std::uint32_t keeper_ucid = creature_ucid_base + 3951;
 		constexpr std::int64_t minted_row_id_floor = 395'000;
 		constexpr std::int64_t buyback_id_floor = 395'000;
-		constexpr int armor_id = 990'001;
-		constexpr int potion_id = 990'002;
-		constexpr int heal_effect_id = 990'101;
+		constexpr int armor_id = self_test_ids::groundwork_b_armor_id;
+		constexpr int potion_id = self_test_ids::groundwork_b_potion_id;
+		constexpr int heal_effect_id = self_test_ids::groundwork_b_heal_effect_id;
 		constexpr int heal_points = 1;
 		constexpr int armor_durability = 10;
 		constexpr int armor_sell_price = 10;
@@ -289,13 +290,13 @@ namespace hb::server
 		          recording.count(fire_point::gold_gaining, cause(gold_source::sale), from) == 1 &&
 		          recording.count(fire_point::item_arrived, cause(item_origin::sale_proceeds), from) == 1,
 		      "item fire points: gold passes grant_gold as a sale, and its first stack arrives as sale proceeds");
-		npc keeper = self_test_creature(keeper_guid, field->identity.id, centre.x + 1, centre.y);
+		npc keeper = self_test_creature(keeper_ucid, field->identity.id, centre.x + 1, centre.y);
 		static_cast<void>(sim.add_npc(std::move(keeper), now));
-		player.talk_npc_guid = keeper_guid;
+		player.talk_npc_ucid = keeper_ucid;
 		player.shop_id = static_cast<std::uint32_t>(shop->id);
 		from = notes.size();
 		sim.handle_shop_sell(player,
-		                     net::shop_sell_request{.npc_guid = keeper_guid, .row_id = first_armor, .quantity = whole_stack});
+		                     net::shop_sell_request{.npc_ucid = keeper_ucid, .row_id = first_armor, .quantity = whole_stack});
 		sim.self_test_land_shop_sales(); // HB-0885: the sale landed, so its credit is spendable
 		check(recording.count(fire_point::item_departing, cause(item_departure::sold), from, first_armor) == 1 &&
 		          recording.count(fire_point::gold_gaining, cause(gold_source::sale), from) == 1 &&
@@ -308,14 +309,14 @@ namespace hb::server
 		}
 		from = notes.size();
 		sim.handle_shop_buyback(player, net::shop_buyback_request{
-		                                    .npc_guid = keeper_guid,
+		                                    .npc_ucid = keeper_ucid,
 		                                    .buyback_id = static_cast<std::uint64_t>(player.buyback_pool.back().id)});
 		check(recording.count(fire_point::item_arrived, cause(item_origin::bought_back), from) == 1,
 		      "item fire points: a buy-back arrives as bought_back");
 		const std::uint64_t bought_back = player.inventory.back().id;
 		const std::size_t rows_before_buy = player.inventory.size();
 		from = notes.size();
-		sim.handle_shop_buy(player, net::shop_buy_request{.npc_guid = keeper_guid,
+		sim.handle_shop_buy(player, net::shop_buy_request{.npc_ucid = keeper_ucid,
 		                                                  .item_id = static_cast<std::uint32_t>(ware_id),
 		                                                  .quantity = 1});
 		const std::size_t minted = player.inventory.size() - rows_before_buy;
@@ -398,15 +399,15 @@ namespace hb::server
 
 		constexpr int field_half = 4;
 		constexpr int slime_id = 1;
-		constexpr int fresh_spawn_id = 990'001;
-		constexpr int respawn_spawn_id = 990'002;
+		constexpr int fresh_spawn_id = self_test_ids::groundwork_b_armor_id;
+		constexpr int respawn_spawn_id = self_test_ids::groundwork_b_potion_id;
 		constexpr int spot_offset = 2;
 		constexpr std::uint32_t caster_id = 396;
 		constexpr std::int64_t caster_character = 3961;
 		constexpr std::uint32_t stranger_id = 397;
 		constexpr std::int64_t stranger_character = 3971;
-		constexpr std::uint32_t resumed_guid = creature_guid_base + 39'601;
-		constexpr std::uint32_t placed_guid = creature_guid_base + 39'602;
+		constexpr std::uint32_t resumed_ucid = creature_ucid_base + 39'601;
+		constexpr std::uint32_t placed_ucid = creature_ucid_base + 39'602;
 		constexpr int saved_hp = 10;
 		constexpr double now = 20.0;
 		const auto cause = [](spawn_kind kind) { return static_cast<int>(kind); };
@@ -421,6 +422,8 @@ namespace hb::server
 			return check.ok();
 		}
 		world_runtime& sim = *rig.sim;
+		// The rig's default 50% modifier chance made kills random: an absorbing modifier can leave the prey alive
+		sim.m_scripts.set_modifier_chance_percent(0);
 		const game::tile_coord centre = field->centre;
 		const game::map_data* map = maps.map_of(field->identity.id);
 		creature_spawn_def fresh_spawn;
@@ -463,13 +466,13 @@ namespace hb::server
 
 		from = notes.size();
 		saved_creature saved;
-		saved.guid = resumed_guid;
+		saved.ucid = resumed_ucid;
 		saved.max_hp = saved_hp;
 		saved.current_hp = saved_hp;
 		saved.tile = game::tile_coord{centre.x, centre.y + spot_offset};
 		static_cast<void>(sim.resume_creature(saved, fresh_spawn, *tmpl, saved.tile, now));
 		check(notes.size() == from + 1 && notes[from].point == fire_point::creature_spawned &&
-		          notes[from].cause == cause(spawn_kind::resumed) && notes[from].subject == resumed_guid,
+		          notes[from].cause == cause(spawn_kind::resumed) && notes[from].subject == resumed_ucid,
 		      "spawn kinds: a resumed creature is not rolled and spawns as resumed");
 
 		sim.m_clients.reserve(2);
@@ -517,8 +520,77 @@ namespace hb::server
 		check(stranger_killed && stranger.experience == stranger_before,
 		      "summon experience: another player kills it and gains nothing");
 
+		// HB-0431: a summon's kill is its summoner's, in full: the summoner is paid as for their own blow, the
+		// stranger who owns no summon is not.
+		constexpr int prey_offset = 3; // clear of the tiles above
+		const std::uint32_t prey_a = sim.add_random_creature(
+			rule, *tmpl, game::tile_coord{centre.x + prey_offset, centre.y + prey_offset}, now);
+		const std::uint32_t prey_b = sim.add_random_creature(
+			rule, *tmpl, game::tile_coord{centre.x - prey_offset, centre.y + prey_offset}, now);
+		const npc* conjured_pet = sim.summon_creature(caster, summon, field->identity.id, now, note);
+		const std::uint32_t pet_id = conjured_pet != nullptr ? conjured_pet->entity.id() : 0;
+		// by id: every creature added below can move the list the pointer points into
+		const auto pet_now = [&sim, pet_id]() { return sim.find_npc(pet_id); };
+		const std::uint64_t paid_before = caster.experience;
+		bool pet_killed = false;
+		if (npc* prey = sim.find_npc(prey_a); prey != nullptr && pet_now() != nullptr)
+		{
+			static_cast<void>(sim.apply_health_delta(*prey, -prey->current_hp, sim.struck_by(*pet_now()), nullptr, now,
+			                                         damage_delivery::melee));
+			pet_killed = prey->dead;
+		}
+		const std::uint64_t summoner_gain = caster.experience - paid_before;
+		const std::uint64_t own_before = caster.experience;
+		const bool own_killed = kill_by(caster, prey_b);
+		const std::uint64_t own_gain = caster.experience - own_before;
+		check(pet_killed && own_killed && own_gain > 0 && summoner_gain > 0,
+		      "summon kills: a summon's kill pays its summoner experience, as their own blow does");
+
+		// HB-0431: a summon killing an innocent PLAYER is the summoner's murder, so a summon cannot dodge the PK rules.
+		caster.entity.set_faction(game::faction::aresden); // travelers cannot murder or be murdered: same faction does
+		stranger.entity.set_faction(game::faction::aresden);
+		// A summon's miss or block marks its summoner as the aggressor of record; a dead summoner is not present.
+		const auto marked_by_caster = [&stranger, &caster]()
+		{
+			return std::ranges::any_of(stranger.aggressors, [&caster](const aggression_mark& mark)
+			                           { return mark.aggressor_id == caster.entity.id(); });
+		};
+		stranger.aggressors.clear();
+		constexpr double mark_window_seconds = 30.0; // a window long enough that a recorded mark is still live
+		sim.m_combat.criminal.mutual_combat_window_seconds = mark_window_seconds;
+		if (pet_now() != nullptr)
+		{
+			caster.dead = true;
+			sim.note_blow_unharmed(&stranger, nullptr, sim.struck_by(*pet_now()), blow_result::dodged, now);
+			const bool dead_marks = marked_by_caster();
+			const std::uint64_t dead_before = caster.experience;
+			const std::uint32_t prey_c = sim.add_random_creature(
+				rule, *tmpl, game::tile_coord{centre.x, centre.y + prey_offset}, now);
+			if (npc* prey = sim.find_npc(prey_c); prey != nullptr)
+			{
+				static_cast<void>(sim.apply_health_delta(*prey, -prey->current_hp, sim.struck_by(*pet_now()), nullptr, now,
+				                                         damage_delivery::melee));
+			}
+			const bool dead_paid = caster.experience != dead_before;
+			caster.dead = false;
+			check(!dead_marks && !dead_paid,
+			      "summon kills: a dead summoner is not present - no aggressor mark, no experience");
+			sim.note_blow_unharmed(&stranger, nullptr, sim.struck_by(*pet_now()), blow_result::blocked, now);
+			check(marked_by_caster(), "summon kills: a summon's blocked or missed blow marks its summoner as the aggressor");
+		}
+		const int criminal_before = caster.entity.get_criminal_count();
+		bool stranger_slain = false;
+		if (pet_now() != nullptr)
+		{
+			static_cast<void>(sim.apply_health_delta(stranger, -stranger.current_hp, sim.struck_by(*pet_now()), nullptr, now,
+			                                         damage_delivery::melee));
+			stranger_slain = stranger.dead;
+		}
+		check(stranger_slain && caster.entity.get_criminal_count() > criminal_before,
+		      "summon kills: a summon killing an innocent player brands its summoner as the murderer");
+
 		from = notes.size();
-		static_cast<void>(sim.add_npc(self_test_creature(placed_guid, field->identity.id, centre.x - spot_offset,
+		static_cast<void>(sim.add_npc(self_test_creature(placed_ucid, field->identity.id, centre.x - spot_offset,
 		                                                 centre.y - spot_offset),
 		                              now));
 		check(notes.size() == from + 1 && notes[from].cause == cause(spawn_kind::placed),
@@ -533,12 +605,12 @@ namespace hb::server
 
 		constexpr int field_half = 4;
 		constexpr int slime_id = 1;
-		constexpr int spawner_id = 990'101;
+		constexpr int spawner_id = self_test_ids::groundwork_b_heal_effect_id;
 		constexpr int spawner_cap = 50;
 		constexpr int spot_offset = 2;
 		constexpr std::uint32_t caster_id = 416;
 		constexpr std::int64_t caster_character = 4161;
-		constexpr std::int64_t row_less_map = 987'654;
+		constexpr std::int64_t row_less_map = self_test_ids::groundwork_b_row_less_map;
 		constexpr int followers_wanted = 4;
 		constexpr int places_given = 3;
 		constexpr int two_places = 2;
@@ -603,22 +675,22 @@ namespace hb::server
 
 		// 2. THE COUNT: every kind adds one, a death takes it off once, reaping the corpse takes nothing more.
 		const int baseline = sim.creatures_on(map_id);
-		// Guids are taken at once: every add may move the roster, and a pointer into it with it.
+		// Ucids are taken at once: every add may move the roster, and a pointer into it with it.
 		const npc* fixed_one = sim.spawn_one(spawner, *map);
-		const std::uint32_t fixed_guid = fixed_one != nullptr ? fixed_one->entity.id() : 0;
+		const std::uint32_t fixed_ucid = fixed_one != nullptr ? fixed_one->entity.id() : 0;
 		const std::uint32_t random_id =
 			sim.add_random_creature(rule, *tmpl, game::tile_coord{centre.x - spot_offset, centre.y}, now);
 		const npc* summoned = sim.summon_creature(caster, summon, map_id, now, note);
 		check(fixed_one != nullptr && sim.find_npc(random_id) != nullptr && summoned != nullptr &&
 		          sim.creatures_on(map_id) == baseline + places_given,
 		      "map creature limit: a fixed, a random and a summoned creature each add one to the map's count");
-		const std::uint32_t summoned_guid = summoned != nullptr ? summoned->entity.id() : 0;
-		if (npc* conjured = sim.find_npc(summoned_guid))
+		const std::uint32_t summoned_ucid = summoned != nullptr ? summoned->entity.id() : 0;
+		if (npc* conjured = sim.find_npc(summoned_ucid))
 		{
 			sim.dismiss_summon(*conjured, scripts::despawn_reason::summon_expired, now);
 		}
 		check(sim.creatures_on(map_id) == baseline + two_places, "map creature limit: a dismissed summon frees its place");
-		if (npc* placed = sim.find_npc(fixed_guid))
+		if (npc* placed = sim.find_npc(fixed_ucid))
 		{
 			sim.kill_creature(*placed, now);
 		}
@@ -686,8 +758,8 @@ namespace hb::server
 		constexpr int near_full = 995;
 		constexpr int small_pool = 10;
 		constexpr int whole_percent = 100;
-		constexpr std::uint32_t first_guid = creature_guid_base + 39'700;
-		constexpr std::uint32_t ticked_guid = creature_guid_base + 39'999;
+		constexpr std::uint32_t first_ucid = creature_ucid_base + 39'700;
+		constexpr std::uint32_t ticked_ucid = creature_ucid_base + 39'999;
 		constexpr int creatures_rolled = 200;
 		constexpr double start = 1000.0;
 		constexpr double step = 0.0625;           // exact in binary, so the grid never drifts
@@ -721,9 +793,9 @@ namespace hb::server
 			return check.ok();
 		}
 		world_runtime& sim = *rig.sim;
-		const auto caster = [&](std::uint32_t guid, int current)
+		const auto caster = [&](std::uint32_t ucid, int current)
 		{
-			npc subject = self_test_creature(guid, no_map, 0, 0);
+			npc subject = self_test_creature(ucid, no_map, 0, 0);
 			subject.max_mp = max_mp;
 			subject.current_mp = current;
 			return subject;
@@ -755,7 +827,7 @@ namespace hb::server
 		double longest = seeded.mana_regen_min_seconds;
 		for (int index = 0; index < creatures_rolled; ++index)
 		{
-			npc subject = caster(first_guid + static_cast<std::uint32_t>(index), 0);
+			npc subject = caster(first_ucid + static_cast<std::uint32_t>(index), 0);
 			sim.start_mana_regen_clock(subject, start);
 			const double interval = subject.mana_regen_interval_seconds;
 			inside = inside && interval >= seeded.mana_regen_min_seconds && interval <= seeded.mana_regen_max_seconds &&
@@ -770,7 +842,7 @@ namespace hb::server
 		      "they spawn");
 
 		// 2. THE RHYTHM AND THE ROLL: every regen 1-5% of max, its own interval apart, the interval kept.
-		npc walker = caster(first_guid, 0);
+		npc walker = caster(first_ucid, 0);
 		sim.start_mana_regen_clock(walker, start);
 		const double kept = walker.mana_regen_interval_seconds;
 		walk(walker, start, walk_seconds);
@@ -789,10 +861,10 @@ namespace hb::server
 		      "creature mana: each regen restores 1-5% of max MP, one interval apart, and the interval never changes");
 
 		// 3. THE CAP, and max MP 0.
-		npc topped = caster(first_guid, near_full);
+		npc topped = caster(first_ucid, near_full);
 		sim.start_mana_regen_clock(topped, start);
 		walk(topped, start, walk_seconds);
-		npc empty = caster(first_guid, 0);
+		npc empty = caster(first_ucid, 0);
 		empty.max_mp = 0;
 		sim.start_mana_regen_clock(empty, start);
 		walk(empty, start, walk_seconds);
@@ -800,7 +872,7 @@ namespace hb::server
 		      "creature mana: a regen stops at max MP, and a creature with max MP 0 regains nothing");
 
 		// 4. ASLEEP: no step while asleep, and on waking the timer resumes where it stopped - nothing caught up.
-		npc sleeper = caster(first_guid, 0);
+		npc sleeper = caster(first_ucid, 0);
 		sim.start_mana_regen_clock(sleeper, start);
 		walk(sleeper, start, awake_before_sleep);
 		const double remaining = sleeper.next_mana_regen_seconds - (start + awake_before_sleep);
@@ -811,7 +883,7 @@ namespace hb::server
 		      "creature mana: woken after 100 s asleep, its next regen comes the time it had left, once - none caught up");
 
 		// 5. THE REAL LOOP: an asleep creature is never stepped; awake, it regains on its timer.
-		npc ticked = caster(ticked_guid, 0);
+		npc ticked = caster(ticked_ucid, 0);
 		ticked.map_id = field->identity.id;
 		ticked.entity.set_tile(static_cast<std::int16_t>(field->centre.x), static_cast<std::int16_t>(field->centre.y));
 		apply_creature_template(ticked, *tmpl, 0);
@@ -843,7 +915,7 @@ namespace hb::server
 		fixed.creatures.mana_regen_min_percent = fixed_percent;
 		fixed.creatures.mana_regen_max_percent = fixed_percent;
 		sim.apply_config(fixed);
-		npc keyed = caster(first_guid, 0);
+		npc keyed = caster(first_ucid, 0);
 		sim.start_mana_regen_clock(keyed, start);
 		walk(keyed, start, fixed_seconds);
 		sim.apply_config(build_world_config(nlohmann::json::object()));

@@ -1,7 +1,7 @@
 {
   "id": "HB-0845",
   "summary": "Refused persistence units can desync memory and DB on economy paths (dupe risk)",
-  "status": "open",
+  "status": "done",
   "severity": "high",
   "owner_area": "server",
   "target_patch": "backlog",
@@ -11,9 +11,11 @@
   ],
   "author": "pm",
   "created": "2026-11-03T18:27:28Z",
-  "updated": "2026-11-03T18:27:28Z",
+  "updated": "2026-11-09T07:57:43Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "d24fdcd3"
+    ],
     "files": [],
     "tickets": [],
     "relates_to": [

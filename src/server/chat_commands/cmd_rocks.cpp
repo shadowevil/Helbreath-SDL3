@@ -20,7 +20,7 @@ namespace hb::server::chat_commands
 		if (!map_id.has_value() && hb::shared::game::has_argument(args, map_at))
 		{
 			result.code = net::chat_command_notice::bad_value;
-			result.args = {std::string(map_name_key), args[map_at].text};
+			result.args = {std::string(map_name_key), plain_arg(args[map_at].text)};
 			return result;
 		}
 		if (!map_id.has_value())
@@ -32,10 +32,10 @@ namespace hb::server::chat_commands
 		if (!context.world.report_rocks(*map_id))
 		{
 			result.code = net::chat_command_notice::command_failed;
-			result.args = {std::string(reply_fail_none_key), label};
+			result.args = {std::string(reply_fail_none_key), content_ref(loc_argument_kind::map, label)};
 			return result;
 		}
-		result.args = {std::string(reply_ok_key), label};
+		result.args = {std::string(reply_ok_key), content_ref(loc_argument_kind::map, label)};
 		return result;
 	}
 

@@ -32,6 +32,12 @@ _Split out of `.claude/design/effects.md` to keep lookups cheap. Section numbers
 | `stages` | named frame spans (`ignite` / `burn` / `die`), each optionally `repeat` |
 | `light` | the emitter: `threshold`, `gain`, `tint`, `height`, `produces_shadows` |
 
+**Bindings (HB-0545)** - a top-level `"bindings"` object beside `"effects"`: `{ "<role>": "<effect id>" }`. A role is a
+name code asks for (`effect_player::binding`) when one fixed effect plays for a game event, so the choice is data. Roles:
+`spell_charge` (the rune circle under a caster for the whole wind-up, shipped `energy_ball_8`) and `hero_item_flameburst`
+(the Hero set's flourish on each attack and cast). A binding naming a missing effect, or a non-string value, warns at load
+and is ignored; a role code asks for with no binding logs once and draws nothing.
+
 **Layer 2 - `data/spells.json`**, read by `spell_player` (`src/client/spell_player.h`, parsed in
 `spell_player::parse_manifest`, which `spell_player::load` calls). One record per spell, composing layer-1
 effects into choreography. It is CLIENT-only: the server never reads `spells.json` - its spells are the

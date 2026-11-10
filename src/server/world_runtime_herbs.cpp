@@ -320,7 +320,8 @@ namespace hb::server
 	bool world_runtime::herb_yield_fits(const client_session& session, const item_definition& def, int qty) const
 	{
 		const bag_intake intake = bag_intake_of(session, def, qty);
-		return intake.accepted >= qty && intake.slots <= std::max(0, m_ground.inventory_max - bag_slots_used(session));
+		return intake.accepted >= qty && intake.slots <= std::max(0, m_ground.inventory_max - bag_slots_used(session)) &&
+		       !owned_limit_breach(session, def, 0, qty).has_value(); // HB-0843
 	}
 
 	void world_runtime::handle_herb_gather_start(client_session& session, const map_object_instance& plant, double now)
@@ -531,10 +532,12 @@ namespace hb::server
 			write_unit unit = atomic_unit(unit_herb_gather);
 			item_identity identity; // HB-0885: picked by this gatherer from this herb
 			identity.creation = {.kind = item_origin_kind::herb_gather, .ref = herb->id, .maker = session.character_id};
+			const bag_mark before = mark_bag(session); // HB-0845: a refused pick leaves the bag
 			granted = grant_item(session, *yield, herb->yield_qty, yield->max_durability, m_item_ids,
 			                     hb::shared::util::now_unix_seconds(), unit, item_origin::granted, false, 0,
 			                     std::nullopt, identity);
 			ledger_mint(unit, bag_of(session.character_id), yield->id, granted, ledger_source::herb_gather); // HB-0887
+			undo_bag_on_refusal(unit, session, before);
 			enqueue_player_unit(session.character_id, std::move(unit));
 			// HB-0794: a picked herb is a gathered item.
 			m_statistics.add(session.character_id, statistic_table::gathered, herb->item_id,

@@ -316,6 +316,14 @@ audio_manager.cpp
 pakformat.cpp
 ```
 
+### Identity names (user rules, 2026-11-08: HB-0898, HB-0899)
+
+- `id` - a table's own row primary key (`row_id` in code where the row is an item instance).
+- `uiid` - the 32-bit item identity carried across tables (`item_uiid`).
+- `ucid` - the creature / NPC identity: `spawned_creatures.ucid`, the entity id and wire `npc_ucid`, starting at
+  `creature_ucid_base`.
+- `guid` - only a true 128-bit GUID (machine profile, cache file names, `ProjectGuid`).
+
 ### Globals
 
 Minimize globals. When unavoidable, prefix with `g_`. New code should use dependency injection or singleton access patterns instead.

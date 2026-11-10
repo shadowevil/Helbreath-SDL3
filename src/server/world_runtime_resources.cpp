@@ -533,6 +533,7 @@ namespace hb::server
 		const std::vector<drop_grant>& drops = rolled_drop.grants;
 		std::string rolled;
 		write_unit unit = atomic_unit(unit_drop);
+		const std::uint32_t first_pile = m_next_ground_item_id; // HB-0845: a refused gather leaves the ground
 		for (const drop_grant& drop : drops)
 		{
 			rolled += std::format(" item {} x{}", drop.item_id, drop.qty);
@@ -560,6 +561,7 @@ namespace hb::server
 		}
 		if (!unit.ops.empty())
 		{
+			undo_piles_on_refusal(unit, first_pile);
 			enqueue_player_unit(session.character_id, std::move(unit));
 		}
 		// Console only (user 2026-10-19): the player's chat and status feed stay end-user gameplay.

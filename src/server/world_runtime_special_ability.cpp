@@ -17,7 +17,7 @@
 #include <vector>
 
 // The world runtime's special items (HB-0856..0863, special_items_contracts.md): the activated ability's state machine
-// (E.1), the one-ability-item rule (E.2), the ability hits (E.3-E.6), the Blood cut (E.7), the day / night and
+// (E.1; the one-ability-item rule E.2 is the special_ability uniqueness group, HB-0843), the ability hits (E.3-E.6), the Blood cut (E.7), the day / night and
 // category bonuses (E.8, E.9) and the boot faults (S.6). Members declared in world_runtime.h.
 
 namespace hb::server
@@ -28,12 +28,6 @@ namespace hb::server
 	namespace
 	{
 		namespace game = hb::shared::game;
-
-		// The slot a worn piece occupies: its recorded slot, else its definition's (a row from before worn_slot).
-		[[nodiscard]] int worn_slot_order(const hb::shared::net::inventory_item& item, const item_definition& def)
-		{
-			return item.worn_slot != 0 ? item.worn_slot : def.equip_position;
-		}
 
 		// Seconds left until `deadline`, rounded up, clamped to the notice's u16.
 		[[nodiscard]] std::uint16_t notice_seconds_until(double deadline, double now)
@@ -68,7 +62,7 @@ namespace hb::server
 		int found_slot = 0;
 		for (const hb::shared::net::inventory_item& item : session.inventory)
 		{
-			// HB-0867: a broken one counts, as in item_may_wear_ability; the request refuses to switch it on
+			// HB-0867: a broken one counts, as in the uniqueness group's count; the request refuses to switch it on
 			if (item.location != location_equipped)
 			{
 				continue;
@@ -88,69 +82,6 @@ namespace hb::server
 			}
 		}
 		return found;
-	}
-
-	bool world_runtime::item_may_wear_ability(const client_session& session, const item_definition& def,
-	                                          std::uint64_t equipping_row_id, hb::shared::game::equip_position target,
-	                                          int sub_type) const
-	{
-		if (m_items.ability_effect_of(def) == nullptr)
-		{
-			return true;
-		}
-		for (const hb::shared::net::inventory_item& item : session.inventory)
-		{
-			if (item.id == equipping_row_id || item.location != location_equipped)
-			{
-				continue;
-			}
-			const item_definition* worn_def = m_items.definition_of(static_cast<int>(item.item_id));
-			if (worn_def == nullptr || m_items.ability_effect_of(*worn_def) == nullptr)
-			{
-				continue;
-			}
-			// a piece this equip takes off (the same slot, both hands, a robe and pants) does not count
-			const auto worn_slot = static_cast<game::equip_position>(worn_slot_order(item, *worn_def));
-			if (!game::worn_pieces_clash(target, sub_type, worn_slot, worn_def->item_sub_type))
-			{
-				return false;
-			}
-		}
-		return true;
-	}
-
-	int world_runtime::shed_extra_ability_items(client_session& session, write_unit& unit)
-	{
-		const std::optional<worn_ability> kept = worn_ability_of(session);
-		if (!kept.has_value())
-		{
-			return 0;
-		}
-		const std::uint64_t kept_row_id = kept->item->id;
-		const std::int64_t stamp = hb::shared::util::to_db(hb::shared::util::now_unix_seconds()); // row stamp
-		int shed = 0;
-		for (hb::shared::net::inventory_item& item : session.inventory)
-		{
-			if (item.id == kept_row_id || item.location != location_equipped)
-			{
-				continue;
-			}
-			const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
-			if (def == nullptr || m_items.ability_effect_of(*def) == nullptr)
-			{
-				continue;
-			}
-			// A worn row already counts against the bag, so taking it off always fits (the PM's E.2 ruling, 2026-11-04).
-			unequip_item(session, item, unequip_cause::load_fixup);
-			unit.ops.push_back(item_row_update(item.id, {{"location", static_cast<std::int64_t>(location_inventory)},
-			                                               {"worn_slot", std::int64_t{0}},
-			                                               {"last_updated", stamp}}));
-			session.ability_items_shed.push_back(item.item_id);
-			log::info("special items: character {} wore a second ability item (row {}) - moved to the bag",
-			          session.character_id, item.id);
-			++shed;
-		}
-		return shed;
 	}
 
 	// --- the state machine (E.1) ---
@@ -175,11 +106,11 @@ namespace hb::server
 		session.special_items_stale = false;
 		const bool restored = session.ability_state_restored; // an entry or a reload re-sends; an equip is `worn`
 		session.ability_state_restored = false;
-		for (const std::uint32_t item_id : session.ability_items_shed)
+		for (const client_session::unique_move& moved : session.unique_moved) // HB-0843
 		{
-			send_action_notice(session, hb::shared::net::notice_code::special_item_unequipped, item_id);
+			send_action_notice(session, moved.code, moved.item_id, static_cast<std::uint16_t>(moved.group_id));
 		}
-		session.ability_items_shed.clear();
+		session.unique_moved.clear();
 
 		// E.7: a Blood weapon on or off re-cuts max HP; current HP only clamps (removal leaves it)
 		if (worn_max_hp_penalty_pct(session) != session.max_hp_penalty_applied_pct)

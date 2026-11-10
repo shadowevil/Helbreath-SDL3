@@ -1,7 +1,7 @@
 {
   "id": "HB-0848",
   "summary": "Item Forge affix page: attributes, versions, store editor by final chance",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "project",
   "target_patch": "next",
@@ -11,9 +11,11 @@
   ],
   "author": "pm",
   "created": "2026-11-03T22:21:15Z",
-  "updated": "2026-11-03T22:21:15Z",
+  "updated": "2026-11-09T14:14:46Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "d3413610"
+    ],
     "files": [],
     "tickets": [],
     "relates_to": [

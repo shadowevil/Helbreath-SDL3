@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "persistence_character.h"
 #include "persistence_ledger.h"
@@ -52,7 +53,7 @@ namespace hb::server
 		constexpr std::int64_t gold_slipped = 50; // units that appear with no posting
 		constexpr std::int64_t short_balance = 10;
 		constexpr std::int64_t arrows_held = 40;
-		constexpr int arrows_id = 990871;
+		constexpr int arrows_id = self_test_ids::ledger_arrows_id;
 		constexpr int arrows_stack = 100;
 
 		self_test_rig rig(world, maps);
@@ -395,7 +396,7 @@ namespace hb::server
 		constexpr std::int64_t orphan_units = 40;
 		constexpr std::int64_t stale_gold = 500;
 		constexpr std::int64_t opened_stamp = 1'000'000;     // when the test types joined the ledger (S6)
-		constexpr std::int64_t living_created = 900'000;     // a character older than the ledger
+		constexpr std::int64_t living_created = self_test_ids::ledger_living_created;     // a character older than the ledger
 		constexpr std::int64_t reused_created = 2'000'000;   // the reused id's new holder, created after the ledger opened
 		// past the clock-skew margin before the creation, and a few seconds before it (skew, kept)
 		constexpr std::int64_t written_before = reused_created - ledger_reused_id_margin_seconds - 1;
@@ -413,7 +414,7 @@ namespace hb::server
 		constexpr double a_second_later = 1.0;
 		constexpr int cycle_pass_limit = 64; // a cycle here is a list, the tick's sweep and 4 database sweeps
 		constexpr int field_half = 4;
-		constexpr int arrows_id = 990889;
+		constexpr int arrows_id = self_test_ids::ledger_arrows_id_2;
 		constexpr int arrows_stack = 100;
 		constexpr std::int64_t arrows_held = 40;
 
@@ -973,6 +974,10 @@ namespace hb::server
 				sim.m_ledger_untrusted.insert(reused_arrows);
 				sim.ledger_touch(reused_bag, arrows_id);
 			}
+			else
+			{
+				sim.m_ledger_kept_stamps.erase(reused_gold); // HB-0891: the control has neither guard, as before both
+			}
 			sim.m_ledger_settle_after = sim.m_now_seconds;
 			sim.settle_ledger();
 			return burned_at_entry && put_back;
@@ -1021,6 +1026,113 @@ namespace hb::server
 		      "ledger refused opening: the burned reused-id balance it puts back is adopted away, never enforced into the "
 		      "bag (unmarked, an enforcing settle would have granted it); that settle clears the marks, and its refusal "
 		      "re-marks only the key it posted to, never after a reload; a later drift is enforced");
+
+		// --- 22b. HB-0891: a refused reused-id burn is put back with the row's own time, so the next entry burns it ---
+		{
+			// The updated_at the newest settle-labelled unit (a settle or a re-write) writes for `key`; nullopt when
+			// it writes none, a null cell as nullptr.
+			const auto newest_written_at = [&](const ledger_key& key) -> std::optional<value>
+			{
+				const std::vector<write_unit> written = units_with(unit_ledger_settle);
+				for (auto unit = written.rbegin(); unit != written.rend(); ++unit)
+				{
+					for (const write_op& op : unit->ops)
+					{
+						const write_op plain = unshaped(op);
+						if (plain.table != stack_balances_table || plain.kind != write_kind::overwrite ||
+						    plain.values.at("holder_id") != value{key.account.id} ||
+						    plain.values.at("item_id") != value{key.item_id})
+						{
+							continue;
+						}
+						return plain.values.at("updated_at");
+					}
+				}
+				return std::nullopt;
+			};
+			const value kept_time{written_before};
+			sim.m_ledger_enforce = false;
+			// the bag holds its own gold, not the gone holder's amount, so the settle has something to adopt
+			for (hb::shared::net::inventory_item& held : reused.inventory)
+			{
+				if (static_cast<std::int64_t>(held.item_id) == gold_id)
+				{
+					held.quantity = static_cast<std::uint32_t>(stale_gold - drift);
+				}
+			}
+			const bool own_stack = sim.ledger_bag_units(reused, static_cast<int>(gold_id)) == stale_gold - drift;
+			write_unit fresh = atomic_unit(unit_ledger_open);
+			sim.check_entry_ledger(reused, {}, fresh, std::nullopt); // a clean load: nothing kept
+			write_unit burning = atomic_unit(unit_ledger_open);
+			sim.check_entry_ledger(reused, {orphan_row(reused_bag, gold_id, stale_gold, written_before)}, burning,
+			                       reused_created);
+			sim.undo_ledger_postings(burning.ledger); // the worker refuses the opening
+			const bool kept_on_refusal = sim.m_ledger_kept_stamps.contains(reused_gold) &&
+			                             sim.m_ledger_kept_stamps.at(reused_gold) == std::optional<std::int64_t>(written_before) &&
+			                             newest_written_at(reused_gold) == std::optional<value>(kept_time);
+			// the settle adopts the stack (stamped now) and is refused: the re-write keeps the row's time again
+			sim.m_ledger_settle_after = sim.m_now_seconds;
+			sim.ledger_touch(reused_bag, static_cast<int>(gold_id));
+			sim.settle_ledger();
+			const std::optional<value> adopting = newest_written_at(reused_gold);
+			const bool adopted_now = adopting.has_value() && *adopting != kept_time &&
+			                         sim.m_ledger_stamp_settles.contains(reused_gold);
+			refuse_last_settle();
+			const std::optional<value> after_refusal = newest_written_at(reused_gold);
+			const bool kept_after_settle = after_refusal == std::optional<value>(kept_time) &&
+			                               !sim.m_ledger_stamp_settles.contains(reused_gold) &&
+			                               sim.m_ledger_kept_stamps.contains(reused_gold);
+			// every settle refused for the session: the next entry reads that row, still the gone holder's
+			const stored_balance left_row = orphan_row(reused_bag, gold_id, balance(reused_bag, gold_id), written_before);
+			const bool next_entry_burns = sim.ledger_balance_predates(left_row, reused_created);
+			// the control, as before the fix: a row re-written now reads as the character's own
+			const stored_balance stamped_now = orphan_row(reused_bag, gold_id, stale_gold, ledger_now_db());
+			const bool now_stamp_trusted = !sim.ledger_balance_predates(stamped_now, reused_created);
+			// a settle that lands: its barrier frees the key, and later writes are stamped now
+			sim.m_ledger_settle_after = sim.m_now_seconds;
+			sim.ledger_touch(reused_bag, static_cast<int>(gold_id));
+			sim.settle_ledger();
+			const std::vector<read_job> barriers = rig.writer.self_test_outgoing_reads(job_ledger_stamp);
+			scripted_persistence_backend stamp_backend(std::vector<scripted_persistence_backend::scripted_failure>{});
+			if (!barriers.empty())
+			{
+				const persistence_completion landed = stamp_backend.run_read(barriers.back().work);
+				if (landed)
+				{
+					landed();
+				}
+			}
+			constexpr std::int64_t later = 3'000'000;
+			const bool freed = !barriers.empty() && !sim.m_ledger_kept_stamps.contains(reused_gold) &&
+			                   !sim.m_ledger_stamp_settles.contains(reused_gold) &&
+			                   sim.ledger_written_at(reused_gold, later) == std::optional<std::int64_t>(later);
+			// a reload forgets a kept time: the table's own comes with it
+			sim.m_ledger_kept_stamps[reused_gold] = written_before;
+			write_unit reloaded = atomic_unit(unit_ledger_open);
+			sim.check_entry_ledger(reused, {}, reloaded, std::nullopt);
+			const bool reload_forgets = !sim.m_ledger_kept_stamps.contains(reused_gold);
+			check(own_stack && kept_on_refusal && adopted_now && kept_after_settle && next_entry_burns && now_stamp_trusted && freed &&
+			          reload_forgets,
+			      "ledger refused burn (HB-0891): the put-back reused-id balance is re-written with its own time, not now; "
+			      "an adopting settle is stamped now and its refusal keeps the time, so the next entry still burns the row; "
+			      "a landed settle frees the key; a reload forgets it");
+			// review item 4: the mark cleared (an equal settle) but the kept balance still there - enforce never raises
+			// the stack to it
+			sim.m_ledger_enforce = true;
+			sim.m_ledger_kept_stamps[reused_gold] = written_before;
+			sim.m_ledger_untrusted.erase(reused_gold);
+			const std::int64_t own_units = sim.ledger_bag_units(reused, static_cast<int>(gold_id));
+			sim.m_ledger.set_balance(reused_gold, own_units + stale_gold);
+			sim.ledger_touch(reused_bag, static_cast<int>(gold_id));
+			sim.m_ledger_settle_after = sim.m_now_seconds;
+			sim.settle_ledger();
+			const bool never_raised = sim.ledger_bag_units(reused, static_cast<int>(gold_id)) == own_units &&
+			                          balance(reused_bag, gold_id) == own_units;
+			sim.m_ledger_enforce = false;
+			sim.m_ledger_kept_stamps.erase(reused_gold);
+			check(never_raised, "ledger refused burn (HB-0891): with its mark gone but its kept balance still held, an "
+			                    "enforcing settle adopts the stack and never grants the reused id's units");
+		}
 
 		// --- 23. HB-0890: a preload written behind its read reads again, up to preload_rereads_max, then is refused ---
 		namespace net = hb::shared::net;
@@ -1129,7 +1241,7 @@ namespace hb::server
 		namespace net = hb::shared::net;
 		hb::shared::util::self_test_checks check;
 		constexpr int field_half = 4;
-		constexpr int turn_id = 990875;      // stackable at the first boot, whole at the third
+		constexpr int turn_id = self_test_ids::ledger_turn_id;      // stackable at the first boot, whole at the third
 		constexpr int turn_stack = 20;
 		constexpr std::int64_t opened_before = 1'000'000;
 		constexpr std::int64_t row_id_floor = 887500;

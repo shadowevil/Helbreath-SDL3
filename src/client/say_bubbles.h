@@ -1,5 +1,6 @@
 #pragma once
 
+#include "chat_item_links.h" // chat_link_book: the one parse of a chat line's links (HB-0844)
 #include "chat_message_face.h" // chat_line_height_for - the bubble rides the log's row pitch, one chat message size
 #include "rich_text.h"
 #include "screen.h"
@@ -38,6 +39,12 @@ namespace hb::client
 	{
 	public:
 		explicit say_bubbles(screen_context& context);
+
+		// HB-0844: speech shows an item link as its name, parsed through the chat's one link book (null = plain)
+		void set_links(const chat_link_book* links)
+		{
+			m_links = links;
+		}
 
 		// A speaker's centre x and foot y this frame, in UI-logical units; false when the entity is unknown
 		// (nothing draws, but the line keeps ageing).
@@ -147,6 +154,8 @@ namespace hb::client
 #endif
 
 		screen_context& m_context;
+		const chat_link_book* m_links = nullptr;
+		std::uint64_t m_links_revision = 0; // the book's revision the queued speech was wrapped at
 		int m_face_offset = chat_font_offset_default; // the chat font offset the queued speech is wrapped for
 		std::vector<speaker> m_speakers; // only speakers with something to say; emptied ones are dropped
 	};

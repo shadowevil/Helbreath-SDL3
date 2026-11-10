@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "persistence_character.h"
 #include "persistence_ledger.h"
@@ -182,11 +183,11 @@ namespace hb::server
 		constexpr std::int64_t account = 8961;
 		constexpr std::int64_t row_id_floor = 896000;
 		constexpr std::int64_t opened_at = 1'000'000;
-		constexpr std::uint32_t keeper_guid = creature_guid_base + 8961;
+		constexpr std::uint32_t keeper_ucid = creature_ucid_base + 8961;
 		constexpr int keeper_creature = 1; // self_test_creature's type
-		constexpr int offering_id = 990896;
-		constexpr int sword_id = 990961;
-		constexpr int arrows_id = 990962;
+		constexpr int offering_id = self_test_ids::warehouse_offering_id;
+		constexpr int sword_id = self_test_ids::warehouse_sword_id;
+		constexpr int arrows_id = self_test_ids::warehouse_arrows_id;
 		constexpr int arrows_stack = 100;
 		constexpr std::uint64_t gold_row_id = 895001;
 		constexpr std::uint64_t sword_row_id = 895002;
@@ -222,7 +223,7 @@ namespace hb::server
 		arrows.item_type = static_cast<int>(game::item_type::resource);
 		arrows.max_stack = arrows_stack;
 		rig.items.self_test_define(arrows);
-		constexpr int ore_id = 990963; // a stack only the round-3 tests touch
+		constexpr int ore_id = self_test_ids::warehouse_ore_id; // a stack only the round-3 tests touch
 		item_definition ore = arrows;
 		ore.id = ore_id;
 		ore.item_name = "warehouse_test_ore";
@@ -315,12 +316,12 @@ namespace hb::server
 		{
 			who->account_id = account;
 			who->entity.set_faction(game::faction::aresden);
-			who->talk_npc_guid = keeper_guid;
+			who->talk_npc_ucid = keeper_ucid;
 			sim.m_ledger.mark_loaded(bag_of(who->character_id));
 		}
 		alice.name = "Alice";
 		alt.name = "Alt";
-		static_cast<void>(sim.add_npc(self_test_creature(keeper_guid, field->identity.id, field->centre.x + 1, field->centre.y), 0.0));
+		static_cast<void>(sim.add_npc(self_test_creature(keeper_ucid, field->identity.id, field->centre.x + 1, field->centre.y), 0.0));
 		const auto hold = [&sim](client_session& who, std::uint64_t row_id, const item_definition& def,
 		                         std::int64_t row_quantity)
 		{
@@ -913,11 +914,11 @@ namespace hb::server
 		constexpr std::int64_t row_id_floor = 897000;
 		constexpr std::int64_t letter_floor = 897500;
 		constexpr std::int64_t opened_at = 1'000'000;
-		constexpr std::uint32_t keeper_guid = creature_guid_base + 8971;
+		constexpr std::uint32_t keeper_ucid = creature_ucid_base + 8971;
 		constexpr int keeper_creature = 1; // self_test_creature's type
-		constexpr int offering_id = 990897;
-		constexpr int sword_id = 990971;
-		constexpr int arrows_id = 990972;
+		constexpr int offering_id = self_test_ids::warehouse_offering_id_2;
+		constexpr int sword_id = self_test_ids::warehouse_sword_id_2;
+		constexpr int arrows_id = self_test_ids::warehouse_arrows_id_2;
 		constexpr int arrows_stack = 100;
 		constexpr int character_slots = 3;
 		constexpr int shared_slots = 2;
@@ -969,13 +970,13 @@ namespace hb::server
 		for (client_session* who : {&alice, &alt})
 		{
 			who->account_id = account;
-			who->talk_npc_guid = keeper_guid;
+			who->talk_npc_ucid = keeper_ucid;
 			who->mail_loaded = true;
 			sim.m_ledger.mark_loaded(bag_of(who->character_id));
 		}
 		alice.name = "Alice";
 		alt.name = "Alt";
-		static_cast<void>(sim.add_npc(self_test_creature(keeper_guid, field->identity.id, field->centre.x + 1, field->centre.y), 0.0));
+		static_cast<void>(sim.add_npc(self_test_creature(keeper_ucid, field->identity.id, field->centre.x + 1, field->centre.y), 0.0));
 
 		// The stored order: the Character tab holds 9 rows of 3, the Shared tab 5 of 2.
 		struct seeded_row

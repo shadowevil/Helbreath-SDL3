@@ -113,7 +113,7 @@ namespace hb::client
 				weapon_worn = true;
 			}
 		}
-		const int strength = s.attributes[attribute_strength];
+		const int strength = s.full_attributes[attribute_strength];
 		double str_mult = 1.0; // bare hands take no STR multiplier
 		if (weapon_worn)
 		{
@@ -148,7 +148,7 @@ namespace hb::client
 		std::vector<stat_row> attribute_rows;
 		for (std::size_t i = 0; i < std::size(attribute_lang_ids); ++i)
 		{
-			attribute_rows.push_back({lang::get(attribute_lang_ids[i]), std::format("{}", s.attributes[i])});
+			attribute_rows.push_back({lang::get(attribute_lang_ids[i]), std::format("{}", s.full_attributes[i])});
 		}
 		const combat_derived combat = compute_combat(s, items);
 		return {
@@ -400,6 +400,14 @@ namespace hb::client
 			}
 		}
 		return doll_item_at(local_x, local_y, ctx);
+	}
+
+	std::uint64_t character_sheet_dialog::worn_item_at_screen(int screen_x, int screen_y, screen_context& ctx) const
+	{
+		int local_x = 0;
+		int local_y = 0;
+		screen_point_local(ctx, screen_x, screen_y, local_x, local_y);
+		return worn_item_at(local_x, local_y, ctx);
 	}
 
 	// (see .claude/design/decisions/character-window-and-equip.md)
@@ -1155,6 +1163,15 @@ namespace hb::client
 			// a single press on a worn item (resolved by the hover update above) ARMS a drag; empty space falls
 			// through so the base drags the whole window
 			const std::uint64_t worn_row_id = m_hover_worn_row_id;
+			if (worn_row_id != 0 && ctx.shift_down && ctx.insert_chat_item_link)
+			{
+				// HB-0844: Shift+click on a worn piece puts its chat link in the open chat input
+				const auto linked = std::ranges::find(m_items, worn_row_id, &panel_item::row_id);
+				if (linked != m_items.end() && linked->uiid != 0 && ctx.insert_chat_item_link(linked->uiid))
+				{
+					return true;
+				}
+			}
 			if (worn_row_id != 0)
 			{
 				m_armed_row_id = worn_row_id; // armed = a worn item is held but the cursor has not moved past the threshold

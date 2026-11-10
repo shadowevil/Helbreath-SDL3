@@ -162,6 +162,12 @@ SCREENSHOT_BURST_INTERVAL_MS = 250
 SCREENSHOT_BURST_INTERVAL_MAX_MS = 10000
 SCREENSHOT_DIR_CAP_BYTES = 20 * 1024 * 1024
 SCREENSHOT_RAW_HEADROOM_BYTES = 6 * 1024 * 1024
+# A capture file is briefly held by the client's worker, a virus scanner or the indexer (Windows: PermissionError);
+# opening, moving or removing it is retried this many times, this far apart, before it counts as a failure.
+SCREENSHOT_IO_RETRIES = 8
+SCREENSHOT_IO_RETRY_S = 0.1
+# How many of the folder's biggest owners (a subfolder, or the loose files) a cap refusal lists.
+SCREENSHOT_OWNER_ROWS = 6
 
 
 def repo_root():
@@ -790,7 +796,13 @@ class client_registry:
 			if len(self._order) == 1:
 				return self._clients[self._order[0]]
 			if self._default is not None and self._default in self._clients:
-				return self._clients[self._default]
+				chosen = self._clients[self._default]
+				if not chosen.seen_listening:
+					# HB-0695: a default that never answered must not shadow a client that has.
+					live = [self._clients[name] for name in self._order if self._clients[name].seen_listening]
+					if live:
+						return live[0]
+				return chosen
 			if self._order:
 				return self._clients[self._order[0]]
 		raise unknown_client(
@@ -873,15 +885,24 @@ TOOLS = [
 			"properties": {
 				"steps": {
 					"type": "array",
-					"description": "ordered steps, each {tool: '<hb_ tool name>', arguments: {...}}",
+					"description": "ordered steps, each {tool: '<hb_ tool name>', arguments: {...}} - the tool "
+					               "name goes under 'tool' and its own arguments under 'arguments', never at the "
+					               "step's top level; with terse:true add return:true to a step whose output you want",
 					"items": {
 						"type": "object",
 						"properties": {
 							"tool": {"type": "string", "description": "the tool to run for this step"},
 							"arguments": {"type": "object", "description": "that tool's own arguments"},
+							"return": {"type": "boolean", "description": "terse mode only: keep this step's output"},
 						},
 						"required": ["tool"],
 					},
+				},
+				"terse": {
+					"type": "boolean",
+					"description": "reply with only each step's status line, errors and the output of steps "
+					               "marked return:true (default false: every step's full output). Screenshot "
+					               "images are still attached.",
 				},
 			},
 			"required": ["steps"],
@@ -1001,7 +1022,11 @@ TOOLS = [
 				"y": {"type": "integer"},
 				"space": {"type": "string", "enum": ["logical", "window"], "description": "coordinate space of x,y (default logical)"},
 				"frame_times": {"type": "boolean", "description": "include the client's frame-time report (default false)"},
-				"full": {"type": "boolean", "description": "include the verbose detail blocks too (default false)"},
+				"sections": {"type": "array", "items": {"type": "string"},
+				             "description": "with frame_times: keep only these named sections of the report (e.g. ['render']); "
+				                            "an unknown name is listed in the reply. Implies frame_times"},
+				"full": {"type": "boolean", "description": "include the verbose detail blocks and draw_stats too (default false)"},
+				"draw_stats": {"type": "boolean", "description": "include the renderer's draw-call counters (default false)"},
 			},
 			"required": ["x", "y"],
 		},
@@ -1018,8 +1043,15 @@ TOOLS = [
 		               "already mapped out of its own scaled space, so they are clickable as reported. "
 		               "A MASKED field reports 'value' as asterisks of the right length, never the "
 		               "plaintext - the length is what tells you a set_text landed, and a live password "
-		               "has no business in a tool result.",
-		"inputSchema": {"type": "object", "properties": {}},
+		               "has no business in a tool result. TO FIND ONE widget (there is no hb_find): pass "
+		               "'prefix' (id prefix), 'screen' (owner name) or 'contains' (id or label text) so "
+		               "the reply is a few rows, not the whole screen.",
+		"inputSchema": {"type": "object", "properties": {
+			"screen": {"type": "string", "description": "only widgets whose owner (screen or dialog name) contains "
+			                                            "this text, e.g. 'login' or 'inventory'"},
+			"prefix": {"type": "string", "description": "only widgets whose id starts with this, e.g. 'settings.'"},
+			"contains": {"type": "string", "description": "only widgets whose id or label contains this text"},
+		}},
 	},
 	{
 		"name": "hb_screenshot",
@@ -1156,8 +1188,11 @@ TOOLS = [
 	},
 	{
 		"name": "hb_key",
-		"description": "Press a named key. Names: up down left right enter escape backspace delete home end tab, "
-		               "the letters a c g h m o p r s u v w x z, and plus minus.",
+		"description": "Press a named key. Names (case-insensitive): up down left right enter escape backspace "
+		               "delete home end tab space insert page_up page_down, the letters a-z, the digits 0-9, "
+		               "f1-f12, plus minus, and the modifier keys shift ctrl alt. Aliases: return = enter, "
+		               "esc = escape, del = delete, pgup / pgdn = page_up / page_down, '+' and '-' = plus "
+		               "and minus.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -1319,6 +1354,7 @@ TOOLS = [
 				                  "description": "drop these event types. Applied after 'types'."},
 				"max": {"type": "integer",
 				        "description": "how many RAW events to return, newest first (client default 200)"},
+				"limit": {"type": "integer", "description": "alias of 'max' (used only when 'max' is absent)"},
 				"from_ms": {"type": "integer",
 				            "description": "history: only events at or after this journal t_ms"},
 				"to_ms": {"type": "integer",
@@ -1333,6 +1369,13 @@ TOOLS = [
 				                             "object / entity / creature / attacker / target ids)"},
 				"message_contains": {"type": "string",
 				                     "description": "only events whose message or text field (a packet name, a chat line) contains this"},
+				"combat": {"type": "boolean",
+				           "description": "combat only: visual.damage (damage_number, evade_word) plus the attack_event "
+				                          "and entity_hp packets; 'channels' still overrides the channel set. Channel "
+				                          "names: state.player, state.map, state.entity, state.entity.motion, audio.sound, "
+				                          "visual.damage, visual.effect, render.bubble, perf.frame, net.packet, chat.message, "
+				                          "ui.screen, ui.window, ui.button, client.warnings, client.errors, net.warnings, "
+				                          "net.errors (hb_journal_config lists them live)"},
 			},
 		},
 	},
@@ -1444,12 +1487,20 @@ TOOLS = [
 		               "(hb_walk_to) and click yourself. One compact line per entity (raw:true for the JSON); "
 		               "max defaults to 25. Pair with hb_click_entity. raw:true also carries usable_objects: the usable "
 		               "map objects (plants, stations) in radius - object_id, gameobject_id, tile, distance, use_range, "
-		               "action, action_kind, on_screen and the art-centre click point (not a proven click) (HB-0820).",
+		               "action, action_kind, on_screen and the art-centre click point (not a proven click) (HB-0820). "
+		               "TO FIND ONE entity by name (there is no hb_find): list with kinds / radius and read the "
+		               "name column; ids go stale, so look up and act in the same hb_batch, or pass the name to "
+		               "hb_cast_at. HP: hp / max_hp appear only for what the server streams (a player's); a creature's hp is never sent, "
+		               "so a creature row has none. Every creature / player row carries facing (0-7, 0 = north, clockwise).",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
-				"kinds": {"type": "array", "items": {"type": "string", "enum": ["player", "npc", "creature", "item"]},
-				          "description": "only these kinds (default all)"},
+				"kinds": {"type": "array", "items": {"type": "string", "enum": ["player", "npc", "creature", "item", "object", "fish"]},
+				          "description": "only these kinds (default: players, npcs, creatures and items). 'object' "
+				                         "lists map objects - trees, rocks, gameobjects - with gameobject_id, "
+				                         "display_id, tile, depleted / felled / usable; ask for it by name "
+				                         "(plain objects are numerous) and combine with radius. 'fish' lists the cosmetic ambient "
+				                         "fish in view (size 0-4, glow, a world point to crop at)"},
 				"radius": {"type": "integer", "description": "only entities within this many tiles (Chebyshev)"},
 				"max": {"type": "integer", "description": "at most this many rows, nearest first (default 25)"},
 				"on_screen": {"type": "boolean", "description": "only entities inside the view"},
@@ -1512,6 +1563,9 @@ TOOLS = [
 				"wait": {"type": "boolean", "description": "block until walk_arrived / walk_stopped (default false)"},
 				"timeout_ms": {"type": "integer", "description": "with wait: how long to wait (default 15000, "
 				                                                 "max {})".format(WAIT_FOR_MAX_MS)},
+				"cancel_on_timeout": {"type": "boolean", "description": "with wait: when the wait times out, stop the "
+				                                                        "walk where the player stands (default true), so "
+				                                                        "it cannot carry on unattended; false lets it run"},
 			},
 			"required": ["x", "y"],
 		},
@@ -1584,6 +1638,55 @@ TOOLS = [
 				"visible": {"type": "boolean", "description": "true = tags shown (default), false = hidden"},
 			},
 			"required": ["visible"],
+		},
+	},
+	{
+		"name": "hb_close_window",
+		"description": "Close an open window by its registry name (the names hb_get_state 'windows' lists, e.g. "
+		               "'inventory'), 'minimap' (turns the corner minimap off for this run), or 'all' (every window "
+		               "that can close, the minimap included; a window that refuses to close - a forced modal - "
+		               "stays). Replies the names it closed. Needs the entered world. Debug only (HB-0718).",
+		"inputSchema": {
+			"type": "object",
+			"properties": {"name": {"type": "string", "description": "window name, 'minimap' or 'all'"}},
+			"required": ["name"],
+		},
+	},
+	{
+		"name": "hb_drag_slot",
+		"description": "Drag an inventory item BY SLOT, aimed at the item's own art: hb_widgets reports an 'aim' "
+		               "point on a solid pixel of the art that the real pick resolves to THIS item (a press on a "
+		               "transparent pixel of the slot's box drags the window instead). The tool presses there, "
+		               "moves in 'steps' legs, and releases at the drop: 'to_x'/'to_y' (logical), or 'to_widget' "
+		               "(another widget id; its centre). An item with no reachable aim point is an error naming it. "
+		               "One call replaces down / move / up and the slot lookup. Batchable.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"from": {"type": "string", "description": "the slot widget id from hb_widgets, e.g. 'slot3'"},
+				"to_x": {"type": "integer", "description": "drop x, logical"},
+				"to_y": {"type": "integer", "description": "drop y, logical"},
+				"to_widget": {"type": "string", "description": "drop onto this widget's centre instead of to_x/to_y"},
+				"steps": {"type": "integer", "description": "move legs between press and release (default 4)"},
+			},
+			"required": ["from"],
+		},
+	},
+	{
+		"name": "hb_send_chat",
+		"description": "Send a chat line or chat command reliably: opens the chat box when open is true "
+		               "(Enter), CLEARS whatever it already holds (hb_text would append to it), types 'value', "
+		               "and presses Enter. Omit open when the box is already open. submit:false stops before "
+		               "the Enter. The server's reply to a command arrives as a chat_command_reply journal event "
+		               "carrying the shown text (HB-0718). Batchable.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"value": {"type": "string", "description": "the line, e.g. a slash command or plain chat"},
+				"open": {"type": "boolean", "description": "press Enter first to open the chat box (default false)"},
+				"submit": {"type": "boolean", "description": "press Enter after typing (default true)"},
+			},
+			"required": ["value"],
 		},
 	},
 	{
@@ -1710,13 +1813,19 @@ TOOLS = [
 		"inputSchema": {
 			"type": "object",
 			"properties": {
-				"object_id": {"type": "integer", "description": "the target entity (hb_entities)"},
+				"object_id": {"type": "integer", "description": "the target entity (hb_entities); ids go stale, so "
+				                                                "prefer 'name'"},
+				"name": {"type": "string", "description": "target by entity name, resolved AT CALL TIME to the "
+				                                          "nearest match (exact, else contains; no ground items). "
+				                                          "Used when object_id is absent or no longer known"},
 				"spell": {"type": "string", "description": "spell book row to arm (omit to use the armed one)"},
+				"wait": {"type": "boolean", "description": "false = click the aim and return at once, without waiting "
+				                                           "for the cast to resolve, so a burst can capture the "
+				                                           "charge (default true)"},
 				"timeout_ms": {"type": "integer", "description": "how long to wait for the cast to resolve after the "
 				                                                 "aim (default {}, max {})".format(
 					CAST_WAIT_DEFAULT_MS, WAIT_FOR_MAX_MS)},
 			},
-			"required": ["object_id"],
 		},
 	},
 	{
@@ -1805,7 +1914,10 @@ TOOLS = [
 		"inputSchema": {
 			"type": "object",
 			"properties": {
-				"flow": {"type": "string", "description": "which flow (see the description)"},
+				"flow": {"type": "string", "description": "which flow: main_menu, mute, unmute, create_account, "
+				                                          "login, create_character, select, enter, switch, logout, "
+				                                          "delete_character, player_tile, step, click_tile, "
+				                                          "time_entry, wait_screen (hyphens also accepted)"},
 				"identity_file": {"type": "string", "description": "hb_driver identity JSON under .claude/scratch/ (relative = "
 				                                                   "from the repo root)"},
 				"to": {"type": "string", "enum": ["main_menu", "login"], "description": "logout: where to end - "
@@ -2072,6 +2184,16 @@ def format_journal(result):
 	return "\n".join(lines)
 
 
+def thin_to_combat(result):
+	"""A journal reply without the packets that are not combat (everything but attack_event / entity_hp messages)."""
+	kept = [event for event in result.get("events") or []
+	        if event.get("channel") != "net.packet" or (event.get("data") or {}).get("message") in COMBAT_PACKET_MESSAGES]
+	thinned = dict(result)
+	thinned["events"] = kept
+	thinned.pop("raw", None)
+	return thinned
+
+
 def condition_query(condition, after_seq):
 	"""The journal_query arguments that find events a wait_for EVENT condition would match."""
 	args = {"after_seq": after_seq, "max": WAIT_MANY_PAGE}
@@ -2229,6 +2351,31 @@ def format_wait_for(result, trail=WAIT_FOR_TRAIL_DEFAULT):
 	return "\n".join(lines)
 
 
+def filter_widgets(result, arguments):
+	"""hb_widgets' optional filters (HB-0693): 'screen' = owner substring, 'prefix' = id prefix,
+	'contains' = substring of the id or label; all case-insensitive. The unfiltered total is kept."""
+	screen = str(arguments.get("screen") or "").strip().lower()
+	prefix = str(arguments.get("prefix") or "").strip().lower()
+	contains = str(arguments.get("contains") or "").strip().lower()
+	widgets = result.get("widgets") or []
+	if not (screen or prefix or contains):
+		return result
+	kept = []
+	for widget in widgets:
+		widget_id = str(widget.get("id", "")).lower()
+		if screen and screen not in str(widget.get("owner", "")).lower():
+			continue
+		if prefix and not widget_id.startswith(prefix):
+			continue
+		if contains and contains not in widget_id and contains not in str(widget.get("label", "")).lower():
+			continue
+		kept.append(widget)
+	filtered = dict(result)
+	filtered["widgets"] = kept
+	filtered["filtered_from"] = len(widgets)
+	return filtered
+
+
 def format_widgets(result):
 	"""Render a widget report grouped by the surface each widget belongs to.
 
@@ -2240,6 +2387,8 @@ def format_widgets(result):
 	widgets = result.get("widgets") or []
 	lines = ["ui {}x{} - {} widget(s), front to back (a click resolves the first match)".format(
 		result.get("ui_width"), result.get("ui_height"), len(widgets))]
+	if result.get("filtered_from") is not None:
+		lines[0] += " [filtered from {}]".format(result["filtered_from"])
 	if not widgets:
 		lines.append("  (none - this screen reports no interactive widgets)")
 		return "\n".join(lines)
@@ -2286,6 +2435,8 @@ def format_widget_extras(widget):
 			extra += "  slot {} empty".format(widget["slot"])
 		else:
 			extra += "  slot {} item #{} x{}".format(widget["slot"], widget["item_id"], widget.get("quantity", 1))
+	if widget.get("aim") is not None:
+		extra += "  aim ({},{})".format(widget["aim"].get("x"), widget["aim"].get("y"))
 	if widget.get("track") is not None:
 		extra += "  track ({}) thumb ({})".format(format_rect(widget["track"]), format_rect(widget.get("thumb")))
 	if widget.get("options"):
@@ -2298,6 +2449,20 @@ def format_widget_extras(widget):
 	elif widget.get("selected") is not None:
 		extra += "  selected {}".format(widget["selected"])
 	return extra
+
+
+def filter_frame_sections(result, wanted):
+	"""A probe reply whose frame_times.sections holds only the `wanted` names; (reply, names that do not exist)."""
+	report = result["frame_times"]
+	sections = report.get("sections")
+	if not isinstance(sections, dict):
+		return result, []
+	wanted = [str(name) for name in wanted] if isinstance(wanted, list) else [str(wanted)]
+	kept = dict(report)
+	kept["sections"] = {name: value for name, value in sections.items() if name in wanted}
+	filtered = dict(result)
+	filtered["frame_times"] = kept
+	return filtered, [name for name in wanted if name not in sections]
 
 
 def compact_probe(result):
@@ -2324,7 +2489,7 @@ def format_entity(entity):
 	if entity.get("kind") == "item":
 		name = "{} x{}".format(name, entity.get("quantity", 1))
 	tile = entity.get("tile") or ["?", "?"]
-	row = "#{} {} {} ({},{}) d{}".format(entity.get("object_id"), entity.get("kind"), name, tile[0], tile[1],
+	row = "#{} {} {} ({},{}) d{}".format(entity.get("fish_index", entity.get("object_id")), entity.get("kind"), name, tile[0], tile[1],
 	                                    entity.get("distance"))
 	if entity.get("hp") is not None:
 		row += " hp {}/{}".format(entity.get("hp"), entity.get("max_hp", "?"))
@@ -2339,6 +2504,12 @@ def format_entity(entity):
 			if window else " -> {}".format(entity.get("click_action", "click"))
 	elif entity.get("kind") == "item":
 		row += " item_id {} (pick up: stand on the tile, click yourself)".format(entity.get("item_id"))
+	elif entity.get("kind") == "fish":
+		row += " size {} glow {:.2f} (cosmetic, not clickable; crop at window {})".format(entity.get("size"), entity.get("glow", 0), window)
+	elif entity.get("kind") == "object":
+		row += " gameobject_id {}{}{}{} (art centre at window {})".format(
+			entity.get("gameobject_id"), " usable" if entity.get("usable") else "",
+			" DEPLETED" if entity.get("depleted") else "", " FELLED" if entity.get("felled") else "", window)
 	else:
 		row += " NOT CLICKABLE: {}".format(entity.get("blocked_by", "?"))
 	return row
@@ -2647,12 +2818,25 @@ def sweep_late_captures():
 				pass
 
 
+def retry_io(action):
+	"""Run a file action, retrying a PermissionError (a file another process still holds) a few times."""
+	for attempt in range(SCREENSHOT_IO_RETRIES):
+		try:
+			return action()
+		except PermissionError:
+			if attempt == SCREENSHOT_IO_RETRIES - 1:
+				raise
+			time.sleep(SCREENSHOT_IO_RETRY_S)
+
+
 def process_capture(raw_path, out_path, options, client_cropped=False):
 	"""Crop, Lanczos-shrink and re-encode a raw PNG capture into `out_path`. Returns (summary, error).
 	`client_cropped`: the client already cut the region, so the raw capture IS the crop."""
 	try:
-		with Image.open(raw_path) as opened:
-			picture = opened.copy()
+		def read_raw():
+			with Image.open(raw_path) as opened:
+				return opened.copy()
+		picture = retry_io(read_raw)
 	except (OSError, ValueError) as error:
 		return None, "could not read the capture to process it: {}".format(error)
 	full = picture.size
@@ -2704,13 +2888,13 @@ def capture_one(target, options, shot_path):
 			summary = " [{}]".format(detail)
 		else:
 			try:
-				os.replace(raw_path, shot_path)  # only now does the caller's target change
+				retry_io(lambda: os.replace(raw_path, shot_path))  # only now does the caller's target change
 			except OSError as move_error:
 				return None, "", "could not move the capture to {}: {}".format(shot_path, move_error)
 	finally:
 		for leftover in (raw_path, raw_path + SCREENSHOT_FAILED_SUFFIX):
 			try:
-				os.remove(leftover)
+				retry_io(lambda: os.remove(leftover))
 			except OSError:
 				pass
 	return saved, summary, None
@@ -2735,14 +2919,41 @@ def screenshot_cap_bytes():
 		return SCREENSHOT_DIR_CAP_BYTES
 
 
-def burst_paths(shot_path, count):
-	"""The N files of a burst: the chosen path or name with _01, _02, ... before the extension (none existing)."""
+def cap_owner_report(shot_dir):
+	"""Who holds the screenshots folder's bytes, biggest first: each subfolder (an agent's own, via a relative 'path'
+	such as 'test/x.png') and the loose files at the top, with size, file count and age. Text for a refusal."""
+	now = time.time()
+	owners = {}
+	for base, _dirs, names in os.walk(shot_dir):
+		relative = os.path.relpath(base, shot_dir)
+		owner = "(loose files)" if relative == "." else relative.split(os.sep)[0] + "/"
+		for name in names:
+			try:
+				info = os.stat(os.path.join(base, name))
+			except OSError:
+				continue
+			row = owners.setdefault(owner, {"bytes": 0, "files": 0, "newest": 0.0, "biggest": ("", 0)})
+			row["bytes"] += info.st_size
+			row["files"] += 1
+			row["newest"] = max(row["newest"], info.st_mtime)
+			if info.st_size > row["biggest"][1]:
+				row["biggest"] = (name, info.st_size)
+	ranked = sorted(owners.items(), key=lambda item: -item[1]["bytes"])[:SCREENSHOT_OWNER_ROWS]
+	lines = ["  {:<16} {:>6.1f} MB, {} files, newest {:.0f} min old, biggest {} ({:.1f} MB)".format(
+		owner, row["bytes"] / 1048576.0, row["files"], (now - row["newest"]) / 60.0, row["biggest"][0],
+		row["biggest"][1] / 1048576.0) for owner, row in ranked]
+	return "Who holds it:\n" + "\n".join(lines) + "\n(give each agent its own subfolder with path 'role/name.png' so its files can be pruned by owner)"
+
+
+def burst_paths(shot_path, count, replace=False):
+	"""The N files of a burst: the chosen path or name with _01, _02, ... before the extension. By default none
+	existing (a numbered copy); `replace` (an explicit 'path', which the single shot also replaces) reuses the names."""
 	stem, extension = os.path.splitext(shot_path)
 	paths = []
 	for number in range(1, count + 1):
 		candidate = "{}_{:02d}{}".format(stem, number, extension)
 		suffix = 1
-		while os.path.exists(candidate) or candidate in paths:
+		while (os.path.exists(candidate) and not replace) or candidate in paths:
 			candidate = "{}_{:02d}_{}{}".format(stem, number, suffix, extension)
 			suffix += 1
 		paths.append(candidate)
@@ -2770,8 +2981,9 @@ def capture_burst(target, options, shot_path, shot_dir):
 	used = folder_bytes(shot_dir) if capped else 0
 	if capped and used + SCREENSHOT_RAW_HEADROOM_BYTES > cap:
 		return tool_error("hb_screenshot burst REFUSED: {} holds {:.1f} MB of its {:.0f} MB cap, with no room for a "
-		                  "capture - prune it (only your own shots) first".format(shot_dir, used / 1048576.0, cap / 1048576.0))
-	paths = burst_paths(shot_path, count)
+		                  "capture - prune it (only your own shots) first.\n{}".format(
+			shot_dir, used / 1048576.0, cap / 1048576.0, cap_owner_report(shot_dir)))
+	paths = burst_paths(shot_path, count, replace=bool(options["path"]))
 	started = time.monotonic()
 	rows = []
 	written = 0
@@ -2796,8 +3008,8 @@ def capture_burst(target, options, shot_path, shot_dir):
 				pass
 			return tool_error("hb_screenshot burst REFUSED: {} frames of {:.2f} MB would need {:.1f} MB and {} holds "
 			                  "{:.1f} of its {:.0f} MB cap. Use format jpg, a scale or a region, or fewer frames. "
-			                  "(Nothing was kept.)".format(count, size / 1048576.0, size * count / 1048576.0, shot_dir,
-			                                                used / 1048576.0, cap / 1048576.0))
+			                  "(Nothing was kept.)\n{}".format(count, size / 1048576.0, size * count / 1048576.0, shot_dir,
+			                                                  used / 1048576.0, cap / 1048576.0, cap_owner_report(shot_dir)))
 	took_ms = int((time.monotonic() - started) * 1000)
 	text = "{}burst of {}: {} files, {:.2f} MB, {} ms (interval {} ms)\n{}".format(
 		label(target), count, len(rows), written / 1048576.0, took_ms, options["interval_ms"], burst_listing(rows))
@@ -2911,17 +3123,35 @@ BATCH_ALLOWED = {
 	# The world tools: look up what is around (entities, a tile's pixel), act on it (click an entity, walk to a
 	# tile, set the sky), so "list, click, wait" is one call.
 	"hb_entities", "hb_click_entity", "hb_tile_to_screen", "hb_walk_to", "hb_set_time_of_day", "hb_set_audio",
-	"hb_light_clock", "hb_reload_lights", "hb_set_god", "hb_set_staff_tags", "hb_cast_at", "hb_path_bench", "hb_inject", "hb_fishing_auto_strike",
+	"hb_light_clock", "hb_reload_lights", "hb_set_god", "hb_set_staff_tags", "hb_close_window", "hb_drag_slot", "hb_send_chat", "hb_cast_at", "hb_path_bench", "hb_inject", "hb_fishing_auto_strike",
 	"hb_set_tab_width_cap",
 	# hb_press_bench is NOT here: a whole-registry bench outruns the batch's 180 s budget
 }
 
-JOURNAL_DRAIN_KEYS = ("client", "channels", "types", "exclude_types", "max", "from_ms", "to_ms", "after_seq",
-                      "before_seq", "object_id", "message_contains")
+# hb_key: spellings callers guess, mapped to the client's key names (src/client/agent_bridge.h key_names).
+KEY_ALIASES = {
+	"return": "enter", "esc": "escape", "del": "delete", "pgup": "page_up", "pageup": "page_up",
+	"pgdn": "page_down", "pagedown": "page_down", "pgdown": "page_down", "spacebar": "space", "ins": "insert",
+	"+": "plus", "-": "minus", "control": "ctrl", "backspace": "backspace",
+}
+
+
+def canonical_key_name(name):
+	"""hb_key's name, trimmed, lower-cased and de-aliased (Enter, Return, ESC -> enter, enter, escape)."""
+	key = str(name).strip().lower().replace("-", "_") if len(str(name).strip()) > 1 else str(name).strip().lower()
+	return KEY_ALIASES.get(key, key)
+
+
+JOURNAL_DRAIN_KEYS = ("client", "channels", "types", "exclude_types", "max", "limit", "from_ms", "to_ms", "after_seq",
+                      "before_seq", "object_id", "message_contains", "combat")
+# hb_journal_drain combat:true: the damage numbers and the combat packets only (HB-0724). The packet channel is
+# read whole and thinned here, because the client's filter cannot say "this channel, these messages".
+COMBAT_CHANNELS = ["visual.damage", "net.packet"]
+COMBAT_PACKET_MESSAGES = ("attack_event", "entity_hp")
 # Where a caller tends to put a journal argument that belongs under another name.
 JOURNAL_DRAIN_HINTS = {
 	"from": "from_ms", "to": "to_ms", "since": "after_seq", "after": "after_seq", "before": "before_seq",
-	"limit": "max", "count": "max", "type": "types", "channel": "channels", "entity_id": "object_id",
+	"count": "max", "type": "types", "channel": "channels", "entity_id": "object_id",
 	"contains": "message_contains", "text": "message_contains",
 }
 # The world tools take a closed set of keys too; an unknown one is refused, never dropped.
@@ -2929,7 +3159,7 @@ WORLD_TOOL_KEYS = {
 	"hb_entities": ("client", "kinds", "radius", "max", "on_screen", "raw"),
 	"hb_click_entity": ("client", "object_id", "right", "shift", "ctrl"),
 	"hb_tile_to_screen": ("client", "x", "y", "raw"),
-	"hb_walk_to": ("client", "x", "y", "wait", "timeout_ms"),
+	"hb_walk_to": ("client", "x", "y", "wait", "timeout_ms", "cancel_on_timeout"),
 	"hb_set_time_of_day": ("client", "t01"),
 	"hb_set_audio": ("client", "master_muted", "master", "music", "effects", "persist"),
 	"hb_light_clock": ("client", "seconds"),
@@ -2937,19 +3167,22 @@ WORLD_TOOL_KEYS = {
 	"hb_set_god": ("client", "on"),
 	"hb_set_staff_tags": ("client", "visible"),
 	"hb_set_tab_width_cap": ("client", "width"),
+	"hb_close_window": ("client", "name"),
 	"hb_fishing_auto_strike": ("client", "on", "delay_ms"),
 	"hb_set_status": ("client", "status", "seconds", "target_id"),
 	"hb_set_item_tint": ("client", "display_id", "rgb", "mode"),
-	"hb_cast_at": ("client", "object_id", "spell", "timeout_ms"),
+	"hb_cast_at": ("client", "object_id", "name", "spell", "timeout_ms", "wait"),
 	"hb_path_bench": ("client", "fixture", "repeats", "raw"),
 	"hb_press_bench": ("client", "display_id", "repeats", "live_path", "raw"),
 	"hb_inject": ("client", "type", "rows", "object_id", "slot", "subtitle_id", "colour", "string_id", "audience", "id",
 	              "payload"),
 }
 AUDIO_VOLUME_KEYS = ("master", "music", "effects")
-ENTITY_KINDS = ("player", "npc", "creature", "item")
+ENTITY_KINDS = ("player", "npc", "creature", "item", "object", "fish")
 # hb_entities replies at most this many rows unless `max` says otherwise (a busy map lists hundreds).
 ENTITIES_DEFAULT_MAX = 25
+# An unknown-target refusal lists this many of the nearest entities by name.
+ENTITY_HINT_ROWS = 5
 WALK_WAIT_DEFAULT_MS = 15000
 # hb_cast_at: the wait for the spell_cast_begin, the extra look for the hit after the resolve, and the circle pages of the book.
 CAST_ARM_WAIT_MS = 3000
@@ -3033,11 +3266,15 @@ def world_tool_problem(tool, arguments):
 		for key in ("x", "y"):
 			if parse_int(arguments.get(key)) is None:
 				return "{} needs integer tile coordinates x and y (got {}={!r})".format(tool, key, arguments.get(key))
-	if tool in ("hb_click_entity", "hb_cast_at") and parse_int(arguments.get("object_id")) is None:
+	if tool == "hb_click_entity" and parse_int(arguments.get("object_id")) is None:
 		return "{} needs an integer object_id (from hb_entities)".format(tool)
+	if tool == "hb_cast_at" and parse_int(arguments.get("object_id")) is None and not str(arguments.get("name") or "").strip():
+		return "hb_cast_at needs an integer object_id (from hb_entities) or a 'name' resolved at call time"
 	if tool == "hb_cast_at":
 		if arguments.get("spell") is not None and not str(arguments["spell"]).strip():
 			return "hb_cast_at 'spell' is empty"
+		if arguments.get("wait") is not None and not isinstance(arguments["wait"], bool):
+			return "hb_cast_at 'wait' must be true or false (got {!r})".format(arguments["wait"])
 		timeout = parse_int(arguments.get("timeout_ms"))
 		if arguments.get("timeout_ms") is not None and (timeout is None or not 0 < timeout <= WAIT_FOR_MAX_MS):
 			return "hb_cast_at timeout_ms must be 1..{}".format(WAIT_FOR_MAX_MS)
@@ -3059,6 +3296,8 @@ def world_tool_problem(tool, arguments):
 			return str(error)
 	if tool == "hb_set_god" and not isinstance(arguments.get("on"), bool):
 		return "hb_set_god needs 'on': true or false (got {!r})".format(arguments.get("on"))
+	if tool == "hb_close_window" and not str(arguments.get("name") or "").strip():
+		return "hb_close_window needs 'name': a window's registry name from hb_get_state windows, 'minimap', or 'all'"
 	if tool == "hb_set_staff_tags" and not isinstance(arguments.get("visible"), bool):
 		return "hb_set_staff_tags needs 'visible': true or false (got {!r})".format(arguments.get("visible"))
 	if tool == "hb_fishing_auto_strike":
@@ -3184,6 +3423,10 @@ class image_collector:
 			return list(self._images)
 
 
+# the keys a batch step itself may carry; everything else belongs under 'arguments'
+STEP_KEYS = frozenset({"tool", "arguments", "args", "return"})
+
+
 def validate_steps(steps, what):
 	"""Check a whole step list before any of it runs. Returns an error string, or None.
 
@@ -3202,6 +3445,12 @@ def validate_steps(steps, what):
 		if tool not in BATCH_ALLOWED:
 			return "{} step {}: '{}' cannot be used in a batch. Allowed: {}".format(
 				what, index, tool, ", ".join(sorted(BATCH_ALLOWED)))
+		flat = sorted(key for key in step if key not in STEP_KEYS)
+		if flat:
+			# HB-0718: flat fields used to be dropped, so a click ran at (0,0) instead of failing
+			return ("{} step {} [{}]: field(s) {} sit at the step's top level and would be ignored - put them "
+			        "under 'arguments', e.g. {{\"tool\":\"{}\",\"arguments\":{{...}}}}".format(
+				        what, index, tool, ", ".join(flat), tool))
 		step_args = step.get("arguments") or step.get("args") or {}
 		problem = step_argument_problem(tool, step_args)
 		if problem:
@@ -3214,7 +3463,14 @@ def validate_steps(steps, what):
 	return None
 
 
-def execute_steps(steps, default_client, lines, tag="", marks=None, images=None):
+def terse_step_notes(outcome):
+	"""A terse batch step keeps only the error tap's notes (every text block after the first, the result)."""
+	blocks = [block.get("text", "") for block in outcome.get("content") or []
+	          if block.get("type") == "text" and block.get("text")]
+	return "\n".join(blocks[1:])
+
+
+def execute_steps(steps, default_client, lines, tag="", marks=None, images=None, terse=False):
 	"""Run a validated step list in order, stopping at the first failure.
 
 	Appends one line per step to `lines` and returns (failed_index or None, elapsed_seconds).
@@ -3258,6 +3514,8 @@ def execute_steps(steps, default_client, lines, tag="", marks=None, images=None)
 			return index, time.monotonic() - started
 
 		lines.append("{}step {} [{}]: ok".format(tag, index, tool))
+		if terse and not step.get("return"):
+			text = terse_step_notes(outcome)
 		if text:
 			lines.append(indent_block(text))
 		for block in outcome.get("content") or []:
@@ -3290,7 +3548,7 @@ def run_batch(arguments):
 
 	lines = []
 	images = image_collector()
-	failed, elapsed = execute_steps(steps, default_client, lines, images=images)
+	failed, elapsed = execute_steps(steps, default_client, lines, images=images, terse=bool(arguments.get("terse")))
 	if failed is not None:
 		lines.append("")
 		lines.append("BATCH FAILED at step {} of {} - the remaining {} step(s) were NOT run, so the "
@@ -3734,13 +3992,15 @@ def run_clients(arguments):
 		holder = REGISTRY.find_by_address(host, port)
 		if holder is not None and holder.handle != handle:
 			# A second handle on one address would open a second connection that the client (which accepts
-			# one at a time) never answers, and read as a dead client.
-			return tool_error(
-				"port {} is already held by handle '{}' ({}{}) - registering '{}' too would open a second "
-				"connection the client never answers. Use '{}' (or hb_clients default {{client:'{}'}}), or "
-				"hb_clients forget {{client:'{}'}} first.".format(
-					port, holder.handle, holder.address(), ", auto-registered" if holder.auto else "",
-					handle, holder.handle, holder.handle, holder.handle))
+			# one at a time) never answers, and read as a dead client. HB-0695: report the held handle as
+			# success instead (the port IS registered), and keep the entry for good once someone named it.
+			if named:
+				holder.auto = False
+			announce_resource_list_changed()
+			statuses = status_of_all(REGISTRY.all())
+			return {"content": text_content("port {} is already registered as '{}' ({}) - use handle '{}' "
+			                                "(no second connection opened)\n{}".format(
+				port, holder.handle, holder.address(), holder.handle, format_client_list(statuses)))}
 		client = REGISTRY.register(handle, host, port, auto=not named)
 		announce_resource_list_changed()
 		statuses = status_of_all(REGISTRY.all())
@@ -3845,6 +4105,15 @@ def run_world_tool(name, arguments, target):
 		if error:
 			return tool_error(error)
 		text = "staff tags {}".format("shown" if result.get("visible") else "HIDDEN")
+		return {"content": text_content(label(target) + text)}
+
+	if name == "hb_close_window":
+		result, error = require_bridge(target, "close_window", {"name": str(arguments["name"]).strip()})
+		if error:
+			return tool_error(error)
+		closed = result.get("closed") or []
+		text = "closed: {}".format(", ".join(closed)) if closed else \
+			"nothing closed - no open window of that name can close (hb_get_state lists the open ones)"
 		return {"content": text_content(label(target) + text)}
 
 	if name == "hb_set_god":
@@ -4049,17 +4318,47 @@ def entities_args(arguments):
 	return args
 
 
-def find_clickable_entity(target, object_id):
-	"""The entity row for `object_id` with a click point. Returns (entity, described, None) or
-	(None, None, a tool_error result): unknown, a ground item, blocked, or no point."""
+def match_entity_by_name(rows, wanted):
+	"""The nearest non-item row (rows arrive nearest first) whose name equals `wanted`, else the nearest
+	whose name contains it; case-insensitive. None when nothing matches."""
+	wanted = str(wanted).strip().lower()
+	if not wanted:
+		return None
+	creatures = [row for row in rows if row.get("kind") not in ("item", "object", "fish")]
+	exact = next((row for row in creatures if str(row.get("name") or "").lower() == wanted), None)
+	if exact is not None:
+		return exact
+	return next((row for row in creatures if wanted in str(row.get("name") or "").lower()), None)
+
+
+def nearest_entity_names(rows):
+	"""'#id kind name dN' for the closest few non-item rows, for an unknown-target hint."""
+	creatures = [row for row in rows if row.get("kind") not in ("item", "object", "fish")][:ENTITY_HINT_ROWS]
+	return "; ".join("#{} {} {} d{}".format(row.get("object_id"), row.get("kind"), row.get("name"), row.get("distance"))
+	                 for row in creatures) or "(none in view)"
+
+
+def find_clickable_entity(target, object_id, name=None):
+	"""The entity row for `object_id` (else the nearest named `name`) with a click point. Returns
+	(entity, described, None) or (None, None, a tool_error result): unknown, a ground item, blocked, or
+	no point. The lookup is made now, so a name never goes stale (HB-0706)."""
 	result, error = require_bridge(target, "entities", {})
 	if error:
 		return None, None, tool_error(error)
-	entity = next((row for row in result.get("entities") or [] if row.get("object_id") == object_id), None)
+	rows = result.get("entities") or []
+	entity = next((row for row in rows if row.get("object_id") == object_id), None) if object_id is not None else None
+	if entity is None and name:
+		entity = match_entity_by_name(rows, name)
+		if entity is not None:
+			object_id = entity.get("object_id")
 	if entity is None:
-		return None, None, tool_error("{}no entity with object_id {} is known to the client right now ({} listed) - "
-		                              "hb_entities shows what is around".format(label(target), object_id,
-		                                                                        result.get("total", 0)))
+		if object_id is None:
+			return None, None, tool_error("{}no entity named {!r} is around ({} listed). Nearest: {}".format(
+				label(target), name, result.get("total", 0), nearest_entity_names(rows)))
+		return None, None, tool_error("{}no entity with object_id {} is known to the client right now ({} listed). "
+		                              "Ids go stale between hb_entities and the action (the entity despawned, "
+		                              "respawned or left view) - pass 'name' to resolve at call time. Nearest: {}".format(
+			                              label(target), object_id, result.get("total", 0), nearest_entity_names(rows)))
 	described = "#{} ({} {})".format(object_id, entity.get("kind"), entity.get("name"))
 	if not entity.get("clickable"):
 		if entity.get("kind") == "item":
@@ -4236,7 +4535,8 @@ def wait_cast_aim_open(target):
 
 def run_cast_at(arguments, target):
 	"""Arm a spell (or use the armed one), click an entity by id, and report the cast from the journal."""
-	object_id = parse_int(arguments["object_id"])
+	object_id = parse_int(arguments.get("object_id"))
+	name = str(arguments["name"]).strip() if arguments.get("name") else None
 	spell = str(arguments["spell"]).strip() if arguments.get("spell") is not None else None
 	timeout_ms = parse_int(arguments.get("timeout_ms")) or CAST_WAIT_DEFAULT_MS
 	state, error = require_bridge(target, "get_state")
@@ -4253,9 +4553,11 @@ def run_cast_at(arguments, target):
 			return tool_error("{}no spell is armed (hb_get_state armed_spell is empty): pass 'spell'".format(label(target)))
 		armed_note = "using the armed spell {}".format(armed)
 	# refuse an unreachable target BEFORE arming (an armed spell is a state the next click inherits)
-	_, _, refusal = find_clickable_entity(target, object_id)
+	first, _, refusal = find_clickable_entity(target, object_id, name)
 	if refusal:
 		return refusal
+	object_id = first.get("object_id")  # pinned: the post-wind-up lookup follows the same entity
+	name = None  # a vanished id must refuse, never retarget a same-named entity
 	seq0 = journal_newest_seq(target)
 	if spell is not None:
 		if reported and armed and armed == normalize_spell(spell):
@@ -4270,10 +4572,18 @@ def run_cast_at(arguments, target):
 	# HB-0447: an aim click during the wind-up is ignored, so wait for the client to report the aim open.
 	if not wait_cast_aim_open(target):
 		lines.append("the aim did not open within {} ms; clicking anyway".format(CAST_AIM_OPEN_WAIT_MS))
-	entity, described, refusal = find_clickable_entity(target, object_id)
+	entity, described, refusal = find_clickable_entity(target, object_id, name)
 	if refusal:
 		return refusal
 	window = entity["point"]["window"]
+	if arguments.get("wait") is False:
+		# HB-0718: the aim click only, so the caller can capture the charge / release; the cast is read later from the journal
+		clicked, error = require_bridge(target, "click", {"x": int(window[0]), "y": int(window[1]), "space": "window"})
+		if error:
+			return tool_error(error)
+		return {"content": text_content("{}cast at {}: {}; aim click at window ({},{}){}; NOT waiting for the cast "
+		                                "(wait:false) - read spell_cast_resolved / spell_hit from hb_journal_drain".format(
+			label(target), described, armed_note, window[0], window[1], format_consumed(clicked)))}
 	conditions = [{"channel": "visual.effect", "type": "spell_cast_resolved"},
 	              {"channel": "visual.effect", "type": "spell_cast_cancelled"},
 	              {"channel": "client.warnings", "type": "cast_click_ignored"},
@@ -4315,6 +4625,95 @@ def run_cast_at(arguments, target):
 	return {"content": text_content("\n".join(body))}
 
 
+DRAG_SLOT_DEFAULT_STEPS = 4
+DRAG_SLOT_MAX_STEPS = 20
+# hb_send_chat clears this many characters first: far past any chat line the box can hold
+CHAT_CLEAR_BACKSPACES = 512
+
+
+def widget_center(widget):
+	return widget["x"] + widget["w"] // 2, widget["y"] + widget["h"] // 2
+
+
+def run_drag_slot(arguments, target):
+	"""Press on the slot's art (its 'aim' point), move in legs, release at the drop point."""
+	slot_id = str(arguments.get("from") or "").strip()
+	if not slot_id:
+		return tool_error("hb_drag_slot needs 'from': a slot widget id from hb_widgets")
+	steps = parse_int(arguments.get("steps")) if arguments.get("steps") is not None else DRAG_SLOT_DEFAULT_STEPS
+	if steps is None or not 1 <= steps <= DRAG_SLOT_MAX_STEPS:
+		return tool_error("hb_drag_slot steps must be 1..{}".format(DRAG_SLOT_MAX_STEPS))
+	result, error = require_bridge(target, "widgets")
+	if error:
+		return tool_error(error)
+	by_id = {widget.get("id"): widget for widget in result.get("widgets") or []}
+	source = by_id.get(slot_id)
+	if source is None:
+		return tool_error("{}unknown widget id: {} (hb_widgets lists the slots)".format(label(target), slot_id))
+	if source.get("kind") != "slot" or source.get("item_id") is None:
+		return tool_error("{}{} is not a slot holding an item".format(label(target), slot_id))
+	if source.get("aim") is None:
+		return tool_error("{}{} has no aim point: no solid pixel of its art resolves to it (hidden under another "
+		                  "item?)".format(label(target), slot_id))
+	start = (source["aim"]["x"], source["aim"]["y"])
+	if arguments.get("to_widget"):
+		drop_widget = by_id.get(str(arguments["to_widget"]))
+		if drop_widget is None:
+			return tool_error("{}unknown to_widget: {}".format(label(target), arguments["to_widget"]))
+		end = widget_center(drop_widget)
+	elif parse_int(arguments.get("to_x")) is not None and parse_int(arguments.get("to_y")) is not None:
+		end = (parse_int(arguments["to_x"]), parse_int(arguments["to_y"]))
+	else:
+		return tool_error("hb_drag_slot needs 'to_x' and 'to_y', or 'to_widget'")
+	_, error = require_bridge(target, "mouse_down", {"x": start[0], "y": start[1], "button": "left"})
+	if error:
+		return tool_error(error)
+	for leg in range(1, steps + 1):
+		_, error = require_bridge(target, "mouse_move", {"x": start[0] + (end[0] - start[0]) * leg // steps,
+		                                                 "y": start[1] + (end[1] - start[1]) * leg // steps})
+		if error:
+			require_bridge(target, "mouse_up", {"x": start[0], "y": start[1], "button": "left"})
+			return tool_error(error)
+	released, error = require_bridge(target, "mouse_up", {"x": end[0], "y": end[1], "button": "left"})
+	if error:
+		return tool_error(error)
+	return {"content": text_content("{}dragged {} from art ({},{}) to ({},{}) [logical]{}".format(
+		label(target), slot_id, start[0], start[1], end[0], end[1], format_consumed(released)))}
+
+
+def run_send_chat(arguments, target):
+	"""Open the chat box (optionally), clear it, type the line, submit it."""
+	value = str(arguments.get("value", ""))
+	if not value:
+		return tool_error("hb_send_chat needs a non-empty 'value'")
+	if arguments.get("open"):
+		_, error = require_bridge(target, "key", {"name": "enter"})
+		if error:
+			return tool_error(error)
+	_, error = require_bridge(target, "set_text", {"value": value, "clear": CHAT_CLEAR_BACKSPACES})
+	if error:
+		return tool_error(error)
+	submit = arguments.get("submit") is not False
+	if submit:
+		_, error = require_bridge(target, "key", {"name": "enter"})
+		if error:
+			return tool_error(error)
+	return {"content": text_content("{}chat line {!r} {}".format(label(target), value,
+	                                                                 "sent" if submit else "typed (not submitted)"))}
+
+
+def cancel_walk(target):
+	"""Stop a walk that outlived its wait: order a walk to the tile the player stands on. Text to append to the result."""
+	probe, error = require_bridge(target, "probe_point", {"x": 0, "y": 0})
+	tile = ((probe or {}).get("detail") or {}).get("player_tile") if not error else None
+	if not tile:
+		return " (walk NOT cancelled: the player's tile could not be read{})".format(": " + error if error else "")
+	_stopped, error = require_bridge(target, "walk_to", {"x": int(tile[0]), "y": int(tile[1])})
+	if error:
+		return " (walk NOT cancelled: {})".format(error)
+	return " (walk cancelled at ({},{}))".format(tile[0], tile[1])
+
+
 def run_walk_to(arguments, target):
 	"""walk_to, optionally waiting for this goal's walk_arrived / walk_stopped (registered BEFORE the order)."""
 	x, y = parse_int(arguments["x"]), parse_int(arguments["y"])
@@ -4348,6 +4747,8 @@ def run_walk_to(arguments, target):
 	ended = {"event": matched.get("event")} if result.get("satisfied") else {}
 	waited_ms = int((time.monotonic() - started) * 1000)
 	text = format_walk_to(reply, ended, waited_ms)
+	if not ended and arguments.get("cancel_on_timeout", True):
+		text += cancel_walk(target)
 	# a stop or a timeout is a RESULT, not an error: the text says which
 	return {"content": text_content(label(target) + text)}
 
@@ -4540,6 +4941,8 @@ def dispatch_tool(name, arguments, target=None):
 		for key in ("max", "from_ms", "to_ms", "after_seq", "before_seq", "object_id"):
 			if arguments.get(key) is not None:
 				args[key] = int(arguments[key])
+		if "max" not in args and arguments.get("limit") is not None:
+			args["max"] = int(arguments["limit"])  # HB-0696: 'limit' is an alias of 'max'
 		if arguments.get("message_contains"):
 			args["message_contains"] = str(arguments["message_contains"])
 		if arguments.get("channels"):
@@ -4547,9 +4950,13 @@ def dispatch_tool(name, arguments, target=None):
 		for key in ("types", "exclude_types"):
 			if arguments.get(key):
 				args[key] = [str(item) for item in arguments[key]]
+		if arguments.get("combat"):
+			args.setdefault("channels", list(COMBAT_CHANNELS))
 		result, error = require_bridge(target, "journal_query", args)
 		if error:
 			return tool_error(error)
+		if arguments.get("combat"):
+			result = thin_to_combat(result)
 		return {"content": text_content(headed(target, format_journal(result)))}
 
 	if name == "hb_journal_config":
@@ -4570,6 +4977,7 @@ def dispatch_tool(name, arguments, target=None):
 		result, error = require_bridge(target, "widgets")
 		if error:
 			return tool_error(error)
+		result = filter_widgets(result, arguments)
 		return {"content": text_content(headed(target, format_widgets(result)))}
 
 	if name == "hb_click_widget":
@@ -4636,8 +5044,16 @@ def dispatch_tool(name, arguments, target=None):
 			return tool_error(error)
 		# Compact by default: the client appends its whole frame-time report to EVERY probe (dozens of
 		# lines) and a probe is called many times a run. frame_times:true brings it back.
-		if not arguments.get("frame_times"):
+		wanted_sections = arguments.get("sections")
+		if not (arguments.get("frame_times") or wanted_sections):
 			result = {key: value for key, value in result.items() if key != "frame_times"}
+		elif wanted_sections and isinstance(result.get("frame_times"), dict):
+			result, unknown_sections = filter_frame_sections(result, wanted_sections)
+			if unknown_sections:
+				result["frame_times_unknown_sections"] = unknown_sections
+		# HB-0698: the draw-call counters are ~2 KB a probe; only draw_stats:true or full:true brings them back.
+		if not (arguments.get("draw_stats") or arguments.get("full")):
+			result = {key: value for key, value in result.items() if key != "draw_stats"}
 		left_out = []
 		if not arguments.get("full"):
 			result, left_out = compact_probe(result)
@@ -4706,7 +5122,7 @@ def dispatch_tool(name, arguments, target=None):
 
 	if name == "hb_key":
 		args = {
-			"name": str(arguments.get("name", "")),
+			"name": canonical_key_name(arguments.get("name", "")),
 			"shift": bool(arguments.get("shift", False)),
 			"ctrl": bool(arguments.get("ctrl", False)),
 			"repeat": bool(arguments.get("repeat", False)),
@@ -4722,6 +5138,12 @@ def dispatch_tool(name, arguments, target=None):
 			return tool_error(error)
 		return {"content": text_content("{}typed {} chars".format(
 			label(target), len(str(arguments.get("value", "")))))}
+
+	if name == "hb_drag_slot":
+		return run_drag_slot(arguments, target)
+
+	if name == "hb_send_chat":
+		return run_send_chat(arguments, target)
 
 	if name == "hb_set_text":
 		_, error = require_bridge(target, "set_text", {"value": str(arguments.get("value", ""))})

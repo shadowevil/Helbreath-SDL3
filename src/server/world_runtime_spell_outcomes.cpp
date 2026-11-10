@@ -106,6 +106,7 @@ namespace hb::server
 				write_unit conjured = atomic_unit(unit_ground_conjure);
 				item_identity identity;
 				identity.creation = spell_item_creation(pending); // HB-0885
+				const std::uint32_t first_pile = m_next_ground_item_id; // HB-0845: a refused conjure leaves the ground
 				const std::uint32_t placed =
 					spawn_ground_item(pending.map_id, application.tile_x, application.tile_y, *def,
 					                  outcome.quantity, def->max_durability, std::nullopt, conjured, 0, std::nullopt,
@@ -116,6 +117,7 @@ namespace hb::server
 				}
 				if (!conjured.ops.empty())
 				{
+					undo_piles_on_refusal(conjured, first_pile);
 					m_persistence.enqueue(std::move(conjured));
 				}
 				note_victim(placed != 0 ? std::format("{} create_item '{}' x{} on the ground (instance {})",
@@ -172,7 +174,7 @@ namespace hb::server
 			{
 				// Audited at info, naming the tile the body actually entered on (not the aim, since 2026-09-08).
 				log::info("spell audit: caster {} SUMMONED '{}' (creature {}) on '{}' ({},{}) via '{}' cast {} "
-				          "- guid {}, {}/{} summons alive",
+				          "- ucid {}, {}/{} summons alive",
 				          caster_id, placed->internal_name, placed->creature_id, m_maps.label_of(pending.map_id),
 				          placed->entity.tile_x(), placed->entity.tile_y(), spell.spell_name, pending.cast_id,
 				          placed->entity.id(), live_summon_count(caster->character_id),
@@ -488,7 +490,9 @@ namespace hb::server
 		// The same aspect set on the victim's side (0112): one ward row on an element covers every spell of it.
 		const double magic_scale = catalog_protection_scale(m_spells, victim_statuses, spell.aspects);
 		const bool immune = !resisted && magic_scale <= 0.0;
-		const int amount = protection_scaled_damage(grazed, magic_scale);
+		// HB-0488: a player's worn element absorb, after the statuses (never immunity: it is capped)
+		const double worn_scale = victim_player != nullptr ? worn_element_scale(*victim_player, spell.aspects) : 1.0;
+		const int amount = protection_scaled_damage(grazed, magic_scale * worn_scale);
 		// Experience follows the authored switch alone, splash included (HB-0881); field outcomes author it off.
 		const health_source source =
 			caster != nullptr && outcome.grants_experience
@@ -677,8 +681,9 @@ namespace hb::server
 		// A harmful status is an attack (spells.md 4.77): marks the caster like damage does. Not for creatures.
 		if (victim_player != nullptr)
 		{
-			note_status_aggression(*victim_player, caster, source, affliction, applied,
-			                       m_combat.criminal.mutual_combat_window_seconds, now);
+			// HB-0431: a summon's affliction marks its summoner
+			note_status_aggression(*victim_player, summoner_standing_in(health_source{caster, source.caster_id}).player,
+			                       source, affliction, applied, m_combat.criminal.mutual_combat_window_seconds, now);
 		}
 		if (applied)
 		{
@@ -1067,10 +1072,9 @@ namespace hb::server
 			                        outcome.item_id));
 			return;
 		}
-		if (!item_may_obtain(*victim_player, *def))
+		if (refuse_owned_limit(*victim_player, *def, 0, outcome.quantity)) // HB-0843
 		{
-			send_action_notice(*victim_player, hb::shared::net::notice_code::item_unique_held); // HB-0502
-			note_victim(pending, std::format("{} skip create_item '{}' - unique, already held", label, def->item_name));
+			note_victim(pending, std::format("{} skip create_item '{}' - past a unique group", label, def->item_name));
 			return;
 		}
 		// A grant that does not fit whole is refused whole (a shop buy trims to fit instead); spilling would
@@ -1086,10 +1090,12 @@ namespace hb::server
 		write_unit unit = atomic_unit(unit_item_grant);
 		item_identity identity;
 		identity.creation = spell_item_creation(pending); // HB-0885
+		const bag_mark before = mark_bag(*victim_player); // HB-0845: a refused grant leaves the bag
 		const int granted = grant_item(*victim_player, *def, outcome.quantity, def->max_durability, m_item_ids,
 		                               unix_time::now_unix_seconds(), unit, item_origin::granted, false, 0, std::nullopt,
 		                               identity);
 		ledger_mint(unit, bag_of(victim_player->character_id), def->id, granted, ledger_source::spell); // HB-0887
+		undo_bag_on_refusal(unit, *victim_player, before);
 		enqueue_player_unit(victim_player->character_id, std::move(unit));
 		if (granted > 0)
 		{

@@ -85,6 +85,13 @@ namespace hb::shared::net
 			return value >= 0 && value <= std::numeric_limits<std::uint8_t>::max();
 		}
 
+		// HB-0843: a unique_group_id as the wire's u16; NULL, or an id the CHECK should have kept out, travels as none
+		[[nodiscard]] constexpr std::uint16_t wire_unique_group(std::int64_t group_id)
+		{
+			const bool fits = group_id > 0 && group_id <= hb::shared::game::unique_group_id_max;
+			return static_cast<std::uint16_t>(fits ? group_id : 0);
+		}
+
 		// the per-locale localization slices (protocol.h's explicit list)
 		[[nodiscard]] constexpr bool is_localized(cache_resource resource)
 		{
@@ -333,6 +340,7 @@ namespace hb::shared::net
 				const std::int64_t category = cell_int(record, effect_columns::creature_category_id);
 				const bool category_fits = category > 0 && category <= std::numeric_limits<std::uint16_t>::max();
 				row.creature_category_id = static_cast<std::uint16_t>(category_fits ? category : 0);
+				row.unique_group_id = wire_unique_group(cell_int(record, effect_columns::unique_group_id)); // HB-0843
 				catalog.effects.push_back(row);
 				return true;
 			});
@@ -399,22 +407,17 @@ namespace hb::shared::net
 					mastery_range_warned = true;
 				}
 				row.mastery_id = static_cast<std::int8_t>(mastery_fits ? mastery_id : mastery_not_applicable);
-				// HB-0502: a wear limit over 255 travels as 255; an unknown bind as none (the server still enforces it).
-				const std::int64_t wear_limit = cell_int(record, columns::unique_equipped_limit);
+				// HB-0502: an unknown bind travels as none (the server still enforces it). HB-0843: the two retired
+				// uniqueness bytes stay 0; the group id replaces them.
 				const std::int64_t bind = cell_int(record, columns::bind_type);
 				const bool bind_known = bind >= static_cast<std::int64_t>(game::item_bind::none) &&
 				                        bind <= static_cast<std::int64_t>(game::item_bind::account_bound);
-				const bool limit_fits = wear_limit <= std::numeric_limits<std::uint8_t>::max();
-				if ((!bind_known || !limit_fits) && !binding_range_warned)
+				if (!bind_known && !binding_range_warned)
 				{
-					log::warning("cache: item {} has unique_equipped_limit {} / bind_type {}, outside the wire's ranges - "
-					             "sent clamped",
-					             row.id, wear_limit, bind);
+					log::warning("cache: item {} has bind_type {}, outside the wire's range - sent as none", row.id, bind);
 					binding_range_warned = true;
 				}
-				row.unique_equipped_limit = static_cast<std::uint8_t>(
-					std::clamp<std::int64_t>(wear_limit, 0, std::numeric_limits<std::uint8_t>::max()));
-				row.is_unique = cell_int(record, columns::is_unique) != 0 ? 1 : 0;
+				row.unique_group_id = wire_unique_group(cell_int(record, columns::unique_group_id));
 				row.bind_type = static_cast<std::uint8_t>(bind_known ? bind : static_cast<std::int64_t>(game::item_bind::none));
 				row.is_dyable = cell_int(record, columns::is_dyable) != 0 ? 1 : 0; // HB-0597
 				// HB-0750: NULL reads 0 (none); the boot refuses an id professions lacks, so only a corrupt row is outside
@@ -493,6 +496,30 @@ namespace hb::shared::net
 			{
 				std::sort(set.item_ids.begin(), set.item_ids.end());
 			}
+			// HB-0843: the uniqueness groups; a row the CHECKs should have kept out of the wire's ranges is left out
+			using group_columns = unique_group_columns;
+			world.for_each("unique_groups", column_list(group_columns::names), {}, [&catalog](const live_row& record)
+			{
+				const std::int64_t id = cell_int(record, group_columns::id);
+				const std::int64_t scope = cell_int(record, group_columns::scope);
+				const std::int64_t max_count = cell_int(record, group_columns::max_count);
+				const bool scope_known = scope >= static_cast<std::int64_t>(game::unique_scope_first) &&
+				                         scope <= static_cast<std::int64_t>(game::unique_scope_last);
+				if (wire_unique_group(id) == 0 || !scope_known || max_count < game::unique_group_max_count_min ||
+				    max_count > game::unique_group_max_count_max)
+				{
+					log::warning("cache: unique group {} is outside the wire's ranges - left out", id);
+					return true;
+				}
+				unique_group_cache_row row;
+				row.id = static_cast<std::uint16_t>(id);
+				row.internal_name = std::string(cell_text(record, group_columns::internal_name));
+				row.scope = static_cast<std::uint8_t>(scope);
+				row.max_count = static_cast<std::uint8_t>(max_count);
+				catalog.unique_groups.push_back(std::move(row));
+				return true;
+			});
+			std::sort(catalog.unique_groups.begin(), catalog.unique_groups.end(), by_id{});
 			std::sort(catalog.effects.begin(), catalog.effects.end(), by_id{});
 			std::sort(catalog.items.begin(), catalog.items.end(), by_id{});
 			return catalog;
@@ -592,6 +619,7 @@ namespace hb::shared::net
 					// NULL reads 0: an empty slot (G.8)
 					row.effect_ids[slot] = static_cast<std::uint16_t>(cell_int(record, columns::first_effect_id + slot));
 				}
+				row.unique_group_id = wire_unique_group(cell_int(record, columns::unique_group_id)); // HB-0843
 				catalog.affixes.push_back(std::move(row));
 				return true;
 			});
@@ -1066,6 +1094,10 @@ namespace hb::shared::net
 			// The same argument a third time (legacy world 0106): a boolean whose neutral value is its type's zero
 			// needs no presence test, and 0 here means "nobody's identity is masked".
 			row.masks_identity = static_cast<std::uint8_t>(cell_int(record, status_column::masks_identity) != 0 ? 1 : 0);
+			// HB-0542: NULL -> "" / 0 = nothing authored (the plate draws alone, the HP bar is unchanged)
+			row.icon_frame_name = cell_text(record, status_column::icon_frame_name);
+			row.hp_bar_fill_frame_name = cell_text(record, status_column::hp_bar_fill_frame_name);
+			row.hp_bar_tint = static_cast<std::uint32_t>(cell_int(record, status_column::hp_bar_tint));
 			return row;
 		}
 
@@ -2101,6 +2133,9 @@ namespace hb::shared::net
 		both.masks_identity = 1;
 		both.magic_protection_pct = 40;
 		both.arrow_protection_pct = 25;
+		both.icon_frame_name = "burning";
+		both.hp_bar_fill_frame_name = "health_poisoned";
+		both.hp_bar_tint = 0xFFFFFFB4u;
 		const std::vector<std::uint8_t> blob = serialize_status_effects_blob({both});
 		// u16 count + u16 id + two length-prefixed strings + u8 positive + i32 physical absorb + u16 protection +
 		// three u8 flags + u16 arrow protection. The strings are what they are seeded as above, so this is an exact number.
@@ -2109,7 +2144,10 @@ namespace hb::shared::net
 		                                   sizeof(std::uint16_t) + both.display_id.size() +
 		                                   sizeof(std::uint8_t) + sizeof(std::int32_t) +
 		                                   sizeof(std::uint16_t) + 3 * sizeof(std::uint8_t) +
-		                                   sizeof(std::uint16_t); // trailing arrow protection
+		                                   sizeof(std::uint16_t) + // arrow protection
+		                                   sizeof(std::uint16_t) + both.icon_frame_name.size() +
+		                                   sizeof(std::uint16_t) + both.hp_bar_fill_frame_name.size() +
+		                                   sizeof(std::uint32_t); // trailing HB-0542 visuals
 		check(blob.size() == expected_bytes,
 		      "status blob: one row is exactly the row byte layout the client must parse");
 		const std::vector<status_effect_cache_row> parsed = parse_status_effects_blob(blob);
@@ -2124,7 +2162,10 @@ namespace hb::shared::net
 			          parsed.front().positive == both.positive &&
 			          parsed.front().physical_absorb_pct == both.physical_absorb_pct &&
 			          parsed.front().magic_protection_pct == both.magic_protection_pct &&
-			          parsed.front().arrow_protection_pct == both.arrow_protection_pct,
+			          parsed.front().arrow_protection_pct == both.arrow_protection_pct &&
+			          parsed.front().icon_frame_name == both.icon_frame_name &&
+			          parsed.front().hp_bar_fill_frame_name == both.hp_bar_fill_frame_name &&
+			          parsed.front().hp_bar_tint == both.hp_bar_tint,
 			      "status blob: every field of the row survives the round trip at its offset");
 		}
 		// A row that sets ONLY masks_identity, so the flag cannot be riding on a neighbour's byte.

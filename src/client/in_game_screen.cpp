@@ -18,7 +18,7 @@
 #include "game_settings.h"
 #include "lang.h"
 #include "main_menu_screen.h"
-#include "object_tint.h"
+#include "object_art.h"
 #include "portrait.h"
 #include "renderer.h"
 #include "screen_manager.h"
@@ -117,45 +117,45 @@ namespace hb::client
 		m_dialogs.open(dialog_id::entering); // the "entering the world" popup, shown until we spawn (or entry fails)
 		m_networked = true;        // connected play: predicted steps are validated by the world server
 		// Conversation bar buttons go to the wire senders; shop and spell-shop offerings open their window.
-		m_npc_bar.m_on_offering = [this](std::uint32_t guid, std::uint32_t id)
+		m_npc_bar.m_on_offering = [this](std::uint32_t ucid, std::uint32_t id)
 		{
-			const game::offering_kind kind = offering_kind_of(guid, id);
+			const game::offering_kind kind = offering_kind_of(ucid, id);
 			if (kind == game::offering_kind::shop)
 			{
-				send_shop_open_request(guid, id);
+				send_shop_open_request(ucid, id);
 				return;
 			}
 			if (kind == game::offering_kind::spell_shop)
 			{
-				send_spell_shop_open_request(guid, id);
+				send_spell_shop_open_request(ucid, id);
 				return;
 			}
 			if (kind == game::offering_kind::warehouse)
 			{
-				send_warehouse_open_request(guid, id); // HB-0896: the window opens on the server's warehouse_open
+				send_warehouse_open_request(ucid, id); // HB-0896: the window opens on the server's warehouse_open
 				return;
 			}
 			if (kind == game::offering_kind::citizenship)
 			{
-				ask_citizenship(guid, id);
+				ask_citizenship(ucid, id);
 				return;
 			}
 			if (kind == game::offering_kind::engagement)
 			{
-				ask_engagement(guid, id);
+				ask_engagement(ucid, id);
 				return;
 			}
 			if (kind == game::offering_kind::path_choice)
 			{
-				open_path_choice(guid); // HB-0629: the window opens from the cache; the server sends nothing
+				open_path_choice(ucid); // HB-0629: the window opens from the cache; the server sends nothing
 				return;
 			}
 			if (kind == game::offering_kind::profession_trainer)
 			{
-				ask_profession_learn(guid, id); // HB-0645: a confirm naming the cost, then profession_learn_request
+				ask_profession_learn(ucid, id); // HB-0645: a confirm naming the cost, then profession_learn_request
 				return;
 			}
-			send_npc_offering_request(guid, id);
+			send_npc_offering_request(ucid, id);
 		};
 		// HB-0515: the citizenship offering shows only to a Traveler at the level cap (the server re-checks)
 		m_npc_bar.m_offering_shown = [this](const hb::shared::net::npc_offering_row& offering)
@@ -183,9 +183,9 @@ namespace hb::client
 			       m_vitals.level >= game::traveler_level_cap;
 		};
 		m_npc_bar.m_is_combatant = [this]() { return m_player.get_engagement() == game::engagement::combatant; };
-		m_npc_bar.m_on_choice = [this](std::uint32_t guid, std::uint32_t id)
-		{ send_npc_choice_request(guid, id); };
-		m_npc_bar.m_on_leave = [this](std::uint32_t guid) { send_npc_leave_request(guid); };
+		m_npc_bar.m_on_choice = [this](std::uint32_t ucid, std::uint32_t id)
+		{ send_npc_choice_request(ucid, id); };
+		m_npc_bar.m_on_leave = [this](std::uint32_t ucid) { send_npc_leave_request(ucid); };
 		// HB-0618: a modal opening takes the pointer from the layers outside the manager too
 		m_dialogs.set_on_modal_opened([this]()
 		                              {
@@ -223,6 +223,8 @@ namespace hb::client
 		m_chat.m_commands = [this]() { return &m_context.content.chat_commands(); };
 		m_chat.m_resolve_text = [this](const std::string& key)
 		{ return m_context.content.localization().resolve(key, key); };
+		m_chat.m_resolve_argument = [this](hb::shared::game::loc_reference::argument_kind kind, const std::string& value)
+		{ return item_text::typed_argument_name(m_context.content, kind, value); };
 		// HB-0570: the palette's item / creature value lists, localized name shown, internal name inserted;
 		// HB-0593: a held_item_ref lists what the named player holds, asked of the server
 		m_chat.m_value_candidates = [this](hb::shared::game::chat_value_kind kind, std::uint16_t command_id,
@@ -237,6 +239,10 @@ namespace hb::client
 			{
 				return affix_ref_candidates(); // HB-0840
 			}
+			if (kind == chat_value_kind::player_name)
+			{
+				return player_name_candidates(); // HB-0735
+			}
 			return kind == chat_value_kind::item_ref ? item_ref_candidates() : creature_ref_candidates();
 		};
 		m_chat.m_on_command_closed = [this]() { m_held_items_cache.clear(); };
@@ -246,6 +252,7 @@ namespace hb::client
 		// HB-0480: a command's ok reply is a status line; its errors stay in the chat log
 		m_chat.m_on_status = [this](std::string text) { m_status_feed.push_plain(status_kind::info, std::move(text)); };
 		wire_social(); // HB-0563: the Social tab's requests out
+		wire_chat_links(); // HB-0844: the link lookup out, Shift+click insert
 		wire_mail();   // HB-0605: the mailbox's requests out
 #ifdef DEF_CLAUDE_TESTING
 		chat_command_input::self_test();
@@ -369,6 +376,7 @@ namespace hb::client
 		g.debug_teleport_editor = false;
 		g.debug_camera_zoom = default_camera_zoom;
 		g.debug_minimap_zoom = default_minimap_zoom;
+		m_chat.links().clear(); // HB-0844: no answer or pending ask outlives a session
 	}
 
 	void in_game_screen::mark_enter_failed(std::string_view reason_id)
@@ -557,7 +565,6 @@ namespace hb::client
 		// HB-0775: the slowest a melee swing gets at its equip minimum; the own swing and the tooltip read it
 		m_full_swing_slowest_pct = static_cast<int>(rules.full_swing_slowest_pct);
 		// the shop prices with these exact per-mille integers, so the shown price is the debited one
-		m_shop_rates.buyback_markup_per_mille = rules.shop_buyback_markup_per_mille;
 		m_shop_rates.repair_rate_per_mille = rules.shop_repair_rate_per_mille;
 		refresh_shop_wallet(); // the Repair-All total is priced with the repair rate
 #ifdef DEF_CLAUDE_TESTING
@@ -570,7 +577,6 @@ namespace hb::client
 				.add("hand_damage_floor", rules.hand_damage_floor)
 				.add("hand_str_per_damage_side", rules.hand_str_per_damage_side)
 				.add("str_damage_ppm_per_point", rules.str_damage_ppm_per_point)
-				.add("shop_buyback_markup_per_mille", rules.shop_buyback_markup_per_mille)
 				.add("shop_repair_rate_per_mille", rules.shop_repair_rate_per_mille)
 				.add("ranged_max_range_tiles", rules.ranged_max_range_tiles)
 				.add("spell_int_requirement_ignored", rules.spell_int_requirement_ignored)
@@ -603,7 +609,7 @@ namespace hb::client
 		m_pets.clear();
 		m_ground_items.clear();
 		m_tap_marker.clear(); // its rings lay on the map just left (HB-0400)
-		// Queued intents are anchored to guids on the map just left; abandon them (the "talk survives a warp" bug).
+		// Queued intents are anchored to ucids on the map just left; abandon them (the "talk survives a warp" bug).
 		m_pending_interact_id = 0;
 		set_pending_object_use(0, pending_use_map_left);
 		m_strike_object_id = 0; // HB-0645: and any resource strike
@@ -927,21 +933,17 @@ namespace hb::client
 		{
 			return;
 		}
-		static_cast<void>(object_tint::load_object_art(m_context.target, m_context.archives, m_context.object_sprites,
-		                                               object_frames_group));
+		static_cast<void>(m_context.object_sprites.load_group(m_context.target, m_context.archives, object_frames_group));
 		static_cast<void>(m_context.object_shadows.load(m_context.archives, object_frames_group));
-		// HB-0613: the tree wind frames ride the same fallback, decoded once for masks and sprites (HB-0173); a
-		// missing group leaves the trees static
-		if (m_context.tree_shadows.is_loaded())
+		// HB-0722: the dynamic objects' own sheets ride the same fallback; one that did not load draws from its cell
+		if (m_context.dynamic_shadows.is_loaded())
 		{
 			return;
 		}
-		std::vector<loaded_sprite> tree_frames = object_animations::load_tree_sheets(m_context.archives, tree_frames_group);
-		const bool trees_shadowed = m_context.tree_shadows.load_decoded(tree_frames, tree_frames_group);
-		if (!trees_shadowed
-		    || !m_context.tree_sprites.load_decoded(m_context.target, std::move(tree_frames), tree_frames_group))
+		if (!object_art::load_art(m_context.target, m_context.archives, m_context.dynamic_sprites,
+		                          m_context.dynamic_shadows))
 		{
-			hb::log::warning("tree wind frames '{}' did not load - trees draw static", tree_frames_group);
+			hb::log::warning("dynamic object art did not load - those objects draw from '{}'", object_frames_group);
 		}
 	}
 
@@ -1121,11 +1123,9 @@ namespace hb::client
 		case hb::shared::net::notice_code::item_bound:
 			id = "world.notice.item_bound";
 			break;
-		case hb::shared::net::notice_code::item_equip_limit:
-			id = "world.notice.item_equip_limit";
-			break;
-		case hb::shared::net::notice_code::item_unique_held:
-			id = "world.notice.item_unique_held";
+		// 29 / 30 / 91 / 92 are read by show_unique_notice (through show_special_ability_notice)
+		case hb::shared::net::notice_code::try_again_later:
+			id = "world.notice.try_again_later"; // HB-0845: the server could not do it just now; nothing changed
 			break;
 		// HB-0515 citizenship: granted (31) names the new town once entity_status_changed brings it; 32-35 refuse
 		case hb::shared::net::notice_code::citizenship_granted:
@@ -1399,7 +1399,7 @@ namespace hb::client
 		                         code == notice_code::inventory_full || code == notice_code::cannot_afford ||
 		                         code == notice_code::not_enough_currency || code == notice_code::item_gone ||
 		                         code == notice_code::shop_wrong_faction;
-		if (buy_refusal && m_shop_npc_guid != 0 && !m_pending_purchases.empty())
+		if (buy_refusal && m_shop_npc_ucid != 0 && !m_pending_purchases.empty())
 		{
 			m_pending_purchases.erase(m_pending_purchases.begin());
 		}
@@ -1861,6 +1861,10 @@ namespace hb::client
 			sheet_stats.sp = m_vitals.sp;
 			sheet_stats.max_sp = m_vitals.max_sp;
 			sheet_stats.attributes = m_stats.attributes;
+			// HB-0776: the Character rows show base + worn bonuses (the Attributes tab keeps the base it edits)
+			const game::requirement_stats full = own_full_stats();
+			sheet_stats.full_attributes = {full.strength, full.vitality, full.dexterity, full.intelligence,
+			                               full.magic,    full.spirit,   full.agility};
 			sheet_stats.unspent_points = m_stats.unspent_points;
 			// combat-scaling inputs so the sheet can derive the potential Damage range (bare-hand/weapon roll scaled
 			// by STR) and cap the STR ramp - the same formula the server rolls
@@ -1937,10 +1941,10 @@ namespace hb::client
 			shop->set_rates(m_shop_rates);
 			shop->set_skip_sell_confirm(m_context.game.shop_skip_sell_confirm);
 		}
-		else if (m_shop_npc_guid != 0)
+		else if (m_shop_npc_ucid != 0)
 		{
-			// The user closed the shop window: leave the keeper. Server ends clear the guid first.
-			send_npc_leave_request(m_shop_npc_guid);
+			// The user closed the shop window: leave the keeper. Server ends clear the ucid first.
+			send_npc_leave_request(m_shop_npc_ucid);
 			clear_shop_state();
 		}
 		// HB-0896: the warehouse follows the shop - the live sex for the icons; a window the user closed leaves the keeper
@@ -1955,25 +1959,28 @@ namespace hb::client
 			}
 			m_bag_was_open_for_warehouse = bag != nullptr;
 		}
-		else if (m_warehouse_npc_guid != 0)
+		else if (m_warehouse_npc_ucid != 0)
 		{
-			send_npc_leave_request(m_warehouse_npc_guid);
+			send_npc_leave_request(m_warehouse_npc_ucid);
 			close_warehouse();
 		}
-		// HB-0629: the path window closed (the X, Escape, or a result): leave the NPC. Server ends clear the guid first.
-		if (m_path_npc_guid != 0 && !m_dialogs.is_open(dialog_id::path_choice))
+		// HB-0629: the path window closed (the X, Escape, or a result): leave the NPC. Server ends clear the ucid first.
+		if (m_path_npc_ucid != 0 && !m_dialogs.is_open(dialog_id::path_choice))
 		{
-			send_npc_leave_request(m_path_npc_guid);
-			m_path_npc_guid = 0;
+			send_npc_leave_request(m_path_npc_ucid);
+			m_path_npc_ucid = 0;
 		}
 		// The user closed a studying book: leave the teacher (magic-shop.md 5c.1).
-		if (m_spell_shop_npc_guid != 0 && !m_dialogs.is_open(dialog_id::spell_book))
+		if (m_spell_shop_npc_ucid != 0 && !m_dialogs.is_open(dialog_id::spell_book))
 		{
-			send_npc_leave_request(m_spell_shop_npc_guid);
+			send_npc_leave_request(m_spell_shop_npc_ucid);
 			end_spell_study(true);
 		}
 		// Reconcile the minimap's open state with the setting; the single place the toggle takes effect.
-		const bool want_minimap = m_context.game.show_minimap && !m_minimap.is_empty();
+		bool want_minimap = m_context.game.show_minimap && !m_minimap.is_empty();
+#ifdef DEF_CLAUDE_TESTING
+		want_minimap = want_minimap && !m_agent_minimap_closed;
+#endif
 		if (want_minimap != m_dialogs.is_open(dialog_id::minimap))
 		{
 			want_minimap ? m_dialogs.open(dialog_id::minimap) : m_dialogs.close_by_id(dialog_id::minimap);
@@ -3033,7 +3040,12 @@ namespace hb::client
 				// HB-0742: the blades over every sprite, each dropped where nearer art holds the depth stamp
 				if (m_grass_live)
 				{
-					m_grass.draw_blades(target, depth_view_tile_y(), depth_tile_bias,
+					draw_player_mask(target, extra_seconds);
+					// HB-0743: the player's stamp row (draw_world_depth's), for the body rules over the player mask
+					const int view_tile_y = depth_view_tile_y();
+					const double player_row = entity_render_center(m_player, extra_seconds, tile_pixels).y / tile_pixels;
+					m_grass.draw_blades(target, view_tile_y, depth_tile_bias,
+					                    static_cast<float>(depth_row_biased(player_row, view_tile_y)),
 					                    m_context.graphics.grass_quality_choice);
 				}
 				if (m_effects_after_grass)
@@ -3551,7 +3563,8 @@ namespace hb::client
 
 				// HP / MP horizontal fills, clipped left-to-right to the eased fraction
 				// `overlay`, when set, is laid ADDITIVELY over the fill (the burning bar's orange)
-				const auto draw_hbar = [&](std::size_t frame, int local_y, double frac, const color* overlay)
+				const auto draw_hbar = [&](std::size_t frame, int local_y, double frac, const color* overlay,
+				                           std::size_t overlay_frame)
 				{
 					// Round up so a sliver of health shows; safe because the ease snaps to its target.
 					const int fw = static_cast<int>(std::ceil(std::clamp(frac, 0.0, 1.0) * hud_bar_h_w));
@@ -3564,29 +3577,27 @@ namespace hb::client
 					blit(frame, full.x, full.y);
 					if (overlay != nullptr)
 					{
-						hud.draw_tinted_scaled_additive(
-							target, ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::health_poisoned),
-							hud_scale_rect(t, full), *overlay);
+						hud.draw_tinted_scaled_additive(target, overlay_frame, hud_scale_rect(t, full), *overlay);
 					}
 					target.pop_clip();
 				};
 				// a running poison swaps in the green fill, a burn tints the red one orange; the label names it
-				const hp_bar_status hp_status = current_hp_bar_status();
-				const bool hp_poisoned = hp_status == hp_bar_status::poisoned;
-				const bool hp_burning = hp_status == hp_bar_status::burning;
-				const auto hp_fill = hp_poisoned ? ui_widgets::hud_bar_part::health_poisoned
-				                                 : ui_widgets::hud_bar_part::health_fill;
-				draw_hbar(ui_widgets::hud_bar_frame(hp_fill), hud_hp_y, m_vital_fill[0],
-				          hp_burning ? &ui_colors::hp_burn_overlay : nullptr);
+				const hp_bar_look& hp_look = refreshed_hp_bar_look();
+				const bool hp_tinted = hp_look.tint_frame.has_value();
+				draw_hbar(hp_look.fill_frame, hud_hp_y, m_vital_fill[0], hp_tinted ? &hp_look.tint : nullptr,
+				          hp_look.tint_frame.value_or(0));
 				draw_hbar(ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::mana_fill), hud_mp_y, m_vital_fill[1],
-				          nullptr);
-				if (hp_status != hp_bar_status::none)
+				          nullptr, 0);
+				if (hp_look.row != nullptr)
 				{
-					const std::string label(lang::get(hp_burning ? "world.hp_burning" : "world.hp_poisoned"));
+					// the driving status's own cached name, shown raw while un-localized
+					namespace loc = hb::shared::game::localization;
+					const std::string label = m_context.content.localization().resolve(
+						loc::ns_status_effect, hp_look.row->internal_name, loc::field_name, hp_look.row->internal_name);
 					const rect label_anchor{hud_x + hud_hp_x + bar_label_left_margin, hud_y + hud_hp_y,
 					                        hud_bar_h_w - bar_label_left_margin, hud_bar_h_h};
 					draw_hud_number(target, t, label_anchor, hud_number_align::left, label, font_face::general_bold, bar_number_px,
-					                hp_burning ? ui_colors::hp_label_burning : ui_colors::hp_label_poisoned, true);
+					                hp_tinted ? ui_colors::hp_label_burning : ui_colors::hp_label_poisoned, true);
 				}
 
 				// HP / MP value text: the true value, additive and right-aligned at the bar's far right.
@@ -3801,6 +3812,7 @@ namespace hb::client
 			{
 				const tooltip_style::scope tip(target, m_context);
 				m_status_icons.render_tooltip(target, tip, m_status_icon_hover);
+				render_chat_link_tooltip(target, tip); // HB-0844: a hovered chat link, drawn as a bag copy's
 				// HB-0869: the worn copy carrying the ability colours the name like its item tooltip
 				const auto worn_ability = std::find_if(m_equipped_items.begin(), m_equipped_items.end(),
 				                                       [&](const panel_item& worn)
@@ -3979,6 +3991,29 @@ namespace hb::client
 		}
 		std::sort(out.begin(), out.end(),
 		          [](const chat_value_candidate& a, const chat_value_candidate& b) { return a.label < b.label; });
+		return out;
+	}
+
+	// HB-0735: the players the client already knows - the ones streamed in near you, and yourself - by character name.
+	std::vector<chat_value_candidate> in_game_screen::player_name_candidates() const
+	{
+		std::vector<chat_value_candidate> out;
+		for (const auto& [object_id, entity] : m_remote_entities)
+		{
+			if (!entity.is_creature && !entity.display_name.empty())
+			{
+				out.push_back(chat_value_candidate{entity.display_name, entity.display_name});
+			}
+		}
+		if (!m_character.empty())
+		{
+			out.push_back(chat_value_candidate{m_character, m_character});
+		}
+		std::sort(out.begin(), out.end(),
+		          [](const chat_value_candidate& a, const chat_value_candidate& b) { return a.label < b.label; });
+		out.erase(std::unique(out.begin(), out.end(),
+		                      [](const chat_value_candidate& a, const chat_value_candidate& b) { return a.value == b.value; }),
+		          out.end());
 		return out;
 	}
 

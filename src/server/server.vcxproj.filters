@@ -235,6 +235,9 @@
     <ClCompile Include="world_runtime_self_test_item_commands.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_small_sweep.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_self_test_affix_paths.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
@@ -253,7 +256,13 @@
     <ClCompile Include="world_runtime_self_test_special_items.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_unique_groups.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_self_test_mana_recovery.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_stat_absorb.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_self_test_damage_dice.cpp">
@@ -284,6 +293,9 @@
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_self_test_whispers.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_chat_links.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_self_test_social.cpp">
@@ -331,6 +343,12 @@
     <ClCompile Include="world_runtime_self_test_provenance.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_refusals.cpp">
+      <Filter>helbreath\items</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_refusals.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_self_test_item_uiid.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
@@ -364,7 +382,16 @@
     <ClCompile Include="chat_commands\cmd_reset.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
+    <ClCompile Include="chat_commands\cmd_set_skill.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_commands\cmd_go_to.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
     <ClCompile Include="chat_commands\cmd_ban.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_commands\cmd_kill.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_bans.cpp">
@@ -519,6 +546,9 @@
     <ClCompile Include="world_runtime_chat.cpp">
       <Filter>helbreath\chat</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_chat_links.cpp">
+      <Filter>helbreath\chat</Filter>
+    </ClCompile>
     <ClCompile Include="combat_resolve.cpp">
       <Filter>helbreath\combat</Filter>
     </ClCompile>
@@ -538,6 +568,9 @@
       <Filter>helbreath\items</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_inventory.cpp">
+      <Filter>helbreath\items</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_unique_groups.cpp">
       <Filter>helbreath\items</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_affixes.cpp">
@@ -788,7 +821,16 @@
     <ClInclude Include="chat_commands\cmd_reset.h">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
+    <ClInclude Include="chat_commands\cmd_set_skill.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_commands\cmd_go_to.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
     <ClInclude Include="chat_commands\cmd_ban.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_commands\cmd_kill.h">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
     <ClInclude Include="chat_commands\cmd_set_level.h">
@@ -953,6 +995,9 @@
     </ClInclude>
     <ClInclude Include="world_runtime.h">
       <Filter>helbreath</Filter>
+    </ClInclude>
+    <ClInclude Include="world_runtime_self_test_ids.h">
+      <Filter>helbreath\self_test</Filter>
     </ClInclude>
     <ClInclude Include="scripts\all_scripts.h">
       <Filter>helbreath\scripts\registers</Filter>

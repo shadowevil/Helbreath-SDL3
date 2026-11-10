@@ -128,6 +128,7 @@ namespace hb::server
 		unit.ops.push_back(stats_statement(session));
 		bool paid = false;
 		const bool mail_instead = !gold_fits(session, amount);
+		const bag_mark before = mark_bag(session); // HB-0845: a refused unit takes the gold back out of the purse
 		if (!mail_instead)
 		{
 			const std::int64_t level_gold = grant_gold(session, amount, gold_source::granted, unit);
@@ -172,6 +173,7 @@ namespace hb::server
 		}
 		else
 		{
+			undo_bag_on_refusal(unit, session, before);
 			enqueue_player_unit(session.character_id, std::move(unit));
 		}
 		if (!mail_instead && paid)
@@ -472,10 +474,15 @@ namespace hb::server
 		                                               .magic = session.stats.magic,
 		                                               .spirit = session.stats.spirit,
 		                                               .agility = session.stats.agility};
-		// No item effect or status grants a stat yet (HB-0775): their sums join here when one does.
-		constexpr hb::shared::game::requirement_stats no_gear_bonus{};
+		// HB-0776: worn stat-bonus effects; no status grants a stat yet (HB-0775), its sum joins here when one does.
+		if (session.combat_profile_stale)
+		{
+			session.combat_profile = build_combat_profile(session);
+			session.combat_profile_stale = false;
+		}
+		const hb::shared::game::requirement_stats& gear_bonus = session.combat_profile.gear_stats;
 		constexpr hb::shared::game::requirement_stats no_status_bonus{};
-		return hb::shared::game::full_stats(base, no_gear_bonus, no_status_bonus);
+		return hb::shared::game::full_stats(base, gear_bonus, no_status_bonus);
 	}
 
 	world_runtime::regen_slot world_runtime::regen_slot_of(client_session& session, hb::shared::game::stat_pool pool)
@@ -571,9 +578,9 @@ namespace hb::server
 
 	void world_runtime::note_in_combat(const health_source& source, double now)
 	{
-		// An id-only source (a DoT whose caster is not held by pointer) is looked up only below creature_guid_base:
+		// An id-only source (a DoT whose caster is not held by pointer) is looked up only below creature_ucid_base:
 		// sessions count up from 1 and creatures start at the base, so a creature id never resolves to a player.
-		const bool id_may_be_player = source.id != 0 && source.id < creature_guid_base;
+		const bool id_may_be_player = source.id != 0 && source.id < creature_ucid_base;
 		client_session* player =
 			source.player != nullptr ? source.player : (id_may_be_player ? find_session(source.id) : nullptr);
 		if (player != nullptr)

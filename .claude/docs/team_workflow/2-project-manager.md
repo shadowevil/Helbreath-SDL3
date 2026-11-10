@@ -42,6 +42,14 @@ The PM alone:
   plain SQL / the MySQL client, timed in the same session, broken down until the cause is named - so the ask
   says what is achievable, not a guess (R43 is the model: a guessed cause was wrong until measured). The raw
   version is a measurement only; it never ships in our code. Schemata gaps are caught in review (`.claude/agents/review.md` check 7) and reported by the agents (`.claude/agents/sql.md`);
+- **runs parallel work in git worktrees off one integration branch** (user rulings, 2026-11-08: "PM commits",
+  "Integration branch"). The PM cuts `dev-NN-<name>` in the main checkout; each parallel task gets a worktree
+  on its own branch cut from it, under `build/worktrees/<task>/` (throw-away and ignored with `build/`; never in
+  `.claude/`, whose 1 GB cap a checkout plus its build would break). The agent edits only; the PM
+  runs the review agent, builds and commits inside the worktree, then merges the branch back into the
+  integration branch locally and removes the worktree. DEV boots, migrations against DEV and live tests run
+  only from the integration branch in the main checkout. Changelogs are written only there. One PR to `dev`
+  at the end, when the user asks;
 - answers an agent's message before starting anything new. Agents reach the PM mid-task with
   `SendMessage` to `main` and the message arrives on its own, but a blocking question left unanswered
   still leaves that agent's decision unmade - as unread mailbox messages did twice.

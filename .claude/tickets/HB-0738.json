@@ -1,7 +1,7 @@
 {
   "id": "HB-0738",
   "summary": "Item art pipeline: inventory and ground sprites from a source PNG",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -11,11 +11,20 @@
   ],
   "author": "user",
   "created": "2026-10-24T02:00:38Z",
-  "updated": "2026-10-24T02:04:06Z",
+  "updated": "2026-11-09T21:07:07Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "dd60b5f5"
+    ],
     "files": [],
     "tickets": []
   },
-  "body": "## Request (user, 2026-10-23)\n\n\"report its steps ... so we can author a pipeline to create inventory and ground items, easily\".\n\n## State\n\n- Candidate art for log and wooden planks is approved by the user and kept in working/wood/out/ (not in items.hba yet; the user will say when).\n- Prototype scripts are kept in .claude/scratch/pm/item_art_pipeline/ (make_item_art.py, preview.py, measure.py, edges.py, list_items.py, look_refs.py).\n- Recipe:\n  - RGBA load and trim at alpha 128.\n  - Inventory at about 768 px^2 of content; ground at 0.5x.\n  - Premultiplied BICUBIC, an edge colour fill, then UnsharpMask(0.5, 60, 0).\n  - Alpha threshold 128 and RGB cleared where transparent.\n  - Centred pivots, named <name>_inventory.png / <name>_ground.png, plus pivots.json.\n\n## To do\n\n- Promote the prototype to src/tools/item_art/ as a proper tool (Python), with a preview sheet against existing items.\n- Optionally add an add-to-archive step through the Workbench once the user approves.\n\n## 2026-10-23 - size approved\n\n- The user asked for the log and planks to be slightly bigger than Big Potion (31x35) and Raw Meat (20x33). Re-run at a 39 px longest side: log 39x29, planks 39x28; ground 20x14 each (0.5x). The user approved: \"Much better\".\n- make_item_art.py now defaults to --longest 39 (--area N still works).\n"
+  "body": "## Request (user, 2026-10-23)\n\n\"report its steps ... so we can author a pipeline to create inventory and ground items, easily\".\n\n## State\n\n- Candidate art for log and wooden planks is approved by the user and kept in working/wood/out/ (not in items.hba yet; the user will say when).\n- Prototype scripts are kept in .claude/scratch/pm/item_art_pipeline/ (make_item_art.py, preview.py, measure.py, edges.py, list_items.py, look_refs.py).\n- Recipe:\n  - RGBA load and trim at alpha 128.\n  - Inventory at about 768 px^2 of content; ground at 0.5x.\n  - Premultiplied BICUBIC, an edge colour fill, then UnsharpMask(0.5, 60, 0).\n  - Alpha threshold 128 and RGB cleared where transparent.\n  - Centred pivots, named <name>_inventory.png / <name>_ground.png, plus pivots.json.\n\n## To do\n\n- Promote the prototype to src/tools/item_art/ as a proper tool (Python), with a preview sheet against existing items.\n- Optionally add an add-to-archive step through the Workbench once the user approves.\n\n## 2026-10-23 - size approved\n\n- The user asked for the log and planks to be slightly bigger than Big Potion (31x35) and Raw Meat (20x33). Re-run at a 39 px longest side: log 39x29, planks 39x28; ground 20x14 each (0.5x). The user approved: \"Much better\".\n- make_item_art.py now defaults to --longest 39 (--area N still works).\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T21:07:06Z",
+      "body": "Done 2026-11-09 (dd60b5f5): src/tools/item_art/make_item_art.py (make + preview, README, recipe in --help); reproduces the approved log and planks art with 0 differing pixels; review findings (input edges, pivots.json merge) fixed and exercised. Unverified: preview drawing (no extracted atlas sheets on hand). The add-to-archive step stays out until the user approves art."
+    }
+  ]
 }

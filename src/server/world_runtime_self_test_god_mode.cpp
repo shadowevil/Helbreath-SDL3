@@ -31,9 +31,9 @@ namespace hb::server
 		constexpr std::int64_t god_character = 9171;
 		constexpr std::uint32_t shooter_id = 0x7F000172;
 		constexpr std::int64_t shooter_character = 9172;
-		constexpr std::uint32_t foe_guid = creature_guid_base + 171;
-		constexpr std::uint32_t summon_guid = creature_guid_base + 172;
-		constexpr std::uint32_t absent_caster = creature_guid_base + 173; // no such creature: a caster already reaped
+		constexpr std::uint32_t foe_ucid = creature_ucid_base + 171;
+		constexpr std::uint32_t summon_ucid = creature_ucid_base + 172;
+		constexpr std::uint32_t absent_caster = creature_ucid_base + 173; // no such creature: a caster already reaped
 		constexpr std::uint32_t beat_cast_id = 9701;
 		constexpr std::uint32_t test_field_id = 9702;
 		constexpr int shooter_east = 2; // the shooter two tiles east, the foe one tile south, the summon one north
@@ -77,14 +77,14 @@ namespace hb::server
 		god.current_hp = pool_hp;
 		shooter.max_hp = pool_hp;
 		shooter.current_hp = pool_hp;
-		npc foe_row = self_test_creature(foe_guid, map_id, centre.x, centre.y + 1);
+		npc foe_row = self_test_creature(foe_ucid, map_id, centre.x, centre.y + 1);
 		foe_row.entity.set_faction(game::faction::enemy);
 		foe_row.is_aggressive = true;
 		foe_row.max_hp = pool_hp;
 		foe_row.current_hp = pool_hp;
 		foe_row.damage_min = blow;
 		foe_row.damage_max = blow;
-		npc summon_row = self_test_creature(summon_guid, map_id, centre.x, centre.y - 1);
+		npc summon_row = self_test_creature(summon_ucid, map_id, centre.x, centre.y - 1);
 		summon_row.entity.set_faction(game::faction::enemy);
 		summon_row.summoner_character_id = shooter_character; // the shooter's summon, defending it
 		summon_row.max_hp = pool_hp;
@@ -92,8 +92,8 @@ namespace hb::server
 		double at = 1000.0;
 		sim.add_npc(std::move(foe_row), at);
 		sim.add_npc(std::move(summon_row), at);
-		npc& foe = *sim.find_npc(foe_guid); // looked up after every add: add_npc may move the roster
-		npc& summon = *sim.find_npc(summon_guid);
+		npc& foe = *sim.find_npc(foe_ucid); // looked up after every add: add_npc may move the roster
+		npc& summon = *sim.find_npc(summon_ucid);
 
 		// Every damage path, each returning the hp the god player lost.
 		spell_outcome_def burst;

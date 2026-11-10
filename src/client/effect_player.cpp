@@ -201,6 +201,20 @@ namespace hb::client
 		return spec;
 	}
 
+	std::string_view effect_player::binding(std::string_view role)
+	{
+		const auto found = m_bindings.find(std::string(role));
+		if (found != m_bindings.end())
+		{
+			return found->second;
+		}
+		if (m_missing_bindings.emplace(role).second)
+		{
+			log::warning("effects: no binding for role '{}' - it draws nothing", role);
+		}
+		return {};
+	}
+
 	bool effect_player::load(asset_archives& archives)
 	{
 		const std::vector<std::uint8_t> bytes = archives.read_data(manifest_path);
@@ -391,6 +405,26 @@ namespace hb::client
 			}
 			m_ids.push_back(id);
 			m_defs.emplace(id, std::move(def));
+		}
+		m_bindings.clear();
+		m_missing_bindings.clear();
+		if (const auto bindings = doc.find("bindings"); bindings != doc.end() && bindings->is_object())
+		{
+			for (const auto& [role, target] : bindings->items())
+			{
+				if (!target.is_string())
+				{
+					log::warning("effects: binding '{}' is not a string - ignored", role);
+					continue;
+				}
+				const std::string target_id = target.get<std::string>();
+				if (m_defs.find(target_id) == m_defs.end())
+				{
+					log::warning("effects: binding '{}' names unknown effect '{}' - ignored", role, target_id);
+					continue;
+				}
+				m_bindings.emplace(role, target_id);
+			}
 		}
 		std::sort(m_ids.begin(), m_ids.end());
 		log::info("effects: loaded {} effect(s) from {}", m_ids.size(), manifest_path);

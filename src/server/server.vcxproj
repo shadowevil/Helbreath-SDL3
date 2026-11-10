@@ -53,15 +53,19 @@
   <ItemGroup>
     <ClCompile Include="world_runtime_self_test_chat_commands.cpp" />
     <ClCompile Include="world_runtime_self_test_item_commands.cpp" />
+    <ClCompile Include="world_runtime_self_test_small_sweep.cpp" />
     <ClCompile Include="world_runtime_self_test_affix_paths.cpp" />
     <ClCompile Include="world_runtime_self_test_cast_on_attack.cpp" />
     <ClCompile Include="world_runtime_self_test_combat_stats.cpp" />
     <ClCompile Include="world_runtime_self_test_invulnerable.cpp" />
     <ClCompile Include="world_runtime_self_test_god_mode.cpp" />
     <ClCompile Include="world_runtime_self_test_special_items.cpp" />
+    <ClCompile Include="world_runtime_self_test_unique_groups.cpp" />
     <ClCompile Include="world_runtime_self_test_mana_recovery.cpp" />
+    <ClCompile Include="world_runtime_self_test_stat_absorb.cpp" />
     <ClCompile Include="world_runtime_self_test_damage_dice.cpp" />
     <ClCompile Include="world_runtime_special_ability.cpp" />
+    <ClCompile Include="world_runtime_unique_groups.cpp" />
     <ClCompile Include="world_runtime_self_test_revive_jail.cpp" />
     <ClCompile Include="world_runtime_debug_teleports.cpp" />
     <ClCompile Include="world_runtime_self_test_holidays.cpp" />
@@ -70,6 +74,7 @@
     <ClCompile Include="world_runtime_self_test_item_requirements.cpp" />
     <ClCompile Include="world_runtime_self_test_dyes.cpp" />
     <ClCompile Include="world_runtime_self_test_whispers.cpp" />
+    <ClCompile Include="world_runtime_self_test_chat_links.cpp" />
     <ClCompile Include="world_runtime_self_test_social.cpp" />
     <ClCompile Include="world_runtime_social.cpp" />
     <ClCompile Include="persistence_social.cpp" />
@@ -82,7 +87,9 @@
     <ClCompile Include="persistence_ledger.cpp" />
     <ClCompile Include="stack_ledger.cpp" />
     <ClCompile Include="world_runtime_provenance.cpp" />
+    <ClCompile Include="world_runtime_refusals.cpp" />
     <ClCompile Include="world_runtime_self_test_provenance.cpp" />
+    <ClCompile Include="world_runtime_self_test_refusals.cpp" />
     <ClCompile Include="world_runtime_self_test_item_uiid.cpp" />
     <ClCompile Include="world_runtime_ledger.cpp" />
     <ClCompile Include="world_runtime_ledger_open.cpp" />
@@ -98,7 +105,10 @@
     <ClCompile Include="chat_commands\cmd_god.cpp" />
     <ClCompile Include="chat_commands\cmd_ability_ready.cpp" />
     <ClCompile Include="chat_commands\cmd_reset.cpp" />
+    <ClCompile Include="chat_commands\cmd_set_skill.cpp" />
+    <ClCompile Include="chat_commands\cmd_go_to.cpp" />
     <ClCompile Include="chat_commands\cmd_ban.cpp" />
+    <ClCompile Include="chat_commands\cmd_kill.cpp" />
     <ClCompile Include="world_runtime_bans.cpp" />
     <ClCompile Include="chat_commands\cmd_set_level.cpp" />
     <ClCompile Include="chat_commands\cmd_set_stats.cpp" />
@@ -152,6 +162,7 @@
     <ClCompile Include="world_runtime_casting.cpp" />
     <ClCompile Include="world_runtime_masteries.cpp" />
     <ClCompile Include="world_runtime_chat.cpp" />
+    <ClCompile Include="world_runtime_chat_links.cpp" />
     <ClCompile Include="world_runtime_combat.cpp" />
     <ClCompile Include="world_runtime_creature_ai.cpp" />
     <ClCompile Include="world_runtime_death.cpp" />
@@ -245,7 +256,10 @@
     <ClInclude Include="chat_commands\cmd_god.h" />
     <ClInclude Include="chat_commands\cmd_ability_ready.h" />
     <ClInclude Include="chat_commands\cmd_reset.h" />
+    <ClInclude Include="chat_commands\cmd_set_skill.h" />
+    <ClInclude Include="chat_commands\cmd_go_to.h" />
     <ClInclude Include="chat_commands\cmd_ban.h" />
+    <ClInclude Include="chat_commands\cmd_kill.h" />
     <ClInclude Include="chat_commands\cmd_set_level.h" />
     <ClInclude Include="chat_commands\cmd_set_stats.h" />
     <ClInclude Include="chat_commands\cmd_learn_spell.h" />
@@ -302,6 +316,7 @@
     <ClInclude Include="spell_shop_service.h" />
     <ClInclude Include="world_config.h" />
     <ClInclude Include="world_runtime.h" />
+    <ClInclude Include="world_runtime_self_test_ids.h" />
     <ClInclude Include="scripts\all_scripts.h" />
     <ClInclude Include="scripts\attack_options.h" />
     <ClInclude Include="scripts\behavior_scripts.h" />

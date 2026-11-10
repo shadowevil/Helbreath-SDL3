@@ -1,7 +1,7 @@
 {
   "id": "HB-0717",
   "summary": "Water pass follow-ups: failure latches, edge foam, map edge, cache cap",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "backlog",
@@ -12,9 +12,11 @@
   ],
   "author": "pm",
   "created": "2026-10-22T05:04:05Z",
-  "updated": "2026-11-03T06:17:30Z",
+  "updated": "2026-11-09T21:39:21Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "63b62791"
+    ],
     "files": [],
     "tickets": [
       "HB-0714"
@@ -26,6 +28,16 @@
       "author": "pm",
       "at": "2026-11-03T06:17:30Z",
       "body": "Ticket audit 2026-11-03: the duplicate tile_px constant is fixed (water_surface.h:66 uses water_bake::tile_px); the other items are unverified and their line numbers have moved."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T16:08:52Z",
+      "body": "PM 2026-11-09: four hardening items landed on 8c86a4ec (deep-texture latch, bake error reason, no-throw/no-realloc worker push, cache cap on mask failure; review + re-review PASS). Left: permanent edge foam and the map-edge ripple."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T21:39:21Z",
+      "body": "Done 2026-11-09 (63b62791, merged ac47b5a2): permanent edge foam -> failed chunks retry with doubling backoff (120 frames, up to 5); map-edge ripple -> edge chunks draw cropped to the map; rocky-tile warning once per tile id; long lines wrapped. Review PASS (low finding fixed). Compile-verified only: no failed bake or odd-sized map was exercised live."
     }
   ]
 }

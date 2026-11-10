@@ -433,6 +433,10 @@ namespace hb::client
 		{
 			out["thumb"] = rect_json(*widget.thumb);
 		}
+		if (widget.aim.has_value())
+		{
+			out["aim"] = {{"x", widget.aim->x}, {"y", widget.aim->y}};
+		}
 		if (widget.slot.has_value())
 		{
 			out["slot"] = *widget.slot;
@@ -771,6 +775,7 @@ namespace hb::client
 		case command::set_time_of_day:
 		case command::set_god:
 		case command::set_staff_tags:
+		case command::close_window:
 		case command::inject_message:
 		case command::path_bench:
 		case command::feed_push:
@@ -1269,12 +1274,44 @@ namespace hb::client
 		}
 	}
 
+	namespace
+	{
+		// An open dropdown's visible rows become widgets of their own (`<id>.option<N>`, N = the option index), so a
+		// test clicks a NAMED row; the dropdown keeps its option_rects for readers of the old shape (HB-0718).
+		std::vector<agent_widget> with_option_rows(std::vector<agent_widget> widgets)
+		{
+			std::vector<agent_widget> rows;
+			for (const agent_widget& widget : widgets)
+			{
+				const int first = widget.option_first.value_or(0);
+				for (std::size_t i = 0; i < widget.option_rects.size(); ++i)
+				{
+					const std::size_t index = static_cast<std::size_t>(first) + i;
+					agent_widget row;
+					row.id = std::format("{}.option{}", widget.id, index);
+					row.kind = widget_kind::list_item;
+					row.label = index < widget.options.size() ? widget.options[index] : std::string{};
+					row.owner = widget.owner;
+					row.bounds = widget.option_rects[i];
+					row.enabled = widget.enabled;
+					row.covered_by = widget.covered_by;
+					row.visible = widget.visible;
+					row.value = std::string(checkbox_value(widget.selected.has_value() &&
+					                                       static_cast<std::size_t>(*widget.selected) == index));
+					rows.push_back(std::move(row));
+				}
+			}
+			widgets.insert(widgets.end(), std::make_move_iterator(rows.begin()), std::make_move_iterator(rows.end()));
+			return widgets;
+		}
+	}
+
 	void agent_bridge::run_widgets(game& active_game, renderer& target, json& result)
 	{
 		result["ui_width"] = target.ui_width();
 		result["ui_height"] = target.ui_height();
 		json list = json::array();
-		for (const agent_widget& widget : active_game.agent_widgets())
+		for (const agent_widget& widget : with_option_rows(active_game.agent_widgets()))
 		{
 			list.push_back(agent_widget_json(widget));
 		}
@@ -1297,7 +1334,7 @@ namespace hb::client
 			error = "widget_click requires 'id'";
 			return;
 		}
-		const std::vector<agent_widget> widgets = active_game.agent_widgets();
+		const std::vector<agent_widget> widgets = with_option_rows(active_game.agent_widgets());
 		const auto found = std::find_if(widgets.begin(), widgets.end(),
 		                                [&id](const agent_widget& widget) { return widget.id == id; });
 		if (found == widgets.end())
@@ -1402,7 +1439,7 @@ namespace hb::client
 		{
 			if (std::ranges::find(entity_kind_names, kind) == entity_kind_names.end())
 			{
-				error = "unknown entity kind: " + kind + " (player, npc, creature, item)";
+				error = "unknown entity kind: " + kind + " (player, npc, creature, item, object, fish)";
 				return false;
 			}
 		}
@@ -1600,6 +1637,9 @@ namespace hb::client
 		case command::set_staff_tags:
 			out.command = agent_world_command::set_staff_tags;
 			return read_staff_tags(args, out, error);
+		case command::close_window:
+			out.command = agent_world_command::close_window;
+			return read_arg(args, "name", std::string{}, out.window_name, error);
 		case command::inject_message:
 			out.command = agent_world_command::inject_message;
 			return read_injected_messages(args, out, error);

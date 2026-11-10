@@ -366,11 +366,11 @@ namespace hb::shared::net
 			value.y = static_cast<std::int16_t>(reader.read_u16());
 		}
 
-		// The npc_guid + offering_id pair every offering request opens with.
+		// The npc_ucid + offering_id pair every offering request opens with.
 		template <typename message_type>
 		void read_npc_offering(payload_reader& reader, message_type& request)
 		{
-			request.npc_guid = reader.read_u32();
+			request.npc_ucid = reader.read_u32();
 			request.offering_id = reader.read_u32();
 		}
 
@@ -1066,13 +1066,14 @@ namespace hb::shared::net
 		if (build.has_value() && ledger_id.has_value())
 		{
 			writer.write_u64(*ledger_id);
+			writer.write_u8(force_logout ? enter_force_logout_on : enter_force_logout_off);
 		}
 		return writer.take();
 	}
 
 	std::optional<enter_game_request> enter_game_request::deserialize(const message& received)
 	{
-		return read_message<enter_game_request>(received, [](payload_reader& reader, auto& request)
+		return read_checked_message<enter_game_request>(received, [](payload_reader& reader, auto& request)
 		{
 			request.account = reader.read_fixed_string(account_name_size);
 			request.password = reader.read_fixed_string(account_password_size);
@@ -1081,7 +1082,17 @@ namespace hb::shared::net
 			if (request.build.has_value() && reader.remaining() >= sizeof(std::uint64_t))
 			{
 				request.ledger_id = reader.read_u64();
+				if (reader.remaining() >= sizeof(std::uint8_t))
+				{
+					const std::uint8_t force = reader.read_u8();
+					if (force != enter_force_logout_off && force != enter_force_logout_on)
+					{
+						return false; // HB-0900: no third value
+					}
+					request.force_logout = force == enter_force_logout_on;
+				}
 			}
+			return true;
 		});
 	}
 
@@ -1099,6 +1110,9 @@ namespace hb::shared::net
 			break;
 		case enter_game_result::account_suspended:
 			write_i64(writer, suspended_until);
+			break;
+		case enter_game_result::already_in_game:
+			writer.write_fixed_string(in_use_character, character_name_size);
 			break;
 		default:
 			break;
@@ -1121,6 +1135,9 @@ namespace hb::shared::net
 				break;
 			case enter_game_result::account_suspended:
 				response.suspended_until = read_i64(reader);
+				break;
+			case enter_game_result::already_in_game:
+				response.in_use_character = reader.read_fixed_string(character_name_size);
 				break;
 			default:
 				break;
@@ -1267,7 +1284,6 @@ namespace hb::shared::net
 		writer.write_i32(hand_damage_floor);
 		writer.write_i32(hand_str_per_damage_side);
 		writer.write_i32(str_damage_ppm_per_point);
-		writer.write_i32(shop_buyback_markup_per_mille);
 		writer.write_i32(shop_repair_rate_per_mille);
 		writer.write_i32(ranged_max_range_tiles);
 		writer.write_u8(spell_int_requirement_ignored);
@@ -1289,7 +1305,6 @@ namespace hb::shared::net
 			rules.hand_damage_floor = reader.read_i32();
 			rules.hand_str_per_damage_side = reader.read_i32();
 			rules.str_damage_ppm_per_point = reader.read_i32();
-			rules.shop_buyback_markup_per_mille = reader.read_i32();
 			rules.shop_repair_rate_per_mille = reader.read_i32();
 			rules.ranged_max_range_tiles = reader.read_i32();
 			rules.spell_int_requirement_ignored = reader.read_u8();
@@ -1547,7 +1562,7 @@ namespace hb::shared::net
 	message npc_interact_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u32(npc_guid);
+		writer.write_u32(npc_ucid);
 		return writer.take();
 	}
 
@@ -1555,14 +1570,14 @@ namespace hb::shared::net
 	{
 		return read_message<npc_interact_request>(received, [](payload_reader& reader, auto& request)
 		{
-			request.npc_guid = reader.read_u32();
+			request.npc_ucid = reader.read_u32();
 		});
 	}
 
 	message npc_interact_open::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u32(npc_guid);
+		writer.write_u32(npc_ucid);
 		writer.write_u32(greeting_id);
 		return writer.take();
 	}
@@ -1571,7 +1586,7 @@ namespace hb::shared::net
 	{
 		return read_message<npc_interact_open>(received, [](payload_reader& reader, auto& open)
 		{
-			open.npc_guid = reader.read_u32();
+			open.npc_ucid = reader.read_u32();
 			open.greeting_id = reader.read_u32();
 		});
 	}
@@ -1579,7 +1594,7 @@ namespace hb::shared::net
 	message npc_offering_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u32(npc_guid);
+		writer.write_u32(npc_ucid);
 		writer.write_u32(offering_id);
 		return writer.take();
 	}
@@ -1592,7 +1607,7 @@ namespace hb::shared::net
 	message npc_talk_state::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u32(npc_guid);
+		writer.write_u32(npc_ucid);
 		writer.write_u32(node_id);
 		return writer.take();
 	}
@@ -1601,7 +1616,7 @@ namespace hb::shared::net
 	{
 		return read_message<npc_talk_state>(received, [](payload_reader& reader, auto& state)
 		{
-			state.npc_guid = reader.read_u32();
+			state.npc_ucid = reader.read_u32();
 			state.node_id = reader.read_u32();
 		});
 	}
@@ -1609,7 +1624,7 @@ namespace hb::shared::net
 	message npc_choice_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u32(npc_guid);
+		writer.write_u32(npc_ucid);
 		writer.write_u32(choice_id);
 		return writer.take();
 	}
@@ -1618,7 +1633,7 @@ namespace hb::shared::net
 	{
 		return read_message<npc_choice_request>(received, [](payload_reader& reader, auto& request)
 		{
-			request.npc_guid = reader.read_u32();
+			request.npc_ucid = reader.read_u32();
 			request.choice_id = reader.read_u32();
 		});
 	}
@@ -1626,7 +1641,7 @@ namespace hb::shared::net
 	message npc_leave_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u32(npc_guid);
+		writer.write_u32(npc_ucid);
 		return writer.take();
 	}
 
@@ -1634,14 +1649,14 @@ namespace hb::shared::net
 	{
 		return read_message<npc_leave_request>(received, [](payload_reader& reader, auto& request)
 		{
-			request.npc_guid = reader.read_u32();
+			request.npc_ucid = reader.read_u32();
 		});
 	}
 
 	message npc_interact_end::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u32(npc_guid);
+		writer.write_u32(npc_ucid);
 		return writer.take();
 	}
 
@@ -1649,7 +1664,7 @@ namespace hb::shared::net
 	{
 		return read_message<npc_interact_end>(received, [](payload_reader& reader, auto& end)
 		{
-			end.npc_guid = reader.read_u32();
+			end.npc_ucid = reader.read_u32();
 		});
 	}
 
@@ -1660,7 +1675,7 @@ namespace hb::shared::net
 	message shop_open_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u32(npc_guid);
+		writer.write_u32(npc_ucid);
 		writer.write_u32(offering_id);
 		return writer.take();
 	}
@@ -1673,7 +1688,7 @@ namespace hb::shared::net
 	message shop_open::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u32(npc_guid);
+		writer.write_u32(npc_ucid);
 		writer.write_u32(shop_id);
 		writer.write_u8(can_buy);
 		writer.write_u8(can_sell);
@@ -1700,7 +1715,7 @@ namespace hb::shared::net
 	{
 		return read_message<shop_open>(received, [](payload_reader& reader, auto& open)
 		{
-			open.npc_guid = reader.read_u32();
+			open.npc_ucid = reader.read_u32();
 			open.shop_id = reader.read_u32();
 			open.can_buy = reader.read_u8();
 			open.can_sell = reader.read_u8();
@@ -1733,7 +1748,7 @@ namespace hb::shared::net
 	message shop_buy_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u32(npc_guid);
+		writer.write_u32(npc_ucid);
 		writer.write_u32(item_id);
 		writer.write_u32(quantity);
 		return writer.take();
@@ -1743,7 +1758,7 @@ namespace hb::shared::net
 	{
 		return read_message<shop_buy_request>(received, [](payload_reader& reader, auto& request)
 		{
-			request.npc_guid = reader.read_u32();
+			request.npc_ucid = reader.read_u32();
 			request.item_id = reader.read_u32();
 			request.quantity = reader.read_u32();
 		});
@@ -1752,7 +1767,7 @@ namespace hb::shared::net
 	message shop_sell_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u32(npc_guid);
+		writer.write_u32(npc_ucid);
 		writer.write_u64(row_id);
 		writer.write_u32(quantity);
 		return writer.take();
@@ -1762,7 +1777,7 @@ namespace hb::shared::net
 	{
 		return read_message<shop_sell_request>(received, [](payload_reader& reader, auto& request)
 		{
-			request.npc_guid = reader.read_u32();
+			request.npc_ucid = reader.read_u32();
 			request.row_id = reader.read_u64();
 			request.quantity = reader.read_u32();
 		});
@@ -1771,7 +1786,7 @@ namespace hb::shared::net
 	message shop_buyback_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u32(npc_guid);
+		writer.write_u32(npc_ucid);
 		writer.write_u64(buyback_id);
 		return writer.take();
 	}
@@ -1780,7 +1795,7 @@ namespace hb::shared::net
 	{
 		return read_message<shop_buyback_request>(received, [](payload_reader& reader, auto& request)
 		{
-			request.npc_guid = reader.read_u32();
+			request.npc_ucid = reader.read_u32();
 			request.buyback_id = reader.read_u64();
 		});
 	}
@@ -1788,7 +1803,7 @@ namespace hb::shared::net
 	message shop_repair_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u32(npc_guid);
+		writer.write_u32(npc_ucid);
 		writer.write_u64(row_id);
 		writer.write_u8(repair_all);
 		return writer.take();
@@ -1798,7 +1813,7 @@ namespace hb::shared::net
 	{
 		return read_message<shop_repair_request>(received, [](payload_reader& reader, auto& request)
 		{
-			request.npc_guid = reader.read_u32();
+			request.npc_ucid = reader.read_u32();
 			request.row_id = reader.read_u64();
 			request.repair_all = reader.read_u8();
 		});
@@ -1807,7 +1822,7 @@ namespace hb::shared::net
 	message shop_state::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u32(npc_guid);
+		writer.write_u32(npc_ucid);
 		write_shop_sold_rows(writer, sold);
 		return writer.take();
 	}
@@ -1816,7 +1831,7 @@ namespace hb::shared::net
 	{
 		return read_message<shop_state>(received, [](payload_reader& reader, auto& state)
 		{
-			state.npc_guid = reader.read_u32();
+			state.npc_ucid = reader.read_u32();
 			state.sold = read_shop_sold_rows(reader);
 		});
 	}
@@ -1824,7 +1839,7 @@ namespace hb::shared::net
 	message shop_sell_offers::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u32(npc_guid);
+		writer.write_u32(npc_ucid);
 		// the caller checked fits(); every row is written, so an oversize list fails at the frame, never quietly
 		writer.write_u16(static_cast<std::uint16_t>(offers.size()));
 		for (const shop_sell_offer_row& row : offers)
@@ -1842,7 +1857,7 @@ namespace hb::shared::net
 		std::optional<shop_sell_offers> value =
 			read_message<shop_sell_offers>(received, [&within_bound](payload_reader& reader, auto& offers_message)
 		{
-			offers_message.npc_guid = reader.read_u32();
+			offers_message.npc_ucid = reader.read_u32();
 			const std::size_t count = reader.read_u16();
 			if (count > max_shop_sell_offers)
 			{
@@ -2042,6 +2057,58 @@ namespace hb::shared::net
 			return std::nullopt;
 		}
 		return presence;
+	}
+
+	//----------------------------------------------------------------------------
+	// chat item links (HB-0844)
+	//----------------------------------------------------------------------------
+
+	message chat_item_lookup_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(uiid);
+		return writer.take();
+	}
+
+	std::optional<chat_item_lookup_request> chat_item_lookup_request::deserialize(const message& received)
+	{
+		return read_checked_message<chat_item_lookup_request>(received, [](payload_reader& reader, auto& request)
+		{
+			request.uiid = reader.read_u32();
+			return reader.remaining() == 0;
+		});
+	}
+
+	message chat_item_lookup_result::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(uiid);
+		writer.write_u8(static_cast<std::uint8_t>(status));
+		writer.write_u32(item_id);
+		writer.write_u16(affix_id);
+		writer.write_u16(color_id);
+		writer.write_u16(current_durability);
+		writer.write_u16(max_durability);
+		writer.write_i32(unit_value);
+		writer.write_u8(is_soulbound);
+		return writer.take();
+	}
+
+	std::optional<chat_item_lookup_result> chat_item_lookup_result::deserialize(const message& received)
+	{
+		return read_checked_message<chat_item_lookup_result>(received, [](payload_reader& reader, auto& result)
+		{
+			result.uiid = reader.read_u32();
+			result.status = static_cast<chat_item_lookup_status>(reader.read_u8());
+			result.item_id = reader.read_u32();
+			result.affix_id = reader.read_u16();
+			result.color_id = reader.read_u16();
+			result.current_durability = reader.read_u16();
+			result.max_durability = reader.read_u16();
+			result.unit_value = reader.read_i32();
+			result.is_soulbound = reader.read_u8();
+			return reader.remaining() == 0;
+		});
 	}
 
 	//----------------------------------------------------------------------------
@@ -2490,7 +2557,7 @@ namespace hb::shared::net
 	message path_choice_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u32(npc_guid);
+		writer.write_u32(npc_ucid);
 		writer.write_u8(archetype_id);
 		return writer.take();
 	}
@@ -2499,7 +2566,7 @@ namespace hb::shared::net
 	{
 		return read_exact_message<path_choice_request>(received, [](payload_reader& reader, auto& value)
 		{
-			value.npc_guid = reader.read_u32();
+			value.npc_ucid = reader.read_u32();
 			value.archetype_id = reader.read_u8();
 			return true;
 		});
@@ -2604,7 +2671,7 @@ namespace hb::shared::net
 	message profession_learn_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u32(npc_guid);
+		writer.write_u32(npc_ucid);
 		writer.write_u16(profession_id);
 		return writer.take();
 	}
@@ -2613,7 +2680,7 @@ namespace hb::shared::net
 	{
 		return read_exact_message<profession_learn_request>(received, [](payload_reader& reader, auto& value)
 		{
-			value.npc_guid = reader.read_u32();
+			value.npc_ucid = reader.read_u32();
 			value.profession_id = reader.read_u16();
 			return true;
 		});
@@ -3625,6 +3692,22 @@ namespace hb::shared::net
 		return read_exact_message<warehouse_closed>(received, [](payload_reader&, auto&) { return true; });
 	}
 
+	message session_ended::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(static_cast<std::uint8_t>(reason));
+		return writer.take();
+	}
+
+	std::optional<session_ended> session_ended::deserialize(const message& received)
+	{
+		return read_exact_message<session_ended>(received, [](payload_reader& reader, auto& value)
+		{
+			value.reason = static_cast<session_end_reason>(reader.read_u8());
+			return true;
+		});
+	}
+
 	message mail_unread::serialize() const
 	{
 		payload_writer writer(id);
@@ -3995,7 +4078,6 @@ namespace hb::shared::net
 			writer.write_u16(beats[i].tile_x);
 			writer.write_u16(beats[i].tile_y);
 			writer.write_u16(beats[i].offset_ms);
-			writer.write_u8(beats[i].variant);
 			writer.write_u32(beats[i].target_id);
 		}
 		writer.write_u8(set_bonus); // appended (HB-0465)
@@ -4022,7 +4104,6 @@ namespace hb::shared::net
 				beat.tile_x = reader.read_u16();
 				beat.tile_y = reader.read_u16();
 				beat.offset_ms = reader.read_u16();
-				beat.variant = reader.read_u8();
 				beat.target_id = reader.read_u32();
 				value.beats.push_back(beat);
 			}
@@ -4070,7 +4151,7 @@ namespace hb::shared::net
 	message spell_shop_open_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u32(npc_guid);
+		writer.write_u32(npc_ucid);
 		writer.write_u32(offering_id);
 		return writer.take();
 	}
@@ -4083,7 +4164,7 @@ namespace hb::shared::net
 	message spell_shop_open::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u32(npc_guid);
+		writer.write_u32(npc_ucid);
 		writer.write_u32(spell_shop_id);
 		const std::size_t row_count = std::min(spells.size(), max_spell_shop_rows);
 		writer.write_u16(static_cast<std::uint16_t>(row_count));
@@ -4099,7 +4180,7 @@ namespace hb::shared::net
 	{
 		return read_message<spell_shop_open>(received, [](payload_reader& reader, auto& open)
 		{
-			open.npc_guid = reader.read_u32();
+			open.npc_ucid = reader.read_u32();
 			open.spell_shop_id = reader.read_u32();
 			const std::size_t row_count = std::min<std::size_t>(reader.read_u16(), max_spell_shop_rows);
 			open.spells.reserve(row_count);
@@ -4116,7 +4197,7 @@ namespace hb::shared::net
 	message spell_learn_request::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u32(npc_guid);
+		writer.write_u32(npc_ucid);
 		writer.write_u16(spell_id);
 		return writer.take();
 	}
@@ -4125,7 +4206,7 @@ namespace hb::shared::net
 	{
 		return read_message<spell_learn_request>(received, [](payload_reader& reader, auto& request)
 		{
-			request.npc_guid = reader.read_u32();
+			request.npc_ucid = reader.read_u32();
 			request.spell_id = reader.read_u16();
 		});
 	}
@@ -4666,6 +4747,7 @@ namespace hb::shared::net
 			writer.write_u16(row.status_effect_id);
 			writer.write_u32(row.cooldown_ms); // appended (HB-0857 W.3)
 			writer.write_u16(row.creature_category_id);
+			writer.write_u16(row.unique_group_id); // appended (HB-0843)
 		}
 		const std::size_t count = std::min(catalog.items.size(), max_cache_rows);
 		writer.write_u16(static_cast<std::uint16_t>(count));
@@ -4711,6 +4793,7 @@ namespace hb::shared::net
 			writer.write_u8(row.required_mag);
 			writer.write_u8(row.damage_dice); // appended (HB-0840 G.6)
 			writer.write_u8(row.glow);        // appended (HB-0858 W.4)
+			writer.write_u16(row.unique_group_id); // appended (HB-0843)
 		}
 		const std::size_t set_count = std::min(catalog.sets.size(), max_cache_rows);
 		writer.write_u16(static_cast<std::uint16_t>(set_count));
@@ -4729,6 +4812,16 @@ namespace hb::shared::net
 			{
 				writer.write_u16(row.item_ids[piece]);
 			}
+		}
+		const std::size_t group_count = std::min(catalog.unique_groups.size(), max_cache_rows); // appended (HB-0843)
+		writer.write_u16(static_cast<std::uint16_t>(group_count));
+		for (std::size_t i = 0; i < group_count; ++i)
+		{
+			const unique_group_cache_row& row = catalog.unique_groups[i];
+			writer.write_u16(row.id);
+			writer.write_string(row.internal_name);
+			writer.write_u8(row.scope);
+			writer.write_u8(row.max_count);
 		}
 		return writer.take_bytes();
 	}
@@ -4752,6 +4845,7 @@ namespace hb::shared::net
 			row.status_effect_id = reader.read_u16();
 			row.cooldown_ms = reader.read_u32(); // appended (HB-0857 W.3)
 			row.creature_category_id = reader.read_u16();
+			row.unique_group_id = reader.read_u16(); // appended (HB-0843)
 			catalog.effects.push_back(row);
 		}
 		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
@@ -4798,6 +4892,7 @@ namespace hb::shared::net
 			row.required_mag = reader.read_u8();
 			row.damage_dice = reader.read_u8(); // HB-0840 G.6
 			row.glow = reader.read_u8();        // HB-0858 W.4
+			row.unique_group_id = reader.read_u16(); // HB-0843
 			catalog.items.push_back(std::move(row));
 		}
 		const std::size_t set_count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
@@ -4818,6 +4913,17 @@ namespace hb::shared::net
 				row.item_ids.push_back(reader.read_u16());
 			}
 			catalog.sets.push_back(std::move(row));
+		}
+		const std::size_t group_count = std::min<std::size_t>(reader.read_u16(), max_cache_rows); // HB-0843
+		catalog.unique_groups.reserve(group_count);
+		for (std::size_t i = 0; i < group_count && reader.is_valid(); ++i)
+		{
+			unique_group_cache_row row;
+			row.id = reader.read_u16();
+			row.internal_name = reader.read_string();
+			row.scope = reader.read_u8();
+			row.max_count = reader.read_u8();
+			catalog.unique_groups.push_back(std::move(row));
 		}
 		if (!reader.is_valid())
 		{
@@ -5159,7 +5265,10 @@ namespace hb::shared::net
 			// the third flag appended too (legacy world 0106): this row links into the world server, so both binaries must come
 			// from one source state or the catalogue silently empties
 			writer.write_u8(row.masks_identity);
-			writer.write_u16(row.arrow_protection_pct); // appended last (HB-0380)
+			writer.write_u16(row.arrow_protection_pct); // appended (HB-0380)
+			writer.write_string(row.icon_frame_name);   // appended last (HB-0542)
+			writer.write_string(row.hp_bar_fill_frame_name);
+			writer.write_u32(row.hp_bar_tint);
 		}
 		return writer.take_bytes();
 	}
@@ -5183,6 +5292,9 @@ namespace hb::shared::net
 			row.inverts_movement = reader.read_u8();
 			row.masks_identity = reader.read_u8();
 			row.arrow_protection_pct = reader.read_u16();
+			row.icon_frame_name = reader.read_string();
+			row.hp_bar_fill_frame_name = reader.read_string();
+			row.hp_bar_tint = reader.read_u32();
 			rows.push_back(std::move(row));
 		}
 		if (!reader.is_valid() || reader.remaining() != 0)
@@ -5528,6 +5640,7 @@ namespace hb::shared::net
 			{
 				writer.write_u16(effect_id);
 			}
+			writer.write_u16(row.unique_group_id); // appended (HB-0843)
 		}
 		return writer.take_bytes();
 	}
@@ -5562,6 +5675,7 @@ namespace hb::shared::net
 			{
 				effect_id = reader.read_u16();
 			}
+			row.unique_group_id = reader.read_u16(); // appended (HB-0843)
 			catalog.affixes.push_back(std::move(row));
 		}
 		if (!reader.is_valid() || reader.remaining() != 0)
@@ -5981,10 +6095,79 @@ namespace hb::shared::net
 			writer.write_u64(item.server_hash);
 			if (item.changed)
 			{
+				writer.write_u32(item.chunk_offset);
+				writer.write_u32(item.total_size != 0 ? item.total_size : static_cast<std::uint32_t>(item.bytes.size()));
 				writer.write_blob(item.bytes);
 			}
 		}
 		return writer.take();
+	}
+
+	std::vector<cache_sync_response> split_cache_sync_response(cache_sync_response response)
+	{
+		// HB-0555: a cold client asks for everything (~75 KB), past the 48 KiB cap, so the answer goes as several
+		// responses under it; the client applies each on its own. HB-0557: a single resource over the cap goes as
+		// consecutive chunks, one response each.
+		const std::size_t header_bytes = cache_sync_response{}.serialize().payload.size();
+		cache_sync_response::entry empty_changed;
+		empty_changed.changed = true;
+		cache_sync_response probe;
+		probe.resources.push_back(empty_changed);
+		const std::size_t entry_overhead = probe.serialize().payload.size() - header_bytes;
+		// a chunk's bytes: what one response holds beyond its header and the entry's fixed part (blob length incl.)
+		const std::size_t chunk_capacity = max_payload_size - header_bytes - entry_overhead;
+		std::vector<cache_sync_response> parts;
+		std::size_t part_bytes = 0;
+		auto place = [&](cache_sync_response::entry entry, std::size_t entry_bytes)
+		{
+			if (parts.empty() || part_bytes + entry_bytes > max_payload_size)
+			{
+				parts.emplace_back();
+				part_bytes = header_bytes;
+			}
+			parts.back().resources.push_back(std::move(entry));
+			part_bytes += entry_bytes;
+		};
+		for (cache_sync_response::entry& entry : response.resources)
+		{
+			if (entry.changed && entry.total_size == 0)
+			{
+				entry.total_size = static_cast<std::uint32_t>(entry.bytes.size());
+			}
+			const std::size_t entry_bytes = entry_overhead + (entry.changed ? entry.bytes.size() : 0);
+			if (!entry.changed || header_bytes + entry_bytes <= max_payload_size)
+			{
+				place(std::move(entry), entry_bytes);
+				continue;
+			}
+			if (entry.total_size > max_cache_resource_bytes)
+			{
+				log::error("cache: resource {} is {} byte(s), past the {} byte resource limit - left out", entry.resource,
+				           entry.total_size, max_cache_resource_bytes);
+				continue;
+			}
+			// chunks, each alone in its response so no other resource's entry sits between them
+			for (std::size_t offset = 0; offset < entry.bytes.size(); offset += chunk_capacity)
+			{
+				const std::size_t length = std::min(chunk_capacity, entry.bytes.size() - offset);
+				cache_sync_response::entry chunk;
+				chunk.resource = entry.resource;
+				chunk.changed = true;
+				chunk.server_hash = entry.server_hash;
+				chunk.chunk_offset = static_cast<std::uint32_t>(entry.chunk_offset + offset);
+				chunk.total_size = entry.total_size;
+				chunk.bytes.assign(entry.bytes.begin() + static_cast<std::ptrdiff_t>(offset),
+				                   entry.bytes.begin() + static_cast<std::ptrdiff_t>(offset + length));
+				parts.emplace_back();
+				parts.back().resources.push_back(std::move(chunk));
+			}
+			part_bytes = max_payload_size; // the next entry opens a fresh response
+		}
+		if (parts.empty())
+		{
+			parts.emplace_back(); // nothing to send: still answered, as before
+		}
+		return parts;
 	}
 
 	std::optional<cache_sync_response> cache_sync_response::deserialize(const message& received)
@@ -6005,7 +6188,14 @@ namespace hb::shared::net
 				entry.server_hash = reader.read_u64();
 				if (entry.changed)
 				{
+					entry.chunk_offset = reader.read_u32();
+					entry.total_size = reader.read_u32();
 					entry.bytes = reader.read_blob();
+					const std::uint64_t chunk_end = static_cast<std::uint64_t>(entry.chunk_offset) + entry.bytes.size();
+					if (entry.total_size > max_cache_resource_bytes || chunk_end > entry.total_size)
+					{
+						return false; // a chunk past its resource's end, or a resource past the limit: malformed
+					}
 				}
 				response.resources.push_back(std::move(entry));
 			}
@@ -7151,18 +7341,22 @@ namespace hb::shared::net
 		writer.write_u64(character_id);
 		writer.write_fixed_string(character_name, character_name_size);
 		writer.write_u64(connection_id);
+		writer.write_u8(force_logout ? preload_flag_force_logout : 0);
 		return writer.take();
 	}
 
 	std::optional<preload_request> preload_request::deserialize(const message& received)
 	{
-		return read_message<preload_request>(received, [](payload_reader& reader, auto& request)
+		return read_checked_message<preload_request>(received, [](payload_reader& reader, auto& request)
 		{
 			request.ticket = reader.read_fixed_string(ticket_hex_size);
 			request.account_id = reader.read_u64();
 			request.character_id = reader.read_u64();
 			request.character_name = reader.read_fixed_string(character_name_size);
 			request.connection_id = reader.read_u64();
+			const std::uint8_t flags = reader.read_u8();
+			request.force_logout = (flags & preload_flag_force_logout) != 0;
+			return (flags & ~preload_flags_known) == 0;
 		});
 	}
 
@@ -7171,6 +7365,10 @@ namespace hb::shared::net
 		payload_writer writer(id);
 		writer.write_fixed_string(ticket, ticket_hex_size);
 		writer.write_u8(static_cast<std::uint8_t>(result));
+		if (result == preload_result::already_in_game)
+		{
+			writer.write_fixed_string(in_use_character, character_name_size);
+		}
 		return writer.take();
 	}
 
@@ -7180,6 +7378,10 @@ namespace hb::shared::net
 		{
 			response.ticket = reader.read_fixed_string(ticket_hex_size);
 			response.result = static_cast<preload_result>(reader.read_u8());
+			if (response.result == preload_result::already_in_game)
+			{
+				response.in_use_character = reader.read_fixed_string(character_name_size);
+			}
 		});
 	}
 

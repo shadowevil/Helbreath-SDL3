@@ -80,12 +80,13 @@ namespace hb::server
 			return false;
 		}
 		const bag_intake intake = bag_intake_of(session, *def, 1);
-		return intake.accepted >= 1 && intake.slots <= std::max(0, m_ground.inventory_max - bag_slots_used(session));
+		return intake.accepted >= 1 && intake.slots <= std::max(0, m_ground.inventory_max - bag_slots_used(session)) &&
+		       !owned_limit_breach(session, *def, 0, 1).has_value(); // HB-0843
 	}
 
 	bool world_runtime::fishing_busy(const client_session& session)
 	{
-		return session.station_locked || session.dialog_object_id != 0 || session.talk_npc_guid != 0;
+		return session.station_locked || session.dialog_object_id != 0 || session.talk_npc_ucid != 0;
 	}
 
 	bool world_runtime::fishing_seq_issued(const client_session& session, std::uint16_t seq)
@@ -99,8 +100,8 @@ namespace hb::server
 	{
 		const drop_table* table = m_maps.gameobjects().drop_tables().table_of(fishing::catch_table_id);
 		return table != nullptr &&
-		       std::ranges::any_of(table->weighted,
-		                           [this, &session](const drop_entry& entry) { return fish_fits_bag(session, entry.item_id); });
+		       std::ranges::any_of(table->entries,
+		                           [this, &session](const drop_list_entry& entry) { return fish_fits_bag(session, entry.item_id); });
 	}
 
 	int world_runtime::fishing_difficulty_of(std::int64_t fish_item_id) const
@@ -114,7 +115,7 @@ namespace hb::server
 		int value_min = std::numeric_limits<int>::max();
 		int value_max = 0;
 		int value = 0;
-		for (const drop_entry& entry : table->weighted)
+		for (const drop_list_entry& entry : table->entries)
 		{
 			const item_definition* def = m_items.definition_of(static_cast<int>(entry.item_id));
 			if (def == nullptr)
@@ -404,10 +405,12 @@ namespace hb::server
 		write_unit unit = atomic_unit(unit_fishing_catch);
 		item_identity identity; // HB-0885: caught by this angler
 		identity.creation = {.kind = item_origin_kind::fishing, .maker = session.character_id};
+		const bag_mark before = mark_bag(session); // HB-0845: a refused catch leaves the bag
 		const int caught = grant_item(session, *def, 1, def->max_durability, m_item_ids,
 		                              hb::shared::util::now_unix_seconds(), unit, item_origin::granted, false, 0,
 		                              std::nullopt, identity);
 		ledger_mint(unit, bag_of(session.character_id), def->id, caught, ledger_source::fishing); // HB-0887
+		undo_bag_on_refusal(unit, session, before);
 		enqueue_player_unit(session.character_id, std::move(unit));
 		// HB-0794: the fish as a catch and as a gathered item.
 		m_statistics.add(session.character_id, statistic::fishing_catches);

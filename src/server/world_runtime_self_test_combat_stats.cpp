@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "scripts/probe_scripts.h"
 
@@ -56,23 +57,23 @@ namespace hb::server
 		constexpr std::int64_t foe_character = 9771;
 		constexpr std::uint32_t watcher_id = 0x7F000772; // an observer, then the defender of an unprovoked attack
 		constexpr std::int64_t watcher_character = 9772;
-		constexpr std::uint32_t creature_guid = creature_guid_base + 770;
+		constexpr std::uint32_t creature_ucid = creature_ucid_base + 770;
 		constexpr int self_test_creature_id = 1; // the slime self_test_creature places
 		// ids above any seeded row
-		constexpr int ring_item_id = 977'001;
-		constexpr int helm_item_id = 977'002;
-		constexpr int shield_item_id = 977'003;
-		constexpr int sure_shield_item_id = 977'004;
-		constexpr int chest_item_id = 977'005;
-		constexpr int hit_effect_id = 977'101;
-		constexpr int defense_effect_id = 977'102;
-		constexpr int dodge_effect_id = 977'103;
-		constexpr int block_effect_id = 977'104;
-		constexpr std::uint64_t ring_row_id = 977'201;
-		constexpr std::uint64_t bag_ring_row_id = 977'202;
-		constexpr std::uint64_t helm_row_id = 977'203;
-		constexpr std::uint64_t shield_row_id = 977'204;
-		constexpr std::uint64_t chest_row_id = 977'205;
+		constexpr int ring_item_id = self_test_ids::combat_stats_ring_item_id;
+		constexpr int helm_item_id = self_test_ids::combat_stats_helm_item_id;
+		constexpr int shield_item_id = self_test_ids::combat_stats_shield_item_id;
+		constexpr int sure_shield_item_id = self_test_ids::combat_stats_sure_shield_item_id;
+		constexpr int chest_item_id = self_test_ids::combat_stats_chest_item_id;
+		constexpr int hit_effect_id = self_test_ids::combat_stats_hit_effect_id;
+		constexpr int defense_effect_id = self_test_ids::combat_stats_defense_effect_id;
+		constexpr int dodge_effect_id = self_test_ids::combat_stats_dodge_effect_id;
+		constexpr int block_effect_id = self_test_ids::combat_stats_block_effect_id;
+		constexpr std::uint64_t ring_row_id = self_test_ids::combat_stats_ring_row_id;
+		constexpr std::uint64_t bag_ring_row_id = self_test_ids::combat_stats_bag_ring_row_id;
+		constexpr std::uint64_t helm_row_id = self_test_ids::combat_stats_helm_row_id;
+		constexpr std::uint64_t shield_row_id = self_test_ids::combat_stats_shield_row_id;
+		constexpr std::uint64_t chest_row_id = self_test_ids::combat_stats_chest_row_id;
 		// the authored numbers and what the contract derives from them (sect. 2.1)
 		constexpr int ring_hit_bonus = 7;
 		constexpr int ring_defense_bonus = 4;
@@ -253,7 +254,7 @@ namespace hb::server
 		                  ring_dodge_bonus, built.defender.dodge));
 		// HB-0840 G.3: an Evasion affix on the shield counts, as 1999's did; the type's own dodge slot still does not
 		constexpr int evasion_affix_id = 60860;
-		constexpr int evasion_effect_id = 908460;
+		constexpr int evasion_effect_id = self_test_ids::combat_stats_evasion_effect_id;
 		constexpr int evasion_value = 5;
 		effect_definition evasion_effect;
 		evasion_effect.id = evasion_effect_id;
@@ -280,7 +281,7 @@ namespace hb::server
 		                  evasion_value, evasive_dodge));
 		// HB-0840 G.7: an Absorption affix on a chestplate absorbs at the body only
 		constexpr int absorption_affix_id = 60861;
-		constexpr int absorption_effect_id = 908461;
+		constexpr int absorption_effect_id = self_test_ids::combat_stats_absorption_effect_id;
 		constexpr int absorption_value = 30;
 		constexpr game::item_effect absorb_kind = game::item_effect::physical_absorb_location;
 		effect_definition absorption_effect;
@@ -525,7 +526,7 @@ namespace hb::server
 		      "combat stats: a blow from behind is never blocked");
 
 		// 3. DODGED: a chance of 0 always misses; no harm, no wear, the attacker trains +1, the creature wakes.
-		npc placed = self_test_creature(creature_guid, field->identity.id, centre.x - 1, centre.y);
+		npc placed = self_test_creature(creature_ucid, field->identity.id, centre.x - 1, centre.y);
 		placed.entity.set_faction(game::faction::enemy);
 		placed.is_aggressive = false; // passive, but it wanders: a blow, landed or not, turns it on the striker
 		placed.max_hp = sturdy_hp;
@@ -536,8 +537,8 @@ namespace hb::server
 		sim.m_combat.physical.chance_min_pct = 0;
 		sim.m_combat.physical.chance_max_pct = 0;
 		const net::character_mastery_entry before_dodge = entry_of(player, hand_to_hand_mastery_id);
-		const std::optional<net::swing_resolution> dodged = swing_at(creature_guid, safe_off, false);
-		npc* creature = sim.find_npc(creature_guid);
+		const std::optional<net::swing_resolution> dodged = swing_at(creature_ucid, safe_off, false);
+		npc* creature = sim.find_npc(creature_ucid);
 		check(dodged.has_value() && dodged->outcome == net::swing_outcome::dodged && creature != nullptr &&
 		          creature->current_hp == sturdy_hp && creature->awake &&
 		          advanced_by(before_dodge, entry_of(player, hand_to_hand_mastery_id), mastery_units_attempt),
@@ -586,8 +587,8 @@ namespace hb::server
 			creature->leash_pulled = true;
 			creature->leash_radius = 0;
 			creature->spawn_x = centre.x + far_spawn_tiles;
-			const bool evaded = refused_unharmed(creature_guid, net::swing_outcome::evaded);
-			creature = sim.find_npc(creature_guid);
+			const bool evaded = refused_unharmed(creature_ucid, net::swing_outcome::evaded);
+			creature = sim.find_npc(creature_ucid);
 			if (creature != nullptr)
 			{
 				creature->leash_pulled = false;
@@ -627,8 +628,8 @@ namespace hb::server
 		{ return static_cast<std::uint8_t>((facing + game::direction_count / 2) % game::direction_count); };
 		const net::character_mastery_entry before_arrow_dodge = entry_of(player, hand_to_hand_mastery_id);
 		const std::optional<net::ranged_impact> arrow_dodged =
-			land_arrow_now(creature_guid, facing_away_from(creature != nullptr ? creature->entity.facing() : 0));
-		creature = sim.find_npc(creature_guid);
+			land_arrow_now(creature_ucid, facing_away_from(creature != nullptr ? creature->entity.facing() : 0));
+		creature = sim.find_npc(creature_ucid);
 		check(arrow_dodged.has_value() && arrow_dodged->hit == net::attack_hit_dodged && arrow_dodged->damage == 0 &&
 		          creature != nullptr && creature->current_hp == sturdy_hp && sim.m_pending_arrows.empty() &&
 		          advanced_by(before_arrow_dodge, entry_of(player, hand_to_hand_mastery_id), mastery_units_attempt),
@@ -716,15 +717,15 @@ namespace hb::server
 			journal.calls.clear();
 		};
 		install(hook_block_over_cap);
-		creature = sim.find_npc(creature_guid);
+		creature = sim.find_npc(creature_ucid);
 		check(creature != nullptr &&
 		          sim.creature_block_chance(*creature, player_id, damage_delivery::melee, at) ==
 		              seeded_rules.block_hard_cap_pct,
 		      "combat stats: a script's block chance of 90 is clamped to the hard cap");
 		sim.m_combat.physical.block_hard_cap_pct = percent_dice_sides;
 		install(hook_block_full);
-		const std::optional<net::swing_resolution> creature_blocked = swing_at(creature_guid, safe_off, false);
-		creature = sim.find_npc(creature_guid);
+		const std::optional<net::swing_resolution> creature_blocked = swing_at(creature_ucid, safe_off, false);
+		creature = sim.find_npc(creature_ucid);
 		check(creature_blocked.has_value() && creature_blocked->outcome == net::swing_outcome::blocked &&
 		          creature != nullptr && creature->current_hp == sturdy_hp && !journal.calls.empty(),
 		      "combat stats: a script's block chance of 100 blocks every front blow on a creature");

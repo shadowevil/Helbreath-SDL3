@@ -58,6 +58,8 @@ STAMP_TUPLE_PATTERN = re.compile(r"\(\d+,'([^']*)',-?\d+\)")
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 # The retired per-channel name, kept refused in case an old dump or habit names one.
 LEGACY_PROD_PATTERN = re.compile(r"^hb_prod_")
+# Scratch schemas: a restore into one must use a name the sweep (db_schemas.VERIFY_NAME_PATTERN) can drop.
+VERIFY_PREFIX = "hb_verify_"
 # All lower case: the server lowercases names (lower_case_table_names = 1) and the facade admits [a-z0-9_].
 SCHEMA_PATTERN = re.compile(r"^[a-z0-9_]+$")
 CREATE_DATABASE = "CREATE DATABASE {} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin"
@@ -93,6 +95,8 @@ def get_restore_refusal(schema, server_host, tables, stamps, dump_channels):
 	"""Why a restore into schema must not run, or None. Pure: no server. --force never overrides this."""
 	if LEGACY_PROD_PATTERN.search(schema):
 		return "a hb_prod_* schema is never restored by this tool"
+	if schema.startswith(VERIFY_PREFIX) and not db_schemas.VERIFY_NAME_PATTERN.match(schema):
+		return f"a {VERIFY_PREFIX}* name must match {db_schemas.VERIFY_NAME_PATTERN.pattern}, or the stale-schema sweep can never drop it (HB-0599)"
 	if server_host.lower() not in LOOPBACK_HOSTS:
 		return f"the server is '{server_host}', not a local DEV server - a remote server may be TEST or PROD"
 	for channel in dump_channels:
@@ -239,7 +243,7 @@ def restore_snapshot(set_name, schema, from_schema, force, connection, out=None)
 	refusal = get_restore_refusal(schema, connection["host"], 0, [], dump_channels)
 	if refusal is not None:
 		raise DbError(f"refusing to restore into '{schema}': {refusal}")
-	no_binlog = schema.startswith("hb_verify_")
+	no_binlog = schema.startswith(VERIFY_PREFIX)
 	tables = int(invoke_mysql(f"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '{schema}'",
 		connection=connection, no_binlog=no_binlog)[0])
 	stamps = get_schema_stamps(schema, connection)
@@ -345,7 +349,8 @@ def self_test(connection: dict) -> int:
 			("a dump stamped PROD into an empty target", "hb_world", "127.0.0.1", 0, [], ["PROD"], True),
 			("a live schema holding tables but no stamp", "hb_player", "127.0.0.1", 4, [], ["DEV"], True),
 			("a scratch target stamped PROD", verify_shaped, "127.0.0.1", 3, ["PROD"], [], True),
-			("the retired hb_prod_world name", "hb_prod_world", "127.0.0.1", 0, [], ["DEV"], True)]
+			("the retired hb_prod_world name", "hb_prod_world", "127.0.0.1", 0, [], ["DEV"], True),
+			("a hb_verify_ name without a stamp the sweep can never drop", "hb_verify_hb0594_world", "127.0.0.1", 0, [], ["DEV"], True)]
 		for what, case_schema, case_host, case_tables, case_stamps, case_dump, expect_refused in cases:
 			reason = get_restore_refusal(case_schema, case_host, case_tables, case_stamps, case_dump)
 			check((reason is not None) == expect_refused, "guard: {0} -> {1}".format(what, "refused" if expect_refused else "allowed"))

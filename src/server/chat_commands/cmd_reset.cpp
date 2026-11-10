@@ -53,12 +53,13 @@ namespace hb::server::chat_commands
 			target.has_value() ? context.world.gm_reset(target->character_id, *kind) : std::nullopt;
 		if (!outcome.has_value())
 		{
-			result.args = {std::string(fail_player_key), target.has_value() ? target->name : args[player_at].text};
+			result.args = {std::string(fail_player_key),
+					plain_arg(target.has_value() ? target->name : args[player_at].text)};
 			return result;
 		}
 		result.target_character_id = target->character_id;
 		result.code = net::chat_command_notice::ok;
-		result.args = {std::string(done_key), target->name};
+		result.args = {std::string(done_key), plain_arg(target->name)};
 		if (*kind == world_runtime::gm_reset_kind::stat || *kind == world_runtime::gm_reset_kind::level)
 		{
 			result.args.push_back(std::to_string(outcome->points));

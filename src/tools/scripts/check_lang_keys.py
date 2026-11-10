@@ -100,6 +100,19 @@ def scan(root, keys):
     return bad, prefix_literals
 
 
+def default_hbacli(root):
+    """hbacli sits beside the main checkout; a worktree (build/worktrees/<task>) finds it through git's common dir."""
+    beside = os.path.normpath(os.path.join(root, *HBACLI_REL))
+    if os.path.isfile(beside):
+        return beside
+    try:
+        common = subprocess.run(["git", "-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                capture_output=True, text=True, timeout=EXTRACT_TIMEOUT_S, check=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return beside
+    return os.path.normpath(os.path.join(os.path.dirname(common), *HBACLI_REL))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=os.environ.get("CLAUDE_PROJECT_DIR")
@@ -107,7 +120,7 @@ def main():
     parser.add_argument("--hbacli", default=os.environ.get("HB_HBACLI"))
     args = parser.parse_args()
     root = os.path.abspath(args.root)
-    hbacli = args.hbacli or os.path.normpath(os.path.join(root, *HBACLI_REL))
+    hbacli = args.hbacli or default_hbacli(root)
     if not os.path.isfile(os.path.join(root, *ARCHIVE_REL)) or not os.path.isfile(hbacli):
         print("check_lang_keys: cannot run (archive or hbacli missing: %s)" % hbacli)
         return 2

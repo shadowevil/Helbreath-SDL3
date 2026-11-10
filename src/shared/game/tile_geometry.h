@@ -52,7 +52,8 @@ namespace hb::shared::game
 	};
 
 	// Maps a 1-based display_id to its cell in the runtime object pak. display_id 0 (none) is not a
-	// valid argument - callers skip "no object" cells before resolving art.
+	// valid argument - callers skip "no object" cells before resolving art. The client draws an id listed in
+	// data/object_art.json from its own sheet instead (HB-0722); the cell stays for the tools that read it.
 	[[nodiscard]] inline object_sheet_cell object_sheet_cell_of(std::uint16_t display_id)
 	{
 		const std::uint16_t index = static_cast<std::uint16_t>(display_id - 1);

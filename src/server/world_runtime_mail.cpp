@@ -174,6 +174,11 @@ namespace hb::server
 			send_mail_result(session, net::mail_operation::take, net::mail_reason::not_at_mailbox, request.letter_id, {});
 			return;
 		}
+		if (economy_paused(session, "mail take")) // HB-0845
+		{
+			send_mail_result(session, net::mail_operation::take, net::mail_reason::try_again, request.letter_id, {});
+			return;
+		}
 		take_mail_attachment(session, request);
 	}
 
@@ -209,7 +214,7 @@ namespace hb::server
 			                 request.recipient_name);
 			return;
 		}
-		if (!items_may_leave(session, "mail send"))
+		if (!items_may_leave(session, "mail send") || economy_paused(session, "mail send")) // HB-0845: the pause too
 		{
 			send_mail_result(session, net::mail_operation::send, net::mail_reason::try_again, 0, request.recipient_name);
 			return;
@@ -350,10 +355,16 @@ namespace hb::server
 				refuse(net::mail_reason::stack_full); // one bag stack per item id (HB-0376), and it is full
 				return;
 			}
+			// HB-0843: past an owned uniqueness group the take is refused, the letter keeps it (a grouped type is one copy)
+			const int attached_affix = attached->affix.has_value() ? attached->affix->affix_id : 0;
+			if (const std::optional<int> group = owned_limit_breach(session, *def, attached_affix, 1))
+			{
+				send_unique_refusal(session, net::notice_code::item_unique_held, def->id, *group);
+				refuse(net::mail_reason::unique_held);
+				return;
+			}
 			// A stacking attachment tops up the held stack as far as it holds; the rest stays in the letter.
-			const int accepted = item_may_obtain(session, *def)
-			                         ? bag_intake_of(session, *def, quantity, attached->affix.has_value()).accepted
-			                         : 0;
+			const int accepted = bag_intake_of(session, *def, quantity, attached->affix.has_value()).accepted;
 			if (accepted <= 0 || (held_stack == nullptr && accepted < quantity))
 			{
 				refuse(net::mail_reason::bag_full); // a new row is all or nothing: a letter never splits one into the bag
@@ -442,6 +453,7 @@ namespace hb::server
 		const std::uint64_t token = ++m_mail_undo_ids;
 		world_runtime* const runtime = this;
 		unit.on_refused = [runtime, token]() { runtime->revert_mail_take(token); };
+		unit.holds_items = true; // HB-0845: what is taken leaves the bag only once the take has landed
 		if (watched_uiid != item_uiid::none)
 		{
 			watch_handoff(unit, watched_uiid); // after the revert: it runs first, then the verdict reads
@@ -489,6 +501,7 @@ namespace hb::server
 		log::error("mail: the database refused a take of character {} from letter {} - the bag gives it back",
 		           undo.character_id, undo.letter_id);
 		client_session* session = find_session_by_character(undo.character_id);
+		const bag_mark corrected_from = mark_bag_of(undo.character_id);
 		write_unit fix = atomic_unit(unit_mail_take_revert);
 		if (undo.kind == mail_take_kind::row)
 		{
@@ -530,6 +543,7 @@ namespace hb::server
 			}
 		}
 		// The fix first, then the inbox read behind it: the read sees the letter as the fix left it.
+		guard_correction(fix, corrected_from); // HB-0845
 		static_cast<void>(enqueue_mail_unit(std::move(fix), {undo.character_id}, {}, 0));
 		release_mail_parking(undo.character_id);
 		if (session != nullptr)
@@ -1335,6 +1349,7 @@ namespace hb::server
 				}
 			}
 		}
+		const bag_mark corrected_from = mark_bag_of(undo.sender_id);
 		write_unit fix = atomic_unit(unit_mail_send_revert);
 		if (undo.town.has_value() && undo.town_gold > 0)
 		{
@@ -1392,6 +1407,7 @@ namespace hb::server
 			log::error("mail: character {} was refunded {} of {} gold for refused letter {}", undo.sender_id,
 			           undo.refund_gold - unpaid, undo.refund_gold, undo.letter_id);
 		}
+		guard_correction(fix, corrected_from); // HB-0845
 		enqueue_player_unit(undo.sender_id, std::move(fix));
 		release_mail_parking(undo.sender_id);
 		if (sender != nullptr)
@@ -1399,6 +1415,218 @@ namespace hb::server
 			send_inventory_snapshot(*sender);
 			send_mail_result(*sender, net::mail_operation::send, net::mail_reason::try_again, 0, undo.recipient_name);
 		}
+	}
+
+	// --- bag overflow (HB-0536) ---
+
+	std::size_t world_runtime::mail_bag_overflow(client_session& session)
+	{
+		namespace net = hb::shared::net;
+		namespace game = hb::shared::game;
+		const int excess = bag_slots_used(session) - bag_slot_ceiling();
+		if (excess <= 0)
+		{
+			return 0;
+		}
+		// The newest rows first (the highest row id), until the slots they hold cover the excess.
+		std::vector<net::inventory_item> candidates;
+		for (const net::inventory_item& item : session.inventory)
+		{
+			if (item.location == location_inventory)
+			{
+				candidates.push_back(item);
+			}
+		}
+		std::ranges::sort(candidates, [](const net::inventory_item& a, const net::inventory_item& b)
+		                  { return a.id > b.id; });
+		const ledger_account bag = bag_of(session.character_id);
+		std::map<int, std::int64_t> covered; // stack units already picked, by type: the ledger must hold them all
+		std::vector<net::inventory_item> leaving;
+		int freed = 0;
+		for (const net::inventory_item& item : candidates)
+		{
+			if (freed >= excess)
+			{
+				break;
+			}
+			const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+			const int slots = row_slots(def, static_cast<int>(item.quantity));
+			if (def == nullptr || slots <= 0 || !mail_item_may_travel(*def, item, true))
+			{
+				continue; // currency holds no slot; a character-bound item never travels: it stays
+			}
+			if (is_whole_held(session, item) && item_frozen(uiid_of(item)))
+			{
+				continue; // held for a verdict: it stays for a later login
+			}
+			if (!session.item_affixes.contains(item.id))
+			{
+				const std::int64_t wanted = covered[def->id] + static_cast<std::int64_t>(item.quantity);
+				if (!ledger_covers(bag, def->id, wanted, cause_of(ledger_move_kind::mail_send)))
+				{
+					log::warning("bag: character {} row {} ({}x item {}) is past the ceiling but the bag ledger holds "
+					             "less - kept",
+					             session.character_id, item.id, item.quantity, def->id);
+					continue;
+				}
+				covered[def->id] = wanted;
+			}
+			freed += slots;
+			leaving.push_back(item);
+		}
+		if (leaving.empty())
+		{
+			return 0;
+		}
+		log::warning("bag: '{}' (character {}) holds {} slot(s), past the ceiling {} - the newest {} row(s) mailed back",
+		             session.name, session.character_id, bag_slots_used(session), bag_slot_ceiling(), leaving.size());
+		return mail_bag_rows_home(session, leaving, items_returned_subject, bag_overflow_body);
+	}
+
+	std::size_t world_runtime::mail_bag_rows_home(client_session& session,
+	                                              const std::vector<hb::shared::net::inventory_item>& leaving,
+	                                              std::string_view subject, std::string_view body)
+	{
+		namespace net = hb::shared::net;
+		namespace game = hb::shared::game;
+		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds());
+		const auto mail = static_cast<std::int64_t>(game::item_location::mail);
+		const ledger_account bag = bag_of(session.character_id);
+		std::size_t letters = 0;
+		for (std::size_t first = 0; first < leaving.size(); first += net::max_mail_attachments)
+		{
+			const std::size_t last = std::min(leaving.size(), first + net::max_mail_attachments);
+			mail_letter_record letter;
+			letter.id = m_mail_letter_ids.take();
+			letter.holder_character_id = session.character_id;
+			letter.sender_kind = net::mail_sender_kind::system;
+			letter.subject = std::string(subject);
+			letter.body = std::string(body);
+			letter.sent_at = now;
+			letter.pending = true;
+			fit_system_text(letter.subject, letter.body, session.character_id);
+			bag_overflow_undo undo;
+			undo.character_id = session.character_id;
+			undo.letter_id = letter.id;
+			// ONE unit a letter: the letter first (the items' key names it), then each row moved, the ledger, the hand-offs.
+			write_unit unit = atomic_unit(unit_bag_overflow);
+			unit.ops.push_back(mail_letter_insert(letter));
+			m_ledger.mark_loaded(letter_of(letter.id)); // HB-0887: a new holder
+			std::vector<item_uiid> watched_uiids;
+			for (std::size_t at = first; at < last; ++at)
+			{
+				const net::inventory_item& row = leaving[at];
+				const std::uint64_t row_id = row.id;
+				mail_attachment attached;
+				attached.item = row;
+				const auto used = session.item_usage_counts.find(row_id);
+				attached.usage_count = used != session.item_usage_counts.end() ? used->second : 0;
+				attached.affix = item_affix_of(session, row_id);
+				undo.items.push_back(attached); // the bag row as it left
+				attached.item.location = static_cast<std::uint8_t>(mail);
+				attached.item.worn_slot = 0;
+				attached.item.pos_x = 0;
+				attached.item.pos_y = 0;
+				attached.item.pos_z = 0;
+				hb::shared::db::fields moved{{"location", mail},
+				                             {std::string(mail_letter_id_column), letter.id},
+				                             {"worn_slot", std::int64_t{0}},
+				                             {"pos_x", std::int64_t{0}},
+				                             {"pos_y", std::int64_t{0}},
+				                             {"pos_z", std::int64_t{0}},
+				                             {"usage_count", static_cast<std::int64_t>(attached.usage_count)},
+				                             {"last_updated", now}};
+				if (attached.item.max_durability > 0)
+				{
+					moved["current_durability"] = static_cast<std::int64_t>(attached.item.current_durability);
+				}
+				write_op moved_row = item_row_update(row_id, std::move(moved));
+				if (is_whole_held(session, row))
+				{
+					// HB-0885: the row keeps its uiid and link; it moves only while the character still holds it
+					const item_uiid uiid = uiid_of(row);
+					moved_row.condition["character_id"] = session.character_id;
+					moved_row.must_match = true;
+					unit.ops.push_back(provenance_handoff(uiid, item_holder::player_items, item_holder::player_items,
+					                                      session.character_id, now));
+					watched_uiids.push_back(uiid);
+				}
+				unit.ops.push_back(std::move(moved_row));
+				if (!attached.affix.has_value())
+				{
+					ledger_move(unit, bag, letter_of(letter.id), static_cast<int>(attached.item.item_id),
+					            attached.item.quantity, ledger_move_kind::mail_send);
+				}
+				session.worn_item_row_ids.erase(row_id);
+				session.durability_unsent.erase(row_id);
+				session.item_usage_counts.erase(row_id);
+				erase_inventory_item(session, row_id, item_departure::mailed);
+				letter.attachments.push_back(std::move(attached));
+			}
+			const std::int64_t letter_id = letter.id;
+			world_runtime* const runtime = this;
+			unit.on_refused = [runtime, undo = std::move(undo)]() { runtime->revert_bag_overflow(undo); };
+			for (const item_uiid uiid : watched_uiids)
+			{
+				watch_handoff(unit, uiid); // after the revert: it runs first, then the verdict reads
+			}
+			static_cast<void>(enqueue_mail_unit(std::move(unit), {session.character_id}, {session.character_id},
+			                                    letter_id));
+			log::info("bag audit: '{}' (character {}) - letter {} MAILED {} item row(s) home ('{}')", session.name,
+			          session.character_id, letter_id, letter.attachments.size(), subject);
+			place_arrived_letter(std::move(letter), false); // the caller sends one unread count for all
+			++letters;
+		}
+		send_inventory_snapshot(session);
+		return letters;
+	}
+
+	void world_runtime::revert_bag_overflow(const bag_overflow_undo& undo)
+	{
+		log::warning("bag: the database refused letter {} of character {}'s mailed-home rows - its {} row(s) stay in the bag",
+		             undo.letter_id, undo.character_id, undo.items.size());
+		client_session* session = find_session_by_character(undo.character_id);
+		if (session == nullptr)
+		{
+			return; // the rows never moved in the table: the next entry reads them in the bag
+		}
+		if (take_held_letter(*session, undo.letter_id).has_value())
+		{
+			send_mail_unread(*session);
+			if (mailbox_in_reach(*session))
+			{
+				send_mail_inbox(*session);
+			}
+		}
+		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds());
+		write_unit fix = atomic_unit(unit_bag_overflow);
+		for (const mail_attachment& attached : undo.items)
+		{
+			if (find_inventory_item(*session, attached.item.id) != session->inventory.end())
+			{
+				continue;
+			}
+			const bag_slot slot = next_bag_slot(*session);
+			hb::shared::net::inventory_item item = attached.item;
+			item.pos_x = static_cast<std::int16_t>(slot.x);
+			item.pos_y = static_cast<std::int16_t>(slot.y);
+			item.pos_z = static_cast<std::uint16_t>(slot.z);
+			fix.ops.push_back(item_row_update(item.id, {{"pos_x", static_cast<std::int64_t>(slot.x)},
+			                                              {"pos_y", static_cast<std::int64_t>(slot.y)},
+			                                              {"pos_z", static_cast<std::int64_t>(slot.z)},
+			                                              {"last_updated", now}}));
+			if (attached.usage_count != 0)
+			{
+				session->item_usage_counts[item.id] = attached.usage_count;
+			}
+			if (attached.affix.has_value())
+			{
+				session->item_affixes[item.id] = *attached.affix;
+			}
+			enlist_inventory_item(*session, item, item_origin::mailed);
+		}
+		enqueue_player_unit(undo.character_id, std::move(fix));
+		send_inventory_snapshot(*session);
 	}
 
 	// --- system mail ---
@@ -1847,7 +2075,13 @@ namespace hb::server
 			m_character_last_write[character] = serial;
 			m_mail_written[character] = serial;
 		}
+		unit.characters.insert(unit.characters.end(), characters.begin(), characters.end()); // HB-0845
+		const bool holds = unit.holds_items;
 		m_persistence.enqueue(std::move(unit));
+		if (holds)
+		{
+			hold_unit_characters(characters); // HB-0845: behind the unit
+		}
 		if (settle_letter == 0)
 		{
 			return serial;
@@ -1990,6 +2224,8 @@ namespace hb::server
 			             "again at its first take", character_id);
 		}
 		session->mail_load_attempts = 0;
+		static_cast<void>(mail_bag_overflow(*session)); // HB-0536: the unread count below covers its letters
+		static_cast<void>(mail_unique_extras(*session)); // HB-0843: copies past an owned uniqueness group go home
 		session->mail_unread_sent.reset(); // the count at entry goes out whatever it is
 		send_mail_unread(*session);
 		if (session->mail_inbox_owed || mailbox_in_reach(*session))

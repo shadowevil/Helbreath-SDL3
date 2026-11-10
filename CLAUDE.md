@@ -83,6 +83,9 @@ dispatches, builds, and owns everything the user sees. Briefs: `.claude/agents/{
   concurrency or a migration is never "simple"). The review happens before deploy, boot or commit.
   Model choice: `team_workflow/3.1-one-agent-per-role-and-model.md`; step 4a: `team_workflow/8-lifecycle.md`.
 - **`test` is dispatched AFTER the change is built and deployed.**
+- **Parallel work runs in worktrees off one integration branch; the PM commits in them and merges back** (user
+  rulings, 2026-11-08). DEV boots and live tests run only from the integration branch. Detail:
+  `team_workflow/2-project-manager.md`.
 - **Two coordination pairs, and only two**: client <-> server (packet contract) and server <-> sql (schema
   contract), each agreed BEFORE either side is written; client and SQL have no direct channel. Detail:
   `team_workflow/4-coordination-pairs.md`.
@@ -161,6 +164,10 @@ table) and its sections - read the section you are about to write code in.
   chances: higher value first, then id), each independently against its own authored 0.0-1.0 chance; the first success
   wins, the rest do not roll, all failing gives nothing. Candidates at 1.0 form one pool rolled last that picks one of
   them evenly. No sum-to-1 constraint; tools show each candidate's effective chance.
+- **A crafted item is worth its reagents less 25%** (user rule, 2026-11-09: "Selling items to the shop should be a
+  reagent value total -25% but that should be pre-calculated as a rule when authoring recipes and recipe items"): a
+  recipe output's authored `value` = floor(0.75 x the sum of its inputs' value x quantity), set when the recipe is
+  authored; the shop's buy rate applies on top.
 - **A usable item that asks for a target shows the item-target cursor** (user rule, 2026-10-22: "We should be
   using the target cursor, the same cursor that using an item asks for. That should be a standard for usable
   items"), never the spell cursor; fishing included.

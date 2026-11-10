@@ -1,7 +1,7 @@
 {
   "id": "HB-0888",
   "summary": "Privacy notice for the machine fingerprint",
-  "status": "open",
+  "status": "blocked",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-11-07T04:58:48Z",
-  "updated": "2026-11-07T04:58:48Z",
+  "updated": "2026-11-09T04:56:36Z",
   "links": {
     "commits": [],
     "files": [],
@@ -20,5 +20,12 @@
       "HB-0886"
     ]
   },
-  "body": "## Goal\nTell players that the client reads hardware identifiers (system UUID, disk serial, network card MAC, OS install id, monitor serial, CPU / GPU model, RAM total) and sends only one-way hashes, used for account security and bans (HB-0886).\n\n## Open (user deferred, 2026-11-07)\nWhere it shows: a login-screen Privacy link, a first-launch notice, or the published privacy policy only. Text lives in lang.json if it is in the client.\n"
+  "body": "## Goal\nTell players that the client reads hardware identifiers (system UUID, disk serial, network card MAC, OS install id, monitor serial, CPU / GPU model, RAM total) and sends only one-way hashes, used for account security and bans (HB-0886).\n\n## Open (user deferred, 2026-11-07)\nWhere it shows: a login-screen Privacy link, a first-launch notice, or the published privacy policy only. Text lives in lang.json if it is in the client.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T04:56:35Z",
+      "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Deferred\": where the notice shows is decided later."
+    }
+  ]
 }

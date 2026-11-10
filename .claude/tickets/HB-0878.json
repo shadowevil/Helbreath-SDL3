@@ -1,7 +1,7 @@
 {
   "id": "HB-0878",
   "summary": "Glowcap never grows (min_map_tier 5, highest map tier 4); three recipes unbrewable",
-  "status": "open",
+  "status": "wont_do",
   "severity": "medium",
   "owner_area": "sql",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-11-05T06:28:29Z",
-  "updated": "2026-11-05T06:28:29Z",
+  "updated": "2026-11-09T05:15:22Z",
   "links": {
     "commits": [],
     "files": [
@@ -22,5 +22,12 @@
       "HB-0875"
     ]
   },
-  "body": "Found by the HB-0875 sql agent, 2026-11-05 (read from hb_world, not seen in game): `herbs.min_map_tier` for glowcap is 5, but the highest map tier is 4. The spawner grows a herb only where `min_map_tier <= tier` (`src/server/herb_spawner.cpp:366`), so glowcap never grows.\n\nEffect: three recipes need it and cannot be brewed from gathered herbs: Small Rejuvenation, Big Rejuvenation, Absolute Magic Protection. Their recipe notes now drop from creatures (HB-0875), so players will be able to learn recipes they cannot brew.\n\n**Done when:** glowcap grows somewhere (its tier lowered to an existing map tier, or a tier-5 map exists) and one of the three brews is made in game.\n"
+  "body": "Found by the HB-0875 sql agent, 2026-11-05 (read from hb_world, not seen in game): `herbs.min_map_tier` for glowcap is 5, but the highest map tier is 4. The spawner grows a herb only where `min_map_tier <= tier` (`src/server/herb_spawner.cpp:366`), so glowcap never grows.\n\nEffect: three recipes need it and cannot be brewed from gathered herbs: Small Rejuvenation, Big Rejuvenation, Absolute Magic Protection. Their recipe notes now drop from creatures (HB-0875), so players will be able to learn recipes they cannot brew.\n\n**Done when:** glowcap grows somewhere (its tier lowered to an existing map tier, or a tier-5 map exists) and one of the three brews is made in game.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T05:15:21Z",
+      "body": "PM audit 2026-11-08: DEV hb_world.herbs glowcap (id 26) min_map_tier = 4 (read-only SELECT, sql agent); staged 0184 and the 0201 baseline also say 4. Already fixed by data. Closed."
+    }
+  ]
 }

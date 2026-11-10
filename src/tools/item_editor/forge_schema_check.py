@@ -31,7 +31,8 @@ import sys
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 GAME_DIR = os.path.join(REPO, "src", "shared", "game")
-FORGE_DIR = os.path.join(REPO, "working", "forge")
+# A worktree has no gitignored working/forge; HB_FORGE_DIR points the check at the main checkout's pages.
+FORGE_DIR = os.environ.get("HB_FORGE_DIR") or os.path.join(REPO, "working", "forge")
 ITEM_PAGE = os.path.join(FORGE_DIR, "item_forge", "index.html")
 SHOP_PAGE = os.path.join(FORGE_DIR, "shop_forge", "index.html")
 RECIPE_PAGE = os.path.join(FORGE_DIR, "recipe_forge", "index.html")
@@ -40,7 +41,10 @@ PROBE_SCHEMA = "information_schema"
 EXIT_DRIFT = 1
 EXIT_UNVERIFIED = 2
 # item_effects columns that are not named per-kind columns.
-EFFECT_BASE_COLUMNS = {"id", "effect_name", "kind", "trigger_type", "value_min", "value_max", "cooldown_ms", "mana_cost"}
+EFFECT_BASE_COLUMNS = {"id", "effect_name", "kind", "trigger_type", "value_min", "value_max", "cooldown_ms", "mana_cost",
+	"proc_chance",  # proc_chance is a decimal fraction, tracked by forge_drift.EFFECT_DECIMAL_COLUMNS
+	"unique_group_id"}  # HB-0843: a row link, not a per-kind named value
+EXTRA_NAMED_FLAG = "EXTRA_NAMED"
 # Page labels that legitimately differ from the enum name: (table, code) -> accepted normalized labels.
 ALIASES = {
 	("item_sub_type", 4): {"retired"},
@@ -209,11 +213,18 @@ class World:
 			"WHERE cc.constraint_schema='{}' AND tc.table_name IN ('items','item_effects','recipes')".format(WORLD_SCHEMA), checks)
 
 	def between(self, table, column):
+		# The column's own range CHECK is the clause holding nothing else; a compound rule that also names the
+		# column (an ability-kind group rule, say) must not stand in for it.
+		pattern = r"`" + column + r"` between (\d+) and (\d+)"
+		ranges = []
 		for clause in (self.checks or {}).get(table, []):
-			match = re.search(r"`" + column + r"` between (\d+) and (\d+)", clause)
+			match = re.search(pattern, clause)
 			if match and "not between" not in clause:
-				return int(match.group(1)), int(match.group(2))
-		return None
+				bounds = (int(match.group(1)), int(match.group(2)))
+				if re.fullmatch(r"\(*" + pattern + r"\)*", clause.strip()):
+					return bounds
+				ranges.append(bounds)
+		return max(ranges, key=lambda bounds: bounds[1] - bounds[0]) if ranges else None
 
 	def in_set(self, table, column):
 		for clause in (self.checks or {}).get(table, []):
@@ -416,6 +427,16 @@ def check_named_columns(report, text, world):
 		report.add(where + " normalizeEffect cleanup list", "missing {} extra {}".format(
 			sorted(set(struct_fields) - cleanup), sorted(cleanup - set(struct_fields))))
 	import forge_drift
+	if world is not None and world.effect_columns is not None:
+		for column in forge_drift.EFFECT_DECIMAL_COLUMNS:
+			if column not in world.effect_columns:
+				report.add("forge_drift.EFFECT_DECIMAL_COLUMNS", "{} is not an item_effects column".format(column))
+	extra = re.search(r"const " + EXTRA_NAMED_FLAG + r" = \{(.*?)\};", text, re.S)
+	if extra is None:
+		report.add(where + " " + EXTRA_NAMED_FLAG, "per-kind extra named field map not found in the page")
+	else:
+		for field in sorted(set(re.findall(r'\["(\w+)"', extra.group(1))) - set(struct_fields)):
+			report.add(where + " " + EXTRA_NAMED_FLAG, "{} is not a field of struct effect_named_values".format(field))
 	if set(forge_drift.NAMED_EFFECT_COLUMNS) != set(struct_fields):
 		report.add("forge_drift.NAMED_EFFECT_COLUMNS", "missing {} extra {}".format(
 			sorted(set(struct_fields) - set(forge_drift.NAMED_EFFECT_COLUMNS)),

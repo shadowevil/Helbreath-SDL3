@@ -1,6 +1,7 @@
 #pragma once
 
 #include "chat_command_input.h"
+#include "chat_item_links.h"  // HB-0844: links in chat lines
 #include "events.h"
 #include "chat_history_file.h" // line_channel + the on-disk store
 #include "chat_message_face.h"  // the one message face size
@@ -21,6 +22,7 @@
 #endif
 
 #include "shared/game/chat_command_id.h" // the command ids the client acts on itself
+#include "shared/game/loc_reference.h" // argument_kind: the typed reply arguments (HB-0902)
 #include "shared/game/entity.h"  // game::faction - the speaker's side, for the traveler's tag
 #include "shared/net/protocol.h" // chat_channel / chat_message / chat_text_size
 #include "shared/util/claude_testing.h"
@@ -187,6 +189,20 @@ namespace hb::client
 		void refresh_palette(command_palette& palette, const command_palette::faces& face_set,
 		                     const list_popup_metrics& metrics, float scale, int width);
 
+		// --- item links (HB-0844) ---
+
+		[[nodiscard]] chat_link_book& links()
+		{
+			return m_links;
+		}
+		[[nodiscard]] const chat_link_book& links() const
+		{
+			return m_links;
+		}
+		// Shift+click on an item with the input open: puts the copy's [item:<uiid>] token at the caret. false = the
+		// input is closed, the line already has the most distinct links, or the field refused the room.
+		bool insert_item_link(std::uint32_t uiid);
+
 		// --- whispers (HB-0562) ---
 
 		// the session's conversations; the Messages pane reads them and marks them read
@@ -240,6 +256,9 @@ namespace hb::client
 		// text for a cache key, and the request out. A '/' line never reaches m_on_send.
 		std::function<const chat_command_defs*()> m_commands;
 		std::function<std::string(const std::string& key)> m_resolve_text;
+		// HB-0902: a typed reply argument (kind, internal value) -> its cached name, raw value when not localized
+		std::function<std::string(hb::shared::game::loc_reference::argument_kind kind, const std::string& value)>
+			m_resolve_argument;
 		// HB-0570: the item / creature value lists for the palette (a parameter's own choices need no provider)
 		chat_value_provider m_value_candidates;
 		// HB-0593: the input closed; server-backed value lists are dropped so the next command asks afresh
@@ -650,6 +669,8 @@ namespace hb::client
 
 	private:
 #endif
+		// HB-0902: the reply's arguments with each well-formed typed token swapped for its localized name
+		[[nodiscard]] std::vector<std::string> resolve_typed_arguments(const std::vector<std::string>& wire_args) const;
 		// the ok line of a reply: its own cached text when it names a key, else the generic notice
 		[[nodiscard]] std::string command_ok_text(const std::vector<std::string>& args) const;
 		// a command text's {0}..{3} filled from `values` (extra placeholders stay empty)
@@ -833,6 +854,10 @@ namespace hb::client
 		//========================================================================
 
 		void update_hover(int pointer_x, int pointer_y);
+		// HB-0844: the link under the pointer in the log (if any) is the hovered one
+		void update_link_hover(int pointer_x, int pointer_y);
+		// HB-0844: a link's drawn name changed (an answer landed): every line carrying a link is laid out again
+		void relayout_linked_lines();
 		void update_resize_drag(int pointer_x, int pointer_y);
 		void update_scrubber_drag(int pointer_y, int scrollable);
 		void update_fades(double step_seconds, int scrollable);
@@ -926,6 +951,8 @@ namespace hb::client
 		std::string m_whisper_target;
 		std::string m_whisper_chip;
 		whisper_book m_whispers;
+		chat_link_book m_links;
+		std::uint64_t m_links_revision = 0; // the book's revision the linked lines were laid out at
 		double m_last_presence_query = -min_presence_query_seconds; // m_clock_seconds of the last ask
 		// consecutive discrete backspaces on the empty faction line; any other input resets it
 		int m_channel_clear_presses = 0;

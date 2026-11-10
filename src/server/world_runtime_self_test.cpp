@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "chat_commands/chat_command_manager.h"
 #include "chat_commands/cmd_teleport.h"
@@ -13,6 +14,7 @@
 #include "shared/game/spell.h"
 #include "shared/game/spell_magnitude.h"
 #include "shared/net/protocol.h"
+#include "shared/util/hash.h"
 #include "shared/util/log.h"
 #include "shared/util/password.h"
 #include "shared/util/self_test.h"
@@ -248,7 +250,7 @@ namespace hb::server
 		constexpr int field_half = 3;
 		constexpr std::uint32_t player_id = 78;
 		constexpr std::int64_t player_character = 178;
-		constexpr std::uint32_t target_guid = creature_guid_base + 78;
+		constexpr std::uint32_t target_ucid = creature_ucid_base + 78;
 		constexpr int creature_hp = 100'000;
 		constexpr int pool_max = 1000;
 		constexpr int pool_low = 100;
@@ -274,7 +276,7 @@ namespace hb::server
 		const game::tile_coord centre = found_field->centre;
 		client_session& player =
 			sim.self_test_enter_player(player_id, player_character, found_field->identity, centre.x, centre.y);
-		npc placed = self_test_creature(target_guid, found_field->identity.id, centre.x + 1, centre.y);
+		npc placed = self_test_creature(target_ucid, found_field->identity.id, centre.x + 1, centre.y);
 		placed.max_hp = creature_hp;
 		placed.current_hp = creature_hp;
 		npc& target = sim.add_npc(std::move(placed), 0.0);
@@ -2311,6 +2313,8 @@ namespace hb::server
 		arrow_row.damage_dice = probe_dice;
 		constexpr std::uint8_t probe_glow = static_cast<std::uint8_t>(game::item_glow::green); // HB-0858
 		arrow_row.glow = probe_glow;
+		constexpr std::uint16_t probe_unique_group = 0x0506; // HB-0843: two distinct bytes, so the byte order shows
+		arrow_row.unique_group_id = probe_unique_group;
 		net::item_catalog_cache arrow_catalog;
 		arrow_catalog.items.push_back(arrow_row);
 		const std::vector<std::uint8_t> blob = net::serialize_items_blob(arrow_catalog);
@@ -2325,13 +2329,18 @@ namespace hb::server
 		// HB-0840 G.6 appended the u8 damage_dice after mag; HB-0858 the u8 glow after it, the row's last byte
 		constexpr std::size_t damage_dice_bytes = sizeof(std::uint8_t);
 		constexpr std::size_t glow_bytes = sizeof(std::uint8_t);
-		constexpr std::size_t item_row_fixed_bytes = 50 + requirement_bytes + damage_dice_bytes + glow_bytes;
+		// HB-0843 appended the u16 unique_group_id after glow, and the blob a fourth section (the groups' u16 count)
+		constexpr std::size_t unique_group_bytes = sizeof(std::uint16_t);
+		constexpr std::size_t item_row_fixed_bytes =
+			50 + requirement_bytes + damage_dice_bytes + glow_bytes + unique_group_bytes;
 		const std::size_t expected_blob_bytes =
-			3 * sizeof(std::uint16_t) + item_row_fixed_bytes + arrow_row.item_name.size();
-		// from the end: the set count, glow, damage_dice, the eight requirements, block_chance, profession_id,
-		// is_dyable, bind_type, is_unique, unique_equipped_limit, mastery_id, faction_restriction, color_id, then
-		// ammo_sub_type
-		constexpr std::size_t glow_from_end = sizeof(std::uint16_t) + sizeof(std::uint8_t);
+			4 * sizeof(std::uint16_t) + item_row_fixed_bytes + arrow_row.item_name.size();
+		// from the end: the group count, the set count, unique_group_id, glow, damage_dice, the eight requirements,
+		// block_chance, profession_id, is_dyable, bind_type, the two retired uniqueness bytes, mastery_id,
+		// faction_restriction, color_id, then ammo_sub_type
+		constexpr std::size_t unique_group_low_from_end = 3 * sizeof(std::uint16_t); // low byte first
+		constexpr std::size_t unique_group_high_from_end = unique_group_low_from_end - 1;
+		constexpr std::size_t glow_from_end = unique_group_low_from_end + sizeof(std::uint8_t);
 		constexpr std::size_t damage_dice_from_end = glow_from_end + glow_bytes;
 		constexpr std::size_t required_mag_from_end = damage_dice_from_end + damage_dice_bytes;
 		constexpr std::size_t required_agi_from_end = required_mag_from_end + 3 * sizeof(std::uint8_t); // vit, int, mag follow
@@ -2366,12 +2375,16 @@ namespace hb::server
 		          parsed.front().required_vit == probe_vit && parsed.front().required_int == probe_int &&
 		          parsed.front().required_mag == probe_mag && blob[blob.size() - damage_dice_from_end] == probe_dice &&
 		          parsed.front().damage_dice == probe_dice && blob[blob.size() - glow_from_end] == probe_glow &&
-		          parsed.front().glow == probe_glow,
+		          parsed.front().glow == probe_glow &&
+		          blob[blob.size() - unique_group_low_from_end] == static_cast<std::uint8_t>(probe_unique_group) &&
+		          blob[blob.size() - unique_group_high_from_end] ==
+		              static_cast<std::uint8_t>(probe_unique_group >> std::numeric_limits<std::uint8_t>::digits) &&
+		          parsed.front().unique_group_id == probe_unique_group,
 		      std::format("ranged wire: the item row ends in ammo_sub_type, color_id, faction_restriction, mastery_id, the binding fields, "
 		                  "is_dyable, the u16 profession_id (HB-0750), the u8 block_chance (HB-0770) and the eight u8 "
 		                  "requirements level / str / dex / spi / agi / vit / int / mag (HB-0775), then the u8 "
-		                  "damage_dice (HB-0840 G.6) and the u8 glow (HB-0858), {} bytes for one arrow row and no sets "
-		                  "(got {})",
+		                  "damage_dice (HB-0840 G.6), the u8 glow (HB-0858) and the u16 unique_group_id (HB-0843), {} "
+		                  "bytes for one arrow row, no sets and no groups (got {})",
 		                  expected_blob_bytes, blob.size()));
 		// the set section round-trips: a set naming two pieces, one shared with another set
 		constexpr std::uint16_t first_set_id = 1;
@@ -2444,7 +2457,7 @@ namespace hb::server
 		constexpr int test_critical_bonus = 10;
 		constexpr std::uint32_t player_id = 75;
 		constexpr std::int64_t player_character = 175;
-		constexpr std::uint32_t target_guid = creature_guid_base + 75;
+		constexpr std::uint32_t target_ucid = creature_ucid_base + 75;
 		constexpr int target_hp = 1000; // survives every shot until the last scene kills it on purpose
 		constexpr std::uint64_t bow_row_id = 1001;
 		constexpr std::uint64_t first_stack_row_id = 1002;
@@ -2518,7 +2531,7 @@ namespace hb::server
 		hold(bow_row_id, *bow, 1, location_equipped);
 		hold(first_stack_row_id, *arrow, first_stack_quantity, location_inventory);
 		hold(second_stack_row_id, *arrow, second_stack_quantity, location_inventory);
-		npc placed = self_test_creature(target_guid, found_field->identity.id, centre.x + shot_tiles, centre.y);
+		npc placed = self_test_creature(target_ucid, found_field->identity.id, centre.x + shot_tiles, centre.y);
 		placed.entity.set_faction(game::faction::enemy);
 		placed.max_hp = target_hp;
 		placed.current_hp = target_hp;
@@ -2953,17 +2966,17 @@ namespace hb::server
 		constexpr std::size_t sessions_reserved = 1;
 		constexpr std::uint32_t player_id = 463;
 		constexpr std::int64_t player_character = 4631;
-		constexpr std::uint32_t keeper_guid = creature_guid_base + 4631;
-		constexpr std::uint32_t dummy_guid = creature_guid_base + 4632;
+		constexpr std::uint32_t keeper_ucid = creature_ucid_base + 4631;
+		constexpr std::uint32_t dummy_ucid = creature_ucid_base + 4632;
 		constexpr int dummy_hp = 1000;
 		constexpr std::int64_t minted_row_id_floor = 463'000;
 		// the test's own items, far above any seeded id
-		constexpr int elvine_cape_id = 990'301;
-		constexpr int aresden_cape_id = 990'302;
-		constexpr int old_arrows_id = 990'303;
-		constexpr int new_arrows_id = 990'304;
-		constexpr int odd_ammo_id = 990'305;
-		constexpr int test_bow_id = 990'306;
+		constexpr int elvine_cape_id = self_test_ids::main_elvine_cape_id;
+		constexpr int aresden_cape_id = self_test_ids::main_aresden_cape_id;
+		constexpr int old_arrows_id = self_test_ids::main_old_arrows_id;
+		constexpr int new_arrows_id = self_test_ids::main_new_arrows_id;
+		constexpr int odd_ammo_id = self_test_ids::main_odd_ammo_id;
+		constexpr int test_bow_id = self_test_ids::main_test_bow_id;
 		constexpr int odd_ammo_sub_type = static_cast<int>(game::item_sub_type::potion); // ammunition, not arrows
 		constexpr std::uint64_t elvine_cape_row_id = 462'001;
 		constexpr std::uint64_t aresden_cape_row_id = 462'002;
@@ -3106,23 +3119,36 @@ namespace hb::server
 		      "item rules: GM mode wears another faction's cape; off, it stays worn, and once removed is refused again");
 		sim.handle_equip(player, net::equip_request{.row_id = aresden_cape_row_id}); // back to step 1's state
 
-		// 1c. BINDING (HB-0502): bound items stay, a unique one is held once, a wear limit caps the worn count; GM
-		// mode passes all three. The Aresden cape is worn here.
-		constexpr int bound_item_id = 990'307;
+		// 1c. BINDING (HB-0502): bound items stay, even in GM mode. HB-0843: an owned uniqueness group counts the worn
+		// cape, an equipped one does not limit obtaining, and GM mode obeys both. The Aresden cape is worn here.
+		constexpr int bound_item_id = self_test_ids::main_bound_item_id;
 		constexpr std::uint64_t bound_item_row_id = 462'010;
+		constexpr int cape_owned_group = 64'001;
+		constexpr int cape_worn_group = 64'002;
 		constexpr int wear_limit_reached = 1; // the one worn cape fills it
 		constexpr int wear_limit_open = 2;
+		rig.items.self_test_define_unique_group({.id = cape_owned_group, .internal_name = "self_test_cape_owned",
+		                                         .scope = game::unique_scope::owned, .max_count = wear_limit_reached});
+		rig.items.self_test_define_unique_group({.id = cape_worn_group, .internal_name = "self_test_cape_worn",
+		                                         .scope = game::unique_scope::equipped, .max_count = wear_limit_open});
 		item_definition bound;
 		bound.id = bound_item_id;
 		bound.item_name = "self_test_bound";
 		bound.bind_type = static_cast<int>(game::item_bind::soulbound_on_pickup);
 		rig.items.self_test_define(bound);
-		item_definition cape_rules = *rig.items.definition_of(aresden_cape_id);
-		cape_rules.is_unique = true;
-		cape_rules.unique_equipped_limit = wear_limit_reached;
-		item_definition cape_open = cape_rules;
-		cape_open.is_unique = false;
-		cape_open.unique_equipped_limit = wear_limit_open;
+		const item_definition cape_plain = *rig.items.definition_of(aresden_cape_id);
+		item_definition cape_rules = cape_plain;
+		cape_rules.unique_group_id = cape_owned_group;
+		rig.items.self_test_define(cape_rules);
+		const bool owned_full = sim.owned_limit_breach(player, *rig.items.definition_of(aresden_cape_id),
+		                                               game::no_affix, 1) == cape_owned_group &&
+		                        sim.owned_unique_room(player, *rig.items.definition_of(aresden_cape_id),
+		                                              game::no_affix) == 0;
+		item_definition cape_open = cape_plain;
+		cape_open.unique_group_id = cape_worn_group;
+		rig.items.self_test_define(cape_open);
+		const bool worn_scope_obtains =
+			!sim.owned_limit_breach(player, *rig.items.definition_of(aresden_cape_id), game::no_affix, 1).has_value();
 		const net::inventory_item free_instance;
 		net::inventory_item worn_once_instance;
 		worn_once_instance.is_soulbound = 1;
@@ -3130,12 +3156,13 @@ namespace hb::server
 		on_equip.bind_type = static_cast<int>(game::item_bind::soulbound_on_equip);
 		const bool player_rules = !item_may_leave(bound, free_instance) &&
 		                          item_may_leave(on_equip, free_instance) &&
-		                          !item_may_leave(on_equip, worn_once_instance) && !item_may_obtain(player, cape_rules) &&
-		                          !item_may_wear_another(player, cape_rules) && item_may_obtain(player, cape_open) &&
-		                          item_may_wear_another(player, cape_open);
+		                          !item_may_leave(on_equip, worn_once_instance) && owned_full && worn_scope_obtains;
 		player.gm_mode = true;
-		const bool gm_rules = !item_may_leave(bound, free_instance) && item_may_obtain(player, cape_rules) &&
-		                      item_may_wear_another(player, cape_rules);
+		rig.items.self_test_define(cape_rules);
+		const bool gm_rules = !item_may_leave(bound, free_instance) &&
+		                      sim.owned_limit_breach(player, *rig.items.definition_of(aresden_cape_id), game::no_affix,
+		                                             1) == cape_owned_group;
+		rig.items.self_test_define(cape_plain);
 		// HB-0511: the drop is tried IN GM mode; the refusal sends the notice and the bag, never a ground spawn.
 		hold(bound_item_row_id, bound_item_id, 1, location_inventory);
 		bool bound_notice = false;
@@ -3159,7 +3186,7 @@ namespace hb::server
 		const bool bound_kept = location_of(bound_item_row_id) == location_inventory;
 		std::erase_if(player.inventory, [](const net::inventory_item& row) { return row.id == bound_item_row_id; });
 		// Soulbound on equip: free in the bag, bound by the first wear.
-		constexpr int on_equip_cape_id = 990'308;
+		constexpr int on_equip_cape_id = self_test_ids::main_on_equip_cape_id;
 		constexpr std::uint64_t on_equip_cape_row_id = 462'011;
 		item_definition on_equip_cape = *rig.items.definition_of(aresden_cape_id);
 		on_equip_cape.id = on_equip_cape_id;
@@ -3178,9 +3205,9 @@ namespace hb::server
 		      "item rules: a soulbound_on_equip item is free in the bag and bound (is_soulbound) by its first wear");
 		check(player_rules && gm_rules && bound_kept && bound_notice && bag_resent && other_sent == 0 &&
 		          sim.m_ground_items.size() == ground_before,
-		      "item rules: a bound item is not dropped (item_bound), a held unique is not obtained again, the wear limit "
-		      "caps the worn count; GM mode passes the last two but never drops a bound item, and the refusal sends "
-		      "only the notice and the bag");
+		      "item rules: a bound item is not dropped (item_bound); an owned unique group counts the worn copy and an "
+		      "equipped one never limits obtaining (HB-0843); GM mode obeys the group and never drops a bound item, and "
+		      "the refusal sends only the notice and the bag");
 
 		// 2. PICKUP: the Elvine cape, dropped, cannot be picked up by an Aresden player; an Elvine one takes it.
 		sim.handle_drop(player, net::drop_item_request{.row_id = elvine_cape_row_id, .quantity = whole_stack});
@@ -3238,9 +3265,9 @@ namespace hb::server
 		write_unit gold_unit = atomic_unit(unit_shop_sell);
 		constexpr std::int64_t purse = 1'000'000;
 		static_cast<void>(sim.grant_gold(player, purse, gold_source::sale, gold_unit));
-		npc keeper = self_test_creature(keeper_guid, field->identity.id, centre.x + 1, centre.y);
+		npc keeper = self_test_creature(keeper_ucid, field->identity.id, centre.x + 1, centre.y);
 		static_cast<void>(sim.add_npc(std::move(keeper), at));
-		player.talk_npc_guid = keeper_guid;
+		player.talk_npc_ucid = keeper_ucid;
 		player.shop_id = static_cast<std::uint32_t>(shop->id);
 		item_definition locked_ware = *ware;
 		const item_definition open_ware = *ware;
@@ -3257,7 +3284,7 @@ namespace hb::server
 		};
 		const auto buy = [&]()
 		{
-			sim.handle_shop_buy(player, net::shop_buy_request{.npc_guid = keeper_guid,
+			sim.handle_shop_buy(player, net::shop_buy_request{.npc_ucid = keeper_ucid,
 			                                                  .item_id = static_cast<std::uint32_t>(open_ware.id),
 			                                                  .quantity = 1});
 		};
@@ -3301,7 +3328,7 @@ namespace hb::server
 		                            sets.back().physical_damage_bonus_pct == dark_knights_bonus_pct &&
 		                            sets.back().bonus_kind == static_cast<int>(game::item_set_bonus::dark_knight_shadow);
 		check(bonuses_seeded, "item rules: warrior sets grant +10% physical, dark_knights +5% and the shadow");
-		npc placed = self_test_creature(dummy_guid, field->identity.id, centre.x, centre.y + 1);
+		npc placed = self_test_creature(dummy_ucid, field->identity.id, centre.x, centre.y + 1);
 		placed.entity.set_faction(game::faction::enemy);
 		placed.max_hp = dummy_hp;
 		placed.current_hp = dummy_hp;
@@ -3374,8 +3401,8 @@ namespace hb::server
 		wear({});
 
 		// 6. ROBE AND PANTS (user rule, 2026-10-12): equipping either takes the other off, both ways.
-		constexpr int robe_id = 990'307;
-		constexpr int pants_id = 990'308;
+		constexpr int robe_id = self_test_ids::main_bound_item_id;
+		constexpr int pants_id = self_test_ids::main_on_equip_cape_id;
 		constexpr std::uint64_t robe_row_id = 462'201;
 		constexpr std::uint64_t pants_row_id = 462'202;
 		item_definition robe;
@@ -3427,7 +3454,7 @@ namespace hb::server
 		constexpr int field_half = 3;
 		constexpr std::uint32_t player_id = 77;
 		constexpr std::int64_t player_character = 177;
-		constexpr std::uint32_t target_guid = creature_guid_base + 77;
+		constexpr std::uint32_t target_ucid = creature_ucid_base + 77;
 		constexpr int target_hp = 100'000; // outlives every swing the table lands
 		constexpr int caster_hp = 100'000; // outlives a Blizzard beat on their own tile
 		constexpr std::uint8_t stance_combat = 1;
@@ -3442,7 +3469,7 @@ namespace hb::server
 		          net::attack_modes_force(net::attack_mode_force) && !net::attack_modes_safe(net::attack_mode_force),
 		      "attack modes: bit0 is safe mode and bit1 the held Ctrl, each read alone");
 		net::attack_request swing_wire;
-		swing_wire.target_id = target_guid;
+		swing_wire.target_id = target_ucid;
 		swing_wire.attack_modes = both_modes;
 		const net::message swing_packed = swing_wire.serialize();
 		const std::optional<net::attack_request> swing_back = net::attack_request::deserialize(swing_packed);
@@ -3515,7 +3542,7 @@ namespace hb::server
 		sim.m_clients.reserve(1); // the session is held by reference below
 		client_session& player =
 			sim.self_test_enter_player(player_id, player_character, found_field->identity, centre.x, centre.y);
-		npc placed = self_test_creature(target_guid, found_field->identity.id, centre.x + hand_melee_reach_tiles,
+		npc placed = self_test_creature(target_ucid, found_field->identity.id, centre.x + hand_melee_reach_tiles,
 		                                centre.y);
 		placed.max_hp = target_hp;
 		placed.current_hp = target_hp;
@@ -3635,7 +3662,7 @@ namespace hb::server
 		// victim and raises a sub-cap caster's experience, direct or splashed alike. A field tick reads the same
 		// switch, authored off for field spells.
 		constexpr int frail_hp = 1;
-		constexpr std::uint32_t frail_guid_base = target_guid + 100;
+		constexpr std::uint32_t frail_ucid_base = target_ucid + 100;
 		constexpr std::uint32_t paying_cast_id = 9380;
 		spell_definition paying = *blizzard;
 		for (spell_outcome_def& outcome : paying.outcomes)
@@ -3656,7 +3683,7 @@ namespace hb::server
 			{
 				// each victim on its own tile along the row, past the target
 				const int victim_x = centre.x + hand_melee_reach_tiles + ++next_victim;
-				npc frail = self_test_creature(frail_guid_base + static_cast<std::uint32_t>(next_victim),
+				npc frail = self_test_creature(frail_ucid_base + static_cast<std::uint32_t>(next_victim),
 				                               found_field->identity.id, victim_x, centre.y);
 				frail.entity.set_faction(game::faction::enemy);
 				frail.max_hp = frail_hp;
@@ -3739,7 +3766,7 @@ namespace hb::server
 		constexpr int field_half = 2;
 		constexpr std::uint32_t player_id = 506;
 		constexpr std::int64_t player_character = 5061;
-		constexpr std::uint32_t keeper_guid = creature_guid_base + 5061;
+		constexpr std::uint32_t keeper_ucid = creature_ucid_base + 5061;
 		constexpr std::uint64_t gold_row_id = 50601;
 		constexpr std::uint64_t token_stack_a = 50602;
 		constexpr std::uint64_t token_stack_b = 50603;
@@ -3794,8 +3821,8 @@ namespace hb::server
 		carry(gold_row_id, rig.items.gold_item_id(), static_cast<std::uint32_t>(gold_carried));
 		carry(token_stack_a, token_id, tokens_in_a);
 		static_cast<void>(
-			sim.add_npc(self_test_creature(keeper_guid, found_field->identity.id, centre.x + 1, centre.y), 0.0));
-		player.talk_npc_guid = keeper_guid;
+			sim.add_npc(self_test_creature(keeper_ucid, found_field->identity.id, centre.x + 1, centre.y), 0.0));
+		player.talk_npc_ucid = keeper_ucid;
 		player.shop_id = static_cast<std::uint32_t>(vendor_shop_id);
 
 		// THE GOLD FIX: tokens are currency, but never gold.
@@ -3816,7 +3843,7 @@ namespace hb::server
 			return last;
 		};
 		net::shop_buy_request buy;
-		buy.npc_guid = keeper_guid;
+		buy.npc_ucid = keeper_ucid;
 		buy.item_id = static_cast<std::uint32_t>(potion_id);
 		buy.quantity = 1;
 
@@ -3835,6 +3862,7 @@ namespace hb::server
 		// of the gold part only.
 		carry(token_stack_b, token_id, tokens_in_b);
 		const std::int64_t treasury_before = sim.m_town_treasuries[game::faction::aresden].gold;
+		const std::int64_t remainder_before = sim.m_town_treasuries[game::faction::aresden].tax_remainder;
 		sim.handle_shop_buy(player, buy);
 		check(potions() == 1 && sim.player_gold(player) == gold_carried - listing_gold &&
 		          sim.player_currency(player, token_id) == tokens_in_a + tokens_in_b - listing_tokens &&
@@ -3842,6 +3870,32 @@ namespace hb::server
 		              treasury_before + game::city_tax_of(listing_gold, rate),
 		      "currency prices: 25000 gold + 25 tokens are taken across two token stacks, and only the gold part is "
 		      "taxed");
+		{
+			// HB-0845: the database refuses that buy - the goods leave, the price and the town's cut come back
+			std::optional<write_unit> refused_buy;
+			for (write_unit& unit : rig.writer.self_test_outgoing_units())
+			{
+				if (unit.label == unit_shop_buy)
+				{
+					refused_buy = std::move(unit);
+				}
+			}
+			const bool watched = refused_buy.has_value() && static_cast<bool>(refused_buy->on_refused);
+			if (watched)
+			{
+				sim.undo_ledger_postings(refused_buy->ledger);
+				refused_buy->on_refused();
+			}
+			check(watched && potions() == 0 && sim.player_gold(player) == gold_carried &&
+			          sim.player_currency(player, token_id) == tokens_in_a + tokens_in_b &&
+			          sim.m_town_treasuries[game::faction::aresden].gold == treasury_before &&
+			          sim.m_town_treasuries[game::faction::aresden].tax_remainder == remainder_before,
+			      "currency prices (HB-0845): a refused buy takes the potion back and returns the gold, both token "
+			      "stacks and the town's cut, its carried remainder too");
+			sim.handle_shop_buy(player, buy); // bought again, landing this time: the tests below start from it
+			check(potions() == 1 && sim.player_gold(player) == gold_carried - listing_gold,
+			      "currency prices (HB-0845): the same buy lands afterwards");
+		}
 
 		// HB-0531: TWO ROWS OF ONE CURRENCY are charged as their sum. 4 + 4 tokens each fit the 5 held, together
 		// they do not: refused before anything moves, gold included.
@@ -3887,7 +3941,7 @@ namespace hb::server
 
 		// BUY-ONLY: no sell, no repair and no buy-back at this vendor.
 		buyback_pool_row pooled;
-		pooled.id = 950601;
+		pooled.id = self_test_ids::main_pooled_id;
 		pooled.item_id = potion_id;
 		pooled.quantity = 1;
 		pooled.sale_value = 1;
@@ -3902,18 +3956,18 @@ namespace hb::server
 		}
 		const std::int64_t gold_before = sim.player_gold(player);
 		net::shop_sell_request sell;
-		sell.npc_guid = keeper_guid;
+		sell.npc_ucid = keeper_ucid;
 		sell.row_id = bought != nullptr ? bought->id : 0;
 		sell.quantity = 1;
 		mark = player.conn.queued_bytes().size();
 		sim.handle_shop_sell(player, sell);
 		const std::optional<net::action_notice> sell_notice = last_notice(mark);
 		net::shop_buyback_request back;
-		back.npc_guid = keeper_guid;
+		back.npc_ucid = keeper_ucid;
 		back.buyback_id = static_cast<std::uint64_t>(pooled.id);
 		sim.handle_shop_buyback(player, back);
 		net::shop_repair_request repair;
-		repair.npc_guid = keeper_guid;
+		repair.npc_ucid = keeper_ucid;
 		repair.repair_all = 1;
 		sim.handle_shop_repair(player, repair);
 		check(sell_notice.has_value() && sell_notice->code == static_cast<std::uint16_t>(net::notice_code::not_sellable) &&
@@ -3923,9 +3977,9 @@ namespace hb::server
 		// HB-0537: THE BUY-BACK CAP evicts the oldest (lowest sold_at, then lowest id), each removal in the unit.
 		constexpr std::int64_t first_sale_at = 1000;
 		constexpr std::int64_t later_sale_at = 2000;
-		constexpr std::int64_t tie_low_id = 950700;
-		constexpr std::int64_t tie_high_id = 950701;
-		constexpr std::int64_t newest_id = 950702;
+		constexpr std::int64_t tie_low_id = self_test_ids::main_tie_low_id;
+		constexpr std::int64_t tie_high_id = self_test_ids::main_tie_high_id;
+		constexpr std::int64_t newest_id = self_test_ids::main_newest_id;
 		const auto pooled_at = [](std::int64_t id, std::int64_t sold_at)
 		{
 			buyback_pool_row row;
@@ -3956,7 +4010,7 @@ namespace hb::server
 
 		// HB-0538: EVERY SHOP ITS OWN POOL - another shop's sale is neither shown, trimmed nor bought back here.
 		constexpr int other_shop_id = vendor_shop_id + 1;
-		constexpr std::int64_t other_sale_id = 950703;
+		constexpr std::int64_t other_sale_id = self_test_ids::main_other_sale_id;
 		buyback_pool_row elsewhere = pooled_at(other_sale_id, first_sale_at);
 		elsewhere.shop_id = other_shop_id;
 		player.buyback_pool.push_back(elsewhere);
@@ -4000,7 +4054,7 @@ namespace hb::server
 		constexpr int arrow_pile = 800;
 		constexpr std::uint32_t player_id = 76;
 		constexpr std::int64_t player_character = 176;
-		constexpr std::uint32_t keeper_guid = creature_guid_base + 76;
+		constexpr std::uint32_t keeper_ucid = creature_ucid_base + 76;
 		constexpr std::uint64_t gold_row_id = 1101;
 		constexpr std::int64_t gold_carried = 100'000;
 		constexpr std::int64_t minted_row_id_floor = 6000;
@@ -4058,10 +4112,10 @@ namespace hb::server
 		purse.quantity = static_cast<std::uint32_t>(gold_carried);
 		purse.location = location_inventory;
 		player.inventory.push_back(purse);
-		npc keeper = self_test_creature(keeper_guid, found_field->identity.id, centre.x + 1, centre.y);
+		npc keeper = self_test_creature(keeper_ucid, found_field->identity.id, centre.x + 1, centre.y);
 		static_cast<void>(sim.add_npc(std::move(keeper), 0.0));
 		// The shop as handle_shop_open leaves it: talking to the keeper, shop 2 open.
-		player.talk_npc_guid = keeper_guid;
+		player.talk_npc_ucid = keeper_ucid;
 		player.shop_id = static_cast<std::uint32_t>(smithy_shop_id);
 
 		const auto held = [&player](int item_id)
@@ -4079,7 +4133,7 @@ namespace hb::server
 		const auto buy = [&sim, &player](int item_id, std::uint32_t quantity)
 		{
 			net::shop_buy_request request;
-			request.npc_guid = keeper_guid;
+			request.npc_ucid = keeper_ucid;
 			request.item_id = static_cast<std::uint32_t>(item_id);
 			request.quantity = quantity;
 			sim.handle_shop_buy(player, request);
@@ -4177,7 +4231,7 @@ namespace hb::server
 		const auto buy_back = [&sim, &player]()
 		{
 			net::shop_buyback_request request;
-			request.npc_guid = keeper_guid;
+			request.npc_ucid = keeper_ucid;
 			request.buyback_id = static_cast<std::uint64_t>(pooled_buyback_id);
 			sim.handle_shop_buyback(player, request);
 		};
@@ -4242,7 +4296,7 @@ namespace hb::server
 		const auto sell_bow = [&sim, &player, bow_row_id]()
 		{
 			net::shop_sell_request request;
-			request.npc_guid = keeper_guid;
+			request.npc_ucid = keeper_ucid;
 			request.row_id = bow_row_id;
 			request.quantity = 1;
 			sim.handle_shop_sell(player, request);
@@ -4284,7 +4338,7 @@ namespace hb::server
 		}
 		bound_bow->is_soulbound = 1;
 		net::shop_sell_request bound_sale;
-		bound_sale.npc_guid = keeper_guid;
+		bound_sale.npc_ucid = keeper_ucid;
 		bound_sale.row_id = bound_bow->id;
 		bound_sale.quantity = 1;
 		sim.handle_shop_sell(player, bound_sale);
@@ -4294,7 +4348,7 @@ namespace hb::server
 		if (pooled_bound)
 		{
 			net::shop_buyback_request bound_back;
-			bound_back.npc_guid = keeper_guid;
+			bound_back.npc_ucid = keeper_ucid;
 			bound_back.buyback_id = static_cast<std::uint64_t>(bound_row->id);
 			sim.handle_shop_buyback(player, bound_back);
 		}
@@ -4335,7 +4389,7 @@ namespace hb::server
 		constexpr int keepsake_durability = 10;
 		constexpr std::uint32_t player_id = 521;
 		constexpr std::int64_t player_character = 5211;
-		constexpr std::uint32_t keeper_guid = creature_guid_base + 5211;
+		constexpr std::uint32_t keeper_ucid = creature_ucid_base + 5211;
 		constexpr std::uint64_t gold_row_id = 52101;
 		constexpr std::uint64_t keepsake_row_id = 52102;
 		constexpr std::uint64_t trinket_row_id = 52103;
@@ -4427,15 +4481,15 @@ namespace hb::server
 		carry(keepsake_row_id, keepsake_id, 1, 0);
 		carry(trinket_row_id, trinket_id, 1, 0);
 		static_cast<void>(
-			sim.add_npc(self_test_creature(keeper_guid, found_field->identity.id, centre.x + 1, centre.y), 0.0));
-		player.talk_npc_guid = keeper_guid;
+			sim.add_npc(self_test_creature(keeper_ucid, found_field->identity.id, centre.x + 1, centre.y), 0.0));
+		player.talk_npc_ucid = keeper_ucid;
 		player.shop_id = static_cast<std::uint32_t>(sell_shop_id);
 		player.entity.set_faction(game::faction::aresden); // a citizen: no traveler halving (HB-0588)
 
 		// The half-rate sale pays half the value, less the tax on the trade.
 		std::int64_t gold_before = sim.player_gold(player);
 		net::shop_sell_request sell;
-		sell.npc_guid = keeper_guid;
+		sell.npc_ucid = keeper_ucid;
 		sell.row_id = trinket_row_id;
 		sell.quantity = 1;
 		sim.handle_shop_sell(player, sell);
@@ -4459,7 +4513,7 @@ namespace hb::server
 		const int quote = game::shop_repair_cost(0, keepsake_durability, sim.taxed_copy_value(keepsake, game::no_affix),
 		                                         sim.m_shop_rates);
 		net::shop_repair_request repair;
-		repair.npc_guid = keeper_guid;
+		repair.npc_ucid = keeper_ucid;
 		repair.row_id = keepsake_row_id;
 		sim.handle_shop_repair(player, repair);
 		const auto repaired = sim.find_inventory_item(player, keepsake_row_id);
@@ -4505,7 +4559,7 @@ namespace hb::server
 		const std::int64_t treasury_at_sale = treasury.gold;
 		gold_before = sim.player_gold(player);
 		net::shop_buyback_request back;
-		back.npc_guid = keeper_guid;
+		back.npc_ucid = keeper_ucid;
 		back.buyback_id = static_cast<std::uint64_t>(player.buyback_pool.back().id);
 		sim.handle_shop_buyback(player, back);
 		check(sim.player_gold(player) == gold_before - stack_paid && treasury.gold == treasury_at_sale &&
@@ -4565,7 +4619,7 @@ namespace hb::server
 		const net::shop_sell_offer_row* worn_row = offer_of(worn_blade_row_id);
 		const net::shop_sell_offer_row* broken_row = offer_of(broken_blade_row_id);
 		const net::shop_sell_offer_row* gold_row = offer_of(gold_row_id);
-		check(pushed.has_value() && pushed->npc_guid == keeper_guid && worn_row != nullptr && worn_row->sellable == 1 &&
+		check(pushed.has_value() && pushed->npc_ucid == keeper_ucid && worn_row != nullptr && worn_row->sellable == 1 &&
 		          worn_row->unit_offer == worn_paid && broken_row != nullptr && broken_row->sellable == 0 &&
 		          broken_row->unit_offer == 0 && gold_row != nullptr && gold_row->sellable == 0,
 		      "sale rules: shop_sell_offers lists every bag item; gear is priced by wear, broken gear and gold never sell");
@@ -4621,12 +4675,12 @@ namespace hb::server
 
 		// The agreed wire (HB-0588): id 0x0206, 8-byte header, 13 bytes a row, a count over the cap refused.
 		net::shop_sell_offers wire;
-		wire.npc_guid = keeper_guid;
+		wire.npc_ucid = keeper_ucid;
 		wire.offers.push_back({.row_id = worn_blade_row_id, .unit_offer = worn_paid, .sellable = 1});
 		const net::message framed = wire.serialize();
 		const std::optional<net::shop_sell_offers> back_again = net::shop_sell_offers::deserialize(framed);
 		check(static_cast<std::uint16_t>(net::message_id::shop_sell_offers) == 0x0206 && back_again.has_value() &&
-		          back_again->npc_guid == wire.npc_guid && back_again->offers == wire.offers &&
+		          back_again->npc_ucid == wire.npc_ucid && back_again->offers == wire.offers &&
 		          framed.payload.size() == net::shop_sell_offers_header_size + net::shop_sell_offer_wire_size,
 		      "sale rules: shop_sell_offers is 0x0206, an 8-byte header and 13 bytes a row, and round-trips");
 		return check.ok();
@@ -4642,7 +4696,7 @@ namespace hb::server
 		constexpr int hero_gold = 100;
 		constexpr std::uint32_t player_id = 527;
 		constexpr std::int64_t player_character = 5271;
-		constexpr std::uint32_t keeper_guid = creature_guid_base + 5271;
+		constexpr std::uint32_t keeper_ucid = creature_ucid_base + 5271;
 		constexpr std::uint64_t gold_row_id = 52701;
 		constexpr std::int64_t gold_carried = 1'000;
 		constexpr std::int64_t minted_row_id_floor = 6400;
@@ -4704,11 +4758,11 @@ namespace hb::server
 		purse.location = location_inventory;
 		player.inventory.push_back(purse);
 		static_cast<void>(
-			sim.add_npc(self_test_creature(keeper_guid, field->identity.id, centre.x + 1, centre.y), 0.0));
-		player.talk_npc_guid = keeper_guid;
+			sim.add_npc(self_test_creature(keeper_ucid, field->identity.id, centre.x + 1, centre.y), 0.0));
+		player.talk_npc_ucid = keeper_ucid;
 		player.shop_id = static_cast<std::uint32_t>(knight_shop_id);
 		net::shop_buy_request buy;
-		buy.npc_guid = keeper_guid;
+		buy.npc_ucid = keeper_ucid;
 		buy.item_id = static_cast<std::uint32_t>(hero_item_id);
 		buy.quantity = 1;
 		player.entity.set_faction(game::faction::traveler);
@@ -4723,9 +4777,9 @@ namespace hb::server
 
 		// A request after the open meets the same gate: buy-back and sell now refuse a traveler too (HB-0532).
 		player.entity.set_faction(game::faction::traveler);
-		const bool gate_refuses = sim.validate_shop_action(player, keeper_guid) == nullptr;
+		const bool gate_refuses = sim.validate_shop_action(player, keeper_ucid) == nullptr;
 		player.entity.set_faction(game::faction::aresden);
-		const bool gate_admits = sim.validate_shop_action(player, keeper_guid) != nullptr;
+		const bool gate_admits = sim.validate_shop_action(player, keeper_ucid) != nullptr;
 		check(gate_refuses && gate_admits,
 		      "faction shops: a non-open shop request is refused for a traveler and admitted for an Aresden citizen");
 		return check.ok();
@@ -4821,7 +4875,7 @@ namespace hb::server
 		constexpr std::uint32_t potions_bought = 10;
 		constexpr std::uint32_t player_id = 77;
 		constexpr std::int64_t player_character = 177;
-		constexpr std::uint32_t keeper_guid = creature_guid_base + 77;
+		constexpr std::uint32_t keeper_ucid = creature_ucid_base + 77;
 		constexpr std::uint64_t gold_row_id = 1102;
 		constexpr std::int64_t gold_carried = 100'000;
 		constexpr std::int64_t minted_row_id_floor = 6100;
@@ -4853,8 +4907,8 @@ namespace hb::server
 		purse.location = location_inventory;
 		player.inventory.push_back(purse);
 		static_cast<void>(
-			sim.add_npc(self_test_creature(keeper_guid, found_field->identity.id, centre.x + 1, centre.y), 0.0));
-		player.talk_npc_guid = keeper_guid;
+			sim.add_npc(self_test_creature(keeper_ucid, found_field->identity.id, centre.x + 1, centre.y), 0.0));
+		player.talk_npc_ucid = keeper_ucid;
 		player.shop_id = static_cast<std::uint32_t>(general_shop_id);
 		player.entity.set_faction(hb::shared::game::faction::aresden); // a citizen: no traveler halving (HB-0588)
 
@@ -4895,7 +4949,7 @@ namespace hb::server
 		std::int64_t gold_before = gold();
 		std::int64_t held_before = treasury();
 		net::shop_buy_request buy_potions;
-		buy_potions.npc_guid = keeper_guid;
+		buy_potions.npc_ucid = keeper_ucid;
 		buy_potions.item_id = static_cast<std::uint32_t>(potion_id);
 		buy_potions.quantity = potions_bought;
 		sim.handle_shop_buy(player, buy_potions);
@@ -4915,7 +4969,7 @@ namespace hb::server
 		gold_before = gold();
 		held_before = treasury();
 		net::shop_sell_request sell_potions;
-		sell_potions.npc_guid = keeper_guid;
+		sell_potions.npc_ucid = keeper_ucid;
 		sell_potions.row_id = potions != nullptr ? potions->id : 0;
 		sell_potions.quantity = potions_bought;
 		sim.handle_shop_sell(player, sell_potions);
@@ -4938,7 +4992,7 @@ namespace hb::server
 		gold_before = gold();
 		held_before = treasury();
 		net::shop_buyback_request buy_back;
-		buy_back.npc_guid = keeper_guid;
+		buy_back.npc_ucid = keeper_ucid;
 		buy_back.buyback_id = static_cast<std::uint64_t>(pooled.id);
 		sim.handle_shop_buyback(player, buy_back);
 		check(gold() == gold_before - buyback_price &&
@@ -4948,7 +5002,7 @@ namespace hb::server
 		// REPAIR prices from the after-tax value, the number the client's quote reads from its cache.
 		player.shop_id = static_cast<std::uint32_t>(smithy_shop_id);
 		net::shop_buy_request buy_bow;
-		buy_bow.npc_guid = keeper_guid;
+		buy_bow.npc_ucid = keeper_ucid;
 		buy_bow.item_id = static_cast<std::uint32_t>(long_bow_id);
 		buy_bow.quantity = 1;
 		sim.handle_shop_buy(player, buy_bow);
@@ -4965,7 +5019,7 @@ namespace hb::server
 		                                         game::after_city_tax(bow->value, rate), sim.m_shop_rates);
 		gold_before = gold();
 		net::shop_repair_request repair;
-		repair.npc_guid = keeper_guid;
+		repair.npc_ucid = keeper_ucid;
 		repair.row_id = owned_bow->id;
 		sim.handle_shop_repair(player, repair);
 		check(quote > 0 && gold() == gold_before - quote,
@@ -4976,7 +5030,7 @@ namespace hb::server
 		gold_before = gold();
 		held_before = treasury();
 		net::shop_sell_request sell_bow;
-		sell_bow.npc_guid = keeper_guid;
+		sell_bow.npc_ucid = keeper_ucid;
 		sell_bow.row_id = stack_of(long_bow_id)->id;
 		sell_bow.quantity = 1;
 		const int bow_paid = sim.sale_offer(player, *stack_of(long_bow_id), *bow, *smithy).unit; // HB-0596: live offer
@@ -5132,8 +5186,8 @@ namespace hb::server
 		constexpr std::size_t row_bytes = u16_bytes + i32_bytes;                                       // 6
 		constexpr std::size_t learn_request_bytes = message_id_bytes + u32_bytes + u16_bytes;          // 8
 
-		// Gandalf's seeded offering and shop (legacy world 0118), a creature guid, and the catalogue's top price
-		constexpr std::uint32_t npc_guid = 70'001;
+		// Gandalf's seeded offering and shop (legacy world 0118), a creature ucid, and the catalogue's top price
+		constexpr std::uint32_t npc_ucid = 70'001;
 		constexpr std::uint32_t offering_id = 3'980;
 		constexpr std::uint32_t spell_shop_id = 1;
 		constexpr std::uint16_t for_sale_spell = 44;
@@ -5142,17 +5196,17 @@ namespace hb::server
 		constexpr std::int32_t top_price = 45'000;
 		constexpr std::size_t rows_past_cap = 2;
 
-		const net::spell_shop_open_request request{.npc_guid = npc_guid, .offering_id = offering_id};
+		const net::spell_shop_open_request request{.npc_ucid = npc_ucid, .offering_id = offering_id};
 		const net::message request_message = request.serialize();
 		check(request_message.payload.size() == open_request_bytes,
-		      "spell shop wire: spell_shop_open_request is 10 bytes (id + u32 npc_guid + u32 offering_id)");
+		      "spell shop wire: spell_shop_open_request is 10 bytes (id + u32 npc_ucid + u32 offering_id)");
 		const std::optional<net::spell_shop_open_request> request_back =
 			net::spell_shop_open_request::deserialize(request_message);
-		check(request_back.has_value() && request_back->npc_guid == npc_guid && request_back->offering_id == offering_id,
+		check(request_back.has_value() && request_back->npc_ucid == npc_ucid && request_back->offering_id == offering_id,
 		      "spell shop wire: spell_shop_open_request round-trips");
 
 		net::spell_shop_open open;
-		open.npc_guid = npc_guid;
+		open.npc_ucid = npc_ucid;
 		open.spell_shop_id = spell_shop_id;
 		open.spells = {net::spell_shop_row{.spell_id = for_sale_spell, .price = top_price},
 		               net::spell_shop_row{.spell_id = not_for_sale_spell, .price = net::spell_shop_price_not_for_sale},
@@ -5161,7 +5215,7 @@ namespace hb::server
 		check(open_message.payload.size() == open_header_bytes + open.spells.size() * row_bytes,
 		      "spell shop wire: spell_shop_open is 12 bytes + 6 per row (u16 spell_id + i32 price)");
 		const std::optional<net::spell_shop_open> open_back = net::spell_shop_open::deserialize(open_message);
-		check(open_back.has_value() && open_back->npc_guid == npc_guid && open_back->spell_shop_id == spell_shop_id &&
+		check(open_back.has_value() && open_back->npc_ucid == npc_ucid && open_back->spell_shop_id == spell_shop_id &&
 		          open_back->spells.size() == open.spells.size() && open_back->spells[0].spell_id == for_sale_spell &&
 		          open_back->spells[0].price == top_price && open_back->spells[1].spell_id == not_for_sale_spell &&
 		          open_back->spells[1].price == net::spell_shop_price_not_for_sale && open_back->spells[2].price == 0,
@@ -5175,12 +5229,12 @@ namespace hb::server
 		          crowded_back.has_value() && crowded_back->spells.size() == net::max_spell_shop_rows,
 		      "spell shop wire: spell_shop_open carries at most max_spell_shop_rows (128) rows");
 
-		const net::spell_learn_request learn{.npc_guid = npc_guid, .spell_id = for_sale_spell};
+		const net::spell_learn_request learn{.npc_ucid = npc_ucid, .spell_id = for_sale_spell};
 		net::message learn_message = learn.serialize();
 		check(learn_message.payload.size() == learn_request_bytes,
-		      "spell shop wire: spell_learn_request is 8 bytes (id + u32 npc_guid + u16 spell_id)");
+		      "spell shop wire: spell_learn_request is 8 bytes (id + u32 npc_ucid + u16 spell_id)");
 		const std::optional<net::spell_learn_request> learn_back = net::spell_learn_request::deserialize(learn_message);
-		check(learn_back.has_value() && learn_back->npc_guid == npc_guid && learn_back->spell_id == for_sale_spell,
+		check(learn_back.has_value() && learn_back->npc_ucid == npc_ucid && learn_back->spell_id == for_sale_spell,
 		      "spell shop wire: spell_learn_request round-trips");
 		learn_message.payload.pop_back();
 		check(!net::spell_learn_request::deserialize(learn_message).has_value(),
@@ -5491,7 +5545,7 @@ namespace hb::server
 		      "chase drop: a stalled chase is given up, and every other reason is reported ahead of it");
 
 		// The clock: progress is standing nearer than this chase has stood before.
-		constexpr std::uint32_t chaser_guid = creature_guid_base + 1;
+		constexpr std::uint32_t chaser_ucid = creature_ucid_base + 1;
 		constexpr std::uint32_t quarry_id = 12;
 		constexpr std::int64_t any_map = 1;
 		constexpr int home = 50;
@@ -5501,7 +5555,7 @@ namespace hb::server
 		constexpr double later = 4.0;      // seconds into the chase: a decision that sees the same gap
 		constexpr double nearer_at = 9.0;  // seconds into the chase: a decision that sees it one tile nearer
 		constexpr double moment = 0.001;
-		npc chaser = self_test_creature(chaser_guid, any_map, home, home);
+		npc chaser = self_test_creature(chaser_ucid, any_map, home, home);
 		chaser.spawn_x = home;
 		chaser.spawn_y = home;
 		chaser.wander_radius = first_gap;
@@ -5573,7 +5627,7 @@ namespace hb::server
 		      "give-up: only the given-up target is ignored, and only until its time is out");
 
 		// What a drop does to the leash pull, in one place.
-		npc on_spawn = self_test_creature(chaser_guid, any_map, home, home);
+		npc on_spawn = self_test_creature(chaser_ucid, any_map, home, home);
 		on_spawn.spawn_x = home;
 		on_spawn.spawn_y = home;
 		on_spawn.wander_radius = first_gap;
@@ -6909,7 +6963,7 @@ namespace hb::server
 		whole.resources.push_back(net::cache_sync_response::entry{.resource = unchanged_resource});
 		check(whole.serialize().payload.size() > net::max_payload_size, "cache_sync split: the fixture is over the cap");
 
-		const std::vector<net::cache_sync_response> parts = split_cache_sync_response(whole);
+		const std::vector<net::cache_sync_response> parts = net::split_cache_sync_response(whole);
 		std::vector<std::uint16_t> seen;
 		bool all_under = parts.size() > 1;
 		bool bytes_kept = true;
@@ -6941,15 +6995,64 @@ namespace hb::server
 		check(seen == asked, "cache_sync split: every resource rides exactly once");
 		check(bytes_kept, "cache_sync split: each part round-trips with its bytes intact");
 
-		// a resource over the cap on its own is left out (logged), the rest still go
+		// HB-0557: a resource over the cap on its own rides as ordered chunks and reassembles to the same bytes
+		constexpr std::size_t oversized_bytes = net::max_payload_size * 2 + 777; // three chunks, the last short
+		constexpr std::uint16_t oversized_resource = 1;
+		std::vector<std::uint8_t> original(oversized_bytes);
+		for (std::size_t i = 0; i < original.size(); ++i)
+		{
+			original[i] = static_cast<std::uint8_t>((i * 31 + i / 251) & 0xff);
+		}
+		const std::uint64_t original_hash = hb::shared::util::fnv1a_64(std::span<const std::uint8_t>(original));
 		net::cache_sync_response oversized;
-		oversized.resources.push_back(
-			net::cache_sync_response::entry{.resource = 1, .changed = true, .bytes = std::vector<std::uint8_t>(net::max_payload_size)});
-		oversized.resources.push_back(net::cache_sync_response::entry{.resource = unchanged_resource});
-		const std::vector<net::cache_sync_response> left = split_cache_sync_response(oversized);
-		check(left.size() == 1 && left.front().resources.size() == 1 &&
-		          left.front().resources.front().resource == unchanged_resource,
-		      "cache_sync split: an over-cap resource is dropped by name, the others sent");
+		oversized.resources.push_back(net::cache_sync_response::entry{
+			.resource = unchanged_resource, .changed = false});
+		oversized.resources.push_back(net::cache_sync_response::entry{
+			.resource = oversized_resource, .changed = true, .server_hash = original_hash, .bytes = original});
+		oversized.resources.push_back(net::cache_sync_response::entry{.resource = 2, .changed = true, .bytes = {1, 2, 3}});
+		std::vector<std::uint8_t> rebuilt;
+		std::size_t chunks = 0;
+		bool chunks_in_order = true;
+		bool chunks_alone = true;
+		bool small_whole = false;
+		for (const net::cache_sync_response& part : net::split_cache_sync_response(oversized))
+		{
+			const net::message wire = part.serialize();
+			chunks_alone = chunks_alone && wire.payload.size() <= net::max_payload_size;
+			const std::optional<net::cache_sync_response> back = net::cache_sync_response::deserialize(wire);
+			if (!back.has_value())
+			{
+				chunks_in_order = false;
+				continue;
+			}
+			for (const net::cache_sync_response::entry& entry : back->resources)
+			{
+				if (entry.resource == 2)
+				{
+					small_whole = entry.chunk_offset == 0 && entry.total_size == 3 && entry.bytes.size() == 3;
+				}
+				if (entry.resource != oversized_resource)
+				{
+					continue;
+				}
+				++chunks;
+				chunks_alone = chunks_alone && back->resources.size() == 1;
+				chunks_in_order = chunks_in_order && entry.chunk_offset == rebuilt.size() && entry.total_size == oversized_bytes;
+				rebuilt.insert(rebuilt.end(), entry.bytes.begin(), entry.bytes.end());
+			}
+		}
+		check(chunks == 3 && chunks_in_order && chunks_alone,
+		      "cache_sync chunks: an over-cap resource is three ordered chunks, each its own response under the cap");
+		check(rebuilt == original && hb::shared::util::fnv1a_64(std::span<const std::uint8_t>(rebuilt)) == original_hash,
+		      "cache_sync chunks: the chunks reassemble to the original bytes and hash");
+		check(small_whole, "cache_sync chunks: a resource under the cap is one chunk, offset 0, total = size");
+
+		// a chunk past its resource's end is refused by the parser
+		net::cache_sync_response bad;
+		bad.resources.push_back(net::cache_sync_response::entry{
+			.resource = 3, .changed = true, .chunk_offset = 5, .total_size = 6, .bytes = {1, 2}});
+		check(!net::cache_sync_response::deserialize(bad.serialize()).has_value(),
+		      "cache_sync chunks: a chunk past its total_size is malformed");
 		return check.ok();
 	}
 
@@ -8085,7 +8188,7 @@ namespace hb::server
 		      "player writes: each minted row carries its server-numbered row as its key and its replay check");
 		check(buyer.inventory.size() == 3 && buyer.inventory.front().quantity == gold_left &&
 		          buyer.inventory[1].id == static_cast<std::uint64_t>(row_id_table_max + 1),
-		      "player writes: the session holds the charge and the swords under the same guids the unit writes");
+		      "player writes: the session holds the charge and the swords under the same row ids the unit writes");
 
 		persistence_settings fast;
 		fast.flush_linger = std::chrono::milliseconds{1};
@@ -8443,13 +8546,13 @@ namespace hb::server
 		return check.ok();
 	}
 
-	npc world_runtime::self_test_creature(std::uint32_t guid, std::int64_t map_id, int x, int y)
+	npc world_runtime::self_test_creature(std::uint32_t ucid, std::int64_t map_id, int x, int y)
 	{
 		constexpr int test_spawn_id = 1;
 		constexpr int test_creature_id = 1;
 		constexpr int test_hp = 50;
 		npc instance;
-		instance.entity.set_id(guid);
+		instance.entity.set_id(ucid);
 		instance.entity.set_tile(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y));
 		instance.map_id = map_id;
 		instance.spawn_id = test_spawn_id;
@@ -8471,8 +8574,8 @@ namespace hb::server
 		constexpr std::int64_t town_map = 9;
 		constexpr std::int64_t owner_character = 44;
 		constexpr std::int64_t stranger_character = 45;
-		constexpr std::uint32_t wolf_guid = creature_guid_base + 1;
-		constexpr std::uint32_t pet_guid = creature_guid_base + 2;
+		constexpr std::uint32_t wolf_ucid = creature_ucid_base + 1;
+		constexpr std::uint32_t pet_ucid = creature_ucid_base + 2;
 		constexpr std::uint32_t hunter_id = 12;
 		constexpr int poison_status_id = 6;
 		constexpr double woke_at = 100.0;
@@ -8491,11 +8594,11 @@ namespace hb::server
 		creature_activity activity;
 		activity.add_map(field_map);
 		activity.add_map(town_map);
-		npc wolf = self_test_creature(wolf_guid, field_map, 10, 10);
+		npc wolf = self_test_creature(wolf_ucid, field_map, 10, 10);
 
 		// 1. A CREATURE JOINS ITS MAP ASLEEP: on the roster, not on the tick's list, owed no save.
 		activity.enlist(wolf, 0.0);
-		check(!wolf.awake && listed(activity.roster_of(field_map), wolf_guid) && activity.awake().empty() &&
+		check(!wolf.awake && listed(activity.roster_of(field_map), wolf_ucid) && activity.awake().empty() &&
 		          !activity.has_changed(field_map),
 		      "creature activity: a spawned creature is asleep - rostered, not simulated, owed no save");
 
@@ -8562,11 +8665,11 @@ namespace hb::server
 		      "creature activity: a returning player wakes it again");
 
 		// 7. A SUMMON is awake from the start, never sleeps and is never owed a save (it has no row).
-		npc pet = self_test_creature(pet_guid, field_map, 12, 12);
+		npc pet = self_test_creature(pet_ucid, field_map, 12, 12);
 		pet.summoner_character_id = owner_character;
 		pet.state = npc::ai_state::wander;
 		activity.enlist(pet, woke_at);
-		check(pet.awake && listed(activity.summons(), pet_guid) && !pet.save_listed &&
+		check(pet.awake && listed(activity.summons(), pet_ucid) && !pet.save_listed &&
 		          !creature_activity::may_sleep(pet, later, sleep_grace_seconds) && !take_creature_save(pet, later, true).has_value(),
 		      "creature activity: a summon is always awake and never saved");
 
@@ -8579,14 +8682,14 @@ namespace hb::server
 		move_summon_to_owner(activity, pet, town_map, heel_x, heel_y, later);
 		check(pet.map_id == town_map && pet.entity.tile_x() == heel_x &&
 		          pet.entity.tile_y() == heel_y && pet.state == npc::ai_state::follow && pet.target_id == 0 && pet.awake &&
-		          listed(activity.roster_of(town_map), pet_guid) && !listed(activity.roster_of(field_map), pet_guid) &&
+		          listed(activity.roster_of(town_map), pet_ucid) && !listed(activity.roster_of(field_map), pet_ucid) &&
 		          !summon_left_behind(pet, owner_character, town_map),
 		      "creature activity: a summon follows its owner across maps - rostered there, at heel, still awake");
 
 		// 9. DEATH AND REAPING keep the lists right: a corpse leaves the tick, a reaped one leaves everything.
 		activity.mark_dead(wolf);
 		wolf.dead = true;
-		const bool corpse_listed = listed(activity.corpses(), wolf_guid) && !listed(activity.awake(), wolf_guid);
+		const bool corpse_listed = listed(activity.corpses(), wolf_ucid) && !listed(activity.awake(), wolf_ucid);
 		const bool corpse_stays_down = !activity.wake(wolf, later) && !wolf.awake;
 		activity.retire(wolf);
 		activity.retire(pet);
@@ -8666,7 +8769,7 @@ namespace hb::server
 	bool world_runtime::self_test_creature_regen(hb::shared::db::database& world, map_service& maps)
 	{
 		hb::shared::util::self_test_checks check;
-		constexpr std::uint32_t creature_guid = creature_guid_base + 1;
+		constexpr std::uint32_t creature_ucid = creature_ucid_base + 1;
 		constexpr std::int64_t any_map = 1;
 		constexpr std::int64_t summoner = 9;
 		constexpr std::uint32_t some_target = 31;
@@ -8697,7 +8800,7 @@ namespace hb::server
 		world_runtime& sim = *rig.sim;
 		const auto wounded = [&](int hp)
 		{
-			npc subject = self_test_creature(creature_guid, any_map, home, home);
+			npc subject = self_test_creature(creature_ucid, any_map, home, home);
 			subject.max_hp = max_hp;
 			subject.current_hp = hp;
 			subject.regen_delay_ms = delay_ms;
@@ -8790,7 +8893,7 @@ namespace hb::server
 			}
 			for (const int pool : {tmpl->hp_min, tmpl->hp_max})
 			{
-				npc measured = self_test_creature(creature_guid, any_map, home, home);
+				npc measured = self_test_creature(creature_ucid, any_map, home, home);
 				sim.apply_creature_template(measured, *tmpl, 0);
 				measured.max_hp = pool;
 				measured.current_hp = 1;
@@ -8823,8 +8926,8 @@ namespace hb::server
 		constexpr std::size_t busy_moved = 4;
 		constexpr std::size_t writer_cap = 100;
 		constexpr std::size_t crowded_population = 150;
-		constexpr std::uint32_t busy_first_guid = creature_guid_base + 1000;
-		constexpr std::uint32_t crowded_first_guid = creature_guid_base + 5000;
+		constexpr std::uint32_t busy_first_ucid = creature_ucid_base + 1000;
+		constexpr std::uint32_t crowded_first_ucid = creature_ucid_base + 5000;
 		constexpr double tolerance = 1e-9;
 		constexpr double boot = 1000.0;
 		constexpr double first_step_at = 1010.0;
@@ -8895,26 +8998,26 @@ namespace hb::server
 		population.reserve(busy_population + crowded_population);
 		for (std::size_t index = 0; index < busy_population; ++index)
 		{
-			population.push_back(self_test_creature(busy_first_guid + static_cast<std::uint32_t>(index), busy_map,
+			population.push_back(self_test_creature(busy_first_ucid + static_cast<std::uint32_t>(index), busy_map,
 			                                        static_cast<int>(index), 1));
 		}
 		for (std::size_t index = 0; index < crowded_population; ++index)
 		{
-			population.push_back(self_test_creature(crowded_first_guid + static_cast<std::uint32_t>(index),
+			population.push_back(self_test_creature(crowded_first_ucid + static_cast<std::uint32_t>(index),
 			                                        crowded_map, static_cast<int>(index), 2));
 		}
-		std::unordered_map<std::uint32_t, npc*> by_guid;
+		std::unordered_map<std::uint32_t, npc*> by_ucid;
 		for (npc& instance : population)
 		{
 			activity.enlist(instance, boot);
-			by_guid.emplace(instance.entity.id(), &instance);
+			by_ucid.emplace(instance.entity.id(), &instance);
 		}
 		std::size_t lookups = 0;
-		const npc_lookup find = [&by_guid, &lookups](std::uint32_t id) -> npc*
+		const npc_lookup find = [&by_ucid, &lookups](std::uint32_t id) -> npc*
 		{
 			++lookups;
-			const auto found = by_guid.find(id);
-			return found != by_guid.end() ? found->second : nullptr;
+			const auto found = by_ucid.find(id);
+			return found != by_ucid.end() ? found->second : nullptr;
 		};
 		const auto step_right = [](npc& instance)
 		{ instance.entity.set_tile(static_cast<std::int16_t>(instance.entity.tile_x() + 1), instance.entity.tile_y()); };
@@ -9327,7 +9430,7 @@ namespace hb::server
 		namespace game = hb::shared::game;
 		hb::shared::util::self_test_checks check;
 
-		constexpr std::uint32_t hunter_guid = creature_guid_base + 1;
+		constexpr std::uint32_t hunter_ucid = creature_ucid_base + 1;
 		constexpr std::uint32_t walker_id = 12;
 		constexpr std::int64_t walker_character = 44;
 		constexpr int wander_tiles = 3;
@@ -9374,7 +9477,7 @@ namespace hb::server
 		const auto row = static_cast<std::int16_t>(centre.y);
 
 		// A hostile wanderer on its spawn point, awake, part way down a wander path that leads WEST.
-		npc rolled = self_test_creature(hunter_guid, field_map.id, centre.x, centre.y);
+		npc rolled = self_test_creature(hunter_ucid, field_map.id, centre.x, centre.y);
 		rolled.spawn_x = centre.x;
 		rolled.spawn_y = centre.y;
 		rolled.is_aggressive = true;
@@ -9644,7 +9747,7 @@ namespace hb::server
 		sim.self_test_place(walker, tile(pulled_east + 1), row); // beside it, and outside its spawn leash
 		hb::shared::net::attack_event swing;
 		swing.attacker_id = walker_id;
-		swing.target_id = hunter_guid;
+		swing.target_id = hunter_ucid;
 		swing.hit = hb::shared::net::attack_hit_landed;
 		const int hp_whole = hunter.current_hp;
 		const bool evade_killed = sim.apply_health_delta(hunter, -struck_hp, struck_by(walker), &swing, now).killed;
@@ -9789,9 +9892,9 @@ namespace hb::server
 		hb::shared::util::self_test_checks check;
 
 		// A slime, as seeded: sight 4 (the floor), chase 8, wander 3, one tile per 2.1 s.
-		constexpr std::uint32_t slime_guid = creature_guid_base + 1;
-		constexpr std::uint32_t pet_guid = creature_guid_base + 2;
-		constexpr std::uint32_t prey_guid = creature_guid_base + 3;
+		constexpr std::uint32_t slime_ucid = creature_ucid_base + 1;
+		constexpr std::uint32_t pet_ucid = creature_ucid_base + 2;
+		constexpr std::uint32_t prey_ucid = creature_ucid_base + 3;
 		constexpr std::uint32_t kiter_id = 12;
 		constexpr std::int64_t kiter_character = 44;
 		constexpr int slime_sight = 4;
@@ -9849,7 +9952,7 @@ namespace hb::server
 		{
 			sim.m_roll.seed(kite_roll_seed);
 			sim.m_combat.creature_chase_give_up_seconds = give_up_seconds;
-			npc rolled = self_test_creature(slime_guid, field_map.id, spawn.x, spawn.y);
+			npc rolled = self_test_creature(slime_ucid, field_map.id, spawn.x, spawn.y);
 			rolled.spawn_x = spawn.x;
 			rolled.spawn_y = spawn.y;
 			rolled.is_aggressive = true;
@@ -9921,7 +10024,7 @@ namespace hb::server
 			          sight, chase, wander, slime_step_seconds, give_up_note, result.kiter_steps, kite_seconds,
 			          result.acquisitions, result.drops, result.pulls, result.give_ups, result.gave_up_after,
 			          result.gave_up_at, result.farthest, result.back_after, result.ended);
-			sim.remove_npc(slime_guid);
+			sim.remove_npc(slime_ucid);
 			sim.m_combat.creature_chase_give_up_seconds = seeded_give_up_seconds;
 			return result;
 		};
@@ -9975,7 +10078,7 @@ namespace hb::server
 			return check.ok();
 		}
 		sim.self_test_place(*owner, owner_tile.x, owner_tile.y);
-		npc conjured = self_test_creature(pet_guid, field_map.id, owner_tile.x + pet_heel_east, owner_tile.y);
+		npc conjured = self_test_creature(pet_ucid, field_map.id, owner_tile.x + pet_heel_east, owner_tile.y);
 		conjured.summoner_character_id = kiter_character;
 		conjured.entity.set_faction(game::faction::aresden);
 		conjured.is_aggressive = false; // it takes only what its owner hands it
@@ -9985,26 +10088,26 @@ namespace hb::server
 		conjured.step_pause = slime_rest_seconds;
 		conjured.next_attack_time = never;
 		sim.add_npc(std::move(conjured), now);
-		npc marked = self_test_creature(prey_guid, field_map.id, owner_tile.x + owner_leash, owner_tile.y);
+		npc marked = self_test_creature(prey_ucid, field_map.id, owner_tile.x + owner_leash, owner_tile.y);
 		marked.entity.set_faction(game::faction::enemy);
 		marked.is_aggressive = false;
 		sim.add_npc(std::move(marked), now);
-		npc* pet = sim.find_npc(pet_guid);
-		npc* prey = sim.find_npc(prey_guid);
+		npc* pet = sim.find_npc(pet_ucid);
+		npc* prey = sim.find_npc(prey_ucid);
 		check(pet != nullptr && prey != nullptr, "leash pull: the summon and its prey joined the world");
 		if (pet == nullptr || prey == nullptr)
 		{
 			return check.ok();
 		}
 		const game::tile_coord pet_tile{pet->entity.tile_x(), pet->entity.tile_y()};
-		sim.summons_engage(*owner, prey_guid, false, now);
-		check(pet->state == npc::ai_state::chase && pet->target_id == prey_guid && pet->chase_contact == pet_tile,
+		sim.summons_engage(*owner, prey_ucid, false, now);
+		check(pet->state == npc::ai_state::chase && pet->target_id == prey_ucid && pet->chase_contact == pet_tile,
 		      "contact point: a summon's inherited target records the tile the summon stood on");
 		bool pet_kept = true;
 		for (int ticks = 0; ticks < held_ticks; ++ticks)
 		{
 			sim.self_test_tick(now, tick_seconds);
-			pet_kept = pet_kept && pet->state == npc::ai_state::chase && pet->target_id == prey_guid;
+			pet_kept = pet_kept && pet->state == npc::ai_state::chase && pet->target_id == prey_ucid;
 		}
 		check(pet_kept && game::chebyshev_distance(prey->entity.tile_x(), prey->entity.tile_y(), pet_tile.x, pet_tile.y) >
 		                      pet_leash,
@@ -10028,7 +10131,7 @@ namespace hb::server
 		hb::shared::util::self_test_checks check;
 
 		// A slime, as seeded: sight 4 (the floor), chase 8, wander 3, one tile per 2.1 s.
-		constexpr std::uint32_t slime_guid = creature_guid_base + 1;
+		constexpr std::uint32_t slime_ucid = creature_ucid_base + 1;
 		constexpr std::uint32_t caster_id = 12;
 		constexpr std::int64_t caster_character = 44;
 		constexpr std::uint64_t roll_seed = 0x0273;
@@ -10063,7 +10166,7 @@ namespace hb::server
 		double now = 1000.0;
 		const auto make_slime = [&](const map_identity& map, game::tile_coord at) -> npc&
 		{
-			npc rolled = self_test_creature(slime_guid, map.id, at.x, at.y);
+			npc rolled = self_test_creature(slime_ucid, map.id, at.x, at.y);
 			rolled.spawn_x = at.x;
 			rolled.spawn_y = at.y;
 			rolled.is_aggressive = true;
@@ -10169,7 +10272,7 @@ namespace hb::server
 			          result.evaded, result.takes, result.drops, result.pulls, result.farthest, result.farthest_run,
 			          result.dropped_after, result.back_after, result.reached_after, result.ended, result.ended_gap,
 			          result.chasing_at_end ? "still chasing" : "not chasing");
-			sim.remove_npc(slime_guid);
+			sim.remove_npc(slime_ucid);
 			return result;
 		};
 
@@ -10197,9 +10300,9 @@ namespace hb::server
 		hb::shared::util::self_test_checks check;
 
 		// A slime, as seeded: sight 4 (the floor), chase 8, wander 3, one tile per 2.1 s.
-		constexpr std::uint32_t slime_guid = creature_guid_base + 1;
-		constexpr std::uint32_t pet_guid = creature_guid_base + 2;
-		constexpr std::uint32_t prey_guid = creature_guid_base + 3;
+		constexpr std::uint32_t slime_ucid = creature_ucid_base + 1;
+		constexpr std::uint32_t pet_ucid = creature_ucid_base + 2;
+		constexpr std::uint32_t prey_ucid = creature_ucid_base + 3;
 		constexpr std::uint32_t player_id = 12;
 		constexpr std::int64_t player_character = 44;
 		constexpr std::uint64_t roll_seed = 0x0278;
@@ -10249,7 +10352,7 @@ namespace hb::server
 		const auto make_slime = [&](const map_identity& map, game::tile_coord spawn_tile, game::tile_coord at) -> npc&
 		{
 			sim.m_roll.seed(roll_seed);
-			npc rolled = self_test_creature(slime_guid, map.id, at.x, at.y);
+			npc rolled = self_test_creature(slime_ucid, map.id, at.x, at.y);
 			rolled.spawn_x = spawn_tile.x;
 			rolled.spawn_y = spawn_tile.y;
 			rolled.is_aggressive = true;
@@ -10298,7 +10401,7 @@ namespace hb::server
 			          slime.target_id == player_id &&
 			          apart(slime, {player.entity.tile_x(), player.entity.tile_y()}) <= slime.attack_radius,
 			      "give-up: a creature standing in reach of its target does not give up, though it never swings");
-			sim.remove_npc(slime_guid);
+			sim.remove_npc(slime_ucid);
 		}
 
 		// 2. THE TARGET IT GAVE UP ON IS PASSED OVER, and only that one: a farther valid target is taken, and the
@@ -10312,7 +10415,7 @@ namespace hb::server
 			sim.self_test_tick(now, tick_seconds);
 			check(slime.target_id == bystander.entity.id(),
 			      "give-up: acquisition passes over the target it gave up on and takes the farther valid one");
-			sim.remove_npc(slime_guid);
+			sim.remove_npc(slime_ucid);
 			sim.self_test_place(bystander, centre.x, centre.y + field_half);
 			npc& alone = make_slime(field_map, spawn, spawn);
 			alone.ignored_target_id = player_id;
@@ -10324,14 +10427,14 @@ namespace hb::server
 			sim.self_test_tick(now, tick_seconds);
 			check(none_while_ignored && alone.target_id == player_id,
 			      "give-up: with only the ignored target in sight it takes nothing, and takes it once the time is out");
-			sim.remove_npc(slime_guid);
+			sim.remove_npc(slime_ucid);
 			sim.self_test_place(player, spawn.x + player_east, spawn.y);
 		}
 
 		// 3. A PET LEASHED TO ITS PRESENT OWNER IS NOT ASKED.
 		{
 			const game::tile_coord owner_tile{player.entity.tile_x(), player.entity.tile_y()};
-			npc conjured = self_test_creature(pet_guid, field_map.id, owner_tile.x - 1, owner_tile.y);
+			npc conjured = self_test_creature(pet_ucid, field_map.id, owner_tile.x - 1, owner_tile.y);
 			conjured.summoner_character_id = player_character;
 			conjured.entity.set_faction(game::faction::aresden);
 			conjured.is_aggressive = false;
@@ -10340,31 +10443,31 @@ namespace hb::server
 			conjured.step_pause = slime_rest_seconds;
 			conjured.next_attack_time = never;
 			sim.add_npc(std::move(conjured), now);
-			npc marked = self_test_creature(prey_guid, field_map.id, owner_tile.x - pet_east, owner_tile.y);
+			npc marked = self_test_creature(prey_ucid, field_map.id, owner_tile.x - pet_east, owner_tile.y);
 			marked.entity.set_faction(game::faction::enemy);
 			marked.is_aggressive = false;
 			marked.max_hp = sturdy_hp;
 			marked.current_hp = sturdy_hp;
 			sim.add_npc(std::move(marked), now);
-			npc* pet = sim.find_npc(pet_guid);
-			check(pet != nullptr && sim.find_npc(prey_guid) != nullptr, "give-up: the summon and its prey joined the world");
+			npc* pet = sim.find_npc(pet_ucid);
+			check(pet != nullptr && sim.find_npc(prey_ucid) != nullptr, "give-up: the summon and its prey joined the world");
 			if (pet == nullptr)
 			{
 				return check.ok();
 			}
-			sim.summons_engage(player, prey_guid, false, now);
+			sim.summons_engage(player, prey_ucid, false, now);
 			const std::size_t give_ups_before = sim.m_report_ai.chase_give_ups;
 			const double began = now;
-			bool kept = pet->target_id == prey_guid;
+			bool kept = pet->target_id == prey_ucid;
 			while (now - began < 2.0 * give_up_seconds)
 			{
 				sim.self_test_tick(now, tick_seconds);
-				kept = kept && pet->state == npc::ai_state::chase && pet->target_id == prey_guid;
+				kept = kept && pet->state == npc::ai_state::chase && pet->target_id == prey_ucid;
 			}
 			check(kept && sim.m_report_ai.chase_give_ups == give_ups_before,
 			      "give-up: a pet leashed to its present owner is unchanged - it holds its target past the window");
-			sim.remove_npc(pet_guid);
-			sim.remove_npc(prey_guid);
+			sim.remove_npc(pet_ucid);
+			sim.remove_npc(prey_ucid);
 		}
 
 		// THE STUCK CREATURE: two walkable tiles in sight of each other that no path joins, on real map data.
@@ -10572,7 +10675,7 @@ namespace hb::server
 			      "give-up: it is a leash pull - it takes no target and goes back into its wander range");
 			check(result.ends_at_home && !stuck.ignore_ends_at_home && stuck.ignored_target_id == 0,
 			      "give-up: given up outside its wander range, the ignore is over once it is home");
-			sim.remove_npc(slime_guid);
+			sim.remove_npc(slime_ucid);
 		}
 
 		// 4a. THE SAME, WITH THE TARGET IN SIGHT OF ITS WANDER RANGE: arriving home ends the ignore, so the target
@@ -10621,7 +10724,7 @@ namespace hb::server
 			          result.first_retake_gap > 0.0 && result.first_retake_gap < ignore_seconds - decision_slack_seconds,
 			      "give-up: home again with the target still in sight, it takes it back before the ignore time is out - "
 			      "and not before it is home");
-			sim.remove_npc(slime_guid);
+			sim.remove_npc(slime_ucid);
 		}
 
 		// 4b. NO LEASH (chase_distance -1): the rule is about progress, so it gives up all the same. A blow from the
@@ -10645,7 +10748,7 @@ namespace hb::server
 			      "give-up: a creature with no leash gives up on no progress too, is pulled, and ignores that target");
 			check(stuck.current_hp < hp_before && stuck.target_id == unreachable_id && !stuck.leash_pulled,
 			      "give-up: struck by the target it gave up on, it turns on its attacker - being struck is not ignored");
-			sim.remove_npc(slime_guid);
+			sim.remove_npc(slime_ucid);
 		}
 
 		// 5. STUCK INSIDE ITS WANDER RANGE, the target in sight for two minutes (HB-0273's open point): it gives the
@@ -10677,7 +10780,7 @@ namespace hb::server
 			constexpr std::size_t searches_per_chase = 2; // a plan per tile it can still advance from
 			check(result.hopeless <= searches_per_chase * static_cast<std::size_t>(result.acquisitions),
 			      "give-up: each chase of an unreachable target costs a couple of short searches, not one a decision");
-			sim.remove_npc(slime_guid);
+			sim.remove_npc(slime_ucid);
 		}
 
 		// 5b. THE SAME, STRUCK BY THAT TARGET EVERY TWO SECONDS (measured, no rule added): retaliation is not
@@ -10694,7 +10797,7 @@ namespace hb::server
 			check(result.give_ups >= 1 && result.acquisitions >= result.give_ups && result.landed > 0 &&
 			          result.evaded == 0,
 			      "give-up: a striker it cannot reach is turned on again after each give-up - measured, not ruled on");
-			sim.remove_npc(slime_guid);
+			sim.remove_npc(slime_ucid);
 		}
 
 		// 6. ROOTED: while a status blocks its movement the clock is paused, not started over.
@@ -10750,13 +10853,13 @@ namespace hb::server
 			check(sim.m_report_ai.chase_give_ups == give_ups_before + 1 && after_release >= owed - decision_slack_seconds &&
 			          after_release <= owed + decision_slack_seconds,
 			      "give-up: the root paused the clock - what was left of the window runs after it, not a whole new one");
-			sim.remove_npc(slime_guid);
+			sim.remove_npc(slime_ucid);
 		}
 		// 7. KEPT AWAY BY BODIES ALONE (user, 2026-10-01: "up close that means people can't kite groups properly"):
 		// a ring of creatures around it, its target on open ground in sight. The terrain offers a path, so it
 		// never gives up; when a body leaves it walks in and swings.
 		{
-			constexpr std::uint32_t first_wall_guid = creature_guid_base + 10;
+			constexpr std::uint32_t first_wall_ucid = creature_ucid_base + 10;
 			constexpr int wall_gap = 4;               // the target: in sight, not in reach
 			constexpr double walled_seconds = 60.0;
 			constexpr double released_seconds = 30.0; // the walk in is two steps
@@ -10767,12 +10870,12 @@ namespace hb::server
 				const std::uint32_t quarry_id = quarry.entity.id();
 				npc& slime = make_slime(field_map, spawn, spawn);
 				slime.step_pause = rest_seconds;
-				std::uint32_t east_guid = 0;
+				std::uint32_t east_ucid = 0;
 				for (int index = 0; index < static_cast<int>(game::direction_count); ++index)
 				{
 					const game::tile_delta step = game::direction_delta(static_cast<game::direction>(index));
-					const std::uint32_t guid = first_wall_guid + static_cast<std::uint32_t>(index);
-					npc body = self_test_creature(guid, field_map.id, spawn.x + step.dx, spawn.y + step.dy);
+					const std::uint32_t ucid = first_wall_ucid + static_cast<std::uint32_t>(index);
+					npc body = self_test_creature(ucid, field_map.id, spawn.x + step.dx, spawn.y + step.dy);
 					body.spawn_x = spawn.x + step.dx;
 					body.spawn_y = spawn.y + step.dy;
 					body.wander_radius = 0; // on its post: it stands
@@ -10781,9 +10884,9 @@ namespace hb::server
 					body.max_hp = sturdy_hp;
 					body.current_hp = sturdy_hp;
 					sim.add_npc(std::move(body), now);
-					east_guid = step.dx == 1 && step.dy == 0 ? guid : east_guid;
+					east_ucid = step.dx == 1 && step.dy == 0 ? ucid : east_ucid;
 				}
-				npc& walled = *sim.find_npc(slime_guid); // add_npc may have moved the roster
+				npc& walled = *sim.find_npc(slime_ucid); // add_npc may have moved the roster
 				const creature_ai_cost cost_before = sim.m_report_ai;
 				const game::tile_coord stood{walled.entity.tile_x(), walled.entity.tile_y()};
 				const double began = now;
@@ -10799,8 +10902,8 @@ namespace hb::server
 				const std::size_t searches = sim.m_report_ai.path_calls - cost_before.path_calls;
 				const bool stayed = walled.entity.tile_x() == stood.x && walled.entity.tile_y() == stood.y;
 				// A body moves away: the east one, between it and the target.
-				sim.remove_npc(east_guid);
-				npc& freed = *sim.find_npc(slime_guid);
+				sim.remove_npc(east_ucid);
+				npc& freed = *sim.find_npc(slime_ucid);
 				freed.next_attack_time = now; // it may swing from here on
 				const double released_at = now;
 				double swung_after = 0.0;
@@ -10810,7 +10913,7 @@ namespace hb::server
 					sim.self_test_tick(now, tick_seconds);
 					swung_after = freed.next_attack_time != swing_before ? now - released_at : 0.0;
 				}
-				sim.flush_pending_swing(slime_guid, now); // HB-0637: the swing lands, striking its target down
+				sim.flush_pending_swing(slime_ucid, now); // HB-0637: the swing lands, striking its target down
 				log::info("chase give-up walled in ({}): a creature ringed by 8 standing creatures, a player {} tiles off on "
 				          "open ground for {:.0f}s -> {} give-up(s), {}, {} path search(es) ({:.2f} a second, one per "
 				          "blocked step at a {:.2f}s rest); a body removed -> it swung at the player after {:.1f}s, {} "
@@ -10829,10 +10932,10 @@ namespace hb::server
 				const double blocked_steps = walled_seconds / std::max(rest_seconds, tick_seconds);
 				check(static_cast<double>(searches) <= blocked_steps + grain_slack,
 				      "give-up: walled in by bodies it plans once per blocked step, not once per decision or tick");
-				sim.remove_npc(slime_guid);
+				sim.remove_npc(slime_ucid);
 				for (int index = 0; index < static_cast<int>(game::direction_count); ++index)
 				{
-					sim.remove_npc(first_wall_guid + static_cast<std::uint32_t>(index));
+					sim.remove_npc(first_wall_ucid + static_cast<std::uint32_t>(index));
 				}
 			};
 			walled_in(slime_rest_seconds, "a slime, 2.1 s a tile", player);
@@ -10873,7 +10976,7 @@ namespace hb::server
 				return check.ok();
 			}
 			sim.m_roll.seed(roll_seed);
-			std::uint32_t next_guid = creature_guid_base + 1;
+			std::uint32_t next_ucid = creature_ucid_base + 1;
 			boot_placement_report report;
 			std::size_t rows = 0;
 			std::size_t spawners = 0;
@@ -10901,7 +11004,7 @@ namespace hb::server
 				for (int index = 0; index < spawn.spawn_limit; ++index)
 				{
 					saved_creature row;
-					row.guid = next_guid++;
+					row.ucid = next_ucid++;
 					row.max_hp = saved_max_hp;
 					row.current_hp = saved_hp;
 					row.max_mp = saved_max_mp;
@@ -10926,7 +11029,7 @@ namespace hb::server
 					free_tiles = free_tiles && map->is_passable(placed.tile.x, placed.tile.y) &&
 					             !sim.tile_occupied(spawn.map_id, placed.tile.x, placed.tile.y, 0);
 					const npc& instance = sim.resume_creature(row, spawn, *tmpl, placed.tile, boot);
-					identity_kept = identity_kept && instance.entity.id() == row.guid && instance.spawn_id == spawn.id &&
+					identity_kept = identity_kept && instance.entity.id() == row.ucid && instance.spawn_id == spawn.id &&
 					                instance.creature_id == tmpl->id && instance.max_hp == saved_max_hp &&
 					                instance.current_hp == saved_hp && instance.max_mp == saved_max_mp &&
 					                instance.current_mp == saved_mp && instance.dodge == saved_dodge;
@@ -10971,7 +11074,7 @@ namespace hb::server
 			      "boot placement: each lands on a passable tile no other body holds, and the tile index lists it");
 			check(in_spawn_area && spawn_point_is_tile,
 			      "boot placement: the tile is inside its spawner's area, and it is the creature's spawn point");
-			check(identity_kept, "boot placement: guid, spawner, template, rolled stats and saved pools are kept");
+			check(identity_kept, "boot placement: ucid, spawner, template, rolled stats and saved pools are kept");
 			check(facing_ruled, "boot placement: a pinned spawn facing is applied, any other keeps its saved facing");
 			check(row_image_kept && stale_rows_listed && asleep,
 			      "boot placement: `saved` still says what the row holds, and a creature whose row is stale is listed "
@@ -11027,11 +11130,11 @@ namespace hb::server
 		const game::map_data* field = maps.map_of(field_map.id);
 		const game::tile_coord post = found_field->centre;
 		const game::tile_coord far_tile{post.x - saved_west, post.y};
-		std::uint32_t next_guid = creature_guid_base + 1;
-		const auto saved_at = [&next_guid](game::tile_coord tile)
+		std::uint32_t next_ucid = creature_ucid_base + 1;
+		const auto saved_at = [&next_ucid](game::tile_coord tile)
 		{
 			saved_creature row;
-			row.guid = next_guid++;
+			row.ucid = next_ucid++;
 			row.max_hp = saved_max_hp;
 			row.current_hp = saved_hp;
 			row.max_mp = saved_max_mp;
@@ -11077,7 +11180,7 @@ namespace hb::server
 				const game::tile_coord tile{post.x + dx, post.y + dy};
 				if (!sim.tile_occupied(field_map.id, tile.x, tile.y, 0))
 				{
-					npc blocker = self_test_creature(next_guid++, field_map.id, tile.x, tile.y);
+					npc blocker = self_test_creature(next_ucid++, field_map.id, tile.x, tile.y);
 					sim.add_npc(std::move(blocker), boot);
 				}
 			}
@@ -11104,10 +11207,10 @@ namespace hb::server
 		namespace game = hb::shared::game;
 		hb::shared::util::self_test_checks check;
 
-		constexpr std::uint32_t hunter_guid = creature_guid_base + 1;
-		constexpr std::uint32_t near_creature_guid = creature_guid_base + 2;
-		constexpr std::uint32_t far_creature_guid = creature_guid_base + 3;
-		constexpr std::uint32_t pet_guid = creature_guid_base + 4;
+		constexpr std::uint32_t hunter_ucid = creature_ucid_base + 1;
+		constexpr std::uint32_t near_creature_ucid = creature_ucid_base + 2;
+		constexpr std::uint32_t far_creature_ucid = creature_ucid_base + 3;
+		constexpr std::uint32_t pet_ucid = creature_ucid_base + 4;
 		constexpr std::uint32_t near_id = 21; // entered first: the earlier session, which wins a tie
 		constexpr std::uint32_t far_id = 22;
 		constexpr std::int64_t near_character = 61;
@@ -11138,9 +11241,9 @@ namespace hb::server
 		const game::tile_coord out_west{centre.x - field_half, centre.y};
 		const double now = 1000.0;
 
-		const auto add_creature = [&](std::uint32_t guid, game::tile_coord at, game::faction team) -> npc&
+		const auto add_creature = [&](std::uint32_t ucid, game::tile_coord at, game::faction team) -> npc&
 		{
-			npc rolled = self_test_creature(guid, field_map.id, at.x, at.y);
+			npc rolled = self_test_creature(ucid, field_map.id, at.x, at.y);
 			rolled.spawn_x = at.x;
 			rolled.spawn_y = at.y;
 			rolled.is_aggressive = false;
@@ -11150,7 +11253,7 @@ namespace hb::server
 		};
 		constexpr std::size_t creature_count = 4;
 		sim.m_npcs.reserve(creature_count); // the creatures are held by reference below
-		npc& hunter = add_creature(hunter_guid, centre, game::faction::enemy);
+		npc& hunter = add_creature(hunter_ucid, centre, game::faction::enemy);
 		hunter.is_aggressive = true;
 		hunter.wander_radius = sight;
 		hunter.aggro_radius = sight;
@@ -11220,17 +11323,17 @@ namespace hb::server
 		sim.self_test_place(near_player, out_east.x, out_east.y);
 		sim.self_test_place(far_player, out_west.x, out_west.y);
 		hunter.entity.set_faction(game::faction::aresden);
-		npc& near_creature = add_creature(near_creature_guid, {centre.x, centre.y + near_gap}, game::faction::enemy);
-		npc& far_creature = add_creature(far_creature_guid, {centre.x, centre.y - far_gap}, game::faction::enemy);
+		npc& near_creature = add_creature(near_creature_ucid, {centre.x, centre.y + near_gap}, game::faction::enemy);
+		npc& far_creature = add_creature(far_creature_ucid, {centre.x, centre.y - far_gap}, game::faction::enemy);
 		const std::uint32_t nearest_monster = choice();
-		sim.m_concealed_ids.insert(near_creature_guid);
+		sim.m_concealed_ids.insert(near_creature_ucid);
 		const std::uint32_t past_hidden_monster = choice();
-		sim.m_concealed_ids.erase(near_creature_guid);
+		sim.m_concealed_ids.erase(near_creature_ucid);
 		near_creature.entity.set_faction(game::faction::aresden);
 		const std::uint32_t past_friendly_creature = choice();
 		near_creature.entity.set_faction(game::faction::enemy);
-		check(nearest_monster == near_creature_guid && past_hidden_monster == far_creature_guid &&
-		          past_friendly_creature == far_creature_guid,
+		check(nearest_monster == near_creature_ucid && past_hidden_monster == far_creature_ucid &&
+		          past_friendly_creature == far_creature_ucid,
 		      "acquisition: a concealed or friendly creature beside it does not hide a hostile one farther off");
 
 		// 5. PLAYERS AND CREATURES TOGETHER: the nearer of the two valid candidates, and the player on a tie.
@@ -11246,8 +11349,8 @@ namespace hb::server
 		sim.m_concealed_ids.insert(far_id);
 		const std::uint32_t past_hidden_player = choice();
 		sim.m_concealed_ids.erase(far_id);
-		check(tie_across_kinds == far_id && creature_nearer == far_creature_guid && player_nearer == far_id &&
-		          past_hidden_player == far_creature_guid,
+		check(tie_across_kinds == far_id && creature_nearer == far_creature_ucid && player_nearer == far_id &&
+		          past_hidden_player == far_creature_ucid,
 		      "acquisition: across players and creatures the nearest valid one is taken, a player winning a tie");
 		const bool index_agrees = sim.tiles_match_scan() && sim.lookups_match_scan(hunter, now);
 
@@ -11259,19 +11362,19 @@ namespace hb::server
 		{
 			return check.ok();
 		}
-		sim.remove_npc(hunter_guid);
+		sim.remove_npc(hunter_ucid);
 		sim.self_test_place(far_player, out_east.x, out_east.y - pet_far_gap);
 		client_session& owner = near_player;
 		sim.self_test_place(owner, out_west.x, out_west.y);
 		const game::tile_coord pet_tile{out_west.x + owner_leash - 1, out_west.y};
-		npc& pet = add_creature(pet_guid, pet_tile, game::faction::aresden);
+		npc& pet = add_creature(pet_ucid, pet_tile, game::faction::aresden);
 		pet.summoner_character_id = near_character;
 		pet.is_aggressive = true;
 		pet.aggro_radius = sight;
 		pet.leash_radius = chase;
 		pet.next_step_time = never;
-		npc* outside = sim.find_npc(near_creature_guid);
-		npc* inside = sim.find_npc(far_creature_guid);
+		npc* outside = sim.find_npc(near_creature_ucid);
+		npc* inside = sim.find_npc(far_creature_ucid);
 		check(outside != nullptr && inside != nullptr, "acquisition: the pet's candidates are in the world");
 		if (outside == nullptr || inside == nullptr)
 		{
@@ -11282,7 +11385,7 @@ namespace hb::server
 		const std::uint32_t pet_choice = choice_of(pet, npc::ai_state::follow);
 		sim.self_test_place(*outside, pet_tile.x + 1, pet_tile.y); // exactly at the leash
 		const std::uint32_t pet_choice_inside = choice_of(pet, npc::ai_state::follow);
-		check(pet_choice == far_creature_guid && pet_choice_inside == near_creature_guid,
+		check(pet_choice == far_creature_ucid && pet_choice_inside == near_creature_ucid,
 		      "acquisition: a pet passes over a nearer candidate past its summoner's leash for a farther one inside "
 		      "it, and takes the nearer one once it stands inside");
 		check(index_agrees && sim.tiles_match_scan() && sim.lookups_match_scan(pet, now),
@@ -11295,9 +11398,9 @@ namespace hb::server
 		namespace game = hb::shared::game;
 		hb::shared::util::self_test_checks check;
 
-		constexpr std::uint32_t guard_guid = creature_guid_base + 1;
-		constexpr std::uint32_t post_blocker_guid = creature_guid_base + 2;
-		constexpr std::uint32_t ring_blocker_guid = creature_guid_base + 10; // + a compass direction
+		constexpr std::uint32_t guard_ucid = creature_ucid_base + 1;
+		constexpr std::uint32_t post_blocker_ucid = creature_ucid_base + 2;
+		constexpr std::uint32_t ring_blocker_ucid = creature_ucid_base + 10; // + a compass direction
 		constexpr std::uint32_t walker_id = 12;
 		constexpr std::int64_t walker_character = 44;
 		constexpr int sight = 4;
@@ -11325,10 +11428,10 @@ namespace hb::server
 		const double retry_seconds = sim.m_combat.creature_post_retry_seconds;
 
 		double now = 1000.0;
-		const auto add_blocker = [&](std::uint32_t guid, game::tile_coord at)
+		const auto add_blocker = [&](std::uint32_t ucid, game::tile_coord at)
 		{
 			// A body of the guard's own faction, asleep: it holds its tile and does nothing else.
-			npc rolled = self_test_creature(guid, field_map.id, at.x, at.y);
+			npc rolled = self_test_creature(ucid, field_map.id, at.x, at.y);
 			rolled.spawn_x = at.x;
 			rolled.spawn_y = at.y;
 			rolled.is_aggressive = false;
@@ -11336,7 +11439,7 @@ namespace hb::server
 			sim.add_npc(std::move(rolled), now);
 		};
 
-		npc rolled = self_test_creature(guard_guid, field_map.id, post.x - away_west, post.y);
+		npc rolled = self_test_creature(guard_ucid, field_map.id, post.x - away_west, post.y);
 		rolled.spawn_x = post.x;
 		rolled.spawn_y = post.y;
 		rolled.is_aggressive = true;
@@ -11355,7 +11458,7 @@ namespace hb::server
 		sim.wake_creature(guard, now, scripts::wake_cause::struck);
 		guard.next_decision_time = now;
 		guard.next_step_time = now;
-		add_blocker(post_blocker_guid, post);
+		add_blocker(post_blocker_ucid, post);
 		client_session& walker =
 			sim.self_test_enter_player(walker_id, walker_character, field_map, post.x + field_half, post.y);
 
@@ -11471,7 +11574,7 @@ namespace hb::server
 		const bool settled_in_place = guard.post == npc::post_stand::beside && guard.entity.tile_x() == post.x - 1 &&
 		                              guard.entity.tile_y() == post.y && searches() == searches_beside;
 		check(settled_in_place, "posted: already beside its held post, it settles there with no step and no search");
-		sim.remove_npc(post_blocker_guid);
+		sim.remove_npc(post_blocker_ucid);
 		const bool waited_for_the_try = stands_until_retry();
 		sim.self_test_tick(now, tick_seconds);
 		sim.self_test_tick(now, tick_seconds);
@@ -11484,11 +11587,11 @@ namespace hb::server
 		// 5. NO FREE TILE BESIDE THE POST EITHER: it walks as near as it can and stands there, which counts as
 		// back; a tile beside the post freed, the next try moves it there; the post freed, the one after takes it.
 		stand_guard(post.x - away_west, post.y);
-		add_blocker(post_blocker_guid, post);
+		add_blocker(post_blocker_ucid, post);
 		for (int index = 0; index < static_cast<int>(game::direction_count); ++index)
 		{
 			const game::tile_delta step = game::direction_delta(static_cast<game::direction>(index));
-			add_blocker(ring_blocker_guid + static_cast<std::uint32_t>(index), {post.x + step.dx, post.y + step.dy});
+			add_blocker(ring_blocker_ucid + static_cast<std::uint32_t>(index), {post.x + step.dx, post.y + step.dy});
 		}
 		const bool settled_outside = settle();
 		check(settled_outside && from_post() == 2 && leash_return_done(guard),
@@ -11499,7 +11602,7 @@ namespace hb::server
 		sim.self_test_tick(now, tick_seconds);
 		check(stood_outside && from_post() == 2 && guard.post == npc::post_stand::beside,
 		      "posted: a try that finds the post and every tile beside it taken leaves it standing");
-		sim.remove_npc(ring_blocker_guid + static_cast<std::uint32_t>(game::direction::west));
+		sim.remove_npc(ring_blocker_ucid + static_cast<std::uint32_t>(game::direction::west));
 		const bool waited_outside = stands_until_retry();
 		for (int ticks = 0; ticks < settle_tick_limit && from_post() != 1; ++ticks)
 		{
@@ -11508,7 +11611,7 @@ namespace hb::server
 		const bool moved_beside = settle() && from_post() == 1;
 		check(waited_outside && moved_beside,
 		      "posted: a tile beside its held post freed, its next try moves it there");
-		sim.remove_npc(post_blocker_guid);
+		sim.remove_npc(post_blocker_ucid);
 		const bool waited_beside = stands_until_retry();
 		for (int ticks = 0; ticks < settle_tick_limit && guard.post != npc::post_stand::none; ++ticks)
 		{
@@ -11543,6 +11646,7 @@ namespace hb::server
 		                                      std::string{});
 		// HB-0898: whole items mint uiids, so a test that seeds nothing still mints them, far from any row id
 		static_cast<void>(sim->m_item_ids.uiids.seed(item_id_sequences::self_test_uiid_offset));
+		sim->m_self_test_units_settle_at_once = true; // HB-0845: no worker runs the settle barriers here
 	}
 
 	world_runtime::self_test_rig::~self_test_rig() = default;
@@ -12573,7 +12677,7 @@ namespace hb::server
 		constexpr int field_half = 4;
 		constexpr std::uint32_t player_id = 31;
 		constexpr std::int64_t player_character = 71;
-		constexpr std::uint32_t creature_guid = creature_guid_base + 1;
+		constexpr std::uint32_t creature_ucid = creature_ucid_base + 1;
 		constexpr double now = 1000.0;
 		constexpr int flat_damage = 10;
 		constexpr double tripled = 3.0;
@@ -12594,7 +12698,7 @@ namespace hb::server
 			return check.ok();
 		}
 		const game::tile_coord centre = found_field->centre;
-		npc striker = self_test_creature(creature_guid, found_field->identity.id, centre.x, centre.y);
+		npc striker = self_test_creature(creature_ucid, found_field->identity.id, centre.x, centre.y);
 		striker.damage_min = flat_damage;
 		striker.damage_max = flat_damage;
 		sim.m_clients.reserve(1); // the session is held by reference below
@@ -12691,8 +12795,8 @@ namespace hb::server
 			creature_template tier;
 			tier.experience_min = award_experience;
 			tier.experience_max = award_experience;
-			npc plain = self_test_creature(creature_guid + 1, found_field->identity.id, centre.x, centre.y);
-			npc modified = self_test_creature(creature_guid + 2, found_field->identity.id, centre.x, centre.y);
+			npc plain = self_test_creature(creature_ucid + 1, found_field->identity.id, centre.x, centre.y);
+			npc modified = self_test_creature(creature_ucid + 2, found_field->identity.id, centre.x, centre.y);
 			modified.modifier = scripts::entity_modifier_id::berserk;
 			check(sim.creature_experience_award(plain, tier) == static_cast<std::uint64_t>(award_experience) &&
 			          sim.creature_experience_award(modified, tier) ==
@@ -13020,9 +13124,10 @@ namespace hb::server
 		namespace net = hb::shared::net;
 		hb::shared::util::self_test_checks check;
 
-		// 1. THE WIRE: the id, ten i32 in the contract's order (HB-0770 took the two defense fields), then the u8
-		// INT-lift flag (HB-0568), then (HB-0775) the i32 AGI bow bonus and the u8 full swing slowest percent.
-		constexpr std::size_t rules_field_count = 10;
+		// 1. THE WIRE: the id, nine i32 in the contract's order (HB-0770 took the two defense fields, HB-0565 the
+		// buy-back markup), then the u8 INT-lift flag (HB-0568), then (HB-0775) the i32 AGI bow bonus and the u8 full
+		// swing slowest percent.
+		constexpr std::size_t rules_field_count = 9;
 		constexpr std::size_t rules_flag_offset = net::message_id_size + rules_field_count * sizeof(std::int32_t);
 		constexpr std::size_t rules_agi_offset = rules_flag_offset + sizeof(std::uint8_t);
 		// HB-0840 appends the u16 attack_swing_floor_ms
@@ -13044,9 +13149,8 @@ namespace hb::server
 		sample.hand_damage_floor = 5;
 		sample.hand_str_per_damage_side = 6;
 		sample.str_damage_ppm_per_point = 7;
-		sample.shop_buyback_markup_per_mille = 8;
-		sample.shop_repair_rate_per_mille = 9;
-		sample.ranged_max_range_tiles = 10;
+		sample.shop_repair_rate_per_mille = 8;
+		sample.ranged_max_range_tiles = 9;
 		sample.spell_int_requirement_ignored = rules_flag_sample;
 		sample.agi_damage_bonus_per_mille = rules_agi_sample;
 		sample.full_swing_slowest_pct = rules_slowest_sample;
@@ -13067,9 +13171,9 @@ namespace hb::server
 		                  packed.payload[rules_poison_offset] == rules_poison_sample;
 		check(fields_in_order && packed.payload[0] == rules_id_low && packed.payload[1] == 0 &&
 		          read_back.has_value() && *read_back == sample,
-		      "world_rules: id 0x00F8, ten little-endian i32 in the contract's order, the u8 INT-lift flag, then the "
+		      "world_rules: id 0x00F8, nine little-endian i32 in the contract's order, the u8 INT-lift flag, then the "
 		      "i32 AGI bow bonus and the u8 full swing slowest percent (HB-0775), then the u16 swing floor and the u32 "
-		      "poison tick (HB-0840), 54 bytes, round trip");
+		      "poison tick (HB-0840), 50 bytes, round trip");
 
 		constexpr int field_half = 4;
 		constexpr int player_offset = 2;
@@ -13147,7 +13251,6 @@ namespace hb::server
 		check(seeded_rules.stat_cap_per == seeded.combat.stat_cap_per && seeded_rules.stat_total_max == derived_total &&
 		          seeded_rules.attack_swing_ms == seeded.combat.attack_swing_ms &&
 		          seeded_rules.str_damage_ppm_per_point == seeded_str_ppm &&
-		          seeded_rules.shop_buyback_markup_per_mille == game::shop_rates::default_buyback_markup_per_mille &&
 		          seeded_rules.ranged_max_range_tiles == seeded.combat.ranged.max_range_tiles,
 		      "config push: the seeded rules, per-mille fractions, the STR damage per point in ppm, the derived stat total and the bow's reach");
 
@@ -13264,11 +13367,11 @@ namespace hb::server
 		      "config push: a new day length keeps the time of day and pushes world_clock at once");
 
 		// 9. SHOP RATES: the rules carry them, an open shop is closed, and the server prices with them.
-		constexpr std::uint32_t shop_npc_guid = 99;
+		constexpr std::uint32_t shop_npc_ucid = 99;
 		constexpr std::int32_t steeper_repair = 800;
 		constexpr int repaired_value = 100;
 		constexpr int steeper_price = 80; // a broken 100-gold item at 0.8
-		first.talk_npc_guid = shop_npc_guid;
+		first.talk_npc_ucid = shop_npc_ucid;
 		first.shop_id = 1;
 		tuned.shop.repair_rate_per_mille = steeper_repair;
 		mark = since(first);
@@ -13278,7 +13381,7 @@ namespace hb::server
 		const net::message* shop_rules = last_of(after_shop, net::message_id::world_rules);
 		const std::optional<net::world_rules> shop_pushed =
 			shop_rules != nullptr ? net::world_rules::deserialize(*shop_rules) : std::nullopt;
-		check(first.shop_id == 0 && first.talk_npc_guid == 0 && shop_ids.size() == 2 &&
+		check(first.shop_id == 0 && first.talk_npc_ucid == 0 && shop_ids.size() == 2 &&
 		          shop_ids[0] == net::message_id::world_rules && shop_ids[1] == net::message_id::npc_interact_end &&
 		          shop_pushed.has_value() && shop_pushed->shop_repair_rate_per_mille == steeper_repair &&
 		          game::shop_repair_cost(0, 1, repaired_value, sim.m_shop_rates) == steeper_price,
@@ -13563,7 +13666,7 @@ namespace hb::server
 		constexpr int short_stack = 40;
 		constexpr int stack_room = potion_stack - short_stack;
 		constexpr int gold_gain = 5000;
-		constexpr int unheld_item_id = 999'999; // a stacking item the bag holds none of
+		constexpr int unheld_item_id = self_test_ids::main_unheld_item_id; // a stacking item the bag holds none of
 		item_definition unheld_stack = potion;
 		unheld_stack.id = unheld_item_id;
 		set_limit(limit);
@@ -13879,8 +13982,8 @@ namespace hb::server
 		constexpr int field_half = 2;
 		constexpr std::uint32_t player_id = 43;
 		constexpr std::int64_t player_character = 83;
-		constexpr std::uint64_t first_guid = 7001;
-		constexpr std::uint64_t second_guid = 7002;
+		constexpr std::uint64_t first_row_id = 7001;
+		constexpr std::uint64_t second_row_id = 7002;
 		constexpr std::uint16_t start_durability = 100;
 		constexpr int wear_amount = 3;
 		constexpr std::size_t message_id_offset = 0;
@@ -13927,7 +14030,7 @@ namespace hb::server
 		client_session& player = sim.self_test_enter_player(player_id, player_character, found_field->identity,
 		                                                    found_field->centre.x, found_field->centre.y);
 		player.inventory.clear();
-		for (const std::uint64_t row_id : {first_guid, second_guid})
+		for (const std::uint64_t row_id : {first_row_id, second_row_id})
 		{
 			net::inventory_item row;
 			row.id = row_id;
@@ -13966,9 +14069,9 @@ namespace hb::server
 		// 3. COALESCING: two wears of one item and one of another in a tick give ONE message, last value per row id,
 		// and no full snapshot.
 		mark = player.conn.queued_bytes().size();
-		sim.wear_item(player, *sim.find_inventory_item(player, first_guid), wear_amount);
-		sim.wear_item(player, *sim.find_inventory_item(player, first_guid), wear_amount);
-		sim.wear_item(player, *sim.find_inventory_item(player, second_guid), wear_amount);
+		sim.wear_item(player, *sim.find_inventory_item(player, first_row_id), wear_amount);
+		sim.wear_item(player, *sim.find_inventory_item(player, first_row_id), wear_amount);
+		sim.wear_item(player, *sim.find_inventory_item(player, second_row_id), wear_amount);
 		const sent_since before_flush = drain(mark);
 		sim.flush_durability_sends();
 		const sent_since worn = drain(mark);
@@ -13978,7 +14081,7 @@ namespace hb::server
 		{
 			for (const net::item_durability_entry& entry : worn.updates[0].items)
 			{
-				(entry.row_id == first_guid ? first_seen : second_seen) = entry.current_durability;
+				(entry.row_id == first_row_id ? first_seen : second_seen) = entry.current_durability;
 			}
 		}
 		check(before_flush.updates.empty() && worn.updates.size() == 1 && worn.updates[0].items.size() == 2 &&
@@ -13991,11 +14094,11 @@ namespace hb::server
 
 		// 4. A BREAK stays a full snapshot and leaves nothing pending for the update.
 		mark = player.conn.queued_bytes().size();
-		sim.wear_item(player, *sim.find_inventory_item(player, second_guid), start_durability);
+		sim.wear_item(player, *sim.find_inventory_item(player, second_row_id), start_durability);
 		sim.flush_durability_sends();
 		const sent_since broke = drain(mark);
 		check(broke.snapshots >= 1 && broke.updates.empty() &&
-		          sim.find_inventory_item(player, second_guid)->current_durability == 0,
+		          sim.find_inventory_item(player, second_row_id)->current_durability == 0,
 		      "durability update: an item worn to 0 sends a full snapshot and no durability update");
 		return check.ok();
 	}
@@ -14422,7 +14525,7 @@ namespace hb::server
 
 		constexpr std::uint32_t player_id = 72;
 		constexpr std::int64_t player_character = 172;
-		constexpr std::uint32_t keeper_guid = creature_guid_base + 72;
+		constexpr std::uint32_t keeper_ucid = creature_ucid_base + 72;
 		constexpr std::uint64_t never_owned_row_id = 0x7FFFFFFF;
 		constexpr std::uint64_t coin_row_id = 0x7FFFFFF0;
 		constexpr double now = 10.0;
@@ -14502,7 +14605,7 @@ namespace hb::server
 			}
 			return std::nullopt;
 		};
-		const net::shop_sell_request unknown_item{.npc_guid = keeper_guid, .row_id = never_owned_row_id, .quantity = 1};
+		const net::shop_sell_request unknown_item{.npc_ucid = keeper_ucid, .row_id = never_owned_row_id, .quantity = 1};
 
 		// 1. NO SHOP OPEN: the client's stale window with that keeper is closed, and nothing else is said.
 		std::size_t from = player.conn.queued_bytes().size();
@@ -14512,13 +14615,13 @@ namespace hb::server
 			stale.size() == 1 && net::peek_message_id(stale[0]) == net::message_id::npc_interact_end
 				? net::npc_interact_end::deserialize(stale[0])
 				: std::nullopt;
-		check(closed.has_value() && closed->npc_guid == keeper_guid,
+		check(closed.has_value() && closed->npc_ucid == keeper_ucid,
 		      "shop sell: a sale with no shop open closes the client's stale shop window with that keeper");
 
 		// The shop opened with a keeper beside the player.
-		npc keeper = self_test_creature(keeper_guid, shop_map->id, keeper_tile.x, keeper_tile.y);
+		npc keeper = self_test_creature(keeper_ucid, shop_map->id, keeper_tile.x, keeper_tile.y);
 		static_cast<void>(sim.add_npc(std::move(keeper), now));
-		player.talk_npc_guid = keeper_guid;
+		player.talk_npc_ucid = keeper_ucid;
 		player.shop_id = static_cast<std::uint32_t>(shop_id);
 
 		// 2. AN ITEM NOT IN THE BAG is answered item_gone.
@@ -14535,7 +14638,7 @@ namespace hb::server
 		coin.location = static_cast<std::uint8_t>(location_inventory);
 		player.inventory.push_back(coin);
 		from = player.conn.queued_bytes().size();
-		sim.handle_shop_sell(player, net::shop_sell_request{.npc_guid = keeper_guid, .row_id = coin_row_id, .quantity = 1});
+		sim.handle_shop_sell(player, net::shop_sell_request{.npc_ucid = keeper_ucid, .row_id = coin_row_id, .quantity = 1});
 		check(notice_in(sent_since(from)) == net::notice_code::not_sellable &&
 		          sim.find_inventory_item(player, coin_row_id) != player.inventory.end(),
 		      "shop sell: currency is refused with not_sellable and kept");
@@ -14543,7 +14646,7 @@ namespace hb::server
 		// 4. A DEAD SELLER gets nothing: the death screen is the answer.
 		player.dead = true;
 		from = player.conn.queued_bytes().size();
-		sim.handle_shop_sell(player, net::shop_sell_request{.npc_guid = keeper_guid, .row_id = coin_row_id, .quantity = 1});
+		sim.handle_shop_sell(player, net::shop_sell_request{.npc_ucid = keeper_ucid, .row_id = coin_row_id, .quantity = 1});
 		player.dead = false;
 		check(sent_since(from).empty() && sim.find_inventory_item(player, coin_row_id) != player.inventory.end(),
 		      "shop sell: a dead seller is refused without a notice and keeps the item");
@@ -14680,13 +14783,13 @@ namespace hb::server
 			sim.m_now_seconds = now;
 			sim.respawn_creatures(now);
 		};
-		// The spawn's newest live creature at or past `from_guid`, or nullptr.
-		const auto newest_since = [&sim, &spawn](std::uint32_t from_guid) -> npc*
+		// The spawn's newest live creature at or past `from_ucid`, or nullptr.
+		const auto newest_since = [&sim, &spawn](std::uint32_t from_ucid) -> npc*
 		{
 			npc* found = nullptr;
-			for (std::uint32_t guid = from_guid; guid < sim.m_next_creature_guid; ++guid)
+			for (std::uint32_t ucid = from_ucid; ucid < sim.m_next_creature_ucid; ++ucid)
 			{
-				npc* candidate = sim.find_npc(guid);
+				npc* candidate = sim.find_npc(ucid);
 				if (candidate != nullptr && candidate->spawn_id == spawn.id && !candidate->dead)
 				{
 					found = candidate;
@@ -14697,7 +14800,7 @@ namespace hb::server
 		// Kills one live creature of the spawn; false when it has none.
 		const auto kill_one = [&sim, &newest_since](double now)
 		{
-			npc* victim = newest_since(creature_guid_base);
+			npc* victim = newest_since(creature_ucid_base);
 			if (victim == nullptr)
 			{
 				return false;
@@ -14738,7 +14841,7 @@ namespace hb::server
 
 		// 1. A DEATH ON A PLAYER'S MAP RESPAWNS, FAR FROM THE PLAYER, AND THE NEWCOMER IS ACTIVE FOR ITS WINDOW.
 		check(kill_one(start), "map respawn: a creature of the spawn dies");
-		const std::uint32_t before_respawn = sim.m_next_creature_guid;
+		const std::uint32_t before_respawn = sim.m_next_creature_ucid;
 		const double born = run_out_countdown(start);
 		npc* fresh = newest_since(before_respawn);
 		check(alive() == spawn.spawn_limit && fresh != nullptr,
@@ -14782,13 +14885,13 @@ namespace hb::server
 		// 5. THE BOOT WINDOW: EVERY CREATURE PLACED AT BOOT SIMULATES, EVERY MAP RESPAWNS, AND BOTH STOP WHEN IT CLOSES.
 		// One live creature of the spawn, put to sleep as a boot places them all (case 3's visit woke its neighbours).
 		std::uint32_t boot_placed_id = 0;
-		for (std::uint32_t guid = creature_guid_base; guid < sim.m_next_creature_guid && boot_placed_id == 0; ++guid)
+		for (std::uint32_t ucid = creature_ucid_base; ucid < sim.m_next_creature_ucid && boot_placed_id == 0; ++ucid)
 		{
-			npc* candidate = sim.find_npc(guid);
+			npc* candidate = sim.find_npc(ucid);
 			if (candidate != nullptr && candidate->spawn_id == spawn.id && !candidate->dead)
 			{
 				sim.m_activity.put_to_sleep(*candidate);
-				boot_placed_id = guid;
+				boot_placed_id = ucid;
 			}
 		}
 		std::size_t live_before_boot = 0;
@@ -14817,7 +14920,7 @@ namespace hb::server
 		          sim.map_respawns(spawn.map_id, false, window_end - short_of) &&
 		          !sim.map_respawns(spawn.map_id, false, window_end),
 		      "map respawn: the boot window opens a map until its round's end and no longer");
-		const std::uint32_t before_boot = sim.m_next_creature_guid;
+		const std::uint32_t before_boot = sim.m_next_creature_ucid;
 		const double boot_born = run_out_countdown(map_start);
 		npc* boot_fresh = newest_since(before_boot);
 		check(boot_born < window_end && alive() == spawn.spawn_limit && boot_fresh != nullptr,
@@ -15001,13 +15104,13 @@ namespace hb::server
 		{
 			return std::find(kinds.begin(), kinds.end(), creature_id) != kinds.end();
 		};
-		// The random spawns placed since `from_guid`.
-		const auto placed_since = [&sim](std::uint32_t from_guid)
+		// The random spawns placed since `from_ucid`.
+		const auto placed_since = [&sim](std::uint32_t from_ucid)
 		{
 			std::vector<npc*> placed;
-			for (std::uint32_t guid = from_guid; guid < sim.m_next_creature_guid; ++guid)
+			for (std::uint32_t ucid = from_ucid; ucid < sim.m_next_creature_ucid; ++ucid)
 			{
-				npc* body = sim.find_npc(guid);
+				npc* body = sim.find_npc(ucid);
 				if (body != nullptr && body->random_spawn && !body->dead)
 				{
 					placed.push_back(body);
@@ -15037,7 +15140,7 @@ namespace hb::server
 
 		// 2. A TOWN SPAWNS SINGLES: no followers, no spawner, no row.
 		bool singles = true;
-		const std::uint32_t before_town = sim.m_next_creature_guid;
+		const std::uint32_t before_town = sim.m_next_creature_ucid;
 		for (int round = 0; round < town_singles; ++round)
 		{
 			singles = singles && sim.spawn_random_group(town, *map, start).size() == 1;
@@ -15093,7 +15196,7 @@ namespace hb::server
 		client_session& player =
 			sim.self_test_enter_player(player_id, player_character, field, map->width / 2, map->height / 2);
 		const random_spawn_rule wary = rule_of(roomy_limit, follower_least, follower_most, keep_away_tiles);
-		const std::uint32_t before_wary = sim.m_next_creature_guid;
+		const std::uint32_t before_wary = sim.m_next_creature_ucid;
 		for (int round = 0; round < group_rounds; ++round)
 		{
 			static_cast<void>(sim.spawn_random_group(wary, *map, start));
@@ -15165,7 +15268,7 @@ namespace hb::server
 		// The field map's boot round opens at boot_at (HB-0647: each map's window runs from its own round's start).
 		sim.m_boot_map_start_seconds[field.id] = boot_at;
 		sim.m_boot_spawn_window_end_seconds = window_end;
-		const std::uint32_t before_boot = sim.m_next_creature_guid;
+		const std::uint32_t before_boot = sim.m_next_creature_ucid;
 		const double boot_born = run_out_countdown(boot_at);
 		// Only this map's bodies are the group asked about.
 		std::vector<npc*> boot_group = placed_since(before_boot);
@@ -15181,7 +15284,7 @@ namespace hb::server
 		player.entered = true;
 		sim.sync_tile(player);
 		const double visit_at = window_end + long_wait;
-		const std::uint32_t before_visit = sim.m_next_creature_guid;
+		const std::uint32_t before_visit = sim.m_next_creature_ucid;
 		const double visit_born = run_out_countdown(visit_at);
 		const std::vector<npc*> visit_group = placed_since(before_visit);
 		check(visit_group.size() == static_cast<std::size_t>(one_follower + 1) &&
@@ -15197,7 +15300,7 @@ namespace hb::server
 		hb::shared::util::self_test_checks check;
 
 		// A slime, as seeded: sight 4 (the floor), chase 8, wander 3, one tile per 2.1 s.
-		constexpr std::uint32_t slime_guid = creature_guid_base + 1;
+		constexpr std::uint32_t slime_ucid = creature_ucid_base + 1;
 		constexpr std::uint32_t kiter_id = 13;
 		constexpr std::int64_t kiter_character = 45;
 		constexpr int slime_sight = 4;
@@ -15235,7 +15338,7 @@ namespace hb::server
 
 		const auto place_slime = [&](bool random_spawn, int chase, game::tile_coord at) -> npc&
 		{
-			npc rolled = self_test_creature(slime_guid, field_map.id, at.x, at.y);
+			npc rolled = self_test_creature(slime_ucid, field_map.id, at.x, at.y);
 			rolled.random_spawn = random_spawn;
 			rolled.spawn_x = at.x;
 			rolled.spawn_y = at.y;
@@ -15323,7 +15426,7 @@ namespace hb::server
 		roamer.next_decision_time = now;
 		sim.self_test_tick(now, tick_seconds);
 		check(roamer.target_id == kiter.entity.id(), "random tether: it may take a target again at once");
-		sim.remove_npc(slime_guid);
+		sim.remove_npc(slime_ucid);
 
 		// 3. chase_distance -1 IS NO TETHER: a target across the whole field is never dropped for distance.
 		npc& unbound = place_slime(true, creature_template::chase_unlimited, field_west);
@@ -15337,7 +15440,7 @@ namespace hb::server
 			kept = kept && unbound.target_id == kiter.entity.id();
 		}
 		check(kept, "random tether: with chase_distance -1 a random spawn never drops its target for distance");
-		sim.remove_npc(slime_guid);
+		sim.remove_npc(slime_ucid);
 
 		// 4. A FIXED SPAWN IS UNCHANGED: leashed from its point of contact, pulled home, back in its wander range.
 		npc& guard = place_slime(false, slime_chase, birth);
@@ -15346,7 +15449,7 @@ namespace hb::server
 		          fixed_kite.ended <= slime_wander && guard.spawn_x == birth.x && guard.spawn_y == birth.y,
 		      "random tether: a fixed spawn still breaks off one step past chase_distance from its contact point and "
 		      "goes back to its spawn tile");
-		sim.remove_npc(slime_guid);
+		sim.remove_npc(slime_ucid);
 		return check.ok();
 	}
 
@@ -15428,7 +15531,7 @@ namespace hb::server
 		// 3. TROLL AND WYVERN BEATS against 1999's projected means: wander 1.0 / 0.9 s, chase about 0.91 / 0.9 s.
 		const auto beats = [&](int delay_ms, npc::ai_state state, int samples_per_jitter)
 		{
-			npc sample = self_test_creature(creature_guid_base + 1, field_map.id, centre.x, centre.y);
+			npc sample = self_test_creature(creature_ucid_base + 1, field_map.id, centre.x, centre.y);
 			sample.move_delay_ms = delay_ms;
 			sample.state = state;
 			std::vector<double> rolled;
@@ -15481,7 +15584,7 @@ namespace hb::server
 		creature_template troll_row;
 		troll_row.move_delay_ms = troll_delay_ms;
 		troll_row.attack_delay_ms = troll_delay_ms;
-		npc troll = self_test_creature(creature_guid_base + 2, field_map.id, centre.x, centre.y);
+		npc troll = self_test_creature(creature_ucid_base + 2, field_map.id, centre.x, centre.y);
 		apply_creature_template(troll, troll_row, 0);
 		const double walk_unset = walk_of(troll);
 		troll_row.walk_ms = static_cast<int>(troll_walk_seconds * units::milliseconds_per_second);
@@ -15500,14 +15603,14 @@ namespace hb::server
 		creature_template wyvern_row;
 		wyvern_row.move_delay_ms = wyvern_delay_ms;
 		wyvern_row.walk_ms = static_cast<int>(wyvern_walk_seconds * units::milliseconds_per_second);
-		npc wyvern = self_test_creature(creature_guid_base + 3, field_map.id, centre.x, centre.y);
+		npc wyvern = self_test_creature(creature_ucid_base + 3, field_map.id, centre.x, centre.y);
 		apply_creature_template(wyvern, wyvern_row, 0);
 		sim.pace_step(wyvern);
 		constexpr int long_walk_ms = 1000; // longer than any 0.9 s beat
 		creature_template long_row;
 		long_row.move_delay_ms = wyvern_delay_ms;
 		long_row.walk_ms = long_walk_ms;
-		npc strider = self_test_creature(creature_guid_base + 4, field_map.id, centre.x, centre.y);
+		npc strider = self_test_creature(creature_ucid_base + 4, field_map.id, centre.x, centre.y);
 		apply_creature_template(strider, long_row, 0);
 		sim.pace_step(strider);
 		check(std::abs(wyvern.step_interval - wyvern_walk_seconds) < tolerance &&
@@ -15519,7 +15622,7 @@ namespace hb::server
 
 		// 5. ONE ACTION PER BEAT: a troll walks to a player and swings; the player steps back and it follows. No
 		// two actions - steps or swings - ever fall inside one beat.
-		constexpr std::uint32_t troll_guid = creature_guid_base + 5;
+		constexpr std::uint32_t troll_ucid = creature_ucid_base + 5;
 		constexpr std::uint32_t quarry_id = 14;
 		constexpr std::int64_t quarry_character = 46;
 		constexpr int start_gap = 3;
@@ -15532,7 +15635,7 @@ namespace hb::server
 			sim.self_test_enter_player(quarry_id, quarry_character, field_map, centre.x + start_gap, centre.y);
 		quarry.max_hp = sturdy_hp;
 		quarry.current_hp = sturdy_hp;
-		npc hunter_row = self_test_creature(troll_guid, field_map.id, centre.x, centre.y);
+		npc hunter_row = self_test_creature(troll_ucid, field_map.id, centre.x, centre.y);
 		troll_row.walk_ms = static_cast<int>(troll_walk_seconds * units::milliseconds_per_second);
 		apply_creature_template(hunter_row, troll_row, 0);
 		hunter_row.spawn_x = centre.x;
@@ -15598,13 +15701,13 @@ namespace hb::server
 		check(count_of(action_kind::step) >= start_gap && count_of(action_kind::swing) >= start_gap &&
 		          step_after_swing && swing_after_step && shortest_gap >= one_tick_beat - tolerance,
 		      "cadence: one action per beat - a step pushes the swing to the next beat and a swing the step");
-		sim.remove_npc(troll_guid);
+		sim.remove_npc(troll_ucid);
 
 		// 6. NO STOP BETWEEN STEPS DUE WITHIN A TICK: a creature whose glide fills its beat keeps its walk going
 		// down a path; one that rests on the tile stops between steps.
-		const auto walk_path = [&](const creature_template& row, std::uint32_t guid)
+		const auto walk_path = [&](const creature_template& row, std::uint32_t ucid)
 		{
-			npc walker_row = self_test_creature(guid, field_map.id, centre.x, centre.y);
+			npc walker_row = self_test_creature(ucid, field_map.id, centre.x, centre.y);
 			apply_creature_template(walker_row, row, 0);
 			walker_row.spawn_x = centre.x;
 			walker_row.spawn_y = centre.y;
@@ -15626,12 +15729,12 @@ namespace hb::server
 				stopped_mid_path = stopped_mid_path || (streaming_before && !walker.moving_streamed &&
 				                                        walker.path_index < walker.path.size());
 			}
-			sim.remove_npc(guid);
+			sim.remove_npc(ucid);
 			return stopped_mid_path;
 		};
 		long_row.walk_ms = long_walk_ms;
-		const bool strider_stopped = walk_path(long_row, creature_guid_base + 6);
-		const bool troll_stopped = walk_path(troll_row, creature_guid_base + 7);
+		const bool strider_stopped = walk_path(long_row, creature_ucid_base + 6);
+		const bool troll_stopped = walk_path(troll_row, creature_ucid_base + 7);
 		check(!strider_stopped && troll_stopped,
 		      "cadence: a step due within a tick sends no stop between steps; a 0.42 s rest on the tile still does");
 		return check.ok();
@@ -15660,19 +15763,138 @@ namespace hb::server
 			return check.ok();
 		}
 		world_runtime& sim = *rig.sim;
-		sim.m_clients.reserve(1);
-		static_cast<void>(sim.self_test_enter_player(player_id, player_character, loaded.front(), 0, 0));
+		constexpr std::size_t session_room = 3; // references into m_clients must survive every push below
+		sim.m_clients.reserve(session_room);
+		client_session& online = sim.self_test_enter_player(player_id, player_character, loaded.front(), 0, 0);
+		online.account_id = player_account;
+		online.name = "dupehero";
 
 		net::preload_request request;
 		request.ticket = "dup1";
 		request.account_id = static_cast<std::uint64_t>(player_account);
 		request.character_id = static_cast<std::uint64_t>(player_character);
 		request.character_name = "dupehero";
-		stored_character read;
-		read.status = stored_character_status::loaded;
-		const net::preload_response response = sim.handle_preload(request, now, std::move(read));
-		check(response.result == net::preload_result::already_in_game && response.ticket == request.ticket,
-		      "preload: a character still in the world on another session is refused as already_in_game");
+		const auto preload_of = [&sim](const net::preload_request& asked)
+		{
+			stored_character read;
+			read.status = stored_character_status::loaded;
+			return sim.handle_preload(asked, now, std::move(read));
+		};
+		const net::preload_response response = preload_of(request);
+		check(response.result == net::preload_result::already_in_game && response.ticket == request.ticket &&
+		          response.in_use_character == online.name,
+		      "preload: a character still in the world on another session is refused as already_in_game, named");
+
+		// HB-0900: one character per account
+		constexpr std::int64_t sibling_character = 174;
+		net::preload_request sibling = request;
+		sibling.ticket = "dup2";
+		sibling.character_id = static_cast<std::uint64_t>(sibling_character);
+		sibling.character_name = "dupesibling";
+		const net::preload_response sibling_answer = preload_of(sibling);
+		check(sibling_answer.result == net::preload_result::already_in_game &&
+		          sibling_answer.in_use_character == online.name,
+		      "preload: ANOTHER character of an account in the world is refused, naming the one in the world");
+		net::preload_request stranger = sibling;
+		stranger.ticket = "dup3";
+		stranger.account_id = static_cast<std::uint64_t>(player_account + 1);
+		check(preload_of(stranger).result != net::preload_result::already_in_game,
+		      "preload: another account's character is not held back by this account's session");
+
+		// a forced entry: the account's session is marked, an unclaimed ticket of the account dropped, others kept
+		constexpr std::uint32_t bystander_id = 74;
+		constexpr std::int64_t bystander_character = 175;
+		client_session& bystander =
+			sim.self_test_enter_player(bystander_id, bystander_character, loaded.front(), 1, 0);
+		bystander.account_id = player_account + 2;
+		pending_entry waiting;
+		waiting.ticket = "dup4";
+		waiting.account_id = player_account;
+		waiting.character_id = sibling_character;
+		waiting.character_name = sibling.character_name;
+		waiting.deadline_seconds = now + net::preload_claim_timeout_seconds;
+		sim.m_pending.reserve(std::move(waiting));
+		check(sim.force_logout_account(player_account) == 1 && online.forced_logout && !bystander.forced_logout &&
+		          !sim.m_pending.has_account(player_account),
+		      "forced logout: only the account's session is marked, and its unclaimed reservation is dropped");
+		check(sim.force_logout_account(0) == 0 && !bystander.forced_logout,
+		      "forced logout: account 0 (a session not yet entered) matches nobody");
+
+		// the hold: released once the account is gone, waiting before its deadline, refused after it
+		constexpr double deadline = now + force_logout_wait_seconds;
+		constexpr double before_deadline = deadline - 1.0;
+		constexpr double after_deadline = deadline + 1.0;
+		check(next_held_preload_step(false, before_deadline, deadline) == held_preload_step::release &&
+		          next_held_preload_step(false, after_deadline, deadline) == held_preload_step::release &&
+		          next_held_preload_step(true, before_deadline, deadline) == held_preload_step::wait &&
+		          next_held_preload_step(true, after_deadline, deadline) == held_preload_step::expire,
+		      "forced logout: a held preload is released once the account left, waits before its deadline, expires after");
+
+		// the forced path end to end on a test link: kicked only after its own checks, held, expired, released
+		online.forced_logout = false;
+		constexpr std::uint64_t test_link = 9900;
+		sim.m_peers.push_back(peer_session{net::connection(net::tcp_socket{})});
+		sim.m_peers.back().verified = true;
+		sim.m_peers.back().link_id = test_link;
+		const net::connection& link = sim.m_peers.back().conn;
+		const auto answered = [&link](std::size_t from) -> std::optional<net::preload_response>
+		{
+			const std::vector<std::uint8_t>& bytes = link.queued_bytes();
+			if (bytes.size() <= from + net::frame_header_size)
+			{
+				return std::nullopt;
+			}
+			net::message one;
+			one.payload.assign(bytes.begin() + static_cast<std::ptrdiff_t>(from + net::frame_header_size), bytes.end());
+			return net::preload_response::deserialize(one);
+		};
+		const auto answer_forced = [&sim](const net::preload_request& asked, stored_character_status status)
+		{
+			stored_character read;
+			read.status = status;
+			sim.m_deferred_preloads.insert(asked.ticket);
+			sim.answer_preload(test_link, asked, sim.m_write_serial, 0, std::move(read));
+		};
+		net::preload_request forced = sibling;
+		forced.force_logout = true;
+
+		forced.ticket = "force1";
+		const std::size_t mark_failed = link.queued_bytes().size();
+		answer_forced(forced, stored_character_status::not_found);
+		const std::optional<net::preload_response> failed_answer = answered(mark_failed);
+		check(failed_answer.has_value() && failed_answer->result == net::preload_result::character_not_found &&
+		          !online.forced_logout && sim.m_held_preloads.empty(),
+		      "forced logout: an entry failing its own checks is refused and kicks nobody");
+
+		forced.ticket = "force2";
+		const std::size_t mark_held = link.queued_bytes().size();
+		answer_forced(forced, stored_character_status::loaded);
+		const bool held_once = sim.m_held_preloads.size() == 1 && !sim.m_held_preloads.front().request.force_logout &&
+		                       sim.m_held_preloads.front().request.ticket == forced.ticket;
+		check(online.forced_logout && held_once && link.queued_bytes().size() == mark_held &&
+		          !sim.m_deferred_preloads.contains(forced.ticket),
+		      "forced logout: an entry passing its checks kicks the session and is held unanswered, its re-read plain");
+
+		const double held_deadline = sim.m_held_preloads.empty() ? 0.0 : sim.m_held_preloads.front().deadline_seconds;
+		sim.service_held_preloads(held_deadline - 1.0);
+		check(sim.m_held_preloads.size() == 1 && link.queued_bytes().size() == mark_held,
+		      "forced logout: the hold waits while the kicked session is still in the world");
+		sim.service_held_preloads(held_deadline + 1.0);
+		const std::optional<net::preload_response> expired = answered(mark_held);
+		check(sim.m_held_preloads.empty() && expired.has_value() &&
+		          expired->result == net::preload_result::server_error && expired->ticket == forced.ticket,
+		      "forced logout: a session not gone by force_logout_wait_seconds refuses the entry as server_error");
+
+		forced.ticket = "force3";
+		answer_forced(forced, stored_character_status::loaded);
+		const std::size_t reads_before = rig.writer.self_test_outgoing_reads(job_preload).size();
+		online.entered = false; // the kicked session closed
+		sim.service_held_preloads(now);
+		check(sim.m_held_preloads.empty() && sim.m_deferred_preloads.contains(forced.ticket) &&
+		          rig.writer.self_test_outgoing_reads(job_preload).size() == reads_before + 1,
+		      "forced logout: once the session is gone the held entry takes a fresh barrier read");
+		sim.m_deferred_preloads.erase(forced.ticket);
+		sim.m_peers.clear();
 		return check.ok();
 	}
 
@@ -16115,7 +16337,7 @@ namespace hb::server
 		constexpr int field_half = 4;
 		constexpr std::uint32_t player_id = 74;
 		constexpr std::int64_t player_character = 174;
-		constexpr std::uint32_t dummy_guid = creature_guid_base + 74;
+		constexpr std::uint32_t dummy_ucid = creature_ucid_base + 74;
 		constexpr int player_hp = 100;
 		constexpr int west = -1;
 		constexpr int east = 1;
@@ -16143,7 +16365,7 @@ namespace hb::server
 		player.max_hp = player_hp;
 		player.current_hp = player_hp;
 		// A peace-stance swing target beside the player: animation-only, so it never dies or bleeds.
-		npc rolled = self_test_creature(dummy_guid, found_field->identity.id, centre.x + east, centre.y);
+		npc rolled = self_test_creature(dummy_ucid, found_field->identity.id, centre.x + east, centre.y);
 		rolled.entity.set_faction(game::faction::enemy);
 		npc& dummy = sim.add_npc(std::move(rolled), 0.0);
 
@@ -16357,7 +16579,7 @@ namespace hb::server
 		      "cast gear: a mana_save row that fires on_item_use is no on_cast save");
 		// HB-0840 F.9: an affixed wand adds its Mana Save affix's own effect row to the type's; in the bag nothing
 		constexpr int mana_save_affix_id = 60843;
-		constexpr int mana_save_effect_id = 908443;
+		constexpr int mana_save_effect_id = self_test_ids::main_mana_save_effect_id;
 		constexpr int affix_save = 7;
 		effect_definition mana_save_effect;
 		mana_save_effect.id = mana_save_effect_id;
@@ -16490,7 +16712,7 @@ namespace hb::server
 		constexpr std::int64_t caster_character = 190;
 		constexpr std::uint32_t watcher_id = 91;
 		constexpr std::int64_t watcher_character = 191;
-		constexpr std::uint32_t blocker_guid = creature_guid_base + 90;
+		constexpr std::uint32_t blocker_ucid = creature_ucid_base + 90;
 		constexpr int ample_stat = 1'000;   // past every INT / level / SPI requirement
 		constexpr int ample_mana = 100'000; // past the synthetic cost
 		constexpr int teleport_mana = 7;
@@ -16569,10 +16791,10 @@ namespace hb::server
 		player.current_mp = ample_mana;
 		player.known_spells = {synthetic_spell_id};
 		double at = 1000.0;
-		npc placed = self_test_creature(blocker_guid, found_field->identity.id, centre.x + blocker_offset, centre.y);
+		npc placed = self_test_creature(blocker_ucid, found_field->identity.id, centre.x + blocker_offset, centre.y);
 		placed.entity.set_faction(game::faction::enemy);
 		sim.add_npc(std::move(placed), at);
-		npc& blocker = *sim.find_npc(blocker_guid); // looked up after the add: it may move the roster
+		npc& blocker = *sim.find_npc(blocker_ucid); // looked up after the add: it may move the roster
 
 		const auto notices_since = [&player](std::size_t mark)
 		{
@@ -16900,7 +17122,7 @@ namespace hb::server
 		constexpr int field_half = 3;
 		constexpr std::uint32_t player_id = 88;
 		constexpr std::int64_t player_character = 188;
-		constexpr std::uint32_t target_guid = creature_guid_base + 88;
+		constexpr std::uint32_t target_ucid = creature_ucid_base + 88;
 		constexpr int target_hp = 10'000;
 		constexpr int ample_stat = 1'000;   // past every seeded INT / level / SPI requirement
 		constexpr int ample_mana = 100'000; // past every seeded mana cost
@@ -17111,7 +17333,7 @@ namespace hb::server
 		move_to(weapon_row_id, location_inventory);
 
 		// 6. THE DAMAGE BONUS ON A LANDED HIT: a fixed 100 roll pays 100 bare-handed and 115 with a 15% factor.
-		npc placed = self_test_creature(target_guid, found_field->identity.id, centre.x + 1, centre.y);
+		npc placed = self_test_creature(target_ucid, found_field->identity.id, centre.x + 1, centre.y);
 		placed.entity.set_faction(game::faction::enemy);
 		placed.max_hp = target_hp;
 		placed.current_hp = target_hp;
@@ -17183,13 +17405,13 @@ namespace hb::server
 		constexpr std::uint32_t player_id = 87;
 		constexpr std::int64_t player_character = 187;
 		// Test-only definitions, numbered clear of any seeded item / effect id.
-		constexpr int ring_id = 990'001;
-		constexpr int suit_id = 990'002;
-		constexpr int helm_id = 990'003;
-		constexpr int boots_id = 990'004;
-		constexpr int necklace_id = 990'005;
-		constexpr int cure_id = 990'006;
-		constexpr int cure_effect_row = 990'001;
+		constexpr int ring_id = self_test_ids::main_ring_id;
+		constexpr int suit_id = self_test_ids::main_suit_id;
+		constexpr int helm_id = self_test_ids::main_helm_id;
+		constexpr int boots_id = self_test_ids::main_boots_id;
+		constexpr int necklace_id = self_test_ids::main_necklace_id;
+		constexpr int cure_id = self_test_ids::main_cure_id;
+		constexpr int cure_effect_row = self_test_ids::main_ring_id;
 		constexpr std::uint64_t first_ring = 3001;
 		constexpr std::uint64_t second_ring = 3002;
 		constexpr std::uint64_t third_ring = 3003;
@@ -17355,8 +17577,8 @@ namespace hb::server
 		constexpr std::int64_t victim_character = 189;
 		constexpr std::uint32_t shooter_id = 90;
 		constexpr std::int64_t shooter_character = 190;
-		constexpr std::uint32_t creature_guid = creature_guid_base + 89;
-		constexpr std::uint32_t absent_caster = creature_guid_base + 90; // no such creature: a caster already reaped
+		constexpr std::uint32_t creature_ucid = creature_ucid_base + 89;
+		constexpr std::uint32_t absent_caster = creature_ucid_base + 90; // no such creature: a caster already reaped
 		constexpr std::uint32_t beat_cast_id = 9501;
 		constexpr std::uint32_t test_field_id = 9502;
 		constexpr int shooter_east = 2;  // the shooter stands two tiles east of the victim
@@ -17398,7 +17620,7 @@ namespace hb::server
 		                                                     centre.x + shooter_east, centre.y);
 		victim.max_hp = pool_hp;
 		victim.current_hp = pool_hp;
-		npc placed = self_test_creature(creature_guid, map_id, centre.x, centre.y + creature_south);
+		npc placed = self_test_creature(creature_ucid, map_id, centre.x, centre.y + creature_south);
 		placed.max_hp = pool_hp;
 		placed.current_hp = pool_hp;
 		npc& creature = sim.add_npc(std::move(placed), start);
@@ -17576,8 +17798,8 @@ namespace hb::server
 		constexpr int field_half = 3;
 		constexpr std::uint32_t player_id = 91;
 		constexpr std::int64_t player_character = 191;
-		constexpr std::uint32_t attacker_guid = creature_guid_base + 91;
-		constexpr std::uint32_t victim_guid = creature_guid_base + 92;
+		constexpr std::uint32_t attacker_ucid = creature_ucid_base + 91;
+		constexpr std::uint32_t victim_ucid = creature_ucid_base + 92;
 		constexpr int pool_hp = 1000;
 		constexpr int fixed_roll = 20; // damage_min == damage_max: the roll is known
 		constexpr int armoured = 25;   // a creature victim's flat defense (HB-0770), so the armour step shows
@@ -17599,17 +17821,17 @@ namespace hb::server
 			sim.self_test_enter_player(player_id, player_character, found_field->identity, centre.x + adjacent, centre.y);
 		player.max_hp = pool_hp;
 		player.current_hp = pool_hp;
-		npc attacker_row = self_test_creature(attacker_guid, map_id, centre.x, centre.y);
+		npc attacker_row = self_test_creature(attacker_ucid, map_id, centre.x, centre.y);
 		attacker_row.entity.set_faction(game::faction::enemy);
 		attacker_row.damage_min = fixed_roll;
 		attacker_row.damage_max = fixed_roll;
-		npc victim_row = self_test_creature(victim_guid, map_id, centre.x - adjacent, centre.y);
+		npc victim_row = self_test_creature(victim_ucid, map_id, centre.x - adjacent, centre.y);
 		victim_row.max_hp = pool_hp;
 		victim_row.current_hp = pool_hp;
 		sim.add_npc(std::move(attacker_row), start);
 		sim.add_npc(std::move(victim_row), start);
-		npc& attacker = *sim.find_npc(attacker_guid); // looked up after both adds: add_npc may move the roster
-		npc& victim = *sim.find_npc(victim_guid);
+		npc& attacker = *sim.find_npc(attacker_ucid); // looked up after both adds: add_npc may move the roster
+		npc& victim = *sim.find_npc(victim_ucid);
 
 		// THE ONE POINT: the template roll times the creature damage factor, floored at 1 against no armour.
 		const int expected = std::max(1, scaled_creature_damage(fixed_roll, sim.m_creature_tuning.damage_factor));
@@ -17624,7 +17846,7 @@ namespace hb::server
 			resolved.empty() ? std::nullopt : std::optional<net::swing_resolution>(resolved.back());
 		check(pool_hp - player.current_hp == expected && swing.has_value() && swing->damage == expected &&
 		          swing->outcome == net::swing_outcome::landed &&
-		          swing->attacker_id == attacker_guid && sim.m_funnel_record.last_delivery == damage_delivery::melee,
+		          swing->attacker_id == attacker_ucid && sim.m_funnel_record.last_delivery == damage_delivery::melee,
 		      std::format("creature damage: a player takes {} and is shown it (took {})", expected,
 		                  pool_hp - player.current_hp));
 
@@ -17655,8 +17877,8 @@ namespace hb::server
 		constexpr int field_half = 3;
 		constexpr std::uint32_t player_id = 93;
 		constexpr std::int64_t player_character = 193;
-		constexpr std::uint32_t attacker_guid = creature_guid_base + 93;
-		constexpr std::uint32_t victim_guid = creature_guid_base + 94;
+		constexpr std::uint32_t attacker_ucid = creature_ucid_base + 93;
+		constexpr std::uint32_t victim_ucid = creature_ucid_base + 94;
 		constexpr int pool_hp = 1000;
 		constexpr int melee_reach = 1;
 		constexpr int beyond_reach = melee_reach + 1;
@@ -17684,16 +17906,16 @@ namespace hb::server
 		                                                    centre.x + melee_reach, centre.y);
 		player.max_hp = pool_hp;
 		player.current_hp = pool_hp;
-		npc attacker_row = self_test_creature(attacker_guid, map_id, centre.x, centre.y);
+		npc attacker_row = self_test_creature(attacker_ucid, map_id, centre.x, centre.y);
 		attacker_row.entity.set_faction(game::faction::enemy);
 		attacker_row.attack_radius = melee_reach;
-		npc victim_row = self_test_creature(victim_guid, map_id, centre.x - melee_reach, centre.y);
+		npc victim_row = self_test_creature(victim_ucid, map_id, centre.x - melee_reach, centre.y);
 		victim_row.max_hp = pool_hp;
 		victim_row.current_hp = pool_hp;
 		sim.add_npc(std::move(attacker_row), start);
 		sim.add_npc(std::move(victim_row), start);
-		npc& attacker = *sim.find_npc(attacker_guid); // looked up after both adds: add_npc may move the roster
-		npc& victim = *sim.find_npc(victim_guid);
+		npc& attacker = *sim.find_npc(attacker_ucid); // looked up after both adds: add_npc may move the roster
+		npc& victim = *sim.find_npc(victim_ucid);
 		// Both settled on their tiles, so only the reach decides.
 		attacker.next_step_time = 0.0;
 		victim.next_step_time = 0.0;
@@ -17701,7 +17923,7 @@ namespace hb::server
 		// A PLAYER: struck at reach, untouched one tile past it.
 		take_target(attacker, player_id);
 		sim.run_attack_gate(attacker, start);
-		sim.flush_pending_swing(attacker_guid, start); // HB-0637: the blow lands at its impact
+		sim.flush_pending_swing(attacker_ucid, start); // HB-0637: the blow lands at its impact
 		const bool player_struck = player.current_hp < pool_hp;
 		player.current_hp = pool_hp;
 		sim.self_test_place(player, centre.x + beyond_reach, centre.y);
@@ -17710,9 +17932,9 @@ namespace hb::server
 		      "attack gate: a player is struck at melee reach and not one tile past it");
 
 		// A CREATURE: the same gate, the same answers.
-		take_target(attacker, victim_guid);
+		take_target(attacker, victim_ucid);
 		sim.run_attack_gate(attacker, start);
-		sim.flush_pending_swing(attacker_guid, start);
+		sim.flush_pending_swing(attacker_ucid, start);
 		const bool creature_struck = victim.current_hp < pool_hp;
 		victim.current_hp = pool_hp;
 		sim.self_test_place(victim, centre.x - beyond_reach, centre.y);
@@ -17730,14 +17952,14 @@ namespace hb::server
 		constexpr int start_x = 10;
 		constexpr int start_y = 10;
 		constexpr int chased_tiles = 3; // how far it ran before the switch
-		constexpr std::uint32_t subject_guid = creature_guid_base + 95;
+		constexpr std::uint32_t subject_ucid = creature_ucid_base + 95;
 		constexpr std::uint32_t first_target = 96;
 		constexpr std::uint32_t second_target = 97;
 		constexpr std::uint32_t third_target = 98;
 		constexpr int measured_gap = 4;
 		constexpr double progress_at = 50.0;
 
-		npc subject = self_test_creature(subject_guid, map_id, start_x, start_y);
+		npc subject = self_test_creature(subject_ucid, map_id, start_x, start_y);
 		take_target(subject, first_target);
 		subject.entity.set_tile(static_cast<std::int16_t>(start_x + chased_tiles), static_cast<std::int16_t>(start_y));
 		subject.chase_best_gap = measured_gap;
@@ -17761,7 +17983,7 @@ namespace hb::server
 		      "target switch: take_target re-anchors and restarts the give-up clock");
 
 		// A creature not chasing has no anchor to keep: the switch takes the target.
-		npc idle = self_test_creature(subject_guid, map_id, start_x, start_y);
+		npc idle = self_test_creature(subject_ucid, map_id, start_x, start_y);
 		switch_target(idle, first_target);
 		check(idle.target_id == first_target && idle.state == npc::ai_state::chase &&
 		          idle.chase_contact == hb::shared::game::tile_coord{start_x, start_y},
@@ -17777,7 +17999,7 @@ namespace hb::server
 		constexpr int field_half = 3;
 		constexpr std::uint32_t player_id = 99;
 		constexpr std::int64_t player_character = 199;
-		constexpr std::uint32_t creature_guid = creature_guid_base + 99;
+		constexpr std::uint32_t creature_ucid = creature_ucid_base + 99;
 		constexpr std::uint32_t test_field_id = 9503;
 		constexpr int pool_hp = 1000;
 		constexpr int graze = 1;               // the smallest blow that breaks on damage
@@ -17818,7 +18040,7 @@ namespace hb::server
 			sim.self_test_enter_player(player_id, player_character, found_field->identity, centre.x, centre.y);
 		player.max_hp = pool_hp;
 		player.current_hp = pool_hp;
-		npc placed = self_test_creature(creature_guid, map_id, centre.x + adjacent, centre.y);
+		npc placed = self_test_creature(creature_ucid, map_id, centre.x + adjacent, centre.y);
 		placed.max_hp = pool_hp;
 		placed.current_hp = pool_hp;
 		npc& creature = sim.add_npc(std::move(placed), start);
@@ -17843,7 +18065,7 @@ namespace hb::server
 			sim.apply_status(carrier_of(player), player.statuses, *invisible, no_magnitude, ward_ms,
 			                 not_periodic_ms, status_source{}, at);
 		const status_carrier player_carrier = sim.m_funnel_record.last_applied_to;
-		check(on_creature && on_player && creature_carrier.id == creature_guid && creature_carrier.creature &&
+		check(on_creature && on_player && creature_carrier.id == creature_ucid && creature_carrier.creature &&
 		          player_carrier.id == player_id && !player_carrier.creature,
 		      "status end: the apply point names the creature and the player it lands on");
 
@@ -17883,7 +18105,7 @@ namespace hb::server
 		pending_cast cast;
 		scheduled_application application;
 		const std::string label = "status end";
-		sim.resolve_remove_status_outcome(cast, application, cast.spell, dispel, nullptr, &creature, creature_guid,
+		sim.resolve_remove_status_outcome(cast, application, cast.spell, dispel, nullptr, &creature, creature_ucid,
 		                                  cast.caster_id, label, false, at);
 		check(creature.statuses.empty() && ended(status_end_reason::dispelled_by_spell) == spell_before + one_status,
 		      "status end: a spell's dispel removes through the funnel");
@@ -17895,7 +18117,7 @@ namespace hb::server
 		std::string field_notes;
 		int notes_kept = 0;
 		int notes_dropped = 0;
-		sim.resolve_field_remove_status_outcome(field, nullptr, &creature, creature_guid, true, label, dispel, false,
+		sim.resolve_field_remove_status_outcome(field, nullptr, &creature, creature_ucid, true, label, dispel, false,
 		                                        at, field_notes, notes_kept, notes_dropped);
 		check(creature.statuses.empty() && ended(status_end_reason::dispelled_by_field) == field_before + one_status,
 		      "status end: a field's dispel removes through the funnel");
@@ -18080,9 +18302,9 @@ namespace hb::server
 		constexpr int field_half = 4;
 		constexpr std::uint32_t player_id = 101;
 		constexpr std::int64_t player_character = 201;
-		constexpr std::uint32_t caster_guid = creature_guid_base + 101;
-		constexpr std::uint32_t ally_guid = creature_guid_base + 102;
-		constexpr std::uint32_t keeper_guid = creature_guid_base + 103;
+		constexpr std::uint32_t caster_ucid = creature_ucid_base + 101;
+		constexpr std::uint32_t ally_ucid = creature_ucid_base + 102;
+		constexpr std::uint32_t keeper_ucid = creature_ucid_base + 103;
 		constexpr int pool_hp = 1000;
 		constexpr int blast = 12;
 		constexpr int blast_radius = 1; // caster in the middle, the three others on its edge
@@ -18151,26 +18373,26 @@ namespace hb::server
 		                                                    centre.x + blast_radius, centre.y);
 		player.max_hp = pool_hp;
 		player.current_hp = pool_hp;
-		npc caster_row = self_test_creature(caster_guid, map_id, centre.x, centre.y);
+		npc caster_row = self_test_creature(caster_ucid, map_id, centre.x, centre.y);
 		caster_row.entity.set_faction(game::faction::enemy);
 		caster_row.max_hp = pool_hp;
 		caster_row.current_hp = pool_hp;
 		caster_row.max_mp = caster_mana;
 		caster_row.current_mp = caster_mana;
-		npc ally_row = self_test_creature(ally_guid, map_id, centre.x - blast_radius, centre.y);
+		npc ally_row = self_test_creature(ally_ucid, map_id, centre.x - blast_radius, centre.y);
 		ally_row.entity.set_faction(game::faction::enemy); // the caster's own side
 		ally_row.max_hp = pool_hp;
 		ally_row.current_hp = pool_hp;
-		npc keeper_row = self_test_creature(keeper_guid, map_id, centre.x, centre.y + blast_radius);
+		npc keeper_row = self_test_creature(keeper_ucid, map_id, centre.x, centre.y + blast_radius);
 		keeper_row.entity.set_invulnerable(true);
 		keeper_row.max_hp = pool_hp;
 		keeper_row.current_hp = pool_hp;
 		sim.add_npc(std::move(caster_row), start);
 		sim.add_npc(std::move(ally_row), start);
 		sim.add_npc(std::move(keeper_row), start);
-		npc& caster = *sim.find_npc(caster_guid); // looked up after every add: add_npc may move the roster
-		npc& ally = *sim.find_npc(ally_guid);
-		npc& keeper = *sim.find_npc(keeper_guid);
+		npc& caster = *sim.find_npc(caster_ucid); // looked up after every add: add_npc may move the roster
+		npc& ally = *sim.find_npc(ally_ucid);
+		npc& keeper = *sim.find_npc(keeper_ucid);
 
 		const auto heal_everyone = [&]()
 		{
@@ -18202,8 +18424,8 @@ namespace hb::server
 		      std::format("creature cast: a faction blast hits the player for its base {} and spares its own side, "
 		                  "the keeper and itself (player took {}, ally {})",
 		                  blast, pool_hp - player.current_hp, pool_hp - ally.current_hp));
-		check(faction_hit.has_value() && faction_hit->caster_id == caster_guid && faction_hit->amount == blast,
-		      "creature cast: the player is told by the existing spell_hit, the creature's guid as the caster");
+		check(faction_hit.has_value() && faction_hit->caster_id == caster_ucid && faction_hit->amount == blast,
+		      "creature cast: the player is told by the existing spell_hit, the creature's ucid as the caster");
 		check(caster.current_mp == caster_mana - blast_mana, "creature cast: the blast is paid from the creature's mana");
 
 		// 2. EVERYONE: its own side is struck too; the keeper and the caster are not.
@@ -18240,7 +18462,7 @@ namespace hb::server
 		constexpr std::int64_t near_character = 204;
 		constexpr std::uint32_t far_id = 105;
 		constexpr std::int64_t far_character = 205;
-		constexpr std::uint32_t caster_guid = creature_guid_base + 104;
+		constexpr std::uint32_t caster_ucid = creature_ucid_base + 104;
 		constexpr int pool_hp = 1000;
 		constexpr int blast = 12;
 		constexpr int near_tiles = 1;
@@ -18314,7 +18536,7 @@ namespace hb::server
 		near_player.current_hp = pool_hp;
 		far_player.max_hp = pool_hp;
 		far_player.current_hp = pool_hp;
-		npc placed = self_test_creature(caster_guid, map_id, centre.x, centre.y);
+		npc placed = self_test_creature(caster_ucid, map_id, centre.x, centre.y);
 		placed.entity.set_faction(game::faction::enemy);
 		npc& caster = sim.add_npc(std::move(placed), start);
 
@@ -18331,7 +18553,7 @@ namespace hb::server
 		                  pool_hp - near_player.current_hp));
 
 		// THE BODY IS GONE before the second: the cast judges by its snapshot and still lands.
-		sim.remove_npc(caster_guid);
+		sim.remove_npc(caster_ucid);
 		sim.advance_pending_casts(start + far_tiles * step_seconds + just_after);
 		check(pool_hp - far_player.current_hp == blast && sim.m_pending_casts.empty(),
 		      std::format("dying caster: the far ring lands after the body is gone, and the cast retires whole (took {})",

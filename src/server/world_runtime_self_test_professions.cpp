@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "world_runtime_self_test_ids.h"
 
 #include "shared/game/dialogue.h"
 #include "shared/game/gameobject.h"
@@ -101,9 +102,9 @@ namespace hb::server
 		constexpr std::int64_t player_account = 90'646;
 		constexpr std::int64_t minted_row_id_floor = 645'000;
 		constexpr std::uint16_t test_profession = 250;      // outside every seeded professions id
-		constexpr int pick_id = 990'645;                     // outside every seeded item id
-		constexpr std::uint64_t pick_row_id = 990'645;
-		constexpr std::int64_t node_type = 990'645;          // outside every seeded gameobjects id
+		constexpr int pick_id = self_test_ids::professions_pick;                     // outside every seeded item id
+		constexpr std::uint64_t pick_row_id = self_test_ids::professions_pick;
+		constexpr std::int64_t node_type = self_test_ids::professions_pick;          // outside every seeded gameobjects id
 		constexpr std::uint16_t node_display = 1;            // any art id: nothing draws in a test
 		constexpr int required_skill = 10;
 		constexpr int hits_to_deplete = 3;
@@ -147,28 +148,22 @@ namespace hb::server
 		node_definition.display_id = node_display;
 		node_definition.category = game::gameobject_category::resource;
 		node_definition.footprint = {game::footprint_offset{.dx = 0, .dy = 0}};
-		constexpr std::int64_t gem_table = 990'672;
-		constexpr int gem_item_id = 990'672;
+		constexpr std::int64_t gem_table = self_test_ids::professions_gem;
+		constexpr int gem_item_id = self_test_ids::professions_gem;
 		constexpr int permille_full = hb::shared::schema::models::drop_chance_permille_max;
 		item_definition gem;
 		gem.id = gem_item_id;
 		gem.item_name = "self_test_gem";
 		gem.max_durability = 0;
 		rig.items.self_test_define(gem);
-		drop_table gem_drops;
-		gem_drops.weighted = {drop_entry{.item_id = gem_item_id, .weight = 1, .qty_min = 1, .qty_max = 1}};
-		gem_drops.total_weight = 1;
-		with_node.self_test_define_drop_table(gem_table, gem_drops);
-		constexpr std::int64_t ore_table = 990'673;
-		constexpr int ore_item_id = 990'673;
+		with_node.self_test_define_drop_table(gem_table, {drop_list_entry{.item_id = gem_item_id, .chance = drop_chance_scale, .qty_min = 1, .qty_max = 1}});
+		constexpr std::int64_t ore_table = self_test_ids::professions_ore;
+		constexpr int ore_item_id = self_test_ids::professions_ore;
 		item_definition ore;
 		ore.id = ore_item_id;
 		ore.item_name = "self_test_ore";
 		rig.items.self_test_define(ore);
-		drop_table ore_drops;
-		ore_drops.weighted = {drop_entry{.item_id = ore_item_id, .weight = 1, .qty_min = 1, .qty_max = 1}};
-		ore_drops.total_weight = 1;
-		with_node.self_test_define_drop_table(ore_table, ore_drops);
+		with_node.self_test_define_drop_table(ore_table, {drop_list_entry{.item_id = ore_item_id, .chance = drop_chance_scale, .qty_min = 1, .qty_max = 1}});
 		node_definition.resource = gameobject_resource_rule{.profession_id = test_profession,
 		                                                    .required_item_type = pick.item_type,
 		                                                    .required_item_sub_type = pick.item_sub_type,
@@ -429,6 +424,28 @@ namespace hb::server
 			static_cast<void>(roll_and_place(rule));
 			check(gems_on_miner_tile() == before + 1 && ore_on_ground() == 0,
 			      "professions: a hit on the rare tier drops its item under the miner and rolls no common tier (no ore)");
+			{
+				// HB-0845: a refused gather's pile leaves the ground (its insert never landed)
+				const auto gems_then = gems_on_miner_tile();
+				const bool rolled_again = roll_and_place(rule);
+				std::optional<write_unit> refused;
+				for (write_unit& unit : rig.writer.self_test_outgoing_units())
+				{
+					if (unit.label == unit_drop)
+					{
+						refused = std::move(unit);
+					}
+				}
+				const bool placed_again = gems_on_miner_tile() == gems_then + 1;
+				const bool watched = refused.has_value() && static_cast<bool>(refused->on_refused);
+				if (watched)
+				{
+					sim.undo_ledger_postings(refused->ledger);
+					refused->on_refused();
+				}
+				check(rolled_again && placed_again && watched && gems_on_miner_tile() == gems_then,
+				      "professions (HB-0845): a refused gather unit's pile leaves the miner's tile");
+			}
 			gameobject_resource_rule gem_missed = rule;
 			gem_missed.yields.front().chance_at_requirement_permille = 0;
 			gem_missed.yields.front().chance_at_max_permille = 0;
@@ -572,8 +589,8 @@ namespace hb::server
 		      std::format("professions: a creature carries a profession_trainer offering ({})", trainer_creature));
 		if (trainer_creature != 0 && trained != nullptr)
 		{
-			constexpr std::uint32_t trainer_guid = creature_guid_base + 645;
-			npc trainer = self_test_creature(trainer_guid, map_id, centre.x - 1, centre.y);
+			constexpr std::uint32_t trainer_ucid = creature_ucid_base + 645;
+			npc trainer = self_test_creature(trainer_ucid, map_id, centre.x - 1, centre.y);
 			trainer.creature_id = trainer_creature;
 			static_cast<void>(sim.add_npc(std::move(trainer), now));
 			const auto result_of = [&player](std::size_t from) -> std::optional<net::profession_outcome>
@@ -588,7 +605,7 @@ namespace hb::server
 				}
 				return found;
 			};
-			const net::profession_learn_request learn{.npc_guid = trainer_guid, .profession_id = trained->id};
+			const net::profession_learn_request learn{.npc_ucid = trainer_ucid, .profession_id = trained->id};
 			// A character with a chosen non-Traveler path may learn (HB-0661); the Traveler rules are self_test_cooking's.
 			constexpr std::uint8_t test_path_id = 200;
 			sim.m_archetype_roster = {net::archetype_cache_row{.id = test_path_id, .internal_name = "self_test_path"}};
@@ -598,7 +615,7 @@ namespace hb::server
 			sim.handle_profession_learn(player, learn);
 			check(result_of(mark) == net::profession_outcome::not_a_trainer && learned_profession(player, trained->id) == nullptr,
 			      "professions: a learn with no open conversation is refused as not_a_trainer");
-			player.talk_npc_guid = trainer_guid;
+			player.talk_npc_ucid = trainer_ucid;
 			if (trained->learn_cost_gold > 0)
 			{
 				mark = player.conn.queued_bytes().size();
@@ -631,7 +648,7 @@ namespace hb::server
 				}
 				return found;
 			};
-			player.talk_npc_guid = 0; // unlearning needs no trainer
+			player.talk_npc_ucid = 0; // unlearning needs no trainer
 			mark = player.conn.queued_bytes().size();
 			sim.handle_profession_unlearn(player, net::profession_unlearn_request{.profession_id = trained->id});
 			check(unlearn_result(mark) == net::profession_outcome::done && learned_profession(player, trained->id) == nullptr,

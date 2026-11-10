@@ -344,6 +344,7 @@ namespace hb::client
 		m_bubble_covered = 0;
 		m_bubble_samples = 0;
 		m_bubble_faded = 0;
+		m_bubble_faded_items.clear();
 		m_bubble_revealed = 0;
 		m_bubble_amount = 0.0f;
 		m_bubble_shape = see_through_bubble{};
@@ -1034,7 +1035,7 @@ namespace hb::client
 		// the reaches were measured from the old knobs; the bands under the old knobs are never asked for again
 		m_object_art_extents.clear();
 		m_context.object_shadows.drop_bakes();
-		m_context.tree_shadows.drop_bakes();
+		m_context.dynamic_shadows.drop_bakes();
 	}
 
 	void in_game_screen::agent_pivots_reloaded()

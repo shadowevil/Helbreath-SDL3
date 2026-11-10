@@ -1,7 +1,7 @@
 {
   "id": "HB-0667",
   "summary": "Self-test fixture id registry; a collision fails the build",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -12,11 +12,20 @@
   ],
   "author": "pm",
   "created": "2026-10-19T22:44:23Z",
-  "updated": "2026-10-21T02:25:37Z",
+  "updated": "2026-11-09T17:26:29Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "4b29d536"
+    ],
     "files": [],
     "tickets": []
   },
-  "body": "From the 2026-10-19 failure audit (user: 'Build them'). The HB-0662 professions self-test picked id 990662, which the cooking self-test already used for its raw item. The overwrite cascaded into 12 cooking FAILs. Add one shared header that registers every self-test fixture id (items, drop tables, gameobjects, recipes...) as named constexpr values, migrate the existing self-tests to it, and make a duplicate fail the build (static_assert over the registry).\n"
+  "body": "From the 2026-10-19 failure audit (user: 'Build them'). The HB-0662 professions self-test picked id 990662, which the cooking self-test already used for its raw item. The overwrite cascaded into 12 cooking FAILs. Add one shared header that registers every self-test fixture id (items, drop tables, gameobjects, recipes...) as named constexpr values, migrate the existing self-tests to it, and make a duplicate fail the build (static_assert over the registry).\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-09T17:26:21Z",
+      "body": "PM 2026-11-09: done on 4b29d536 (merge 1a472a34). 219 fixture literals in world_runtime_self_test_ids.h, static_assert on duplicates (proved with a deliberate duplicate: C2338), check_self_test_fixture_ids.py in world_self_test_verify (strips // and /* */, scans headers); a value-by-value diff check found only the 13 documented moves plus the deliberate cooking recipe id. Review FAIL->fixed->PASS; world self-test PASS."
+    }
+  ]
 }

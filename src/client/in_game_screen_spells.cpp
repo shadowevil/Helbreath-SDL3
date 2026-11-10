@@ -475,7 +475,7 @@ namespace hb::client
 		const double feet_x = m_player.tile_x() * tile_pixels + tile_pixels / 2.0;
 		const double feet_y = m_player.tile_y() * tile_pixels + tile_pixels / 2.0;
 		// At ground level, under the caster; the handle is kept so a refusal, death or warp can end it (IS-0011).
-		m_charge_effect = m_effects.spawn_once(spell_charge_effect, feet_x, feet_y, m_context.target,
+		m_charge_effect = m_effects.spawn_once(m_effects.binding(spell_charge_role), feet_x, feet_y, m_context.target,
 		                                       m_context.archives, charge_seconds, true);
 
 		// The wind-up voice at the clip's natural speed (spells.md 4.82); only an abandoned cast cuts it.
@@ -627,7 +627,7 @@ namespace hb::client
 		// The rune circle on someone else's feet, at ground level, paced to the server's window.
 		const double feet_x = caster.sim->tile_x() * tile_pixels + tile_pixels / 2.0;
 		const double feet_y = caster.sim->tile_y() * tile_pixels + tile_pixels / 2.0;
-		caster.charge_effect = m_effects.spawn_once(spell_charge_effect, feet_x, feet_y, m_context.target,
+		caster.charge_effect = m_effects.spawn_once(m_effects.binding(spell_charge_role), feet_x, feet_y, m_context.target,
 		                                            m_context.archives, charge_seconds, true);
 		// the caster's voice, positional like every other character sound (a distant cast is quiet)
 		play_sound_at(*caster.sim, sound_bindings::character(sound_bindings::character_sound::cast,
@@ -699,7 +699,7 @@ namespace hb::client
 		}
 		const double feet_x = wearer->tile_x() * tile_pixels + tile_pixels / 2.0;
 		const double feet_y = wearer->tile_y() * tile_pixels + tile_pixels / 2.0;
-		m_effects.spawn_once(hero_item_flameburst_effect, feet_x, feet_y, m_context.target, m_context.archives);
+		m_effects.spawn_once(m_effects.binding(hero_item_flameburst_role), feet_x, feet_y, m_context.target, m_context.archives);
 	}
 
 	// GM click-teleport art (HB-0678). Deliberately duplicates what the Teleport spell plays (the gm_teleport record
@@ -787,6 +787,8 @@ namespace hb::client
 		const double block_width = row->area_x_tiles > 0 ? row->area_x_tiles * 2.0 + 1.0 : 0.0;
 		const double block_height = row->area_y_tiles > 0 ? row->area_y_tiles * 2.0 + 1.0 : 0.0;
 
+		// The wire names no look any more (the field was always 0): 0 = compose the pick here.
+		constexpr int default_beat_variant = 0;
 		bool sounded = false;
 		std::size_t beat_index = 0;
 		for (const hb::shared::net::spell_beat& beat : resolved.beats)
@@ -798,13 +800,13 @@ namespace hb::client
 			if (authored_volley)
 			{
 				m_spells.cast_volley_beat(row->display_id, direction, origin_x, origin_y, to_x, to_y,
-				                          cast_launch_fraction * caster_body_height, delay, beat.variant,
+				                          cast_launch_fraction * caster_body_height, delay, default_beat_variant,
 				                          !sounded, block_width, block_height, resolved.cast_id);
 			}
 			else
 			{
 				m_spells.cast_beat(row->display_id, direction, origin_x, origin_y, to_x, to_y,
-				                   cast_launch_fraction * caster_body_height, delay, beat.variant, !sounded,
+				                   cast_launch_fraction * caster_body_height, delay, default_beat_variant, !sounded,
 				                   resolved.cast_id);
 			}
 			sounded = true;

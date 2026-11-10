@@ -49,6 +49,14 @@ namespace hb::server
 			reject_chat(session, *refused);
 			return;
 		}
+		std::vector<std::uint32_t> links;
+		const std::optional<std::string> linked = keep_owned_chat_links(session, trimmed, links);
+		if (!linked.has_value())
+		{
+			log::debug("chat dropped from '{}': nothing left once its unowned item links were stripped", session.name);
+			reject_chat(session, net::chat_reject::empty);
+			return;
+		}
 		// --- who may speak (strongest gate first) ---
 		if (session.dead)
 		{
@@ -80,8 +88,8 @@ namespace hb::server
 		line.channel = request.channel;
 		line.speaker_side = static_cast<std::uint8_t>(side);
 		line.speaker_gm = announced_gm_mode(session);
-		line.text = std::string(trimmed); // shortcodes stay unresolved - substitution is a client render step
-		broadcast_chat(session, line);
+		line.text = *linked; // shortcodes stay unresolved - substitution is a client render step
+		broadcast_chat(session, line, links);
 		log_chat_line(session, request.channel, line.text, nullptr);
 	}
 
@@ -145,7 +153,8 @@ namespace hb::server
 		return out;
 	}
 
-	void world_runtime::broadcast_chat(const client_session& speaker, const hb::shared::net::chat_message& line)
+	void world_runtime::broadcast_chat(const client_session& speaker, const hb::shared::net::chat_message& line,
+	                                   std::span<const std::uint32_t> links)
 	{
 		const hb::shared::net::message serialized = line.serialize();
 		const std::uint32_t speaker_id = speaker.entity.id();
@@ -191,8 +200,13 @@ namespace hb::server
 				// Either end: outgoing when the speaker carries it, incoming when this listener does.
 				const bool jumbled = speaker_jumbles || status_jumbles_chat(observer.statuses);
 				observer.conn.queue_message(jumbled ? scrambled_message() : serialized);
+				if (!jumbled)
+				{
+					record_chat_links(observer, speaker.character_id, links); // a scrambled copy shows no link
+				}
 			}
 		}
+		precache_chat_links(speaker, links); // HB-0844: listeners' first lookups answer without a read
 	}
 
 	bool world_runtime::take_chat_token(client_session& session, double now)
@@ -227,6 +241,13 @@ namespace hb::server
 			reject_chat(session, *refused);
 			return;
 		}
+		std::vector<std::uint32_t> links;
+		const std::optional<std::string> linked = keep_owned_chat_links(session, trimmed, links);
+		if (!linked.has_value())
+		{
+			reject_chat(session, net::chat_reject::empty);
+			return;
+		}
 		// The dead may whisper: a whisper touches nothing in the world (HB-0562).
 		if (!take_chat_token(session, now))
 		{
@@ -250,10 +271,11 @@ namespace hb::server
 			answer_offline_whisper(session, request.target_name);
 			return;
 		}
-		deliver_whisper(session, *recipient, std::string(trimmed));
+		deliver_whisper(session, *recipient, *linked, links);
 	}
 
-	void world_runtime::deliver_whisper(client_session& sender, client_session& recipient, const std::string& text)
+	void world_runtime::deliver_whisper(client_session& sender, client_session& recipient, const std::string& text,
+	                                    std::span<const std::uint32_t> links)
 	{
 		namespace net = hb::shared::net;
 		// Confuse Language as on chat: the sender's status scrambles both copies, the recipient's only its own.
@@ -280,6 +302,15 @@ namespace hb::server
 		echo.correspondent_gm = announced_gm_mode(recipient);
 		echo.text = sender_jumbles ? scrambled : text;
 		sender.conn.queue_message(echo.serialize());
+		if (!recipient_jumbles)
+		{
+			record_chat_links(recipient, sender.character_id, links);
+		}
+		if (!sender_jumbles)
+		{
+			record_chat_links(sender, sender.character_id, links);
+		}
+		precache_chat_links(sender, links);
 
 		log_chat_line(sender, net::chat_channel::whisper, text, &recipient);
 		recipient.last_whisperer_id = sender.character_id; // HB-0634: the newest whisper is the one /r answers
@@ -312,7 +343,16 @@ namespace hb::server
 		{
 			// the whisper text gates (caps, a '/' line, non-printable) refuse the message argument as a bad value
 			result.code = net::chat_command_notice::bad_value;
-			result.args = {std::string(reply_message_name_key), std::string(text)};
+			result.args = {std::string(reply_message_name_key), chat_commands::plain_arg(text)};
+			return result;
+		}
+		std::vector<std::uint32_t> links;
+		const std::optional<std::string> linked = keep_owned_chat_links(*session, trimmed, links);
+		if (!linked.has_value())
+		{
+			// nothing but unowned links: the same bad value as any other refused message
+			result.code = net::chat_command_notice::bad_value;
+			result.args = {std::string(reply_message_name_key), chat_commands::plain_arg(text)};
 			return result;
 		}
 		client_session* recipient = find_session_by_character(session->last_whisperer_id);
@@ -320,13 +360,13 @@ namespace hb::server
 		{
 			// ignored reads exactly as offline, as on a typed whisper. The name is the one they whispered under: an
 			// offline character's current name would cost a hb_player read on the writer for a notice line.
-			result.args = {std::string(reply_fail_offline_key), session->last_whisperer_name};
+			result.args = {std::string(reply_fail_offline_key), chat_commands::plain_arg(session->last_whisperer_name)};
 			return result;
 		}
-		deliver_whisper(*session, *recipient, std::string(trimmed));
+		deliver_whisper(*session, *recipient, *linked, links);
 		result.code = net::chat_command_notice::ok;
 		result.target_character_id = recipient->character_id;
-		result.args = {std::string(reply_ok_key), recipient->name};
+		result.args = {std::string(reply_ok_key), chat_commands::plain_arg(recipient->name)};
 		return result;
 	}
 

@@ -1,7 +1,7 @@
 {
   "id": "HB-0684",
   "summary": "Dye cannot target a worn item in the Character window",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -13,9 +13,11 @@
   ],
   "author": "pm",
   "created": "2026-10-20T15:46:23Z",
-  "updated": "2026-11-03T06:17:31Z",
+  "updated": "2026-11-09T20:39:21Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "8c86a4ec"
+    ],
     "files": [],
     "tickets": [
       "HB-0623"
@@ -27,6 +29,11 @@
       "author": "pm",
       "at": "2026-11-03T06:17:31Z",
       "body": "Ticket audit 2026-11-03: cause confirmed in code - in_game_screen_items.cpp:571 passes screen_x/screen_y to worn_item_at, which takes dialog-local coordinates (character_sheet_dialog.h:42)."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-09T16:22:56Z",
+      "body": "PM 2026-11-09 live: Dye (Red) armed, clicking the worn Boots slot in the Character window -> 'The dye takes...', boots turned red. Verified (8c86a4ec)."
     }
   ]
 }

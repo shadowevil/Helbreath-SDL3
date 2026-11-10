@@ -12,8 +12,10 @@
 namespace hb::server::login
 {
 
-	password_worker::password_worker(std::string pepper, std::size_t queue_limit, compute_function compute)
-		: m_pepper(std::move(pepper)), m_queue_limit(queue_limit), m_compute(std::move(compute))
+	password_worker::password_worker(std::string pepper, std::size_t queue_limit, compute_function compute,
+	                                 std::size_t per_address_limit)
+		: m_pepper(std::move(pepper)), m_queue_limit(queue_limit), m_per_address_limit(per_address_limit),
+		  m_compute(std::move(compute))
 	{
 		if (!m_compute)
 		{
@@ -44,7 +46,7 @@ namespace hb::server::login
 		m_thread = std::thread([this] { thread_main(); });
 	}
 
-	bool password_worker::submit(std::uint64_t ticket, password_job job)
+	bool password_worker::submit(std::uint64_t ticket, password_job job, const std::string& address)
 	{
 		{
 			const std::scoped_lock lock(m_mutex);
@@ -52,7 +54,13 @@ namespace hb::server::login
 			{
 				return false;
 			}
-			m_queue.push_back(queued_job{ticket, std::move(job)});
+			std::size_t& held = m_per_address[address];
+			if (held >= m_per_address_limit)
+			{
+				return false;
+			}
+			++held;
+			m_queue.push_back(queued_job{ticket, std::move(job), address});
 		}
 		m_wake.notify_all();
 		return true;
@@ -80,6 +88,7 @@ namespace hb::server::login
 			const std::scoped_lock lock(m_mutex);
 			m_stopping = true;
 			m_queue.clear();
+			m_per_address.clear();
 		}
 		m_wake.notify_all();
 		if (m_thread.joinable())
@@ -118,6 +127,12 @@ namespace hb::server::login
 			outcome.ticket = next.ticket;
 			const std::scoped_lock lock(m_mutex);
 			--m_running;
+			// absent after a stop cleared the map
+			const auto holder = m_per_address.find(next.address);
+			if (holder != m_per_address.end() && --holder->second == 0)
+			{
+				m_per_address.erase(holder);
+			}
 			m_results.push_back(std::move(outcome));
 		}
 	}
@@ -150,6 +165,9 @@ namespace hb::server::login
 		constexpr std::uint64_t wrong_ticket = 3;
 		const std::string pepper = "test-pepper";
 		const std::string salt = hb::shared::password::generate_salt_hex();
+		const std::string address = "203.0.113.1";
+		const std::string other_address = "203.0.113.2";
+		const std::string third_address = "203.0.113.3";
 
 		{
 			password_worker worker(pepper);
@@ -158,7 +176,7 @@ namespace hb::server::login
 			make.verify = false;
 			make.password = "correct horse";
 			make.salt = salt;
-			check(worker.submit(hash_ticket, make), "password worker: a hash job is accepted");
+			check(worker.submit(hash_ticket, make, address), "password worker: a hash job is accepted");
 			const std::vector<password_outcome> hashed = wait_for_outcomes(worker, 1);
 			check(hashed.size() == 1 && hashed[0].ticket == hash_ticket && hashed[0].ok && !hashed[0].hash.empty(),
 			      "password worker: the hash job comes back under its own ticket with a hash");
@@ -172,7 +190,7 @@ namespace hb::server::login
 			right.expected_hash = stored;
 			password_job wrong = right;
 			wrong.password = "battery staple";
-			check(worker.submit(right_ticket, right) && worker.submit(wrong_ticket, wrong),
+			check(worker.submit(right_ticket, right, address) && worker.submit(wrong_ticket, wrong, address),
 			      "password worker: a verify of each is accepted");
 			const std::vector<password_outcome> verdicts = wait_for_outcomes(worker, 2);
 			bool right_ok = false;
@@ -202,19 +220,51 @@ namespace hb::server::login
 			worker.start();
 			std::vector<password_outcome> now_ready;
 			const auto before = std::chrono::steady_clock::now();
-			const bool first = worker.submit(1, password_job{});
+			const bool first = worker.submit(1, password_job{}, address);
 			worker.take_results(now_ready);
 			const auto spent = std::chrono::steady_clock::now() - before;
 			check(first && now_ready.empty() && spent < tick_budget,
 			      "password worker: submit and take return at once while a 150 ms job runs (the tick does not block)");
-			const bool second = worker.submit(2, password_job{});
-			const bool third = worker.submit(3, password_job{});
+			// a third address, so the refusal below is the queue limit and not the per-address one
+			const bool second = worker.submit(2, password_job{}, other_address);
+			const bool third = worker.submit(3, password_job{}, third_address);
 			check(second && !third, "password worker: past the queue limit a new job is refused");
 			check(worker.pending_count() == small_limit, "password worker: pending counts queued plus running");
 			const std::vector<password_outcome> drained = wait_for_outcomes(worker, small_limit);
 			check(drained.size() == small_limit && worker.pending_count() == 0,
 			      "password worker: the accepted jobs finish and the queue empties");
-			check(worker.submit(4, password_job{}), "password worker: a job is accepted again once the queue has room");
+			check(worker.submit(4, password_job{}, address),
+			      "password worker: a job is accepted again once the queue has room");
+			worker.stop();
+		}
+
+		{
+			// HB-0550: one address flooding cannot take the whole queue; another address still gets in
+			constexpr auto slow_job = std::chrono::milliseconds(100);
+			constexpr std::size_t queue_room = 8;
+			constexpr std::size_t per_address = 2;
+			password_worker worker(pepper, queue_room,
+			                       [slow_job](const password_job&)
+			                       {
+				                       std::this_thread::sleep_for(slow_job);
+				                       password_outcome outcome;
+				                       outcome.ok = true;
+				                       return outcome;
+			                       },
+			                       per_address);
+			worker.start();
+			const bool flood_first = worker.submit(1, password_job{}, address);
+			const bool flood_second = worker.submit(2, password_job{}, address);
+			const bool flood_third = worker.submit(3, password_job{}, address);
+			check(flood_first && flood_second && !flood_third,
+			      "password worker: past the per-address limit that address's next job is refused");
+			check(worker.submit(4, password_job{}, other_address),
+			      "password worker: another address is accepted while the first sits at its limit");
+			const std::vector<password_outcome> drained = wait_for_outcomes(worker, per_address + 1);
+			check(drained.size() == per_address + 1 && worker.pending_count() == 0,
+			      "password worker: the per-address jobs finish");
+			check(worker.submit(5, password_job{}, address),
+			      "password worker: the address is accepted again once its jobs finished");
 			worker.stop();
 		}
 		return check.ok();

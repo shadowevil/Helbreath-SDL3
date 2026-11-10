@@ -15,6 +15,8 @@
 #include "ui_controls.h" // draw_scrubber, fill_fade - the log scrubber and the scrim
 #include "ui_math.h"     // scaled_alpha, with_alpha
 
+#include "shared/game/loc_reference.h" // parse_typed_argument: HB-0902 reply arguments
+#include "shared/game/chat_item_link.h" // chat_item_link_token: Shift+click inserts a link (HB-0844)
 #include "shared/util/log.h"
 
 #ifdef DEF_CLAUDE_TESTING
@@ -95,6 +97,7 @@ namespace hb::client
 		, m_field(rect{0, 0, chat_log_default_width, chat_input_stock_height}, context.font_label, false,
 		          hb::shared::net::chat_wire_text_size)
 	{
+		m_links.m_content = &context.content; // HB-0844: link names resolve from the items cache
 		m_picker.set_chat_line(true); // its lines go out through m_on_send
 		// the input line is a chromeless field on a transparent overlay: a channel chip and a gold
 		// hairline, no panel and no fill
@@ -505,6 +508,10 @@ namespace hb::client
 
 	void chat_overlay::append_line(chat_line&& line)
 	{
+		if (!line.notice)
+		{
+			m_links.want_links_of(line.text); // HB-0844: names and tints fill in without a hover
+		}
 		rewrap(line, faces());
 		if (line.arrived_at == 0)
 		{
@@ -611,7 +618,7 @@ namespace hb::client
 			// HB-0562: "[From Name]: " or "[To Name]: " says which way it went; the name is data, as for a speaker
 			const std::array<std::string, 1> correspondent{line.speaker_name};
 			append(rich_text::parse(lang::get(line.own ? id_tag_whisper_to : id_tag_whisper_from), correspondent));
-			append(rich_text::parse(line.text, {}, rich_text::typed_syntax));
+			append(m_links.parse_text(line.text, rich_text::typed_syntax)); // HB-0844
 			return composed;
 		}
 		if (!viewer_has_side())
@@ -626,7 +633,7 @@ namespace hb::client
 		// the speaker's name is an argument: inserted as data, never read as markup
 		const std::array<std::string, 1> speaker{line.speaker_name};
 		append(rich_text::parse(lang::get(id_tag_speaker), speaker));
-		append(rich_text::parse(line.text, {}, rich_text::typed_syntax));
+		append(m_links.parse_text(line.text, rich_text::typed_syntax)); // HB-0844
 		return composed;
 	}
 
@@ -1568,15 +1575,21 @@ namespace hb::client
 	}
 
 	void chat_overlay::receive_command_result(std::uint16_t request_id, std::uint16_t code,
-	                                          const std::vector<std::string>& args)
+	                                          const std::vector<std::string>& wire_args)
 	{
+		// HB-0902: typed content arguments become their localized names once, here; every line below reads these
+		const std::vector<std::string> args = resolve_typed_arguments(wire_args);
 		const bool waited_on = m_command_pending_id != 0 && request_id == m_command_pending_id;
 #ifdef DEF_CLAUDE_TESTING
+		// the reply as the player reads it (resolved, as shown), so a test asserts the words, not only the code
+		const std::string shown_text =
+			code == command_code_ok ? command_ok_text(args) : format_command_notice(code, args);
 		journal_record(journal_channel::chat_message, "chat_command_reply", [&](journal_fields& fields)
 		{
 			fields.add("request_id", static_cast<int>(request_id))
 				.add("code", static_cast<int>(code))
-				.add("matched", waited_on);
+				.add("matched", waited_on)
+				.add("text", shown_text);
 		});
 #endif
 		// HB-0634: a sent /reply latches the whisper channel on its target, as /to does; keyed on the result key.
@@ -1604,6 +1617,29 @@ namespace hb::client
 		}
 		m_command_error = format_command_notice(code, args);
 		m_command_error_value = live_field().get_value(); // the line stays, and so does the reason, until it is edited
+	}
+
+	std::vector<std::string> chat_overlay::resolve_typed_arguments(const std::vector<std::string>& wire_args) const
+	{
+		namespace ref = hb::shared::game::loc_reference;
+		std::vector<std::string> resolved = wire_args;
+		if (!m_resolve_argument)
+		{
+			return resolved;
+		}
+		for (std::string& text : resolved)
+		{
+			// only a well-formed token is typed; anything else shows as received. The sinks draw plain text (no markup)
+			if (!text.starts_with(ref::argument_prefix))
+			{
+				continue;
+			}
+			if (const std::optional<ref::argument> typed = ref::parse_typed_argument(text); typed.has_value())
+			{
+				text = m_resolve_argument(typed->kind, typed->value);
+			}
+		}
+		return resolved;
 	}
 
 	std::string chat_overlay::command_ok_text(const std::vector<std::string>& args) const
@@ -2234,6 +2270,12 @@ namespace hb::client
 	{
 		sync_scale();
 		m_clock_seconds += step_seconds;
+		m_links.update(step_seconds);
+		if (m_links.revision() != m_links_revision)
+		{
+			m_links_revision = m_links.revision();
+			relayout_linked_lines();
+		}
 		for (chat_line& line : m_lines)
 		{
 			line.age_seconds += step_seconds;
@@ -2273,6 +2315,7 @@ namespace hb::client
 	void chat_overlay::update_hover(int pointer_x, int pointer_y)
 	{
 		m_hovered = m_layout.log.contains(pointer_x, pointer_y);
+		update_link_hover(pointer_x, pointer_y);
 		// tested per frame, not off mouse_move, so a pill appearing under a still pointer is hovered too
 		if (m_unseen > 0)
 		{
@@ -2282,6 +2325,81 @@ namespace hb::client
 		{
 			m_pill.hide(); // the pill went away mid-press: there is nothing left to release onto
 		}
+	}
+
+	void chat_overlay::update_link_hover(int pointer_x, int pointer_y)
+	{
+		if (!m_hovered || m_rows.empty())
+		{
+			return;
+		}
+		// the inverse of draw_log_rows: rows sit bottom-up from the log's bottom edge, one pitch each
+		const int total = static_cast<int>(m_rows.size());
+		const int last = total - m_scroll;
+		const int first = std::max(0, last - m_layout.visible_rows);
+		const int from_bottom = m_layout.log.y + m_layout.log.height - pointer_y;
+		if (from_bottom <= 0 || m_line_pitch <= 0)
+		{
+			return;
+		}
+		const int index = last - (from_bottom + m_line_pitch - 1) / m_line_pitch;
+		if (index < first || index >= last)
+		{
+			return;
+		}
+		const row_ref& row = m_rows[static_cast<std::size_t>(index)];
+		const chat_line& line = m_lines[row.message];
+		if (row_alpha(line) * m_presence <= 0.0)
+		{
+			return; // faded out: nothing there to point at
+		}
+		int row_x = m_layout.text.x + (row.row == 0 ? 0 : chat_hanging_indent);
+		if (row.row == 0)
+		{
+			row_x += line.gm_tag_width;
+		}
+		if (const std::uint32_t uiid = chat_link_book::link_at(line.text, line.laid, row.row, pointer_x - row_x);
+		    uiid != 0)
+		{
+			m_links.hover(uiid);
+		}
+	}
+
+	void chat_overlay::relayout_linked_lines()
+	{
+		const chat_faces face_set = faces();
+		bool changed = false;
+		for (chat_line& line : m_lines)
+		{
+			if (line.notice || !chat_link_book::has_link(line.text))
+			{
+				continue;
+			}
+			rewrap(line, face_set);
+			line.serial = m_next_serial++; // the name changed: cached layouts are stale
+			changed = true;
+		}
+		if (changed)
+		{
+			rebuild_rows();
+			m_layout_dirty = true;
+			++m_history_revision;
+		}
+	}
+
+	bool chat_overlay::insert_item_link(std::uint32_t uiid)
+	{
+		if (!m_input_open || uiid == 0)
+		{
+			return false;
+		}
+		text_box& field = live_field();
+		if (!chat_link_book::has_room_for(field.get_value(), uiid))
+		{
+			return false;
+		}
+		const std::size_t caret = field.get_caret();
+		return field.replace_range(caret, caret, hb::shared::game::chat_item_link_token(uiid));
 	}
 
 	void chat_overlay::update_resize_drag(int pointer_x, int pointer_y)

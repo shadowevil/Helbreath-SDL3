@@ -3,8 +3,11 @@
 #include "item_catalog.h" // inventory_atlas_sprite (the default masked sheet)
 #include "shadow.h"       // shadow_caster::contact_shape, the ground contact grass presses with
 
+#include "shared/util/claude_testing.h"
+
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -38,6 +41,13 @@ namespace hb::client
 		// The frame's solid pixels as a ground contact (HB-0745: an item lying on the grass presses it), draw-origin-
 		// relative like a body's; built on first ask and stable while this mask lives. nullptr when unknown or empty.
 		[[nodiscard]] const shadow_caster::contact_shape* contact_shape_of(int frame_index) const;
+
+#ifdef DEF_CLAUDE_TESTING
+		// The solid pixel nearest the art's centre that `accepts` (draw-origin-relative, like hit_test's cursor), so
+		// the bridge aims a press at the art itself (HB-0718). False when no solid pixel is accepted.
+		[[nodiscard]] bool find_solid_point(int frame_index, const std::function<bool(int, int)>& accepts, int& rel_x,
+		                                    int& rel_y) const;
+#endif
 
 	private:
 		struct frame_mask

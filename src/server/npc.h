@@ -23,9 +23,9 @@ namespace hb::server
 		enum class entity_modifier_id : std::uint16_t;
 	}
 
-	// Guids start here so they never collide with player object ids or static map-object ids
+	// Ucids start here so they never collide with player object ids or static map-object ids
 	// (map_object_id_base). Durable across reboots (gamedata.spawned_creatures) and doubles as the wire id.
-	inline constexpr std::uint32_t creature_guid_base = 0x20000000;
+	inline constexpr std::uint32_t creature_ucid_base = 0x20000000;
 
 	// The mutable columns of a creature's gamedata.spawned_creatures row. The world save writes a creature only
 	// when its image differs from the one last written (user decision Q6: dirty creatures only).
@@ -62,7 +62,7 @@ namespace hb::server
 			             // next_post_retry_time
 		};
 
-		hb::shared::game::creature entity; // id (== guid), tile, facing, action, display_id (the shared sim state)
+		hb::shared::game::creature entity; // id (== ucid), tile, facing, action, display_id (the shared sim state)
 		std::int64_t map_id = 0; // hb_world maps.id: the key of every per-map creature list
 		std::string internal_name; // the template's INTERNAL name (snake_case), streamed raw as entity_appeared.name
 		                           // until the cache localizes it via key creature.<internal_name>.name

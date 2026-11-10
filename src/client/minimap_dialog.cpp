@@ -28,6 +28,12 @@ namespace hb::client
 		m_ui_width = ctx.target.ui_width();
 		m_scale = effective_ui_scale(ctx.graphics.ui_scale);
 		set_size(frame_size, frame_size);
+		frame_manifest names;
+		static_cast<void>(names.load(ctx.archives, manifest_entry));
+		for (std::size_t piece = 0; piece < frame_piece_names.size(); ++piece)
+		{
+			m_frame_pieces[piece] = names.resolve(frame_piece_names[piece]).value_or(piece);
+		}
 		snap_to_corner(true, false); // default corner; the user drags it anywhere, the manager remembers it
 	}
 
@@ -63,7 +69,7 @@ namespace hb::client
 		// the map in the frame's hole (grown under its inner edge), then the 8-slice frame around it; the marker
 		// points the facing, 0 = north
 		sprite& frame = ctx.ui_widgets[ui_widgets::minimap];
-		const int border = static_cast<int>(frame.get_frame(ui_widgets::minimap_frame_first).logical_width());
+		const int border = static_cast<int>(frame.get_frame(m_frame_pieces[static_cast<std::size_t>(ui_widgets::eight_slice::tl)]).logical_width());
 		const int content_inset = border - overlap;
 		const int content_size = frame_size - 2 * content_inset;
 		const rect content{m_panel.x + content_inset, m_panel.y + content_inset, content_size, content_size};
@@ -71,7 +77,7 @@ namespace hb::client
 		                static_cast<double>(m_facing) * degrees_per_facing_step, ui_widgets::minimap_marker_frame);
 		if (m_tab_shown)
 		{
-			draw_eight_slice(target, frame, ui_widgets::minimap_frame_frames,
+			draw_eight_slice(target, frame, m_frame_pieces,
 			                 rect{m_panel.x, m_panel.y, frame_size, frame_size});
 			render_mail_badge(target, ctx);
 		}

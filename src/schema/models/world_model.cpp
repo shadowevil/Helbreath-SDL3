@@ -80,6 +80,8 @@ namespace hb::shared::schema::models
 				t.integer("effect_id2").null().check("effect_id2 >= 1");
 				t.integer("effect_id3").null().check("effect_id3 >= 1");
 				t.integer("effect_id4").null().check("effect_id4 >= 1");
+				// Uniqueness (HB-0843): the group a copy with this affix joins; NULL = none.
+				t.integer("unique_group_id").null().check("unique_group_id >= 1");
 				// Price (D11): a copy's value = items.value x price_multiplier_pct / 100 + price_flat.
 				t.integer("price_flat").defaults("0").check("price_flat >= 0");
 				t.integer("price_multiplier_pct").defaults("100").check("price_multiplier_pct >= 100");
@@ -87,6 +89,8 @@ namespace hb::shared::schema::models
 				// Leads with attribute_id, so it also serves that key.
 				t.unique_index("UX_affixes_attribute_id_version", {"attribute_id", "version"});
 				t.references("effect_id1", "item_effects", "id", schemata::ReferentialAction::no_action);
+				t.references("unique_group_id", "unique_groups", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_affixes_unique_group_id", {"unique_group_id"});
 				for (const std::string_view slot : {"effect_id2", "effect_id3", "effect_id4"})
 				{
 					t.references(std::string(slot), "item_effects", "id", schemata::ReferentialAction::no_action);
@@ -94,6 +98,26 @@ namespace hb::shared::schema::models
 				}
 				t.table_check("ck_affixes_effect_slot3_after_slot2", "effect_id3 IS NULL OR effect_id2 IS NOT NULL");
 				t.table_check("ck_affixes_effect_slot4_after_slot3", "effect_id4 IS NULL OR effect_id3 IS NOT NULL");
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0843: a named uniqueness group. A copy that reaches it (through its item type, a type effect, its affix or
+				// an affix effect) counts toward max_count. scope is a game::unique_scope (shared/game/item.h): 1 owned (bag +
+				// worn), 2 equipped (worn). Display name: localization item.unique_group.<internal_name>.name. id is a row id
+				// (the wire carries it as a u16, so the server refuses ids above game::unique_group_id_max at load; MySQL
+				// refuses a CHECK on an AUTO_INCREMENT column, ER 3818).
+				table_builder t("unique_groups");
+				t.integer("id").key().rowid();
+				t.text("internal_name")
+					.unique()
+					.max_length(authored_name_max_length)
+					.check("internal_name = lower(internal_name)");
+				t.integer("scope").check(std::format("scope BETWEEN {} AND {}", static_cast<int>(game::unique_scope_first),
+				                                      static_cast<int>(game::unique_scope_last)));
+				t.integer("max_count").defaults("1").check(std::format("max_count BETWEEN {} AND {}",
+				                                                      game::unique_group_max_count_min,
+				                                                      game::unique_group_max_count_max));
 				model.add_table(t.take());
 			}
 
@@ -408,23 +432,27 @@ namespace hb::shared::schema::models
 			}
 
 			{
-				// HB-0659: a named, shared drop table. A roll grants every always_drops entry once, then `rolls` weighted
-				// picks (with replacement) among the other entries. Rocks use one through gameobject_resource_rules.
+				// HB-0659: a named, shared drop table. A roll picks one entry, rarest first (HB-0841). Rocks, trees
+				// and fishing use one through gameobject_resource_rules.
 				table_builder t("drop_tables");
 				t.integer("id").key().rowid();
 				t.text("name").unique().max_length(authored_name_max_length);
-				t.integer("rolls").defaults("1").check(std::format("rolls BETWEEN 1 AND {}", game::drop_table_rolls_max));
+				// Retired (HB-0841), unread: the append-only baselines 0162 / 0201 still write it. Dropped with the next baseline.
+				t.integer("rolls").defaults("1");
 				model.add_table(t.take());
 			}
 
 			{
-				// HB-0659: one item a drop table can grant. always_drops 1 = granted on every roll; 0 = a weighted candidate.
+				// HB-0659: one item a drop table can grant, rolled on its own chance, rarest first (HB-0841).
 				table_builder t("drop_table_entries");
 				// Identity and keys.
 				t.integer("id").key().rowid();
 				t.integer("drop_table_id");
 				t.integer("item_id");
-				// How it is picked.
+				// How it is picked. chance is nullable only until the next baseline (the baselines before it do not state
+				// it; 0219 fills every row). always_drops and weight are retired (HB-0841) and unread, kept because the
+				// append-only baselines still write them; dropped with that baseline.
+				t.decimal("chance", chance_precision, chance_scale).null().check("chance > 0 AND chance <= 1");
 				t.integer("always_drops").defaults("0").flag();
 				t.integer("weight").check("weight >= 1");
 				// How many.
@@ -432,7 +460,7 @@ namespace hb::shared::schema::models
 				t.integer("qty_max");
 				t.references("drop_table_id", "drop_tables", "id", schemata::ReferentialAction::cascade);
 				t.references("item_id", "items", "id", schemata::ReferentialAction::no_action);
-				t.index("idx_drop_table_entries_drop_table_id", {"drop_table_id"});
+				t.unique_index("UX_drop_table_entries_drop_table_id_item_id", {"drop_table_id", "item_id"});
 				t.index("idx_drop_table_entries_item_id", {"item_id"});
 				t.table_check("ck_drop_table_entries_qty_order", "qty_max >= qty_min");
 				model.add_table(t.take());
@@ -642,6 +670,9 @@ namespace hb::shared::schema::models
 				// retiring the old range so the database drops it.
 				t.integer("kind").check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                                    static_cast<int>(game::item_effect_last)));
+				// The range before the element absorb and stat bonus kinds 47..58 (HB-0488, HB-0776).
+				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
+				                           static_cast<int>(game::item_effect::stamina_recovery_percent)));
 				// The range before the mana and recovery kinds 43..46 (HB-0846).
 				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                           static_cast<int>(game::item_effect::melee_reach_tiles)));
@@ -728,6 +759,10 @@ namespace hb::shared::schema::models
 				t.integer("creature_category_id").null().check("creature_category_id >= 1");
 				t.references("creature_category_id", "creature_categories", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_item_effects_creature_category_id", {"creature_category_id"});
+				// HB-0843: the uniqueness group a copy with this effect joins; NULL = none.
+				t.integer("unique_group_id").null().check("unique_group_id >= 1");
+				t.references("unique_group_id", "unique_groups", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_item_effects_unique_group_id", {"unique_group_id"});
 				// A real range for the kinds that have one; the kinds above keep it 0.
 				t.integer("value_min").defaults("0");
 				t.integer("value_max").defaults("0");
@@ -984,12 +1019,16 @@ namespace hb::shared::schema::models
 				t.integer("required_mag").defaults("0").check(std::format("required_mag BETWEEN 0 AND {}", item_required_stat_max));
 				t.integer("required_spi").defaults("0").check(std::format("required_spi BETWEEN 0 AND {}", item_required_stat_max));
 				t.integer("required_agi").defaults("0").check(std::format("required_agi BETWEEN 0 AND {}", item_required_stat_max));
-				// Possession and binding (HB-0502). unique_equipped_limit: at most N of this item worn at once, 0 = no limit.
-				// is_unique: at most one held (bag + worn). bind_type: 0 none, 1 soulbound_on_pickup,
-				// 2 soulbound_on_equip, 3 account_bound.
+				// Possession and binding. unique_equipped_limit and is_unique are retired (HB-0843: unique_group_id replaces
+				// them), unread and all 0: the append-only baselines 0162 / 0201 still write them. Dropped with the next
+				// baseline. bind_type: 0 none, 1 soulbound_on_pickup, 2 soulbound_on_equip, 3 account_bound.
+				// unique_group_id: the uniqueness group a copy of this type joins; NULL = none.
 				t.integer("unique_equipped_limit").defaults("0").check("unique_equipped_limit >= 0");
 				t.integer("is_unique").defaults("0").flag();
 				t.integer("bind_type").defaults("0").check("bind_type BETWEEN 0 AND 3");
+				t.integer("unique_group_id").null().check("unique_group_id >= 1");
+				t.references("unique_group_id", "unique_groups", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_items_unique_group_id", {"unique_group_id"});
 				// Price (HB-0521). value: what a shop pays for it, scaled by shops.buy_rate; was sell_price.
 				t.integer("value").defaults("100").renamed_from("sell_price");
 				// 0 = no shop buys it (currency, hero gear, worthless items).
@@ -1369,7 +1408,7 @@ namespace hb::shared::schema::models
 				t.integer("id").key().check("id > 0");
 				// 0 = player, 100 = admin; the gap leaves room for levels between. Unique: it is what the two tables below point at.
 				t.integer("role_level").unique().check("role_level >= 0");
-				// Localization key of the role's name (role.player, role.admin).
+				// Localization key of the role's name (role.player.name, role.admin.name).
 				t.text("name_key").max_length(role_name_key_max_length);
 				model.add_table(t.take());
 			}
@@ -1661,6 +1700,18 @@ namespace hb::shared::schema::models
 					.check("internal_name = lower(internal_name)");
 				// The client display catalog's look for the status, or NULL for none - never '' standing in for it.
 				t.text("display_id").null().check("display_id <> ''");
+				// HB-0542: the status icon's frame in the client's status_icons sheet, NULL = plate draws alone.
+				t.text("icon_frame_name")
+					.null()
+					.max_length(authored_name_max_length)
+					.check("icon_frame_name <> '' AND icon_frame_name = lower(icon_frame_name)");
+				// The health-bar fill art frame the status swaps in, NULL = the default fill.
+				t.text("hp_bar_fill_frame_name")
+					.null()
+					.max_length(authored_name_max_length)
+					.check("hp_bar_fill_frame_name <> '' AND hp_bar_fill_frame_name = lower(hp_bar_fill_frame_name)");
+				// The health-bar overlay colour, RGBA 0xRRGGBBAA, NULL = no overlay.
+				t.unsigned32("hp_bar_tint").null();
 				t.integer("positive").defaults("0").flag();
 				t.integer("exclusive_group").defaults("0");
 				t.integer("max_stacks").defaults("1").check("max_stacks >= 1");

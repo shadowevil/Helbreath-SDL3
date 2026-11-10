@@ -73,7 +73,7 @@ namespace hb::server
 {
 
 	// Durable id range for ground items (own range so it never collides with player ids - which count up
-	// from 1 - or creature guids at creature_guid_base). The ground_instance_id doubles as the wire id.
+	// from 1 - or creature ucids at creature_ucid_base). The ground_instance_id doubles as the wire id.
 	inline constexpr std::uint32_t ground_item_id_base = 0x30000000;
 
 	// Ground-field ids (ground_fields.md 3): fields and cells each get a range apart from everything above;
@@ -292,6 +292,11 @@ namespace hb::server
 		[[nodiscard]] const creature_template* creature_by_ref(std::string_view text) const;
 		// Takes every creature but summons out of the world (their saved rows too); spawns refill on their timers.
 		int clear_creatures();
+		// HB-0882, for /kill: kills living creatures on the character's map with the character as the killer, through
+		// the health funnel (experience, statistics, drops, hooks as for a blow): every one within radius_tiles (>= 1).
+		// Summons and invulnerable creatures are never taken. Returns creatures killed; 0 for an unknown character,
+		// a radius below 1 or none in reach.
+		int kill_creatures_near(std::int64_t character_id, int radius_tiles);
 		// HB-0676, for /rocks: logs the map's rock spawner (pool, cap, live, clusters, respawns, cooling tiles) to the
 		// console. False when the map has no rock spawner.
 		bool report_rocks(std::int64_t map_id) const;
@@ -374,6 +379,15 @@ namespace hb::server
 		int give_affixed_item(std::int64_t character_id, int item_id, int quantity, bool overfill,
 		                      const affix_grant& grant, std::vector<item_row_change>& rows,
 		                      const gm_issue& issuer = {});
+		// HB-0843: the owned uniqueness group that leaves no room for one more copy of `item_id` (with `affix_id`, 0 =
+		// plain) on the character now - what capped a grant; nullopt when none does or the character is not in the world.
+		struct unique_limit
+		{
+			std::string group_name; // unique_groups.internal_name (the cache names it)
+			int max_count = 0;
+		};
+		[[nodiscard]] std::optional<unique_limit> owned_unique_limit(std::int64_t character_id, int item_id,
+		                                                             int affix_id) const;
 		// Takes up to `quantity` of an item from the character: a currency through spend_currency, clamped to what is
 		// held; anything else from bag and worn rows, lowest row id first. One atomic unit, then a snapshot. Returns the
 		// count removed; `rows` gets each touched row and the units taken from it.
@@ -428,6 +442,36 @@ namespace hb::server
 		// Undoes one kind of progress on an entered character. Saved at once; pushes the packets the kind changes
 		// (stats_updated, entity_experience, character_masteries, profession_skills). nullopt when not in the world.
 		[[nodiscard]] std::optional<gm_reset_outcome> gm_reset(std::int64_t character_id, gm_reset_kind kind);
+		// HB-0903 /setskill: what gm_set_profession_skill did.
+		struct gm_profession_outcome
+		{
+			int skill = 0;        // the skill set
+			bool learned = false; // the profession was missing and is learned now
+			bool capped = false;  // the asked level was outside the profession's range and was held to it
+			std::string internal_name;
+		};
+		// A profession's id from id digits or an internal name (any case); nullopt when the roster has none.
+		[[nodiscard]] std::optional<std::int64_t> profession_id_by_ref(std::string_view text) const;
+		// An entered character's profession to `level`, held to 1..skill_max; learns it first when missing, with no
+		// trainer, cost or path rule (starters are recorded as a learn does). Progress goes to 0. Saved at once; pushes
+		// profession_skills (and the private book on a learn). nullopt when not in the world or the id is unknown.
+		[[nodiscard]] std::optional<gm_profession_outcome> gm_set_profession_skill(std::int64_t character_id,
+		                                                                           std::int64_t profession_id,
+		                                                                           std::int64_t level);
+		// HB-0718 /goto: where gm_goto put the character.
+		struct gm_goto_outcome
+		{
+			bool placed = false;   // false: the map is not loaded or has no free tile near its start; nothing moved
+			bool fallback = false; // a tile was asked and was not free, so the start point was used
+			std::int64_t map_id = 0;
+			int x = 0;
+			int y = 0;
+		};
+		// Moves an entered character to a loaded map through perform_warp (map change, map points, save): the asked
+		// tile when given and free to stand on, else the map's start point or the nearest free tile. No level or
+		// faction gate. nullopt when not in the world.
+		[[nodiscard]] std::optional<gm_goto_outcome> gm_goto(std::int64_t character_id, std::int64_t map_id,
+		                                                     std::optional<std::pair<int, int>> tile);
 		// A spell by id (digits) or internal name; nullptr when the catalog has none.
 		[[nodiscard]] const spell_definition* spell_by_ref(std::string_view text) const;
 		// Teaches one spell into the book (row, book, spell_learned): learned, already_known, not_available (not
@@ -523,12 +567,14 @@ namespace hb::server
 		static constexpr std::string_view unit_gm_stats = "gm stats";
 		static constexpr std::string_view unit_gm_reset_mastery = "gm reset mastery";
 		static constexpr std::string_view unit_gm_reset_profession = "gm reset profession";
+		static constexpr std::string_view unit_gm_set_profession = "gm set profession"; // HB-0903
 		static constexpr std::string_view unit_gm_spell_learn = "gm spell learn";
 		static constexpr std::string_view unit_gm_spell_forget = "gm spell forget";
 		static constexpr std::string_view unit_mastery_set = "mastery set";
 		static constexpr std::string_view unit_enter_fixup = "world enter fix-up";
 		static constexpr std::string_view unit_item_quarantine = "item quarantine"; // HB-0885
 		static constexpr std::string_view unit_item_repair = "item repair";         // HB-0885
+		static constexpr std::string_view unit_refusal_fix = "refused unit fix";    // HB-0845
 		static constexpr std::string_view unit_ground_adoption = "ground item adoption"; // HB-0885
 		static constexpr std::string_view unit_uiid_watermark = "item uiid watermark"; // HB-0898
 		static constexpr std::string_view job_item_verdict = "item verdict";        // HB-0885
@@ -536,6 +582,7 @@ namespace hb::server
 		static constexpr std::string_view unit_ledger_open = "ledger open";         // HB-0887
 		static constexpr std::string_view unit_ledger_types = "ledger types";       // HB-0887 (S6)
 		static constexpr std::string_view job_ledger_forget = "ledger forget barrier"; // HB-0887
+		static constexpr std::string_view job_ledger_stamp = "ledger kept-time barrier"; // HB-0891
 		static constexpr std::string_view job_ledger_letter_read = "ledger letter read"; // HB-0887
 		static constexpr std::string_view unit_ledger_audit = "ledger audit";            // HB-0889
 		static constexpr std::string_view job_ledger_audit_types = "ledger audit types"; // HB-0889
@@ -977,6 +1024,18 @@ namespace hb::server
 			// applied where it is read) and the recovery percent of each regen pool, indexed by recovery_hp_index, recovery_mp_index and recovery_sp_index
 			int damage_to_mana_pct = 0;
 			std::array<int, recovery_pool_count> recovery_pct{};
+			// HB-0488: the summed element absorb percent of every worn unbroken piece, in game::all_elements order
+			// (uncapped; combat.absorb.cap_pct is applied where it is read)
+			std::array<int, hb::shared::game::all_elements.size()> element_absorb_pct{};
+			// HB-0776: the summed stat-bonus effects of the worn pieces (full_stats_of's gear term)
+			hb::shared::game::requirement_stats gear_stats;
+		};
+
+		// HB-0844: one item link a session was delivered - the copy and the character who linked it.
+		struct chat_link_seen
+		{
+			std::uint32_t uiid = 0;
+			std::int64_t owner_character_id = 0;
 		};
 
 		struct client_session
@@ -992,6 +1051,8 @@ namespace hb::server
 			std::int64_t connection_id = 0;
 			// HB-0886: a ban took the account: the session closes at the next client pump
 			bool ban_kick = false;
+			// HB-0900: another login of the account forced this character out: session_ended, then the same close
+			bool forced_logout = false;
 			int bow_shots_since_wear = 0;     // HB-0779: shots fired since the bow last wore (combat.durability.bow_shots_per_wear)
 			// HB-0782: set while the world enter loads the bag; the level gold owed by then is paid once it has.
 			bool defer_level_gold = false;
@@ -1151,9 +1212,9 @@ namespace hb::server
 			// share the gate, whatever row configures them. In memory
 			// only - the one wall-clock millisecond value left after the standards wave (unix_time.h).
 			std::unordered_map<int, hb::shared::util::unix_millis> effect_cooldown_until_ms;
-			// Live NPC conversation, never persisted: the partner's guid (0 = none) and the node (0 = offering menu).
+			// Live NPC conversation, never persisted: the partner's ucid (0 = none) and the node (0 = offering menu).
 			// One at a time; ended by range, combat, a warp, the NPC dying or disconnect.
-			std::uint32_t talk_npc_guid = 0;
+			std::uint32_t talk_npc_ucid = 0;
 			std::uint32_t talk_node_id = 0;
 			// The open shop (shop-dialog.md; 0 = none), inside the NPC interaction and cleared whenever it ends, so
 			// every shop action is range-guarded like the conversation.
@@ -1259,6 +1320,13 @@ namespace hb::server
 			// HB-0634: who last whispered this player, for /r and /reply; never persisted. 0 = no one yet.
 			std::int64_t last_whisperer_id = 0;
 			std::string last_whisperer_name;
+			// HB-0844: the item links delivered to this session, newest last, at most chat_links_seen_limit; a lookup
+			// of any other uiid is refused not_seen. Never persisted: a relog starts empty.
+			std::vector<chat_link_seen> chat_links_seen;
+			// HB-0844: the chat_item_lookup_request bucket (same rules as the presence bucket).
+			bool item_lookup_started = false;
+			double item_lookup_tokens = 0.0;
+			double item_lookup_tokens_seconds = 0.0;
 			// HB-0478: the role as the world enter read it (hb_player character_roles, validated against hb_world
 			// roles) and the account's gate (accounts.is_gm_available). Never re-read on the tick: a database change
 			// applies at the next world enter. Read only through effective_role.
@@ -1327,8 +1395,9 @@ namespace hb::server
 			// --- combat stats (HB-0770) ---
 			// The worn gear and stats as the physical resolve reads them, rebuilt by combat_profile_of when stale (an
 			// equip, an unequip or break, a mastery move, a stat or level change, a status change, a config reload).
-			session_combat_profile combat_profile;
-			bool combat_profile_stale = true;
+			// mutable: full_stats_of (const) refreshes a stale profile for its gear sum
+			mutable session_combat_profile combat_profile;
+			mutable bool combat_profile_stale = true;
 			bool combat_stats_unsent = false; // a change since the last flush_combat_stats
 			// HB-0775: the full stats may have moved, so settle_worn_requirements re-checks what is worn. Set with the
 			// profile (invalidate_combat_profile), the one mark every stat, level, gear and status change passes.
@@ -1380,8 +1449,14 @@ namespace hb::server
 			// The next settle re-sends the state because of a world entry or a content reload, not an equip (HB-0869):
 			// it goes out as cause restored.
 			bool ability_state_restored = false;
-			// E.2: the ability items shed to the bag at entry or a reload, told by notice 84 at the next settle
-			std::vector<std::uint32_t> ability_items_shed;
+			// HB-0843: the copies a uniqueness group moved at entry or a reload, told at the next settle (91 bag, 92 mail)
+			struct unique_move
+			{
+				std::uint32_t item_id = 0;
+				int group_id = 0;
+				hb::shared::net::notice_code code = hb::shared::net::notice_code::unique_unequipped;
+			};
+			std::vector<unique_move> unique_moved;
 			// HB-0863: the Blood penalty max_hp carries now (recompute_max_pools), so a worn change re-cuts it
 			int max_hp_penalty_applied_pct = 0;
 			// A cast in flight, in two steps (spells.md 4.32): arm starts the wind-up, release aims and fires. The
@@ -1514,7 +1589,7 @@ namespace hb::server
 			requested,  // the player took it off
 			displaced,  // an equip took its slot
 			broken,     // its durability reached 0
-			load_fixup, // loaded worn but broken, or a second ability item (HB-0857 E.2), taken off at entry / a reload
+			load_fixup, // loaded worn but broken, or past a uniqueness group (HB-0843), taken off at entry / a reload
 			removed,    // it left the character while worn: dropped, or used up
 			requirements_unmet, // HB-0775: the full stats no longer meet it (settle_worn_requirements)
 		};
@@ -1983,6 +2058,24 @@ namespace hb::server
 		void route_preload_request(peer_session& peer, const hb::shared::net::message& received);
 		void route_preload_cancel(const hb::shared::net::message& received);
 		void route_presence_request(peer_session& peer, const hb::shared::net::message& received);
+		// HB-0900: a forced entry marks the account's entered sessions for logout and drops its reservations; how many
+		// sessions were marked.
+		std::size_t force_logout_account(std::int64_t account_id);
+		// HB-0900: a forced preload whose own checks passed met the account's session: kick it and hold the preload
+		// for a second, plain read. True when held (nothing is answered yet).
+		[[nodiscard]] bool begin_forced_hold(std::uint64_t link_id, const hb::shared::net::preload_request& request,
+		                                     const hb::shared::net::preload_response& answer);
+		// HB-0900: forced preloads wait here until the account's sessions have closed (their logout saves queued),
+		// then take the normal barrier read; past force_logout_wait_seconds they answer server_error.
+		void service_held_preloads(double now);
+		enum class held_preload_step : std::uint8_t
+		{
+			wait,
+			release,
+			expire,
+		};
+		[[nodiscard]] static held_preload_step next_held_preload_step(bool account_in_world, double now,
+		                                                              double deadline_seconds);
 		// The login server's delete guard, answered from memory: is this character entered, or reserved and
 		// unclaimed? The account id is logged, not matched. A present answer goes at once; absent waits.
 		[[nodiscard]] hb::shared::net::character_presence_response handle_character_presence(
@@ -2044,10 +2137,6 @@ namespace hb::server
 		// HB-0796: answers with every resource id + hash served for the locale (chat_commands at this session's hash),
 		// and remembers the served locale for the session's cache pushes. Stateless like the sync: before OR after entry.
 		void handle_cache_ledger(client_session& session, const hb::shared::net::cache_ledger_request& request);
-		// HB-0555: one answer as several responses, each under the payload cap; a resource over the cap alone is
-		// logged and left out.
-		[[nodiscard]] static std::vector<hb::shared::net::cache_sync_response> split_cache_sync_response(
-			hb::shared::net::cache_sync_response response);
 		// Clock sync + latency probe: replies with the server's unix time, echoing the client's token so the client
 		// can match the reply and measure the round-trip.
 		void handle_server_time(client_session& session, const hb::shared::net::server_time_request& request);
@@ -2186,8 +2275,14 @@ namespace hb::server
 			nearest_free,
 			exact,
 		};
+		// `gm` skips the map level cap (HB-0718: a GM move is never gated); every other gate is already outside this call.
+		enum class warp_gate : std::uint8_t
+		{
+			normal,
+			gm,
+		};
 		bool perform_warp(client_session& session, const map_teleport& teleport,
-		                  warp_landing landing = warp_landing::nearest_free);
+		                  warp_landing landing = warp_landing::nearest_free, warp_gate gate = warp_gate::normal);
 		// Teleport's gate (HB-0411), asked at the release and again at the resolve: is (x, y) within the spell's range, a
 		// tile the caster may stand on (passable, not water), free of any living body, and not the caster's own?
 		[[nodiscard]] bool destination_open(const client_session& caster, const spell_definition& spell, int x,
@@ -2476,14 +2571,8 @@ namespace hb::server
 			const effect_definition* effect = nullptr;
 		};
 		[[nodiscard]] std::optional<worn_ability> worn_ability_of(const client_session& session) const;
-		// E.2: true when `def` carries no ability, or no OTHER worn item does. A piece the equip displaces (it clashes
-		// with `target` / `sub_type`) does not count, so a same-slot swap is allowed.
-		[[nodiscard]] bool item_may_wear_ability(const client_session& session, const item_definition& def,
-		                                         std::uint64_t equipping_row_id, hb::shared::game::equip_position target,
-		                                         int sub_type) const;
-		// E.2 at world entry and after a reload: every worn ability item past the first goes to the bag, its row update
-		// appended to `unit` and its id kept for notice 84 (ability_items_shed). Returns how many moved.
-		int shed_extra_ability_items(client_session& session, write_unit& unit);
+		// E.2 (one ability item worn) is the special_ability uniqueness group since HB-0843 (equip_limit_breach,
+		// shed_unique_worn).
 		// Every entered special_items_stale session: resolves the worn ability (worn / removed / a changed row) and the
 		// Blood max-HP cut. On the 2 ms poll, after the worn requirements.
 		void settle_special_items(double now);
@@ -2607,6 +2696,9 @@ namespace hb::server
 		[[nodiscard]] static bool harm_is_self_inflicted(const health_source& source, std::uint32_t victim_id);
 		// The blow's aggression rule: a harm that took something, from a live player who is not the victim, makes
 		// that player the aggressor. Faction is not a term; attack_permission_of already gated it.
+		// HB-0431: the blow's source with a present summoner standing in for their summon, so a summon's harm to a
+		// player is judged (aggression, murder) as the summoner's own. Any other source comes back unchanged.
+		[[nodiscard]] health_source summoner_standing_in(const health_source& source);
 		static void note_harm_aggression(client_session& victim, const health_source& source, bool harmed,
 		                                 double window_seconds, double now);
 		// A harmful status is an attack (user, 2026-09-10; spells.md 4.77): an applied affliction on a player,
@@ -2714,6 +2806,76 @@ namespace hb::server
 		// stack is written back in `fix`.
 		void withdraw_granted_rows(std::int64_t character_id, int item_id,
 		                           const std::unordered_map<std::uint64_t, std::int64_t>& before, write_unit& fix);
+		// HB-0845: a bag as a unit found it, so a refusal takes back exactly that unit's change.
+		struct bag_mark
+		{
+			std::int64_t character_id = 0;
+			std::unordered_map<std::uint64_t, bag_copy> rows;
+			bool online = true; // false: no session held the bag (a correction names only parked stacks)
+		};
+		// HB-0845: one row a unit changed: made, taken away (as it was), or kept with its quantity and wear moved.
+		struct bag_row_change
+		{
+			std::uint64_t row_id = 0;
+			bool minted = false;
+			std::optional<bag_copy> removed;
+			std::int64_t quantity_delta = 0;
+			int durability_delta = 0;
+		};
+		[[nodiscard]] bag_mark mark_bag(const client_session& session) const;
+		// HB-0845: what changed in the bag since `before`, row by row.
+		[[nodiscard]] static std::vector<bag_row_change> bag_changes_since(const bag_mark& before,
+		                                                                   const client_session& session);
+		// HB-0845: chains an on_refused onto `unit` that takes the bag's change since `before` back out of memory (a
+		// later change kept) and writes the rows it corrects. Call after the unit's last bag change, before enqueue.
+		void undo_bag_on_refusal(write_unit& unit, const client_session& session, const bag_mark& before);
+		// HB-0845: the refused unit's changes withdrawn: a made row goes, a taken row comes back, a kept row moves back
+		// by the unit's own delta; offline, nothing (the next load reads what the database kept).
+		void withdraw_bag_changes(std::int64_t character_id, const std::vector<bag_row_change>& changes);
+		// HB-0845: mark_bag for a character who may be offline (then a mark with online false).
+		[[nodiscard]] bag_mark mark_bag_of(std::int64_t character_id) const;
+		// HB-0845: a bag row leaves memory with everything keyed to it (taken off first when worn).
+		static void forget_bag_row(client_session& session, std::uint64_t row_id);
+		// HB-0845: one row a correction unit wrote: the units it added and the row as it left it.
+		struct corrected_row
+		{
+			std::uint64_t row_id = 0;
+			bool minted = false;
+			bool removed = false;
+			std::int64_t added = 0;
+			std::int64_t quantity = 0;
+			int durability = 0;
+		};
+		// HB-0845: how often a refused correction's absolute writes are tried again before the rows are logged lost.
+		static constexpr int correction_retries = 3;
+		// HB-0845: a correction unit (the fix a refusal writes) holds its character until it settles. Refused too, what
+		// it added leaves memory (a loss logged at ERROR, never a copy) and what it took away is written again. Call
+		// after its last bag change, before enqueue.
+		void guard_correction(write_unit& fix, const bag_mark& before);
+		void guard_corrected_rows(write_unit& fix, std::int64_t character_id, bool online, std::vector<corrected_row> rows,
+		                          int retries_left);
+		void refuse_correction(std::int64_t character_id, bool online, const std::vector<corrected_row>& rows,
+		                       int retries_left);
+		// HB-0845: whether an economy action waits: the database out of reach past persistence.economy_pause_seconds.
+		// Logs the refusal (`what`); the caller answers "try again" in its own reply.
+		[[nodiscard]] bool economy_paused(const client_session& session, std::string_view what) const;
+		// HB-0845: what a learn or a discovery added to the session (its rows in the same unit).
+		struct learned_undo
+		{
+			std::vector<int> spells;
+			std::vector<std::int64_t> professions;
+			std::vector<std::int64_t> recipes;
+		};
+		// HB-0845: chains an on_refused onto `unit` that forgets `learned` again (after any earlier handler, so a bag
+		// undo gives the charge back first).
+		void undo_learning_on_refusal(write_unit& unit, std::int64_t character_id, learned_undo learned);
+		// HB-0845: the session forgets what the refused unit taught it, and the client is told; offline, nothing.
+		void withdraw_learning(std::int64_t character_id, const learned_undo& learned);
+		// HB-0845: the recipe ids `session` knows now and did not in `before` (both sorted).
+		[[nodiscard]] static std::vector<std::int64_t> recipes_added_since(const std::vector<std::int64_t>& before,
+		                                                                   const client_session& session);
+		// HB-0845: the piles a unit placed from `first_id` on leave memory if it is refused (their inserts never landed).
+		void undo_piles_on_refusal(write_unit& unit, std::uint32_t first_id);
 		// The ground copy as it stood (the same instance id and uiid), streamed again.
 		void restore_ground_copy(const ground_item& original);
 		// A drop's on_refused: the placed ground copy goes, the bag row comes back (both drop paths share it).
@@ -2800,6 +2962,10 @@ namespace hb::server
 		// World entry (HB-0898): a whole bag row with no link no path made: quarantined whole, out of memory, the holder
 		// flagged.
 		void quarantine_unlinked_bag_row(client_session& session, std::uint64_t row_id, write_unit& fixups);
+		// HB-0894: the same for a whole buy-back row with no link, once every legacy one has been deleted.
+		void quarantine_unlinked_pool_row(client_session& session, std::int64_t row_id, write_unit& fixups);
+		// HB-0894: boot - whether the gamedata migration that deletes every legacy unlinked whole buy-back row is applied.
+		void note_buyback_legacy_drop(const hb::shared::db::database& gamedata);
 		// Boot: a whole ground row with no id, of a type that was whole before this boot: forged, quarantined whole.
 		void quarantine_unrecorded_ground_row(write_unit& unit, const ground_item& item);
 
@@ -2839,6 +3005,11 @@ namespace hb::server
 		void undo_ledger_postings(const std::vector<ledger_delta>& postings);
 		// The mirror's balances of `keys` written absolutely, in their own unit; a refusal keeps them for the settle.
 		void enqueue_ledger_rewrite(std::set<ledger_key> keys);
+		// HB-0891: the updated_at a write of `key` carries: its kept time (m_ledger_kept_stamps) unless an adopting
+		// settle of it is queued, else `now`.
+		[[nodiscard]] std::optional<std::int64_t> ledger_written_at(const ledger_key& key, std::int64_t now) const;
+		// HB-0891: a barrier behind an adopting settle: each key whose token is still queued landed, and keeps no time.
+		void finish_ledger_stamp_settles(const std::vector<std::pair<ledger_key, std::uint64_t>>& settles);
 		// What the holder holds of `item_id` in memory; nullopt when the holder is not here to count (offline, unknown).
 		[[nodiscard]] std::optional<std::int64_t> ledger_actual(ledger_account account, int item_id) const;
 		[[nodiscard]] std::optional<std::int64_t> ledger_bag_actual(std::int64_t character_id, int item_id) const;
@@ -3139,11 +3310,31 @@ namespace hb::server
 		{
 			int slots_wanted = 0;
 			bool fits_whole = true;
+			bool unique_room = true; // HB-0843: no grant passes an owned uniqueness group
 		};
 		[[nodiscard]] self_grant_need self_grant_need_of(const client_session& session,
 		                                                 const spell_definition& spell) const;
 		// After the limit is lowered: one line per entered character now over it, and the count.
 		void log_bags_over_limit() const;
+		// HB-0536: at the inbox load, the newest bag rows past the 1.5x ceiling go to system letters of at most
+		// max_mail_attachments rows each; one atomic unit a letter. Returns the letters written.
+		std::size_t mail_bag_overflow(client_session& session);
+		// Mails bag rows to their own character as system letters of at most max_mail_attachments rows each, one
+		// atomic unit a letter (uiids, affixes and use counts kept; a refusal returns the rows to the bag). The caller
+		// picked rows that may travel and are not held for a verdict. Returns the letters written.
+		std::size_t mail_bag_rows_home(client_session& session, const std::vector<hb::shared::net::inventory_item>& leaving,
+		                               std::string_view subject, std::string_view body);
+		struct bag_overflow_undo
+		{
+			std::int64_t character_id = 0;
+			std::int64_t letter_id = 0;
+			std::vector<mail_attachment> items; // the bag rows as they left, with their use counts
+		};
+		// The letter never landed: it leaves the inbox and its rows come back into the bag.
+		void revert_bag_overflow(const bag_overflow_undo& undo);
+		static constexpr std::string_view unit_bag_overflow = "bag overflow";
+		static constexpr std::string_view bag_overflow_body =
+			"Your bag held more than it has room for. These are the newest of what it held.";
 
 		// Where a newly minted stack lands in the bag panel: fanned near the chest's middle, on top. One function
 		// for both ways an item is minted (pickup and every grant), which used to carry copies.
@@ -3177,7 +3368,7 @@ namespace hb::server
 		// What a spawned_creatures row keeps of an instance.
 		struct saved_creature
 		{
-			std::uint32_t guid = 0;
+			std::uint32_t ucid = 0;
 			int max_hp = 0;
 			int current_hp = 0;
 			int max_mp = 0;
@@ -3186,7 +3377,7 @@ namespace hb::server
 			hb::shared::game::tile_coord tile;
 			int direction = 0;
 		};
-		// Puts a saved creature into the world on `tile`, which becomes its spawn point: guid, rolled stats and
+		// Puts a saved creature into the world on `tile`, which becomes its spawn point: ucid, rolled stats and
 		// pools as saved, a pinned spawn facing applied. Its row is stale where the tile or facing moved, so it
 		// joins its map's next save step.
 		npc& resume_creature(const saved_creature& row, const creature_spawn_def& spawn, const creature_template& tmpl,
@@ -3255,7 +3446,7 @@ namespace hb::server
 		[[nodiscard]] static bool refresh_item_durability(hb::shared::net::inventory_item& item,
 		                                                  int max_durability);
 		// Rolls one creature instance from a spawn + template at (x, y): rolled-once stats via the shared rng,
-		// a fresh guid, standing and facing south. Does NOT persist or enlist it. Every new creature ends at
+		// a fresh ucid, standing and facing south. Does NOT persist or enlist it. Every new creature ends at
 		// on_creature_rolled, still a local value: where modifier selection runs (plan creature_scripting 2c).
 		[[nodiscard]] npc roll_creature(const creature_spawn_def& spawn, const creature_template& tmpl, int x,
 		                                int y, spawn_kind kind = spawn_kind::placed);
@@ -3283,7 +3474,7 @@ namespace hb::server
 		// An instance's whole row in that shape's order, its mutable columns as `image` holds them.
 		[[nodiscard]] static hb::shared::db::value_row creature_row(const npc& instance,
 		                                                            const creature_save_image& image);
-		// A freshly rolled instance's gamedata.spawned_creatures insert, keyed by its guid so a replay is safe;
+		// A freshly rolled instance's gamedata.spawned_creatures insert, keyed by its ucid so a replay is safe;
 		// records the image as saved. The caller enqueues it (the boot bulk unit, or a respawn's own).
 		[[nodiscard]] static write_op take_creature_insert(npc& instance, double now);
 		// Rolls + persists + enlists one fresh instance for a spawn at a picked tile (the respawn body).
@@ -3598,7 +3789,9 @@ namespace hb::server
 		// The entered session playing this CHARACTER, or nullptr (the character is offline). The bridge from a
 		// persisted character id to a runtime object id - a ground item's owner goes through it on every send.
 		[[nodiscard]] const client_session* find_session_by_character(std::int64_t character_id) const;
-		// The live creature with this object id (== its guid), or nullptr.
+		// HB-0900: the entered session of any character of this ACCOUNT, or nullptr (0 matches nobody).
+		[[nodiscard]] const client_session* find_session_by_account(std::int64_t account_id) const;
+		// The live creature with this object id (== its ucid), or nullptr.
 		[[nodiscard]] npc* find_npc(std::uint32_t object_id);
 		[[nodiscard]] const npc* find_npc(std::uint32_t object_id) const;
 
@@ -3614,6 +3807,10 @@ namespace hb::server
 
 		// The player's cached profile, rebuilt first when stale.
 		[[nodiscard]] const session_combat_profile& combat_profile_of(client_session& session);
+		// HB-0488: the remainder (1.0 none) a player's worn element absorb lets through for a hit carrying these
+		// aspects, each element it carries capped at combat.absorb.cap_pct and multiplied in.
+		[[nodiscard]] double worn_element_scale(client_session& session,
+		                                        const hb::shared::game::aspect_set& carried);
 		// Builds the profile from the worn, unbroken gear, the stats, the masteries and the statuses.
 		[[nodiscard]] session_combat_profile build_combat_profile(const client_session& session) const;
 		// HB-0840: a Poisonous affix's four values as the hit path reads them.
@@ -3682,14 +3879,58 @@ namespace hb::server
 		                                                              int weapon_ammo_sub_type);
 		// HB-0463: may this player obtain or wear the item? false for an item locked to another faction.
 		[[nodiscard]] static bool item_serves_faction(const client_session& session, const item_definition& def);
-		// HB-0502 binding rules; GM mode passes all three, as it does the faction gate.
-		// May this instance leave the character (drop)? False for soulbound_on_pickup, account_bound, or an instance
+		// HB-0502 binding. May this instance leave the character (drop)? False for soulbound_on_pickup, account_bound, or an instance
 		// already bound (is_soulbound) - for everyone, GM mode included (HB-0511).
 		[[nodiscard]] static bool item_may_leave(const item_definition& def, const hb::shared::net::inventory_item& instance);
-		// May the character obtain one more? False for a unique item already held (worn or in the bag).
-		[[nodiscard]] static bool item_may_obtain(const client_session& session, const item_definition& def);
-		// May one more be worn? False once unique_equipped_limit of this item is worn (0 = no limit).
-		[[nodiscard]] static bool item_may_wear_another(const client_session& session, const item_definition& def);
+		// --- uniqueness groups (HB-0843; world_runtime_unique_groups.cpp). GM mode obeys them (user, 2026-11-09). ---
+		// The groups a held row reaches: its type's and slots', its admitted affix's and that affix's slots'; each once.
+		[[nodiscard]] std::vector<int> row_unique_groups(const client_session& session,
+		                                                 const hb::shared::net::inventory_item& row) const;
+		// The groups a copy of `def` with `affix_id` (0 = plain) reaches.
+		[[nodiscard]] std::vector<int> copy_unique_groups(const item_definition& def, int affix_id) const;
+		// The copies on the person reaching `group_id`: the bag, the worn items and a whole item still arriving.
+		[[nodiscard]] int owned_copies(const client_session& session, int group_id) const;
+		// The groups of each whole item still arriving in this bag from the warehouse, one entry a copy.
+		[[nodiscard]] std::vector<std::vector<int>> arriving_unique_groups(const client_session& session) const;
+		// The first owned group (lowest id) that ALL of `incoming` together would pass (several items of one grant may
+		// share a group); nullopt when they fit. Each entry: a definition, its affix (0 = plain) and its copies.
+		struct unique_incoming
+		{
+			const item_definition* def = nullptr;
+			int affix_id = 0;
+			int copies = 0;
+		};
+		[[nodiscard]] std::optional<int> owned_limit_breach_of(const client_session& session,
+		                                                       const std::vector<unique_incoming>& incoming) const;
+		// How many more copies of `def` / `affix_id` the owned groups allow (the bag, the worn items and a whole item
+		// still arriving from the warehouse count); unique_room_unlimited when no owned group limits it.
+		[[nodiscard]] int owned_unique_room(const client_session& session, const item_definition& def, int affix_id) const;
+		// The first owned group (lowest id) that `incoming` more copies would pass; nullopt when they fit.
+		[[nodiscard]] std::optional<int> owned_limit_breach(const client_session& session, const item_definition& def,
+		                                                    int affix_id, int incoming) const;
+		// The first equipped group that wearing `equipping` (its type `def`) at `target` would pass. The row itself and
+		// every worn piece the equip takes off (worn_pieces_clash) do not count, so a same-slot swap always passes.
+		[[nodiscard]] std::optional<int> equip_limit_breach(const client_session& session, const item_definition& def,
+		                                                    const hb::shared::net::inventory_item& equipping,
+		                                                    hb::shared::game::equip_position target) const;
+		// Notice 29 (equip) or 30 (obtain) naming the item refused and the group.
+		void send_unique_refusal(client_session& session, hb::shared::net::notice_code code, int item_id, int group_id);
+		// Owned check + notice 30 in one: true when refused (one copy of `def` / `affix_id` incoming).
+		bool refuse_owned_limit(client_session& session, const item_definition& def, int affix_id, int incoming = 1);
+		// Entry and reload: worn copies past an equipped group's limit, or past an owned group's, go into the bag (a
+		// worn row already holds a bag slot, so it always fits), the first in equip_position order kept. The row writes
+		// go into `unit`; the moves are told at the next settle (notice 91 for an equipped group). Returns how many.
+		int shed_unique_worn(client_session& session, write_unit& unit);
+		// At the inbox load and a reload: bag copies past an owned group's limit (the worn ones kept first, then the
+		// oldest row) go home as one system letter each, naming the item and the group (loc_reference); notice 92.
+		// A copy that may not travel or is held for a verdict stays, logged. Returns the letters written.
+		std::size_t mail_unique_extras(client_session& session);
+		// The slot a worn piece occupies: its recorded slot, else its definition's (a row from before worn_slot).
+		[[nodiscard]] static int worn_slot_order(const hb::shared::net::inventory_item& item, const item_definition& def);
+		static constexpr int unique_room_unlimited = std::numeric_limits<int>::max();
+		// the letter's localized texts (loc_reference keys the client resolves)
+		static constexpr std::string_view unique_letter_subject_key = "mail.unique_moved.subject";
+		static constexpr std::string_view unique_letter_body_key = "mail.unique_moved.body";
 		// The bonus of a complete item set the player wears (HB-0465), none when no set is complete.
 		[[nodiscard]] worn_set_bonuses worn_set_bonus(const client_session& session) const;
 		// Spends one unit of a bag stack: the quantity drops, or the last unit's row goes; queued, then the snapshot.
@@ -4670,7 +4911,7 @@ namespace hb::server
 		[[nodiscard]] bool catch_table_fits_bag(const client_session& session) const;
 		// The fish's difficulty, 0..100, from its value over the catch table's entries; 0 for an unknown fish.
 		[[nodiscard]] int fishing_difficulty_of(std::int64_t fish_item_id) const;
-		// One weighted pick from the catch table; nullopt when the table is missing or empty.
+		// One rarest-first roll of the catch table; nullopt when the table is missing, empty or every candidate fails.
 		[[nodiscard]] std::optional<std::int64_t> roll_fishing_catch();
 		// The next session-wide event_seq (never 0).
 		[[nodiscard]] static std::uint16_t next_fishing_seq(client_session& session);
@@ -4896,7 +5137,7 @@ namespace hb::server
 		                         const spell_definition& spell, int aim_x, int aim_y, std::uint32_t cast_id,
 		                         std::string_view aim_note, double now);
 		// A CREATURE'S CAST (HB-0395): the spell's mana from the creature's own pool, its outcomes at their base
-		// magnitudes, no hit roll, and `rule` deciding whom it harms; the spell packets name the creature's guid as
+		// magnitudes, no hit roll, and `rule` deciding whom it harms; the spell packets name the creature's ucid as
 		// the caster. A dead caster still casts (a death blast). False, nothing spent, when it cannot pay or the aim
 		// is out of the spell's range.
 		bool resolve_creature_cast(npc& caster, const spell_definition& spell, int aim_x, int aim_y,
@@ -5514,6 +5755,11 @@ namespace hb::server
 		// HB-0593: the chat_value packets, /createitem (bag limit, force), /removeitem (over-ask), the dropdown query's
 		// gate and the audit direction.
 		[[nodiscard]] static bool self_test_item_commands(hb::shared::db::database& world, map_service& maps);
+		// HB-0882: /kill (nearest, --radius, bad radius, nothing in reach, invulnerable spared, GM credited).
+		[[nodiscard]] static bool self_test_kill_command(hb::shared::db::database& world, map_service& maps);
+		// HB-0536: bag rows past the ceiling mailed newest first, split by the attachment limit, uiids kept, one atomic
+		// unit a letter, a refused letter returning its rows.
+		[[nodiscard]] static bool self_test_bag_overflow(hb::shared::db::database& world, map_service& maps);
 		// HB-0840: Agile's haste and floor, Poisonous (chance, tick band, G.5's no-reapply, shake and no expiry), copy
 		// prices, drop / pickup and sell / buy-back keeping the roll, and every new wire field.
 		[[nodiscard]] static bool self_test_affix_paths(hb::shared::db::database& world, map_service& maps);
@@ -5537,9 +5783,15 @@ namespace hb::server
 		// HB-0856..0863: the ability state machine, the one-ability rule, the ability hits, the Blood cut, the day /
 		// night, category and reach bonuses, row 226 and the boot faults (special_items_contracts.md WP-server).
 		[[nodiscard]] static bool self_test_special_items(hb::shared::db::database& world, map_service& maps);
+		// HB-0843: uniqueness groups through the handlers - equip (a group of two, GM mode obeys), pickup, GM grant with
+		// --force, the entry shed, the letter home with its loc reference and notice 92, the refused take, the refused
+		// letter unit returning the row.
+		[[nodiscard]] static bool self_test_unique_groups_paths(hb::shared::db::database& world, map_service& maps);
 		// HB-0846 / HB-0850: Mana Converting and the HP / MP / SP recovery kinds - the profile sums, the converting
 		// funnel with its live cap, and the recovery percent the regen tick reads.
 		[[nodiscard]] static bool self_test_mana_recovery(hb::shared::db::database& world, map_service& maps);
+		// HB-0488 / HB-0776: per-element absorb under the shared cap, and stat bonuses past the per-stat cap.
+		[[nodiscard]] static bool self_test_stat_absorb(hb::shared::db::database& world, map_service& maps);
 		// HB-0873: weapon damage as 1999 dice (the shape, the bell-shaped roll) and the melee STR multiplier.
 		[[nodiscard]] static bool self_test_damage_dice();
 		// HB-0875: the drop spiral's shape, a blocked tile skipped, the gold range, no drops for drops_nothing / a
@@ -5571,6 +5823,9 @@ namespace hb::server
 		// HB-0562: the five whisper messages, delivery with its echo (the dead may whisper), to_self, an invalid
 		// name, the text gates, channel 2 refused on chat, presence and its bucket, and the chat log queue.
 		[[nodiscard]] static bool self_test_whispers(hb::shared::db::database& world, map_service& maps);
+		// HB-0844: the link token, the two lookup messages, a forged link stripped, the delivery record and its bound,
+		// the scope refusal, the rate limit, a frozen, offline and gone copy.
+		[[nodiscard]] static bool self_test_chat_links(hb::shared::db::database& world, map_service& maps);
 		// HB-0563: the six social messages, the add refusals (self, caps, faction, traveler), remove, the visibility
 		// settings per field, the presence push, and ignore filtering of say, faction, whisper and presence.
 		[[nodiscard]] static bool self_test_social(hb::shared::db::database& world, map_service& maps);
@@ -5595,6 +5850,10 @@ namespace hb::server
 		// compare-and-swap, a dupe quarantined with both holders flagged, a one-copy refusal repaired, a deleted
 		// holder, equipment kept and the rest deleted on destruction, the entry check.
 		[[nodiscard]] static bool self_test_provenance(hb::shared::db::database& world, map_service& maps);
+		// HB-0845: refused GM grants (a top-up, whole rows, under a later landed unit), gold, a removal, level gold and a
+		// craft and a spell learn leave memory equal to the database; a withdrawal for a character not online writes
+		// nothing.
+		[[nodiscard]] static bool self_test_refusals(hb::shared::db::database& world, map_service& maps);
 		// HB-0898: the stack rule, the uiid sequence, the sweep, S6's fold, the wire's uiid fields
 		[[nodiscard]] static bool self_test_item_uiid(hb::shared::db::database& world, map_service& maps);
 		// HB-0887: drop and pickup postings, the settle in grace and enforce mode, the overdraft refusal, a refused
@@ -5662,7 +5921,8 @@ namespace hb::server
 		// HB-0394: the 1999 cadence - jitter and tick rounding, one action per beat, troll and wyvern beats against
 		// 1999's projected means, and the walk_ms default path.
 		[[nodiscard]] static bool self_test_creature_cadence(hb::shared::db::database& world, map_service& maps);
-		// HB-0329: a preload for a character still in the world answers already_in_game, not server_error.
+		// HB-0329 / HB-0900: a preload for any character of an account in the world answers already_in_game naming it;
+		// a forced entry marks the account's session and holds its preload until the session is gone.
 		[[nodiscard]] static bool self_test_preload_duplicate(hb::shared::db::database& world, map_service& maps);
 		[[nodiscard]] static bool self_test_entry_recall(hb::shared::db::database& world, map_service& maps);
 		// HB-0483 end to end through a scripted store: the recall's row rewrite, the next login, the untouched cases.
@@ -6001,7 +6261,7 @@ namespace hb::server
 		// Do the index's three lookups answer as the scans do, for this creature where it stands?
 		[[nodiscard]] bool lookups_match_scan(const npc& subject, double now);
 		// A live, persisted creature on a map tile, its row as a boot read leaves it; the tests above build with it.
-		[[nodiscard]] static npc self_test_creature(std::uint32_t guid, std::int64_t map_id, int x, int y);
+		[[nodiscard]] static npc self_test_creature(std::uint32_t ucid, std::int64_t map_id, int x, int y);
 		// HB-0378 (user, 2026-10-06): the attack gate's cells - hostile or not, safe mode, Ctrl held - and whether
 		// the swing or shot strikes; the swing and the shot tests walk the same table. The non-hostile target is NEUTRAL
 		// wildlife, which Ctrl strikes even in safe mode (HB-0427); the friendly rule is may_strike's table.
@@ -6366,10 +6626,13 @@ namespace hb::server
 			return m_archetype_roster;
 		}
 		void load_archetype_roster();
-		// May an item leave this character now? False while a starter grant is pending (logged with `what`).
+		// May an item leave this character now? False while a unit that added to its bag (a starter grant, or any
+		// unit with holds_items) is still to land or be put back (logged with `what`).
 		[[nodiscard]] static bool items_may_leave(const client_session& session, std::string_view what);
 		// Queues the settle behind a grant's unit and counts the session pending until it runs.
 		void hold_items_until_grant_settles(client_session& session);
+		// HB-0845: after a holds_items unit is enqueued, each of its online characters is held behind it.
+		void hold_unit_characters(const std::vector<std::int64_t>& characters);
 		void settle_starter_grant(std::int64_t character_id);
 		// One starter item, planned against the live bag: the units into the held stack, the new rows, and whether
 		// the first new row is to be worn.
@@ -6427,7 +6690,7 @@ namespace hb::server
 		// close -> end the conversation.
 		void handle_npc_choice(client_session& session, const hb::shared::net::npc_choice_request& request);
 		// A branch choice: move to its next node and send npc_talk_state; a branch to nowhere is ignored.
-		void follow_talk_branch(client_session& session, std::uint32_t npc_guid, const npc_talk_choice& choice);
+		void follow_talk_branch(client_session& session, std::uint32_t npc_ucid, const npc_talk_choice& choice);
 		// End the session's conversation (if any): clear the state - an open shop included - and, when notify
 		// is true, tell the client (npc_interact_end). notify=false only when the client is already gone.
 		void end_npc_interaction(client_session& session, bool notify);
@@ -6435,7 +6698,7 @@ namespace hb::server
 		// when the request names the NPC this session is talking to; anything else is ignored.
 		void handle_npc_leave(client_session& session, const hb::shared::net::npc_leave_request& request);
 		// Force-end every session's conversation with this creature (it died/despawned).
-		void end_npc_interactions_with(std::uint32_t npc_guid);
+		void end_npc_interactions_with(std::uint32_t npc_ucid);
 		// Whether the session still stands within conversation range of its NPC; called after each accepted
 		// move so walking away ends the conversation like the plan demands.
 		void enforce_npc_interaction_range(client_session& session);
@@ -6490,7 +6753,7 @@ namespace hb::server
 		// The shop every action must run against: the session has one open AND the player is still within
 		// interaction range of its NPC (re-validated per action, as the plan demands). nullptr otherwise.
 		[[nodiscard]] const shop_definition* validate_shop_action(client_session& session,
-		                                                          std::uint32_t npc_guid);
+		                                                          std::uint32_t npc_ucid);
 		// HB-0516: the town's share of a trade total, inside the trade's own unit. The treasury keeps the fraction
 		// a whole gold drops (hundredths) and adds it to the next trade; no town or no total does nothing.
 		// Server-side only: nothing here reaches a client.
@@ -6648,6 +6911,8 @@ namespace hb::server
 		void finish_warehouse_load(std::int64_t account_id, const stored_warehouse& loaded);
 		// One stored row as the tab holds it; nullopt for an item type the catalog lacks.
 		[[nodiscard]] std::optional<warehouse_row> warehouse_row_of(const stored_storage_row& stored) const;
+		// A held row on the wire: its affix block, after-tax unit value and durability read against the current catalog.
+		[[nodiscard]] hb::shared::net::inventory_item warehouse_wire_of(const warehouse_row& row) const;
 		// A first load: every tab into memory, the whole rows checked, the storage ledger opened against them.
 		void adopt_warehouse(std::int64_t account_id, const stored_warehouse& loaded, client_session& first_holder);
 		// The account already loaded: each unloaded tab whose character is in the world is read again.
@@ -6747,7 +7012,7 @@ namespace hb::server
 		// The spell shop a learn must run against: one is open with this NPC and the player is still in range
 		// (re-validated per request, ending the interaction when not). nullptr otherwise.
 		[[nodiscard]] const spell_shop_definition* validate_spell_shop_action(client_session& session,
-		                                                                      std::uint32_t npc_guid);
+		                                                                      std::uint32_t npc_ucid);
 
 		// --- gold + inventory mutation helpers (shared by the shop handlers) ---
 		// The gold the character carries: the gold item's bag stacks only (another currency is never gold, HB-0506).
@@ -6854,7 +7119,9 @@ namespace hb::server
 		static void reject_chat(client_session& session, hb::shared::net::chat_reject reason);
 		// Routes a validated line: say to every observer of the speaker, faction to the speaker's side plus every
 		// traveler.
-		void broadcast_chat(const client_session& speaker, const hb::shared::net::chat_message& line);
+		// `links` are the line's vouched item links (HB-0844), recorded for each listener queued the readable line.
+		void broadcast_chat(const client_session& speaker, const hb::shared::net::chat_message& line,
+		                    std::span<const std::uint32_t> links);
 		// Scrambles one line (Confuse Language #42; legacy world 0101): pure and seeded, so one broadcast jumbles once.
 		// Length and spaces survive (as in 1999, Game.cpp:9730), every other byte a lowercase letter.
 		[[nodiscard]] static std::string jumble_chat_text(std::string_view text, std::uint32_t seed);
@@ -6874,7 +7141,9 @@ namespace hb::server
 		[[nodiscard]] static bool ignore_blocks_chat(const client_session& recipient, const client_session& sender);
 		// Sends the two whisper_message copies: received to the recipient, the sent echo to the sender. Confuse
 		// Language scrambles them as it does chat, the real text being what is logged.
-		void deliver_whisper(client_session& sender, client_session& recipient, const std::string& text);
+		// `links` as on broadcast_chat: recorded for each end that reads its copy unscrambled.
+		void deliver_whisper(client_session& sender, client_session& recipient, const std::string& text,
+		                     std::span<const std::uint32_t> links);
 		// A name nobody online answers to: one indexed hb_player characters read on the writer, off the tick, decides
 		// no_such_character or not_online; the completion answers the sender if it is still in the world.
 		void answer_offline_whisper(client_session& sender, const std::string& target_name);
@@ -6890,6 +7159,62 @@ namespace hb::server
 		[[nodiscard]] bool take_presence_query_token(client_session& session, double now);
 		static constexpr int presence_query_burst = 4;               // queries a burst may carry
 		static constexpr double presence_query_refill_seconds = 5.0; // one back per 5 s (the client asks every 15 s)
+
+		// --- chat item links (HB-0844; the contract is the shared token plus the two lookup messages) ---
+		// The sender's line with every link token it may not carry stripped (a copy it does not hold in the bag or
+		// worn, a frozen one, past max_chat_item_links distinct), re-trimmed; `links` gets the kept uiids. nullopt
+		// when nothing is left, which the caller refuses as empty.
+		[[nodiscard]] std::optional<std::string> keep_owned_chat_links(const client_session& sender,
+		                                                               std::string_view text,
+		                                                               std::vector<std::uint32_t>& links) const;
+		// Notes `links` (linked by `owner`) as delivered to `recipient`: a repeat moves to the newest end, the oldest
+		// past chat_links_seen_limit falls out.
+		static void record_chat_links(client_session& recipient, std::int64_t owner,
+		                              std::span<const std::uint32_t> links);
+		// One hover: its own bucket, then the scope (delivered to the asker?), then the owner's live copy, else the
+		// offline cache, else a database read answered when it lands.
+		void handle_chat_item_lookup(client_session& session, const hb::shared::net::chat_item_lookup_request& request,
+		                             double now);
+		// The answer from the record, the world and the offline cache, the bucket aside; nullopt when the owner is
+		// offline and no fresh cached read holds the copy, so the database must be read first.
+		[[nodiscard]] std::optional<hb::shared::net::chat_item_lookup_result>
+		chat_item_lookup_answer(const client_session& session, std::uint32_t uiid, double now) const;
+		// An ok answer carrying one copy's state.
+		[[nodiscard]] static hb::shared::net::chat_item_lookup_result
+		lookup_result_of(std::uint32_t uiid, const hb::shared::net::inventory_item& copy);
+		// The record's owner of a link this session was delivered; nullopt when it was not (or fell out).
+		[[nodiscard]] static std::optional<std::int64_t> linked_owner_of(const client_session& session, std::uint32_t uiid);
+		// --- the offline owner's copy (user, 2026-11-09: read once, cached chat.link_cache_seconds) ---
+		// Queues the bag/worn row read on the writer for (owner, uiid), unless one is in flight; `asker` is answered
+		// when it lands. One read per copy at a time, whoever asks.
+		void begin_linked_copy_read(std::int64_t owner, std::uint32_t uiid, std::int64_t asker);
+		// On the tick: caches the read (unless the owner came online meanwhile or it failed) and answers each asker
+		// still in the world.
+		void finish_linked_copy_read(std::int64_t owner, std::uint32_t uiid, const stored_linked_item& loaded);
+		// A read row as the lookup answers it: ok with its state, or gone (no row, or an item type no longer served).
+		[[nodiscard]] hb::shared::net::chat_item_lookup_result linked_copy_answer_of(const stored_linked_item& loaded,
+		                                                                            std::uint32_t uiid) const;
+		// World entry: the owner's cached copies leave, and a read in flight is not cached, so the live copy wins.
+		void evict_linked_copies(std::int64_t owner);
+		// Drops cached copies past their life; runs at most once per link_cache_sweep_seconds.
+		void sweep_linked_copy_cache(double now);
+		// Delivery (user, 2026-11-09): each linked copy's answer from the speaker's live copy, cached for
+		// chat.link_precache_seconds unless it already lives longer.
+		void precache_chat_links(const client_session& speaker, std::span<const std::uint32_t> links);
+		// A hover answered while a precached entry lives: its life grows to chat.link_cache_seconds from `now`, once.
+		void extend_linked_copy(const client_session& asker, std::uint32_t uiid, double now);
+		// Logout: the leaving owner's cached copies take their last live state, so an offline hover reads no row.
+		void refresh_linked_copies(const client_session& owner);
+		static constexpr double link_cache_sweep_seconds = 60.0;
+		[[nodiscard]] bool take_item_lookup_token(client_session& session, double now);
+		// The copy with `uiid` that `holder` has in the bag or worn (what a link may name); nullptr when none.
+		[[nodiscard]] static const hb::shared::net::inventory_item* held_linkable_copy(const client_session& holder,
+		                                                                              std::uint32_t uiid);
+		// The client keeps 500 history lines, any of which may be hovered: a count bound, not a timer, so a visible link
+		// never expires; 128 x 16 bytes is about 2 KB a player.
+		static constexpr std::size_t chat_links_seen_limit = 128;
+		static constexpr int item_lookup_burst = 2;               // the user's rate: 2 lookups a second
+		static constexpr double item_lookup_refill_seconds = 0.5; // one back per half second
 
 		// --- the chat log (HB-0562: hb_logistics.chat_messages, every DELIVERED line, kept 7 days) ---
 		// Queues one delivered line; the queue goes to the writer as one multi-row insert at the next flush.
@@ -6937,6 +7262,7 @@ namespace hb::server
 		static constexpr std::string_view chat_messages_table = "chat_messages";
 		static constexpr std::string_view job_chat_log = "chat log";
 		static constexpr std::string_view job_whisper_lookup = "whisper lookup";
+		static constexpr std::string_view job_chat_link_read = "chat link read"; // HB-0844
 		// HB-0634: /r's answers, hb_world localization keys the client resolves from its cache
 		// contract key: the client matches it on an ok result to enter the whisper channel ({0} the recipient)
 		static constexpr std::string_view reply_ok_key = "chatcmd.reply.ok";
@@ -7200,8 +7526,9 @@ namespace hb::server
 			int minted = 0;     // units into new rows
 			int new_rows = 0;   // the new rows those take
 		};
+		// `affix_id`: the placed affix whose uniqueness groups cap the grant too (HB-0843; 0 = a plain or rolled copy)
 		[[nodiscard]] command_intake command_intake_of(const client_session& session, const item_definition& def,
-		                                               int quantity, bool overfill) const;
+		                                               int quantity, bool overfill, int affix_id) const;
 		static constexpr int value_query_burst = 4;                // queries a burst may carry
 		static constexpr double value_query_refill_seconds = 0.5;  // one query back per half second
 		// Boot: registers every command class, reads hb_world roles and the command rows, and links them. A failed
@@ -7391,6 +7718,24 @@ namespace hb::server
 		creature_tuning m_creature_tuning; // the dials across every creature, and the three global factors
 		player_tuning m_player_tuning;     // the arrival grace
 		chat_tuning m_chat_tuning;         // the chat rate limit
+		// HB-0844: linked copies by (owner character id, uiid) - the answer and when it stops answering (monotonic
+		// seconds): precached at delivery, or read for an offline owner - and the reads in flight with the askers waiting
+		// on each (a stale one is not cached).
+		struct linked_copy_cached
+		{
+			hb::shared::net::chat_item_lookup_result answer;
+			double expires_at_seconds = 0.0;
+			bool precached = false; // still on its short delivery life: the first hover grows it to the full one
+		};
+		struct linked_copy_read
+		{
+			std::vector<std::int64_t> askers; // character ids
+			bool stale = false;               // the owner entered the world while it was in flight
+		};
+		using linked_copy_key = std::pair<std::int64_t, std::uint32_t>;
+		std::map<linked_copy_key, linked_copy_cached> m_linked_copy_cache;
+		std::map<linked_copy_key, linked_copy_read> m_linked_copy_reads;
+		double m_linked_copy_swept_seconds = 0.0;
 		script_tuning m_script_tuning;     // the script state write cadence
 		statistics_tuning m_statistics_tuning;     // HB-0794: the player statistics' flush cadence and kept sessions
 		summon_tuning m_summon_tuning;     // how long a summon lasts
@@ -7430,7 +7775,7 @@ namespace hb::server
 		static constexpr int pet_id_count = 6;
 		static constexpr int pet_tier_count = 5;
 		std::size_t m_pets_out = 0;         // pets on the map (HB-0436): 0 skips every pet test in the streaming path
-		std::uint32_t m_next_creature_guid = creature_guid_base; // durable creature ids (own range)
+		std::uint32_t m_next_creature_ucid = creature_ucid_base; // durable creature ids (own range)
 		std::uint32_t m_next_ground_item_id = ground_item_id_base; // durable ground-item ids (own range)
 		std::uint32_t m_next_cast_id = 1; // per-cast id tying a resolve and its hits together (0 = no cast)
 		row_id_sequence m_command_log_ids; // chat_command_log.id, MAX + 1 at boot (HB-0479)
@@ -7460,6 +7805,13 @@ namespace hb::server
 		// adopts the stack and is never enforced, until a settle has checked it (re-marked if that settle is refused) or the
 		// holder is loaded again.
 		std::set<ledger_key> m_ledger_untrusted;
+		// HB-0891: keys a refused reused-id burn put back -> the row's own write time (nullopt = an opening row). Every
+		// write of one keeps that time, so the next entry still reads the row as the gone holder's, until a settle that
+		// adopts it lands (its token in m_ledger_stamp_settles while queued; a write meanwhile is stamped now) or the
+		// holder is loaded again or leaves the mirror.
+		std::map<ledger_key, std::optional<std::int64_t>> m_ledger_kept_stamps;
+		std::map<ledger_key, std::uint64_t> m_ledger_stamp_settles;
+		std::uint64_t m_ledger_stamp_serial = 0;
 		// HB-0890: each entry load of a bag and its pool rows takes the next generation; a leave drops the account's.
 		// A refused settle re-marks a key only while its holder's generation is the one it was settled under.
 		std::uint64_t m_ledger_load_serial = 0;
@@ -7473,6 +7825,11 @@ namespace hb::server
 		std::set<std::int64_t> m_whole_since_boot;
 		std::set<std::int64_t> m_ledger_open_fallback;
 		std::set<std::int64_t> m_whole_adopt_fallback;
+		// HB-0894: the gamedata data migration that deletes every legacy whole buy-back row with no link (sold before
+		// ids were kept; DEV test data); ids sort as text, so any later one counts. Until it is applied such a row is
+		// adopted at entry; after, one with no link is forged and quarantined (flag kind 1).
+		static constexpr std::string_view buyback_legacy_drop_migration = "0004_drop_unlinked_whole_buybacks";
+		bool m_buyback_legacy_dropped = false;
 		bool m_ledger_enforce = false;
 		// HB-0889: the audit. Refused ledger writes seen on the tick (a read that overlapped one is read again), the
 		// ledger_audits ids, the cadence (ledger.audit_minutes), and the cycle: what is left to read, the read in
@@ -7480,6 +7837,14 @@ namespace hb::server
 		std::uint64_t m_ledger_refusals = 0;
 		row_id_sequence m_ledger_audit_ids;
 		int m_ledger_audit_minutes = world_config::default_ledger_audit_minutes;
+		// HB-0845: persistence.economy_pause_seconds; and, for the self-test, a stand-in for the worker's offline time
+		double m_economy_pause_seconds = world_config::default_economy_pause_seconds;
+#ifdef DEF_CLAUDE_TESTING
+		std::optional<double> m_forced_offline_seconds;
+		// HB-0845: the rig runs no worker, so a holds_items unit would hold its characters for good; the rig sets this
+		// and a test of the hold clears it.
+		bool m_self_test_units_settle_at_once = false;
+#endif
 		// A cycle always finishes, so the sweep always runs: a type read that fails or overlaps a refusal is tried this
 		// many times, a waiting re-write holds the reads this long, and a read with no completion is given up this late
 		// (its late completion, if any, is ignored by serial).
@@ -7566,6 +7931,16 @@ namespace hb::server
 		static constexpr int preload_rereads_max = 2;
 		// Preload tickets waiting on their barrier; a preload_cancel removes one so its completion reserves nothing.
 		std::unordered_set<std::string> m_deferred_preloads;
+		// HB-0900: a forced preload waits at most this long for the kicked session to close. A close takes one client
+		// pump (one 50 ms tick); 2 s leaves the read and its answer most of the login server's 5 s window.
+		static constexpr double force_logout_wait_seconds = 2.0;
+		struct held_preload
+		{
+			std::uint64_t link_id = 0;
+			hb::shared::net::preload_request request;
+			double deadline_seconds = 0.0; // monotonic
+		};
+		std::vector<held_preload> m_held_preloads;
 		double m_last_durability_flush_seconds = 0.0; // monotonic time of the last dirty-durability flush
 		double m_last_statistics_push_seconds = 0.0;  // HB-0794: monotonic time of the last bundled statistics pass
 

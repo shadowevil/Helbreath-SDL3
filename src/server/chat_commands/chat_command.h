@@ -2,6 +2,7 @@
 
 #include "shared/game/account_bans.h"
 #include "shared/game/chat_command_parse.h"
+#include "shared/game/loc_reference.h"
 #include "shared/net/protocol.h"
 #include "shared/util/claude_testing.h"
 
@@ -36,6 +37,18 @@ namespace hb::server::chat_commands
 		command_failed = 8,
 		malformed = 9,          // a request that did not deserialize
 	};
+
+	// HB-0902: a reply argument naming server content, as a typed token the client resolves from its cache.
+	using loc_argument_kind = hb::shared::game::loc_reference::argument_kind;
+
+	[[nodiscard]] inline std::string content_ref(loc_argument_kind kind, std::string_view internal_name)
+	{
+		return hb::shared::game::loc_reference::typed_argument(kind, internal_name);
+	}
+
+	// HB-0902: every reply argument that echoes player-typed or player-owned text goes through plain_arg (shared, one
+	// definition), so only content_ref() makes a typed token.
+	using hb::shared::game::loc_reference::plain_arg;
 
 	// Who ran a command: the caller, as the world knew them when it dispatched.
 	struct chat_command_context

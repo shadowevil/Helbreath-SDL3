@@ -19,6 +19,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 
 namespace hb::client
 {
@@ -111,6 +112,8 @@ namespace hb::client
 		// after login succeeds: the cache ledger request, then the sync for what the ledger check found missing
 		server_request m_cache_request;
 		bool m_fetching_cache = false;
+		// resources the sync asked for and has not finished receiving (a chunked one spans several responses)
+		std::unordered_set<std::uint16_t> m_cache_awaited;
 		bool m_waiting_shown = false; // the overlay advanced from Connecting to Waiting
 
 		// Login / Return, seated once in the constructor
