@@ -4,6 +4,7 @@
 
 #include "chat_commands/cmd_create_item.h"
 #include "chat_commands/cmd_forget_spell.h"
+#include "chat_commands/cmd_go_to.h"
 #include "chat_commands/cmd_god.h"
 #include "chat_commands/cmd_learn_spell.h"
 #include "chat_commands/cmd_reset.h"
@@ -87,6 +88,10 @@ namespace hb::server
 			const std::vector<test_parameter> set_skill = {{kind::text_word, false, "profession"},
 			                                               {kind::unsigned_integer, false, "level"},
 			                                               {kind::player_name, true, "player"}};
+			const std::vector<test_parameter> go_to = {{kind::map_ref, false, "map"},
+			                                           {kind::unsigned_integer, true, "x"},
+			                                           {kind::unsigned_integer, true, "y"},
+			                                           {kind::player_name, true, "player"}};
 			return {gm_command_def(chat_command_id::create_item, "createitem", create),
 			        gm_command_def(chat_command_id::god, "god", god),
 			        gm_command_def(chat_command_id::set_level, "setlevel", level),
@@ -94,7 +99,8 @@ namespace hb::server
 			        gm_command_def(chat_command_id::learn_spell, "learnspell", learn),
 			        gm_command_def(chat_command_id::forget_spell, "forgetspell", forget),
 			        gm_command_def(chat_command_id::reset, "reset", reset),
-			        gm_command_def(chat_command_id::set_skill, "setskill", set_skill)};
+			        gm_command_def(chat_command_id::set_skill, "setskill", set_skill),
+			        gm_command_def(chat_command_id::go_to, "goto", go_to)};
 		}
 
 		const game::chat_command_def& def_of(const std::vector<game::chat_command_def>& catalog, chat_command_id id)
@@ -401,6 +407,7 @@ namespace hb::server
 		sim.m_chat_commands.add<chat_commands::cmd_forget_spell>(chat_command_id::forget_spell);
 		sim.m_chat_commands.add<chat_commands::cmd_reset>(chat_command_id::reset);
 		sim.m_chat_commands.add<chat_commands::cmd_set_skill>(chat_command_id::set_skill);
+		sim.m_chat_commands.add<chat_commands::cmd_go_to>(chat_command_id::go_to);
 		static_cast<void>(sim.m_chat_commands.link(catalog));
 		const auto id_of = [](chat_command_id id) { return static_cast<std::uint16_t>(id); };
 		const std::size_t flag_mark = bot.conn.queued_bytes().size();
@@ -902,6 +909,105 @@ namespace hb::server
 				          on_self.code == net::chat_command_notice::ok && on_self.target_character_id == gm_character &&
 				          sim.learned_profession(gm, mining->id) != nullptr,
 				      "setskill: an unknown profession and an absent player are refused; no player names the caller");
+			}
+		}
+
+		// /goto (HB-0718): a tile on the same map, another map, a blocked tile falling back, the refusals
+		{
+			chat_commands::cmd_go_to go_to;
+			const game::map_data* home = maps.map_of(field->identity.id);
+			std::optional<map_identity> away_identity; // a copy: loaded_maps() returns a temporary
+			for (const map_identity& candidate : maps.loaded_maps())
+			{
+				if (!away_identity.has_value() && candidate.id != field->identity.id &&
+				    maps.map_of(candidate.id) != nullptr)
+				{
+					away_identity = candidate;
+				}
+			}
+			const map_identity* away = away_identity.has_value() ? &*away_identity : nullptr;
+			std::optional<std::pair<int, int>> blocked;
+			std::optional<std::pair<int, int>> open_away;
+			const game::map_data* away_map = away != nullptr ? maps.map_of(away->id) : nullptr;
+			for (int y = 0; home != nullptr && y < home->height && !blocked.has_value(); ++y)
+			{
+				for (int x = 0; x < home->width && !blocked.has_value(); ++x)
+				{
+					if (home->in_bounds(x, y) && !home->is_passable(x, y))
+					{
+						blocked = std::pair<int, int>{x, y};
+					}
+				}
+			}
+			for (int y = 0; away_map != nullptr && y < away_map->height && !open_away.has_value(); ++y)
+			{
+				for (int x = 0; x < away_map->width && !open_away.has_value(); ++x)
+				{
+					if (away_map->is_passable(x, y))
+					{
+						open_away = std::pair<int, int>{x, y};
+					}
+				}
+			}
+			check(home != nullptr && away != nullptr && blocked.has_value() && open_away.has_value(),
+			      "goto: a home map with a blocked tile and a second loaded map with an open tile exist");
+			if (home != nullptr && away != nullptr && blocked.has_value() && open_away.has_value())
+			{
+				constexpr int step_east = 2; // inside the clear field, off every seeded body
+				const int to_x = field->centre.x + step_east;
+				const int to_y = field->centre.y;
+				const chat_command_result same_map =
+					run(gm_context, go_to, chat_command_id::go_to,
+					    {field->identity.name, std::to_string(to_x), std::to_string(to_y)});
+				check(same_map.code == net::chat_command_notice::ok && first_is(same_map, "chatcmd.goto.ok") &&
+				          same_map.args.size() == 5 && gm.map_id == field->identity.id &&
+				          gm.entity.tile_x() == to_x && gm.entity.tile_y() == to_y &&
+				          same_map.target_character_id == gm_character,
+				      "goto: a free tile on the same map is landed on exactly, naming the caller");
+				const chat_command_result other_map =
+					run(gm_context, go_to, chat_command_id::go_to,
+					    {std::to_string(away->id), std::to_string(open_away->first), std::to_string(open_away->second)});
+				check(other_map.code == net::chat_command_notice::ok && first_is(other_map, "chatcmd.goto.ok") &&
+				          gm.map_id == away->id && gm.entity.tile_x() == open_away->first &&
+				          gm.entity.tile_y() == open_away->second,
+				      "goto: another map, by id, lands on the asked open tile");
+				const chat_command_result fell_back =
+					run(gm_context, go_to, chat_command_id::go_to,
+					    {field->identity.name, std::to_string(blocked->first), std::to_string(blocked->second)});
+				check(fell_back.code == net::chat_command_notice::ok && first_is(fell_back, "chatcmd.goto.fallback") &&
+				          gm.map_id == field->identity.id && home->is_passable(gm.entity.tile_x(), gm.entity.tile_y()) &&
+				          (gm.entity.tile_x() != blocked->first || gm.entity.tile_y() != blocked->second),
+				      "goto: a blocked tile falls back to the start point on a walkable tile");
+				const chat_command_result no_tile = run(gm_context, go_to, chat_command_id::go_to, {away->name});
+				check(no_tile.code == net::chat_command_notice::ok && first_is(no_tile, "chatcmd.goto.ok") &&
+				          gm.map_id == away->id && away_map->is_passable(gm.entity.tile_x(), gm.entity.tile_y()),
+				      "goto: no tile goes to the map's start point");
+				const chat_command_result other_player =
+					run(gm_context, go_to, chat_command_id::go_to, {away->name, "--player", "Human"});
+				check(other_player.code == net::chat_command_notice::ok && other_player.target_character_id == player_character &&
+				          player.map_id == away->id,
+				      "goto: --player moves that player, not the caller");
+				const std::int64_t before_map = gm.map_id;
+				const chat_command_result unknown_map =
+					run(gm_context, go_to, chat_command_id::go_to, {"no_such_map_anywhere"});
+				const chat_command_result absent_player =
+					run(gm_context, go_to, chat_command_id::go_to, {away->name, "--player", "Nobodyhere"});
+				const chat_command_result half_tile =
+					run(gm_context, go_to, chat_command_id::go_to, {away->name, "5"});
+				check(unknown_map.code == net::chat_command_notice::command_failed &&
+				          first_is(unknown_map, "chatcmd.goto.fail.map") &&
+				          absent_player.code == net::chat_command_notice::command_failed &&
+				          first_is(absent_player, "chatcmd.goto.fail.player") &&
+				          half_tile.code == net::chat_command_notice::command_failed &&
+				          first_is(half_tile, "chatcmd.goto.fail.tile") && gm.map_id == before_map,
+				      "goto: an unknown map, an offline player and an x without y are refused and move nobody");
+				// 2^32 + a valid column would wrap onto that column through a bare int cast
+				constexpr std::int64_t wrap_span = std::int64_t{1} << 32;
+				const chat_command_result wrapped =
+					run(gm_context, go_to, chat_command_id::go_to,
+					    {away->name, std::to_string(open_away->first + wrap_span), std::to_string(open_away->second)});
+				check(wrapped.code == net::chat_command_notice::ok && first_is(wrapped, "chatcmd.goto.fallback"),
+				      "goto: a column past the int range falls back to the start point instead of wrapping onto a tile");
 			}
 		}
 
