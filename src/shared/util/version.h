@@ -40,7 +40,7 @@ namespace hb::shared
 
 	// THE RELEASE NUMBERS. These three lines are the only place they are assigned, and they move
 	// only by hand. A change to one component does not touch the others.
-	inline constexpr release client_release{0, 6, 5, version_maturity::alpha};
+	inline constexpr release client_release{1, 0, 0, version_maturity::alpha};
 	inline constexpr release server_release{0, 5, 5, version_maturity::alpha};
 	inline constexpr release sql_release{0, 4, 5, version_maturity::alpha};
 
