@@ -76,7 +76,7 @@ namespace hb::server
 			check(static_cast<int>(net::message_id::use_item_on_item_request) == 0x0209 &&
 			          wire.payload.size() == request_size && back.has_value() && back->tool_row_id == tool &&
 			          back->target_row_id == target,
-			      "dye wire: use_item_on_item_request 0x0209 round-trips both guids in 18 bytes");
+			      "dye wire: use_item_on_item_request 0x0209 round-trips both row ids in 18 bytes");
 			net::message trailing = wire;
 			trailing.payload.push_back(0);
 			net::message short_wire = wire;
@@ -378,7 +378,7 @@ namespace hb::server
 		namespace game = hb::shared::game;
 		constexpr std::int64_t minted_row_id_floor = self_test_ids::dyes_minted_row_id_floor;
 		constexpr std::int64_t buyback_id_floor = self_test_ids::dyes_minted_row_id_floor;
-		constexpr std::uint32_t keeper_guid = creature_guid_base + 9131;
+		constexpr std::uint32_t keeper_ucid = creature_ucid_base + 9131;
 		constexpr std::uint32_t whole_stack = 0; // a drop or sale of quantity 0 takes the whole stack
 		constexpr int sellable_cape_id = self_test_ids::dyes_sellable_cape_id;
 		constexpr int sellable_durability = 10;
@@ -487,13 +487,13 @@ namespace hb::server
 		sim.self_test_link_whole(dyer);
 		write_unit purse = atomic_unit(unit_shop_sell);
 		static_cast<void>(sim.grant_gold(dyer, buyback_purse, gold_source::sale, purse));
-		npc keeper = self_test_creature(keeper_guid, dyer.map_id, tile_x - 1, tile_y);
+		npc keeper = self_test_creature(keeper_ucid, dyer.map_id, tile_x - 1, tile_y);
 		static_cast<void>(sim.add_npc(std::move(keeper), at));
-		dyer.talk_npc_guid = keeper_guid;
+		dyer.talk_npc_ucid = keeper_ucid;
 		dyer.shop_id = static_cast<std::uint32_t>(shop->id);
 
 		before = sim.m_persistence.self_test_outgoing_units().size();
-		sim.handle_shop_sell(dyer, net::shop_sell_request{.npc_guid = keeper_guid, .row_id = sellable_row_id,
+		sim.handle_shop_sell(dyer, net::shop_sell_request{.npc_ucid = keeper_ucid, .row_id = sellable_row_id,
 		                                                  .quantity = whole_stack});
 		const std::vector<write_unit> sold = units_since(before);
 		const bool pooled = !dyer.buyback_pool.empty() && dyer.buyback_pool.back().item_id == sellable_cape_id;
@@ -526,7 +526,7 @@ namespace hb::server
 
 		before = sim.m_persistence.self_test_outgoing_units().size();
 		sim.handle_shop_buyback(dyer, net::shop_buyback_request{
-		                                  .npc_guid = keeper_guid,
+		                                  .npc_ucid = keeper_ucid,
 		                                  .buyback_id = static_cast<std::uint64_t>(dyer.buyback_pool.back().id)});
 		const std::vector<write_unit> bought = units_since(before);
 		const net::inventory_item* returned = bag_copy_of(sellable_cape_id, 0);

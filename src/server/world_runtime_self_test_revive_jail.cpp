@@ -173,19 +173,19 @@ namespace hb::server
 		sim.m_now_seconds = start_seconds; // the first prisoners' terms are over; a fresh one starts here
 		client_session& guarded = die_and_revive(game::faction::aresden, *elvine_city);
 		const int guarded_hp = guarded.current_hp;
-		constexpr std::uint32_t jailer_guid = creature_guid_base + 767;
+		constexpr std::uint32_t jailer_ucid = creature_ucid_base + 767;
 		constexpr int melee_reach = 1;
 		constexpr double settle_seconds = 5.0;
-		npc jailer = self_test_creature(jailer_guid, guarded.map_id, guarded.entity.tile_x() + 1,
+		npc jailer = self_test_creature(jailer_ucid, guarded.map_id, guarded.entity.tile_x() + 1,
 		                                guarded.entity.tile_y());
 		jailer.entity.set_faction(game::faction::enemy);
 		sim.add_npc(std::move(jailer), sim.m_now_seconds);
-		npc& foe = *sim.find_npc(jailer_guid);
+		npc& foe = *sim.find_npc(jailer_ucid);
 		creature_victim struck;
 		struck.player = &guarded;
 		sim.creature_strike(foe, struck, sim.m_now_seconds, melee_reach, attack_type_basic, false);
 		sim.resolve_pending_swings(sim.m_now_seconds + settle_seconds);
-		check(guarded.current_hp == guarded_hp && sim.m_pending_swings.find(jailer_guid) == sim.m_pending_swings.end(),
+		check(guarded.current_hp == guarded_hp && sim.m_pending_swings.find(jailer_ucid) == sim.m_pending_swings.end(),
 		      "revive jail: a creature cannot strike a prisoner on a no-damage jail map");
 
 		// 5b2. The other sources: a creature's spell beat, a creature-placed field and a poison tick all land 0.
@@ -194,7 +194,7 @@ namespace hb::server
 		if (poison != nullptr && poison->default_tick_ms > 0)
 		{
 			constexpr int blow = 7;
-			constexpr std::uint32_t absent_caster = creature_guid_base + 768; // no such creature: a caster already reaped
+			constexpr std::uint32_t absent_caster = creature_ucid_base + 768; // no such creature: a caster already reaped
 			constexpr std::uint32_t beat_cast_id = 9768;
 			constexpr std::uint32_t test_field_id = 9769;
 			constexpr int poison_magnitude = 5;

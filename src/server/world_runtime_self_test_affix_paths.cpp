@@ -305,7 +305,7 @@ namespace hb::server
 		constexpr std::int64_t player_character = 9140;
 		constexpr std::uint32_t victim_object = 0x7F000141;
 		constexpr std::int64_t victim_character = 9141;
-		constexpr std::uint32_t keeper_guid = 0x7F000142;
+		constexpr std::uint32_t keeper_ucid = 0x7F000142;
 		constexpr int sell_shop_id = self_test_ids::affix_paths_blade_id;
 		constexpr std::size_t sessions = 2;
 		sim.m_clients.reserve(sessions);
@@ -380,11 +380,11 @@ namespace hb::server
 			return check.ok();
 		}
 
-		static_cast<void>(sim.add_npc(self_test_creature(keeper_guid, field->identity.id, centre.x, centre.y + 1), 0.0));
-		player.talk_npc_guid = keeper_guid;
+		static_cast<void>(sim.add_npc(self_test_creature(keeper_ucid, field->identity.id, centre.x, centre.y + 1), 0.0));
+		player.talk_npc_ucid = keeper_ucid;
 		player.shop_id = static_cast<std::uint32_t>(sell_shop_id);
 		net::shop_sell_request sell;
-		sell.npc_guid = keeper_guid;
+		sell.npc_ucid = keeper_ucid;
 		sell.row_id = picked_row->id;
 		sell.quantity = 1;
 		sim.handle_shop_sell(player, sell);
@@ -392,7 +392,7 @@ namespace hb::server
 		const bool sold =!held_roll().has_value() && !player.buyback_pool.empty() &&
 		                  player.buyback_pool.back().affix == minted;
 		net::shop_buyback_request back;
-		back.npc_guid = keeper_guid;
+		back.npc_ucid = keeper_ucid;
 		back.buyback_id = sold ? static_cast<std::uint64_t>(player.buyback_pool.back().id) : 0;
 		sim.handle_shop_buyback(player, back);
 		check(sold && held_roll() == minted,
@@ -532,7 +532,7 @@ namespace hb::server
 		constexpr int venom_blade_id = self_test_ids::affix_paths_venom_blade_id;
 		constexpr int bow_like_id = self_test_ids::affix_paths_bow_like_id;
 		constexpr int bow_ammo = 1; // any ammo sub-type
-		constexpr std::uint32_t target_guid = 0x7F000143;
+		constexpr std::uint32_t target_ucid = 0x7F000143;
 		constexpr int target_hp = 100000;
 		constexpr std::uint16_t last_durability = 1; // one more hit breaks it
 		constexpr int one_tile = 1;
@@ -574,7 +574,7 @@ namespace hb::server
 		{
 			venom_row->current_durability = last_durability;
 		}
-		npc venom_target = self_test_creature(target_guid, field->identity.id, centre.x - 1, centre.y);
+		npc venom_target = self_test_creature(target_ucid, field->identity.id, centre.x - 1, centre.y);
 		venom_target.max_hp = target_hp;
 		venom_target.current_hp = target_hp;
 		npc& target = sim.add_npc(std::move(venom_target), at);
@@ -680,7 +680,7 @@ namespace hb::server
 		constexpr int stacking_id = self_test_ids::affix_paths_stacking_id;
 		constexpr int stack_cap_units = 10;
 		constexpr std::uint64_t affixed_row_id = 0x7F001001;
-		constexpr std::uint64_t plain_guid = 0x7F001002;
+		constexpr std::uint64_t plain_ucid = 0x7F001002;
 		item_definition stacking;
 		stacking.id = stacking_id;
 		stacking.item_name = "hb0840_paths_stacking";
@@ -697,7 +697,7 @@ namespace hb::server
 			return row;
 		};
 		player.inventory.push_back(stack_row(affixed_row_id));
-		player.inventory.push_back(stack_row(plain_guid));
+		player.inventory.push_back(stack_row(plain_ucid));
 		player.item_affixes[affixed_row_id] = sharp_roll;
 		const net::inventory_item* stack = bag_stack_of(player, stacking_id);
 		write_unit stack_unit;
@@ -708,12 +708,12 @@ namespace hb::server
 			const auto found = find_inventory_item(player, row_id);
 			return found != player.inventory.end() ? static_cast<int>(found->quantity) : -1;
 		};
-		check(stack != nullptr && stack->id == plain_guid && topped == 1 && quantity_of(plain_guid) == 2 &&
+		check(stack != nullptr && stack->id == plain_ucid && topped == 1 && quantity_of(plain_ucid) == 2 &&
 		          quantity_of(affixed_row_id) == 1,
 		      "affix stacks: bag_stack_of and a grant's top-up pass over an affixed row to the plain one");
 
 		// --- F.8: the affix's row is deleted and a reload drops it: the copy is the base item and stacks again ---
-		const auto full_plain = find_inventory_item(player, plain_guid);
+		const auto full_plain = find_inventory_item(player, plain_ucid);
 		if (full_plain != player.inventory.end())
 		{
 			full_plain->quantity = static_cast<std::uint32_t>(stack_cap_units); // only the reverted row has room

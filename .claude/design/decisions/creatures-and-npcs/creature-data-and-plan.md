@@ -30,7 +30,7 @@ the server data:
   same-db FK (the world.db standard). Seeded with a few test spawns on `default`; the real per-map
   spawns translate from the original server files in phase 3.
 - `gamedata.db spawned_creatures` (v1, new gamedata migrations dir): the PERSISTED live population.
-  `guid` PK is durable across reboots; `map` is by internal_name (no cross-db FK). Stores
+  `ucid` PK is durable across reboots; `map` is by internal_name (no cross-db FK). Stores
   rolled-once instance stats (max_hp/mp, defense) + current_hp/mp + ai_state/target/dead/respawn_at.
 
 (Standardisation noted for later: migrate the existing `gameobjects`/`map_teleports` map columns
@@ -46,7 +46,7 @@ only its results cross the wire.
 - `creature_service` - loads `creatures` templates + active `creature_spawns` at boot, resumes the
   `spawned_creatures` population from gamedata, owns spawning/respawn/regen/persistence.
 - `creature_instance` - wraps the shared `creature` entity (sim) PLUS server-only combat state
-  (guid, spawn_id, creature_id, rolled max/current hp & mp, defense, ai_state, target, respawn_at,
+  (ucid, spawn_id, creature_id, rolled max/current hp & mp, defense, ai_state, target, respawn_at,
   last_damaged_at); replaces today's ad-hoc `npc` struct.
 - `entity_service` - a central **event dispatcher** for player<->entity interactions (player hits
   entity, entity hits player, player picks up item, ...). Sub-services only if they buy simplicity:
@@ -54,8 +54,8 @@ only its results cross the wire.
 - `hb::shared::util::rng` - one quality PRNG (PCG/xoshiro) for all rolls; `roll(min,max)` +
   `chance(p)`; seedable for tests.
 
-**GUID / id ranges (firm).** Disjoint ranges so ids never collide in an interest set: players
-`1+` (volatile per session), creatures `0x20000000+` (`creature_guid_base`, `src/server/npc.h`; the durable `guid`, also the wire/streaming
+**ucid / id ranges (firm).** Disjoint ranges so ids never collide in an interest set: players
+`1+` (volatile per session), creatures `0x20000000+` (`creature_ucid_base`, `src/server/npc.h`; the durable `ucid`, also the wire/streaming
 id), static map objects `0x40000000+`.
 
 **Persistence philosophy (user).** gamedata is a frequently-written **reference / snapshot** -

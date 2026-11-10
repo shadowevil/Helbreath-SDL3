@@ -663,7 +663,7 @@ namespace hb::client
 		{
 			front.kind = std::string(front_kind::npc_bar);
 		}
-		else if (m_shop_npc_guid != 0)
+		else if (m_shop_npc_ucid != 0)
 		{
 			front.kind = std::string(front_kind::shop_lock);
 		}
@@ -1658,7 +1658,7 @@ namespace hb::client
 			error = std::format("walk_to refused: ({},{}) is outside the map", tile_x, tile_y);
 			return false;
 		}
-		if (m_shop_npc_guid != 0 || m_npc_bar.active())
+		if (m_shop_npc_ucid != 0 || m_npc_bar.active())
 		{
 			error = "walk_to refused: an open shop or conversation pins the player";
 			return false;

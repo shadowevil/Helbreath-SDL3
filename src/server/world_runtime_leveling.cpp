@@ -578,9 +578,9 @@ namespace hb::server
 
 	void world_runtime::note_in_combat(const health_source& source, double now)
 	{
-		// An id-only source (a DoT whose caster is not held by pointer) is looked up only below creature_guid_base:
+		// An id-only source (a DoT whose caster is not held by pointer) is looked up only below creature_ucid_base:
 		// sessions count up from 1 and creatures start at the base, so a creature id never resolves to a player.
-		const bool id_may_be_player = source.id != 0 && source.id < creature_guid_base;
+		const bool id_may_be_player = source.id != 0 && source.id < creature_ucid_base;
 		client_session* player =
 			source.player != nullptr ? source.player : (id_may_be_player ? find_session(source.id) : nullptr);
 		if (player != nullptr)

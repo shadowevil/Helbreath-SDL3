@@ -589,8 +589,8 @@ namespace hb::server
 		      std::format("professions: a creature carries a profession_trainer offering ({})", trainer_creature));
 		if (trainer_creature != 0 && trained != nullptr)
 		{
-			constexpr std::uint32_t trainer_guid = creature_guid_base + 645;
-			npc trainer = self_test_creature(trainer_guid, map_id, centre.x - 1, centre.y);
+			constexpr std::uint32_t trainer_ucid = creature_ucid_base + 645;
+			npc trainer = self_test_creature(trainer_ucid, map_id, centre.x - 1, centre.y);
 			trainer.creature_id = trainer_creature;
 			static_cast<void>(sim.add_npc(std::move(trainer), now));
 			const auto result_of = [&player](std::size_t from) -> std::optional<net::profession_outcome>
@@ -605,7 +605,7 @@ namespace hb::server
 				}
 				return found;
 			};
-			const net::profession_learn_request learn{.npc_guid = trainer_guid, .profession_id = trained->id};
+			const net::profession_learn_request learn{.npc_ucid = trainer_ucid, .profession_id = trained->id};
 			// A character with a chosen non-Traveler path may learn (HB-0661); the Traveler rules are self_test_cooking's.
 			constexpr std::uint8_t test_path_id = 200;
 			sim.m_archetype_roster = {net::archetype_cache_row{.id = test_path_id, .internal_name = "self_test_path"}};
@@ -615,7 +615,7 @@ namespace hb::server
 			sim.handle_profession_learn(player, learn);
 			check(result_of(mark) == net::profession_outcome::not_a_trainer && learned_profession(player, trained->id) == nullptr,
 			      "professions: a learn with no open conversation is refused as not_a_trainer");
-			player.talk_npc_guid = trainer_guid;
+			player.talk_npc_ucid = trainer_ucid;
 			if (trained->learn_cost_gold > 0)
 			{
 				mark = player.conn.queued_bytes().size();
@@ -648,7 +648,7 @@ namespace hb::server
 				}
 				return found;
 			};
-			player.talk_npc_guid = 0; // unlearning needs no trainer
+			player.talk_npc_ucid = 0; // unlearning needs no trainer
 			mark = player.conn.queued_bytes().size();
 			sim.handle_profession_unlearn(player, net::profession_unlearn_request{.profession_id = trained->id});
 			check(unlearn_result(mark) == net::profession_outcome::done && learned_profession(player, trained->id) == nullptr,

@@ -1527,7 +1527,7 @@ namespace hb::client
 						// the book re-judges its rows when the worn gear changed (item, hands, mana save; HB-0388),
 						// and while studying, whose prices colour against this wallet (a learn's debit is sent BEFORE
 						// its spell_learned); a refresh resets the book's hover, so not on every bag move
-						if (m_spell_shop_npc_guid != 0 || worn_gear() != worn_before)
+						if (m_spell_shop_npc_ucid != 0 || worn_gear() != worn_before)
 						{
 							m_spell_book_dirty = true;
 						}
@@ -1588,13 +1588,13 @@ namespace hb::client
 					// resolves from the dialogue cache by id (.claude/design/decisions/npc-dialogue.md)
 					if (const auto open = hb::shared::net::npc_interact_open::deserialize(incoming))
 					{
-						hb::log::info("npc talk: opened with npc {} (greeting {})", open->npc_guid,
+						hb::log::info("npc talk: opened with npc {} (greeting {})", open->npc_ucid,
 						              open->greeting_id);
 						// the bar needs the creature TEMPLATE id (its cache key) - read it off the streamed remote
-						if (const auto remote = m_remote_entities.find(open->npc_guid);
+						if (const auto remote = m_remote_entities.find(open->npc_ucid);
 						    remote != m_remote_entities.end())
 						{
-							m_npc_bar.open_menu(open->npc_guid, remote->second.creature_id, open->greeting_id);
+							m_npc_bar.open_menu(open->npc_ucid, remote->second.creature_id, open->greeting_id);
 						}
 					}
 				}
@@ -1603,8 +1603,8 @@ namespace hb::client
 					// the conversation moved to a talk node (tree entry or a branch)
 					if (const auto state = hb::shared::net::npc_talk_state::deserialize(incoming))
 					{
-						hb::log::info("npc talk: npc {} at node {}", state->npc_guid, state->node_id);
-						m_npc_bar.show_node(state->npc_guid, state->node_id);
+						hb::log::info("npc talk: npc {} at node {}", state->npc_ucid, state->node_id);
+						m_npc_bar.show_node(state->npc_ucid, state->node_id);
 					}
 				}
 				else if (id == hb::shared::net::message_id::npc_interact_end)
@@ -1612,38 +1612,38 @@ namespace hb::client
 					// the conversation is over (leave acknowledged, a close choice, or a server force-end)
 					if (const auto end = hb::shared::net::npc_interact_end::deserialize(incoming))
 					{
-						hb::log::info("npc talk: ended with npc {}", end->npc_guid);
-						if (m_npc_bar.active() && m_npc_bar.npc_guid() == end->npc_guid)
+						hb::log::info("npc talk: ended with npc {}", end->npc_ucid);
+						if (m_npc_bar.active() && m_npc_bar.npc_ucid() == end->npc_ucid)
 						{
 							m_npc_bar.close();
 						}
 						// an open shop lives inside the interaction: ending it closes the window too
-						if (m_shop_npc_guid == end->npc_guid)
+						if (m_shop_npc_ucid == end->npc_ucid)
 						{
 							clear_shop_state();
 							m_dialogs.close_by_id(dialog_id::shop);
 						}
 						// ...and so does a study (magic-shop.md 5c.1): the book returns to what it was - a walk out of
 						// range arrives here too, since the server answers it with npc_interact_end
-						if (m_spell_shop_npc_guid == end->npc_guid)
+						if (m_spell_shop_npc_ucid == end->npc_ucid)
 						{
 							end_spell_study(false);
 						}
-						// ...and the warehouse (HB-0896): its guid clears inside, so the close is not a second leave
-						if (m_warehouse_npc_guid == end->npc_guid)
+						// ...and the warehouse (HB-0896): its ucid clears inside, so the close is not a second leave
+						if (m_warehouse_npc_ucid == end->npc_ucid)
 						{
 							close_warehouse();
 						}
-						// ...and the path window (HB-0629): the guid clears first, so the close is not a second leave
-						if (m_path_npc_guid == end->npc_guid)
+						// ...and the path window (HB-0629): the ucid clears first, so the close is not a second leave
+						if (m_path_npc_ucid == end->npc_ucid)
 						{
-							m_path_npc_guid = 0;
+							m_path_npc_ucid = 0;
 							m_dialogs.close_by_id(dialog_id::path_choice);
 						}
 						// ...and a trainer's learn confirm (HB-0645): the conversation it would answer is over
-						if (m_profession_learn_npc_guid == end->npc_guid)
+						if (m_profession_learn_npc_ucid == end->npc_ucid)
 						{
-							m_profession_learn_npc_guid = 0;
+							m_profession_learn_npc_ucid = 0;
 							m_dialogs.close_by_id(dialog_id::profession_learn_confirm);
 						}
 					}
@@ -1710,14 +1710,14 @@ namespace hb::client
 						// ONE SHOP AT A TIME INSIDE AN INTERACTION: the server closed a running study when it opened
 						// this shop, so the book goes back to what it was before the study began
 						end_spell_study(false);
-						m_shop_npc_guid = open->npc_guid;
+						m_shop_npc_ucid = open->npc_ucid;
 						m_shop_sell_offers.clear(); // the new shop's offers follow in shop_sell_offers
 						apply_shop_sell_offers();
 						m_shop_stock.assign(open->stock.begin(), open->stock.end());
 						m_shop_sold.assign(open->sold.begin(), open->sold.end());
 						// the window replaces the conversation bar (the bar's plate would cover the window's
 						// bottom tab strip); closing the window leaves the keeper, like the bar's Leave
-						if (m_npc_bar.active() && m_npc_bar.npc_guid() == open->npc_guid)
+						if (m_npc_bar.active() && m_npc_bar.npc_ucid() == open->npc_ucid)
 						{
 							m_npc_bar.close();
 						}
@@ -1731,7 +1731,7 @@ namespace hb::client
 						}
 						refresh_shop_lists();
 						hb::log::info("shop: opened shop {} at npc {} ({} ware(s), {} buy-back row(s))",
-						              open->shop_id, open->npc_guid, open->stock.size(), open->sold.size());
+						              open->shop_id, open->npc_ucid, open->stock.size(), open->sold.size());
 					}
 				}
 				else if (id == hb::shared::net::message_id::entity_subtitle_changed)
@@ -1868,7 +1868,7 @@ namespace hb::client
 					// gold moves themselves arrive on the accompanying inventory_update
 					if (const auto state = hb::shared::net::shop_state::deserialize(incoming))
 					{
-						if (m_shop_npc_guid == state->npc_guid)
+						if (m_shop_npc_ucid == state->npc_ucid)
 						{
 							m_shop_sold.assign(state->sold.begin(), state->sold.end());
 							refresh_shop_lists();

@@ -21,7 +21,7 @@ namespace hb::server::scripts
 	// Which entity an instance belongs to, as a state file keys it (plan sect. 5a).
 	struct instance_key
 	{
-		// A creature's guid, an item's script key, a map's id; 0 for a world script's one instance.
+		// A creature's ucid, an item's script key, a map's id; 0 for a world script's one instance.
 		std::uint64_t durable_id = 0;
 		// Whether the entity comes back after a reboot under that id: a fixed-spawn creature, an item, a map and
 		// the world do; a random spawn and a summon do not, so their instances keep no state.
@@ -40,10 +40,10 @@ namespace hb::server::scripts
 		                                                        std::uint64_t durable_id) const = 0;
 		// The modifier a persisted creature carried before the reboot (plan sect. 2c), or nullopt: a resumed
 		// creature is never rolled, so nullopt brings it back plain.
-		[[nodiscard]] virtual std::optional<entity_modifier_id> saved_modifier(std::uint32_t creature_guid) const = 0;
+		[[nodiscard]] virtual std::optional<entity_modifier_id> saved_modifier(std::uint32_t creature_ucid) const = 0;
 		// A modifier landed on a persisted creature: its state file should be written soon (debounced), so a crash
 		// loses at most the last moment's assignments.
-		virtual void modifier_assigned(const script_entry& modifier, std::uint32_t creature_guid) = 0;
+		virtual void modifier_assigned(const script_entry& modifier, std::uint32_t creature_ucid) = 0;
 	};
 
 	// TEXT: subtitles, notices and announcements, by the calling script's localization key or raw text (plan
@@ -54,13 +54,13 @@ namespace hb::server::scripts
 		virtual ~script_text_sink() = default;
 
 		// The caller's own line on this creature; a colour of nullopt is "no colour" on the wire (the client's gold).
-		virtual void set_subtitle(std::uint32_t creature_guid, const script_entry& caller, std::string_view key,
+		virtual void set_subtitle(std::uint32_t creature_ucid, const script_entry& caller, std::string_view key,
 		                          std::optional<subtitle_colour> colour) = 0;
-		virtual void clear_subtitle(std::uint32_t creature_guid, const script_entry& caller) = 0;
+		virtual void clear_subtitle(std::uint32_t creature_ucid, const script_entry& caller) = 0;
 		virtual void notify(std::uint32_t player_id, const script_entry& caller, std::string_view key) = 0;
 		virtual void announce(const script_entry& caller, std::string_view key) = 0;
 		// The creature left the world (remove_npc): every line it carried goes with it.
-		virtual void creature_removed(std::uint32_t creature_guid) = 0;
+		virtual void creature_removed(std::uint32_t creature_ucid) = 0;
 	};
 
 } // namespace hb::server::scripts

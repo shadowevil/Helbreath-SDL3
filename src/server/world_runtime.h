@@ -73,7 +73,7 @@ namespace hb::server
 {
 
 	// Durable id range for ground items (own range so it never collides with player ids - which count up
-	// from 1 - or creature guids at creature_guid_base). The ground_instance_id doubles as the wire id.
+	// from 1 - or creature ucids at creature_ucid_base). The ground_instance_id doubles as the wire id.
 	inline constexpr std::uint32_t ground_item_id_base = 0x30000000;
 
 	// Ground-field ids (ground_fields.md 3): fields and cells each get a range apart from everything above;
@@ -1212,9 +1212,9 @@ namespace hb::server
 			// share the gate, whatever row configures them. In memory
 			// only - the one wall-clock millisecond value left after the standards wave (unix_time.h).
 			std::unordered_map<int, hb::shared::util::unix_millis> effect_cooldown_until_ms;
-			// Live NPC conversation, never persisted: the partner's guid (0 = none) and the node (0 = offering menu).
+			// Live NPC conversation, never persisted: the partner's ucid (0 = none) and the node (0 = offering menu).
 			// One at a time; ended by range, combat, a warp, the NPC dying or disconnect.
-			std::uint32_t talk_npc_guid = 0;
+			std::uint32_t talk_npc_ucid = 0;
 			std::uint32_t talk_node_id = 0;
 			// The open shop (shop-dialog.md; 0 = none), inside the NPC interaction and cleared whenever it ends, so
 			// every shop action is range-guarded like the conversation.
@@ -3368,7 +3368,7 @@ namespace hb::server
 		// What a spawned_creatures row keeps of an instance.
 		struct saved_creature
 		{
-			std::uint32_t guid = 0;
+			std::uint32_t ucid = 0;
 			int max_hp = 0;
 			int current_hp = 0;
 			int max_mp = 0;
@@ -3377,7 +3377,7 @@ namespace hb::server
 			hb::shared::game::tile_coord tile;
 			int direction = 0;
 		};
-		// Puts a saved creature into the world on `tile`, which becomes its spawn point: guid, rolled stats and
+		// Puts a saved creature into the world on `tile`, which becomes its spawn point: ucid, rolled stats and
 		// pools as saved, a pinned spawn facing applied. Its row is stale where the tile or facing moved, so it
 		// joins its map's next save step.
 		npc& resume_creature(const saved_creature& row, const creature_spawn_def& spawn, const creature_template& tmpl,
@@ -3446,7 +3446,7 @@ namespace hb::server
 		[[nodiscard]] static bool refresh_item_durability(hb::shared::net::inventory_item& item,
 		                                                  int max_durability);
 		// Rolls one creature instance from a spawn + template at (x, y): rolled-once stats via the shared rng,
-		// a fresh guid, standing and facing south. Does NOT persist or enlist it. Every new creature ends at
+		// a fresh ucid, standing and facing south. Does NOT persist or enlist it. Every new creature ends at
 		// on_creature_rolled, still a local value: where modifier selection runs (plan creature_scripting 2c).
 		[[nodiscard]] npc roll_creature(const creature_spawn_def& spawn, const creature_template& tmpl, int x,
 		                                int y, spawn_kind kind = spawn_kind::placed);
@@ -3474,7 +3474,7 @@ namespace hb::server
 		// An instance's whole row in that shape's order, its mutable columns as `image` holds them.
 		[[nodiscard]] static hb::shared::db::value_row creature_row(const npc& instance,
 		                                                            const creature_save_image& image);
-		// A freshly rolled instance's gamedata.spawned_creatures insert, keyed by its guid so a replay is safe;
+		// A freshly rolled instance's gamedata.spawned_creatures insert, keyed by its ucid so a replay is safe;
 		// records the image as saved. The caller enqueues it (the boot bulk unit, or a respawn's own).
 		[[nodiscard]] static write_op take_creature_insert(npc& instance, double now);
 		// Rolls + persists + enlists one fresh instance for a spawn at a picked tile (the respawn body).
@@ -3791,7 +3791,7 @@ namespace hb::server
 		[[nodiscard]] const client_session* find_session_by_character(std::int64_t character_id) const;
 		// HB-0900: the entered session of any character of this ACCOUNT, or nullptr (0 matches nobody).
 		[[nodiscard]] const client_session* find_session_by_account(std::int64_t account_id) const;
-		// The live creature with this object id (== its guid), or nullptr.
+		// The live creature with this object id (== its ucid), or nullptr.
 		[[nodiscard]] npc* find_npc(std::uint32_t object_id);
 		[[nodiscard]] const npc* find_npc(std::uint32_t object_id) const;
 
@@ -5137,7 +5137,7 @@ namespace hb::server
 		                         const spell_definition& spell, int aim_x, int aim_y, std::uint32_t cast_id,
 		                         std::string_view aim_note, double now);
 		// A CREATURE'S CAST (HB-0395): the spell's mana from the creature's own pool, its outcomes at their base
-		// magnitudes, no hit roll, and `rule` deciding whom it harms; the spell packets name the creature's guid as
+		// magnitudes, no hit roll, and `rule` deciding whom it harms; the spell packets name the creature's ucid as
 		// the caster. A dead caster still casts (a death blast). False, nothing spent, when it cannot pay or the aim
 		// is out of the spell's range.
 		bool resolve_creature_cast(npc& caster, const spell_definition& spell, int aim_x, int aim_y,
@@ -6261,7 +6261,7 @@ namespace hb::server
 		// Do the index's three lookups answer as the scans do, for this creature where it stands?
 		[[nodiscard]] bool lookups_match_scan(const npc& subject, double now);
 		// A live, persisted creature on a map tile, its row as a boot read leaves it; the tests above build with it.
-		[[nodiscard]] static npc self_test_creature(std::uint32_t guid, std::int64_t map_id, int x, int y);
+		[[nodiscard]] static npc self_test_creature(std::uint32_t ucid, std::int64_t map_id, int x, int y);
 		// HB-0378 (user, 2026-10-06): the attack gate's cells - hostile or not, safe mode, Ctrl held - and whether
 		// the swing or shot strikes; the swing and the shot tests walk the same table. The non-hostile target is NEUTRAL
 		// wildlife, which Ctrl strikes even in safe mode (HB-0427); the friendly rule is may_strike's table.
@@ -6690,7 +6690,7 @@ namespace hb::server
 		// close -> end the conversation.
 		void handle_npc_choice(client_session& session, const hb::shared::net::npc_choice_request& request);
 		// A branch choice: move to its next node and send npc_talk_state; a branch to nowhere is ignored.
-		void follow_talk_branch(client_session& session, std::uint32_t npc_guid, const npc_talk_choice& choice);
+		void follow_talk_branch(client_session& session, std::uint32_t npc_ucid, const npc_talk_choice& choice);
 		// End the session's conversation (if any): clear the state - an open shop included - and, when notify
 		// is true, tell the client (npc_interact_end). notify=false only when the client is already gone.
 		void end_npc_interaction(client_session& session, bool notify);
@@ -6698,7 +6698,7 @@ namespace hb::server
 		// when the request names the NPC this session is talking to; anything else is ignored.
 		void handle_npc_leave(client_session& session, const hb::shared::net::npc_leave_request& request);
 		// Force-end every session's conversation with this creature (it died/despawned).
-		void end_npc_interactions_with(std::uint32_t npc_guid);
+		void end_npc_interactions_with(std::uint32_t npc_ucid);
 		// Whether the session still stands within conversation range of its NPC; called after each accepted
 		// move so walking away ends the conversation like the plan demands.
 		void enforce_npc_interaction_range(client_session& session);
@@ -6753,7 +6753,7 @@ namespace hb::server
 		// The shop every action must run against: the session has one open AND the player is still within
 		// interaction range of its NPC (re-validated per action, as the plan demands). nullptr otherwise.
 		[[nodiscard]] const shop_definition* validate_shop_action(client_session& session,
-		                                                          std::uint32_t npc_guid);
+		                                                          std::uint32_t npc_ucid);
 		// HB-0516: the town's share of a trade total, inside the trade's own unit. The treasury keeps the fraction
 		// a whole gold drops (hundredths) and adds it to the next trade; no town or no total does nothing.
 		// Server-side only: nothing here reaches a client.
@@ -7012,7 +7012,7 @@ namespace hb::server
 		// The spell shop a learn must run against: one is open with this NPC and the player is still in range
 		// (re-validated per request, ending the interaction when not). nullptr otherwise.
 		[[nodiscard]] const spell_shop_definition* validate_spell_shop_action(client_session& session,
-		                                                                      std::uint32_t npc_guid);
+		                                                                      std::uint32_t npc_ucid);
 
 		// --- gold + inventory mutation helpers (shared by the shop handlers) ---
 		// The gold the character carries: the gold item's bag stacks only (another currency is never gold, HB-0506).
@@ -7775,7 +7775,7 @@ namespace hb::server
 		static constexpr int pet_id_count = 6;
 		static constexpr int pet_tier_count = 5;
 		std::size_t m_pets_out = 0;         // pets on the map (HB-0436): 0 skips every pet test in the streaming path
-		std::uint32_t m_next_creature_guid = creature_guid_base; // durable creature ids (own range)
+		std::uint32_t m_next_creature_ucid = creature_ucid_base; // durable creature ids (own range)
 		std::uint32_t m_next_ground_item_id = ground_item_id_base; // durable ground-item ids (own range)
 		std::uint32_t m_next_cast_id = 1; // per-cast id tying a resolve and its hits together (0 = no cast)
 		row_id_sequence m_command_log_ids; // chat_command_log.id, MAX + 1 at boot (HB-0479)

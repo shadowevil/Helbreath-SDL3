@@ -30,7 +30,7 @@ namespace hb::server::scripts
 		// One creature slot whose line changed since the last drain; its current value is read at the drain.
 		struct line_change
 		{
-			std::uint32_t creature_guid = 0;
+			std::uint32_t creature_ucid = 0;
 			hb::shared::net::subtitle_slot slot = hb::shared::net::subtitle_slot::entity;
 		};
 		// One notice or announcement waiting for the drain.
@@ -44,19 +44,19 @@ namespace hb::server::scripts
 		explicit script_text_layer(script_strings& strings) : m_strings(strings) {}
 
 		// --- script_text_sink ---
-		void set_subtitle(std::uint32_t creature_guid, const script_entry& caller, std::string_view key,
+		void set_subtitle(std::uint32_t creature_ucid, const script_entry& caller, std::string_view key,
 		                  std::optional<subtitle_colour> colour) override;
-		void clear_subtitle(std::uint32_t creature_guid, const script_entry& caller) override;
+		void clear_subtitle(std::uint32_t creature_ucid, const script_entry& caller) override;
 		void notify(std::uint32_t player_id, const script_entry& caller, std::string_view key) override;
 		void announce(const script_entry& caller, std::string_view key) override;
-		void creature_removed(std::uint32_t creature_guid) override;
+		void creature_removed(std::uint32_t creature_ucid) override;
 
 		// --- the world's side ---
 		// The lines an appear packet carries now: only ids already pushed to the clients; an unpushed line goes out
 		// as a change notice at the next drain.
-		[[nodiscard]] subtitle_lines appear_lines(std::uint32_t creature_guid) const;
+		[[nodiscard]] subtitle_lines appear_lines(std::uint32_t creature_ucid) const;
 		// A slot's current line (zero when none).
-		[[nodiscard]] hb::shared::net::subtitle_line line_of(std::uint32_t creature_guid,
+		[[nodiscard]] hb::shared::net::subtitle_line line_of(std::uint32_t creature_ucid,
 		                                                    hb::shared::net::subtitle_slot slot) const;
 		[[nodiscard]] bool has_pending() const { return !m_changes.empty() || !m_notices.empty(); }
 		[[nodiscard]] std::vector<line_change> take_line_changes();
@@ -65,7 +65,7 @@ namespace hb::server::scripts
 		[[nodiscard]] static std::optional<hb::shared::net::subtitle_slot> slot_of(script_type type);
 
 	private:
-		void write_line(std::uint32_t creature_guid, hb::shared::net::subtitle_slot slot,
+		void write_line(std::uint32_t creature_ucid, hb::shared::net::subtitle_slot slot,
 		                const hb::shared::net::subtitle_line& line);
 
 		script_strings& m_strings;

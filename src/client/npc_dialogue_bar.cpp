@@ -117,12 +117,12 @@ namespace hb::client
 		return found->second;
 	}
 
-	void npc_dialogue_bar::open_menu(std::uint32_t npc_guid, std::uint16_t creature_id,
+	void npc_dialogue_bar::open_menu(std::uint32_t npc_ucid, std::uint16_t creature_id,
 	                                 std::uint32_t greeting_id)
 	{
 		ensure_portraits();
 		m_state = state::menu;
-		m_npc_guid = npc_guid;
+		m_npc_ucid = npc_ucid;
 		m_creature_id = creature_id;
 		m_greeting_id = greeting_id;
 		m_node_id = 0;
@@ -131,9 +131,9 @@ namespace hb::client
 		refresh_content();
 	}
 
-	void npc_dialogue_bar::show_node(std::uint32_t npc_guid, std::uint32_t node_id)
+	void npc_dialogue_bar::show_node(std::uint32_t npc_ucid, std::uint32_t node_id)
 	{
-		if (m_state == state::inactive || npc_guid != m_npc_guid)
+		if (m_state == state::inactive || npc_ucid != m_npc_ucid)
 		{
 			return; // a stale state for a conversation we no longer hold
 		}
@@ -147,7 +147,7 @@ namespace hb::client
 	void npc_dialogue_bar::close()
 	{
 		m_state = state::inactive;
-		m_npc_guid = 0;
+		m_npc_ucid = 0;
 		m_creature_id = 0;
 		m_greeting_id = 0;
 		m_node_id = 0;
@@ -545,13 +545,13 @@ namespace hb::client
 		case button_action::offering:
 			if (m_on_offering)
 			{
-				m_on_offering(m_npc_guid, button.id);
+				m_on_offering(m_npc_ucid, button.id);
 			}
 			break;
 		case button_action::choice:
 			if (m_on_choice)
 			{
-				m_on_choice(m_npc_guid, button.id);
+				m_on_choice(m_npc_ucid, button.id);
 			}
 			break;
 		case button_action::back:
@@ -560,7 +560,7 @@ namespace hb::client
 		case button_action::leave:
 			if (m_on_leave)
 			{
-				m_on_leave(m_npc_guid);
+				m_on_leave(m_npc_ucid);
 			}
 			close(); // snappy local close; the server's npc_interact_end is then a no-op
 			break;

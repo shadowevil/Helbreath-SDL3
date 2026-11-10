@@ -145,7 +145,7 @@ Highlights:
   bridge side - the screens hold that state, exactly as they do for a real mouse - so an unmatched
   `mouse_down` is YOUR unmatched press to release. This is what makes the drag-only surfaces
   reachable: the chat resize grip (drag the corner, watch the clamps), and the BAG window's item
-  tooltip, which `inventory_dialog.cpp::render_cursor_overlay` draws only while `m_drag_guid != 0`
+  tooltip, which `inventory_dialog.cpp::render_cursor_overlay` draws only while `m_drag_row_id != 0`
   (plain hover just lights a highlight). Example, dragging the chat grip 60 logical px right and down:
   ```json
   [{"tool":"hb_mouse_down","arguments":{"x":381,"y":110}},

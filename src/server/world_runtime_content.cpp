@@ -642,7 +642,7 @@ namespace hb::server
 		std::size_t closed = 0;
 		for (client_session& session : m_clients)
 		{
-			if (!session.entered || session.talk_npc_guid == 0)
+			if (!session.entered || session.talk_npc_ucid == 0)
 			{
 				continue;
 			}

@@ -53,7 +53,7 @@ namespace hb::server
 		constexpr int sword_value = 100;
 		constexpr int sword_durability = 100;
 		constexpr int shop_id = 98851;
-		constexpr std::uint32_t keeper_guid = creature_guid_base + 98851;
+		constexpr std::uint32_t keeper_ucid = creature_ucid_base + 98851;
 		constexpr std::uint64_t sword_row_id = 885101;
 		constexpr std::uint64_t trinket_row_id = 885102;
 		constexpr std::uint64_t gold_row_id = 885103;
@@ -303,14 +303,14 @@ namespace hb::server
 		      "taker");
 
 		// --- 2. sell, then buy back: the pool row carries the id and the buy-back returns it ---
-		static_cast<void>(sim.add_npc(self_test_creature(keeper_guid, field->identity.id, bob.entity.tile_x() + 1,
+		static_cast<void>(sim.add_npc(self_test_creature(keeper_ucid, field->identity.id, bob.entity.tile_x() + 1,
 		                                                 bob.entity.tile_y()),
 		                              0.0));
-		bob.talk_npc_guid = keeper_guid;
+		bob.talk_npc_ucid = keeper_ucid;
 		bob.shop_id = static_cast<std::uint32_t>(shop_id);
 		hold(bob, gold_row_id, *gold_def, gold_carried);
 		net::shop_sell_request sell;
-		sell.npc_guid = keeper_guid;
+		sell.npc_ucid = keeper_ucid;
 		const hb::shared::db::where sword_link{{std::string(item_provenance_link), provenance_id_of(sword_uiid)}};
 		sell.row_id = static_cast<std::uint64_t>(picked_row_id);
 		sell.quantity = 1;
@@ -325,7 +325,7 @@ namespace hb::server
 		      "provenance sale: the buy-back row links the uiid, the bag row is gone; provenance 1 -> 3, in the sale's "
 		      "unit");
 		net::shop_buyback_request back;
-		back.npc_guid = keeper_guid;
+		back.npc_ucid = keeper_ucid;
 		back.buyback_id = pooled != bob.buyback_pool.end() ? static_cast<std::uint64_t>(pooled->id) : 0;
 		sim.handle_shop_buyback(bob, back);
 		const std::optional<write_unit> bought_back = last_unit(unit_shop_buyback);
@@ -1127,7 +1127,7 @@ namespace hb::server
 		{
 			// offline: the leave parks the gold stack with the credit in it; the refusal takes it from there
 			client_session& carol = enter(carol_character, carol_account, "Carol", 2);
-			carol.talk_npc_guid = keeper_guid;
+			carol.talk_npc_ucid = keeper_ucid;
 			carol.shop_id = static_cast<std::uint32_t>(shop_id);
 			hold(carol, carol_gold_row_id, *gold_def, carol_gold);
 			hold(carol, carol_sword_row_id, sword, 1);

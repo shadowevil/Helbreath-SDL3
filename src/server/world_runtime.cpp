@@ -352,10 +352,10 @@ namespace hb::server
 		for (const scripts::script_text_layer::line_change& change : m_script_text.take_line_changes())
 		{
 			net::entity_subtitle_changed message;
-			message.object_id = change.creature_guid;
+			message.object_id = change.creature_ucid;
 			message.slot = static_cast<std::uint8_t>(change.slot);
-			message.line = m_script_text.line_of(change.creature_guid, change.slot);
-			broadcast_to_observers_of(change.creature_guid, message.serialize(), false);
+			message.line = m_script_text.line_of(change.creature_ucid, change.slot);
+			broadcast_to_observers_of(change.creature_ucid, message.serialize(), false);
 		}
 		for (const scripts::script_text_layer::notice& notice : m_script_text.take_notices())
 		{

@@ -110,7 +110,7 @@ namespace hb::server
 		{
 			m_persistence.enqueue(single_statement_unit(
 				unit_creature_reap, write_op{write_kind::remove, hb::shared::db::schema_kind::gamedata,
-				                             std::string(spawned_creatures_table), {}, {{"guid", static_cast<std::int64_t>(id)}}}));
+				                             std::string(spawned_creatures_table), {}, {{"ucid", static_cast<std::int64_t>(id)}}}));
 		}
 		remove_npc(id, reason);
 	}
@@ -153,12 +153,12 @@ namespace hb::server
 		}
 
 		// Resume the persisted population (gamedata.spawned_creatures): unlike 1999 creatures survive a reboot,
-		// a corpse is reaped with its row, and the guid allocator is bumped past every stored id.
+		// a corpse is reaped with its row, and the ucid allocator is bumped past every stored id.
 		const double now = monotonic_seconds();
 		std::size_t resumed = 0;
 		boot_placement_report placement;
 		const hb::shared::db::row_set creature_rows = gamedata.select_rows(std::string(spawned_creatures_table), {}, {});
-		const hb::shared::db::column_index guid_at = creature_rows.column("guid");
+		const hb::shared::db::column_index ucid_at = creature_rows.column("ucid");
 		const hb::shared::db::column_index spawn_id_at = creature_rows.column("spawn_id");
 		const hb::shared::db::column_index creature_id_at = creature_rows.column("creature_id");
 		const hb::shared::db::column_index max_hp_at = creature_rows.column("max_hp");
@@ -171,10 +171,10 @@ namespace hb::server
 		const hb::shared::db::column_index direction_at = creature_rows.column("direction");
 		for (const hb::shared::db::row_set::row_view row : creature_rows)
 		{
-			const auto guid = static_cast<std::uint32_t>(as_int64(row.cell(guid_at)));
-			if (guid >= m_next_creature_guid)
+			const auto ucid = static_cast<std::uint32_t>(as_int64(row.cell(ucid_at)));
+			if (ucid >= m_next_creature_ucid)
 			{
-				m_next_creature_guid = guid + 1;
+				m_next_creature_ucid = ucid + 1;
 			}
 			const int spawn_id = static_cast<int>(as_int64(row.cell(spawn_id_at)));
 			const int creature_id = static_cast<int>(as_int64(row.cell(creature_id_at)));
@@ -193,11 +193,11 @@ namespace hb::server
 				// The map's creature_limit (HB-0416) is already met: left out like a creature with no tile, row kept.
 				log::warning("world: creature {} of spawn {} left out of this boot - '{}' holds its creature limit of {}, "
 				             "its row kept",
-				             guid, spawn_id, m_maps.label_of(spawn.map_id), m_creatures.creature_limit_of(spawn.map_id));
+				             ucid, spawn_id, m_maps.label_of(spawn.map_id), m_creatures.creature_limit_of(spawn.map_id));
 				continue;
 			}
 			saved_creature saved;
-			saved.guid = guid;
+			saved.ucid = ucid;
 			saved.max_hp = static_cast<int>(as_int64(row.cell(max_hp_at)));
 			saved.current_hp = static_cast<int>(as_int64(row.cell(current_hp_at)));
 			saved.max_mp = static_cast<int>(as_int64(row.cell(max_mp_at)));
@@ -214,7 +214,7 @@ namespace hb::server
 			{
 				log::warning("world: creature {} of spawn {} has no free tile in its spawn area or on its saved tile "
 				             "{},{} - left out of this boot, its row kept",
-				             guid, spawn_id, saved.tile.x, saved.tile.y);
+				             ucid, spawn_id, saved.tile.x, saved.tile.y);
 				continue;
 			}
 			const npc& instance = resume_creature(saved, spawn, *tmpl, placed.tile, now);
@@ -354,14 +354,14 @@ namespace hb::server
 		npc instance;
 		instance.map_id = spawn.map_id;
 		init_npc_from_template(instance, tmpl, spawn, m_combat.creature_min_sight_range_tiles);
-		// the persisted instance state: guid, rolled-once stats and pools
+		// the persisted instance state: ucid, rolled-once stats and pools
 		instance.max_hp = row.max_hp;
 		instance.current_hp = row.current_hp;
 		instance.max_mp = row.max_mp;
 		instance.current_mp = row.current_mp;
 		instance.dodge = row.dodge;
 		instance.action_jitter_ms = roll_action_jitter();
-		instance.entity.set_id(row.guid);
+		instance.entity.set_id(row.ucid);
 		// Its row as read, first: that is what `saved` must say the row holds.
 		instance.entity.set_tile(static_cast<std::int16_t>(row.tile.x), static_cast<std::int16_t>(row.tile.y));
 		instance.entity.set_direction(static_cast<std::uint8_t>(row.direction));
@@ -615,7 +615,7 @@ namespace hb::server
 		// Home on the creature's OWN spawn tile, not the shared anchor, which collapsed a spawn into a jam.
 		instance.spawn_x = x;
 		instance.spawn_y = y;
-		instance.entity.set_id(m_next_creature_guid++);
+		instance.entity.set_id(m_next_creature_ucid++);
 		instance.entity.set_tile(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y));
 		// a fixed facing pins the look (an NPC at its post); otherwise a random one
 		if (spawn.facing >= 0)

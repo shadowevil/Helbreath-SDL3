@@ -241,9 +241,9 @@ namespace hb::server::scripts
 		return &found->second;
 	}
 
-	std::optional<entity_modifier_id> script_state_store::saved_modifier(std::uint32_t creature_guid) const
+	std::optional<entity_modifier_id> script_state_store::saved_modifier(std::uint32_t creature_ucid) const
 	{
-		const auto found = m_saved_modifiers.find(creature_guid);
+		const auto found = m_saved_modifiers.find(creature_ucid);
 		if (found == m_saved_modifiers.end())
 		{
 			return std::nullopt;
@@ -252,7 +252,7 @@ namespace hb::server::scripts
 	}
 
 	void script_state_store::modifier_assigned([[maybe_unused]] const script_entry& modifier,
-	                                           [[maybe_unused]] std::uint32_t creature_guid)
+	                                           [[maybe_unused]] std::uint32_t creature_ucid)
 	{
 		m_modifier_pending = true;
 	}

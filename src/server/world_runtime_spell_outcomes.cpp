@@ -174,7 +174,7 @@ namespace hb::server
 			{
 				// Audited at info, naming the tile the body actually entered on (not the aim, since 2026-09-08).
 				log::info("spell audit: caster {} SUMMONED '{}' (creature {}) on '{}' ({},{}) via '{}' cast {} "
-				          "- guid {}, {}/{} summons alive",
+				          "- ucid {}, {}/{} summons alive",
 				          caster_id, placed->internal_name, placed->creature_id, m_maps.label_of(pending.map_id),
 				          placed->entity.tile_x(), placed->entity.tile_y(), spell.spell_name, pending.cast_id,
 				          placed->entity.id(), live_summon_count(caster->character_id),

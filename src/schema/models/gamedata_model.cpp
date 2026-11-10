@@ -145,7 +145,7 @@ namespace hb::shared::schema::models
 			{
 				// No map column: an instance is on its spawn's map, and goes with its spawn and its creature (X10, X11).
 				table_builder t("spawned_creatures");
-				t.integer("guid").key().rowid();
+				t.integer("ucid").key().rowid().renamed_from("guid");
 				t.integer("spawn_id");
 				t.integer("creature_id");
 				t.integer("x");

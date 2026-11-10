@@ -25,7 +25,7 @@ namespace hb::client
 	namespace net = hb::shared::net;
 	namespace loc = hb::shared::game::localization;
 
-	void in_game_screen::open_path_choice(std::uint32_t npc_guid)
+	void in_game_screen::open_path_choice(std::uint32_t npc_ucid)
 	{
 		const content_cache& content = m_context.content;
 		m_path_entries.clear();
@@ -62,13 +62,13 @@ namespace hb::client
 		if (m_path_entries.empty())
 		{
 			// the offering arrived before the archetypes cache: nothing to choose from yet
-			hb::log::warning("path choice: no paths in the archetypes cache (npc {})", npc_guid);
+			hb::log::warning("path choice: no paths in the archetypes cache (npc {})", npc_ucid);
 			m_status_feed.push(status_kind::warning, "path.unavailable");
 			return;
 		}
-		m_path_npc_guid = npc_guid;
+		m_path_npc_ucid = npc_ucid;
 		// the window replaces the conversation bar, as the shop's does; closing it leaves the NPC
-		if (m_npc_bar.active() && m_npc_bar.npc_guid() == npc_guid)
+		if (m_npc_bar.active() && m_npc_bar.npc_ucid() == npc_ucid)
 		{
 			m_npc_bar.close();
 		}
@@ -86,12 +86,12 @@ namespace hb::client
 
 	bool in_game_screen::send_path_choice_request(std::uint8_t archetype_id)
 	{
-		if (!m_networked || m_path_npc_guid == 0)
+		if (!m_networked || m_path_npc_ucid == 0)
 		{
 			return false;
 		}
 		net::path_choice_request request;
-		request.npc_guid = m_path_npc_guid;
+		request.npc_ucid = m_path_npc_ucid;
 		request.archetype_id = archetype_id;
 		m_connection.queue(request.serialize());
 		return true;

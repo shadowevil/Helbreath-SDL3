@@ -24,7 +24,7 @@ namespace hb::server
 	{
 		namespace net = hb::shared::net;
 		hb::shared::util::self_test_checks check;
-		constexpr std::uint32_t guide_guid = 0x01020304;
+		constexpr std::uint32_t guide_ucid = 0x01020304;
 		constexpr std::uint8_t mage_id = 3;
 		constexpr std::size_t request_bytes = net::message_id_size + sizeof(std::uint32_t) + sizeof(std::uint8_t);
 		constexpr std::uint16_t first_spell = 12;
@@ -41,13 +41,13 @@ namespace hb::server
 		      "path wire: request 0x021F, result 0x0220, cache resource 24 (structure), offering kind 8");
 
 		net::path_choice_request request;
-		request.npc_guid = guide_guid;
+		request.npc_ucid = guide_ucid;
 		request.archetype_id = mage_id;
 		const net::message request_wire = request.serialize();
 		const std::optional<net::path_choice_request> request_back = net::path_choice_request::deserialize(request_wire);
 		check(request_wire.payload.size() == request_bytes && request_back.has_value() &&
-		          request_back->npc_guid == guide_guid && request_back->archetype_id == mage_id,
-		      "path wire: the request round-trips as u32 npc_guid + u8 archetype_id (5 bytes)");
+		          request_back->npc_ucid == guide_ucid && request_back->archetype_id == mage_id,
+		      "path wire: the request round-trips as u32 npc_ucid + u8 archetype_id (5 bytes)");
 
 		net::path_choice_result result;
 		result.result = net::path_choice_outcome::granted;
@@ -111,7 +111,7 @@ namespace hb::server
 		constexpr std::uint32_t player_id = 0x7F000171;
 		constexpr std::int64_t player_character = 9171;
 		constexpr std::int64_t player_account = 9172;
-		constexpr std::uint32_t guide_guid = creature_guid_base + 171;
+		constexpr std::uint32_t guide_ucid = creature_ucid_base + 171;
 		constexpr std::int64_t minted_row_id_floor = 471'000;
 		constexpr int creature_id_scan_end = 1000; // past every authored creature id
 		constexpr int lowest_intelligence = 1;     // below every spell's required_int
@@ -183,13 +183,13 @@ namespace hb::server
 		                  worn_count(), player.inventory.size()));
 
 		// 2. Traveler is no server default: a character that never chose holds 0, and a choice of 0 is dropped.
-		npc guide_row = self_test_creature(guide_guid, field->identity.id, centre.x + 1, centre.y);
+		npc guide_row = self_test_creature(guide_ucid, field->identity.id, centre.x + 1, centre.y);
 		guide_row.creature_id = guide_creature;
 		sim.add_npc(std::move(guide_row), 0.0);
-		player.talk_npc_guid = guide_guid;
+		player.talk_npc_ucid = guide_ucid;
 		std::size_t mark = player.conn.queued_bytes().size();
 		net::path_choice_request request;
-		request.npc_guid = guide_guid;
+		request.npc_ucid = guide_ucid;
 		request.archetype_id = 0;
 		sim.handle_path_choice(player, request);
 		check(player.archetype_id == 0 && self_test_queued_messages(player, mark).empty(),
@@ -198,14 +198,14 @@ namespace hb::server
 		sim.handle_path_choice(player, request);
 		check(player.archetype_id == 0 && self_test_queued_messages(player, mark).empty(),
 		      "paths: the creation set is never a choice (dropped unanswered)");
-		player.talk_npc_guid = 0;
+		player.talk_npc_ucid = 0;
 		request.archetype_id = traveler->id;
 		sim.handle_path_choice(player, request);
 		check(player.archetype_id == 0 && self_test_queued_messages(player, mark).empty(),
 		      "paths: a choice with no open conversation is dropped unanswered");
 
 		// 3. The choice: a low-INT mage still gets every listed spell; the items go to the bag, none worn.
-		player.talk_npc_guid = guide_guid;
+		player.talk_npc_ucid = guide_ucid;
 		player.stats.intelligence = lowest_intelligence;
 		const auto worn_before = worn_count();
 		const std::size_t rows_before = player.inventory.size();

@@ -11,7 +11,7 @@ where its detail lives. The canonical combat plan these implement is `.claude/de
 
 - **the data model, the boundaries, and the phased plan** - PLAN + BUILT schema - the world.db
   creature template and live spawn tables, the sim/combat boundary, the planned server code shape,
-  the `entity_type` wire discriminator, disjoint guid ranges, the persistence philosophy, and the
+  the `entity_type` wire discriminator, disjoint ucid ranges, the persistence philosophy, and the
   phase list itself. Read first, and before touching creature schema.
   -> [`creatures-and-npcs/creature-data-and-plan.md`](creatures-and-npcs/creature-data-and-plan.md)
 - **loading, wander/presence, attack range, per-map spawns** - BUILT 2026-06-16 - `creature_service`

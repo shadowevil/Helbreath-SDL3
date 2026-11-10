@@ -1372,7 +1372,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::npc_interact_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<npc_interact_request> deserialize(const message& received);
@@ -1383,7 +1383,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::npc_interact_open;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint32_t greeting_id = 0; // npc_greetings.id (the client resolves its text via the cache)
 
 		[[nodiscard]] message serialize() const;
@@ -1395,7 +1395,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::npc_offering_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint32_t offering_id = 0; // npc_offerings.id (must belong to this NPC)
 
 		[[nodiscard]] message serialize() const;
@@ -1408,7 +1408,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::npc_talk_state;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint32_t node_id = 0; // npc_talk_nodes.id
 
 		[[nodiscard]] message serialize() const;
@@ -1420,7 +1420,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::npc_choice_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint32_t choice_id = 0; // npc_talk_choices.id (must belong to the current node)
 
 		[[nodiscard]] message serialize() const;
@@ -1432,7 +1432,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::npc_leave_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<npc_leave_request> deserialize(const message& received);
@@ -1444,7 +1444,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::npc_interact_end;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<npc_interact_end> deserialize(const message& received);
@@ -1503,7 +1503,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::shop_open_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint32_t offering_id = 0; // npc_offerings.id (kind = shop; its shop_id names the shop)
 
 		[[nodiscard]] message serialize() const;
@@ -1516,7 +1516,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::shop_open;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint32_t shop_id = 0;
 		std::uint8_t can_buy = 0;
 		std::uint8_t can_sell = 0;
@@ -1534,7 +1534,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::shop_buy_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint32_t item_id = 0;
 		std::uint32_t quantity = 1;
 
@@ -1547,7 +1547,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::shop_sell_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint64_t row_id = 0;     // hb_player player_items.id of the item to sell
 		std::uint32_t quantity = 0; // how many of the stack to sell; 0 (or over the stack) = the whole stack
 
@@ -1560,7 +1560,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::shop_buyback_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint64_t buyback_id = 0; // hb_gamedata buyback_history.id (from shop_open / shop_state)
 
 		[[nodiscard]] message serialize() const;
@@ -1573,7 +1573,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::shop_repair_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint64_t row_id = 0;      // the item to repair (0 with repair_all)
 		std::uint8_t repair_all = 0; // 1 = repair everything damaged, charge the summed cost
 
@@ -1587,14 +1587,14 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::shop_state;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::vector<shop_sold_row> sold; // <= max_shop_sold, newest first
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<shop_state> deserialize(const message& received);
 	};
 
-	// shop_sell_offers (HB-0588): u16 id + u32 npc_guid + u16 count, then 13 bytes per row (u64 row_id, i32 unit_offer,
+	// shop_sell_offers (HB-0588): u16 id + u32 npc_ucid + u16 count, then 13 bytes per row (u64 row_id, i32 unit_offer,
 	// u8 sellable)
 	inline constexpr std::size_t shop_sell_offers_header_size = 8;
 	inline constexpr std::size_t shop_sell_offer_wire_size = 13;
@@ -1620,7 +1620,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::shop_sell_offers;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::vector<shop_sell_offer_row> offers; // <= max_shop_sell_offers
 
 		[[nodiscard]] bool fits() const
@@ -1646,7 +1646,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::spell_shop_open_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint32_t offering_id = 0; // npc_offerings.id (kind = spell_shop; its spell_shop_id names the spell shop)
 
 		[[nodiscard]] message serialize() const;
@@ -1666,7 +1666,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::spell_shop_open;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint32_t spell_shop_id = 0;   // hb_world spell_shops.id
 		std::vector<spell_shop_row> spells; // <= max_spell_shop_rows, u16 count, 6 bytes each
 
@@ -1680,7 +1680,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::spell_learn_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint16_t spell_id = 0;
 
 		[[nodiscard]] message serialize() const;
@@ -3516,14 +3516,14 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<swing_resolutions> deserialize(const message& received);
 	};
 
-	// Client -> server (HB-0629): choose a path at the path NPC whose conversation is open. Layout: u32 npc_guid,
+	// Client -> server (HB-0629): choose a path at the path NPC whose conversation is open. Layout: u32 npc_ucid,
 	// u8 archetype_id. A forged request (no open conversation, no path offering, an unknown or creation-only
 	// archetype) is dropped with no reply. Deserialize refuses trailing bytes.
 	struct path_choice_request
 	{
 		static constexpr message_id id = message_id::path_choice_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint8_t archetype_id = 0;
 
 		[[nodiscard]] message serialize() const;
@@ -3604,13 +3604,13 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<profession_skills> deserialize(const message& received);
 	};
 
-	// Client -> server (HB-0645): learn a profession at the trainer whose conversation is open. Layout: u32 npc_guid,
+	// Client -> server (HB-0645): learn a profession at the trainer whose conversation is open. Layout: u32 npc_ucid,
 	// u16 profession_id. Deserialize refuses trailing bytes.
 	struct profession_learn_request
 	{
 		static constexpr message_id id = message_id::profession_learn_request;
 
-		std::uint32_t npc_guid = 0;
+		std::uint32_t npc_ucid = 0;
 		std::uint16_t profession_id = 0;
 
 		[[nodiscard]] message serialize() const;

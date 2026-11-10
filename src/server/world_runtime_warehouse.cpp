@@ -305,7 +305,7 @@ namespace hb::server
 	{
 		namespace game = hb::shared::game;
 		// mirrors handle_shop_open: the warehouse opens INSIDE an already-open interaction with Howard
-		if (session.dead || session.talk_npc_guid == 0)
+		if (session.dead || session.talk_npc_ucid == 0)
 		{
 			return;
 		}
@@ -442,7 +442,7 @@ namespace hb::server
 			log::info("warehouse refused: '{}' (character {}) is dead", session.name, session.character_id);
 			return nullptr;
 		}
-		if (session.warehouse_offering_id == 0 || session.talk_npc_guid == 0)
+		if (session.warehouse_offering_id == 0 || session.talk_npc_ucid == 0)
 		{
 			log::info("warehouse refused: '{}' (character {}) has no warehouse open - a stale or forged request",
 			          session.name, session.character_id);

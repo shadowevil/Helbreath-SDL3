@@ -114,10 +114,10 @@ namespace hb::client
 		return shop;
 	}
 
-	const hb::shared::net::npc_offering_row* in_game_screen::offering_of(std::uint32_t npc_guid,
+	const hb::shared::net::npc_offering_row* in_game_screen::offering_of(std::uint32_t npc_ucid,
 	                                                                     std::uint32_t offering_id) const
 	{
-		const auto remote = m_remote_entities.find(npc_guid);
+		const auto remote = m_remote_entities.find(npc_ucid);
 		if (remote == m_remote_entities.end())
 		{
 			return nullptr;
@@ -133,10 +133,10 @@ namespace hb::client
 		return nullptr;
 	}
 
-	hb::shared::game::offering_kind in_game_screen::offering_kind_of(std::uint32_t npc_guid,
+	hb::shared::game::offering_kind in_game_screen::offering_kind_of(std::uint32_t npc_ucid,
 	                                                                 std::uint32_t offering_id) const
 	{
-		const hb::shared::net::npc_offering_row* offering = offering_of(npc_guid, offering_id);
+		const hb::shared::net::npc_offering_row* offering = offering_of(npc_ucid, offering_id);
 		// unresolvable: fall through to the talk path (server re-validates)
 		return offering != nullptr ? static_cast<game::offering_kind>(offering->kind) : game::offering_kind::talk;
 	}
@@ -276,26 +276,26 @@ namespace hb::client
 		m_pending_sell_row_id = 0;
 	}
 
-	void in_game_screen::send_shop_open_request(std::uint32_t npc_guid, std::uint32_t offering_id)
+	void in_game_screen::send_shop_open_request(std::uint32_t npc_ucid, std::uint32_t offering_id)
 	{
 		if (!m_networked)
 		{
 			return; // shops are server-run; a local test has no server to answer
 		}
 		hb::shared::net::shop_open_request request;
-		request.npc_guid = npc_guid;
+		request.npc_ucid = npc_ucid;
 		request.offering_id = offering_id;
 		m_connection.queue(request.serialize());
 	}
 
 	void in_game_screen::send_shop_buy_request(std::uint32_t item_id, int quantity)
 	{
-		if (!m_networked || m_shop_npc_guid == 0)
+		if (!m_networked || m_shop_npc_ucid == 0)
 		{
 			return;
 		}
 		hb::shared::net::shop_buy_request request;
-		request.npc_guid = m_shop_npc_guid;
+		request.npc_ucid = m_shop_npc_ucid;
 		request.item_id = item_id;
 		// one purchase fills at most one stack (shared shop_purchase_max; the server clamps alike)
 		const hb::shared::net::item_cache_row* definition =
@@ -308,12 +308,12 @@ namespace hb::client
 
 	void in_game_screen::send_shop_sell_request(std::uint64_t row_id, int quantity)
 	{
-		if (!m_networked || m_shop_npc_guid == 0)
+		if (!m_networked || m_shop_npc_ucid == 0)
 		{
 			return;
 		}
 		hb::shared::net::shop_sell_request request;
-		request.npc_guid = m_shop_npc_guid;
+		request.npc_ucid = m_shop_npc_ucid;
 		request.row_id = row_id;
 		const int free_units = item_free_quantity(row_id);
 		if (free_units <= 0)
@@ -327,12 +327,12 @@ namespace hb::client
 
 	void in_game_screen::send_shop_buyback_request(std::uint64_t buyback_id)
 	{
-		if (!m_networked || m_shop_npc_guid == 0)
+		if (!m_networked || m_shop_npc_ucid == 0)
 		{
 			return;
 		}
 		hb::shared::net::shop_buyback_request request;
-		request.npc_guid = m_shop_npc_guid;
+		request.npc_ucid = m_shop_npc_ucid;
 		request.buyback_id = buyback_id;
 		m_connection.queue(request.serialize());
 		const auto row = std::find_if(m_shop_sold.begin(), m_shop_sold.end(),
@@ -345,12 +345,12 @@ namespace hb::client
 
 	void in_game_screen::send_shop_repair_request(std::uint64_t row_id, bool repair_all)
 	{
-		if (!m_networked || m_shop_npc_guid == 0)
+		if (!m_networked || m_shop_npc_ucid == 0)
 		{
 			return;
 		}
 		hb::shared::net::shop_repair_request request;
-		request.npc_guid = m_shop_npc_guid;
+		request.npc_ucid = m_shop_npc_ucid;
 		request.row_id = row_id;
 		request.repair_all = repair_all ? 1 : 0;
 		m_connection.queue(request.serialize());
@@ -364,7 +364,7 @@ namespace hb::client
 			                 incoming.payload.size());
 			return;
 		}
-		if (list->npc_guid != m_shop_npc_guid || m_shop_npc_guid == 0)
+		if (list->npc_ucid != m_shop_npc_ucid || m_shop_npc_ucid == 0)
 		{
 			return; // a stale list from a shop already left
 		}
@@ -386,7 +386,7 @@ namespace hb::client
 		for (panel_item& owned : m_owned_items)
 		{
 			const auto offer = m_shop_sell_offers.find(owned.row_id);
-			if (m_shop_npc_guid != 0 && offer != m_shop_sell_offers.end())
+			if (m_shop_npc_ucid != 0 && offer != m_shop_sell_offers.end())
 			{
 				owned.shop_offer = offer->second;
 			}
@@ -399,7 +399,7 @@ namespace hb::client
 
 	void in_game_screen::clear_shop_state()
 	{
-		m_shop_npc_guid = 0;
+		m_shop_npc_ucid = 0;
 		m_shop_stock.clear();
 		m_shop_sold.clear();
 		m_shop_sell_offers.clear();

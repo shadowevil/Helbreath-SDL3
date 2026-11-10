@@ -393,7 +393,7 @@ namespace hb::server
 		// summon's first step to announce it (HB-0412).
 		restream_subject(placed->entity.id());
 		// The note records where it actually landed.
-		note = std::format("'{}' guid {} at ({},{}) for {:.0f}s ({} of {} alive)", placed->internal_name,
+		note = std::format("'{}' ucid {} at ({},{}) for {:.0f}s ({} of {} alive)", placed->internal_name,
 		                   placed->entity.id(), x, y, lifetime, alive + 1, summon_cap);
 		return placed;
 	}

@@ -57,7 +57,7 @@ namespace hb::server
 		constexpr std::int64_t foe_character = 9771;
 		constexpr std::uint32_t watcher_id = 0x7F000772; // an observer, then the defender of an unprovoked attack
 		constexpr std::int64_t watcher_character = 9772;
-		constexpr std::uint32_t creature_guid = creature_guid_base + 770;
+		constexpr std::uint32_t creature_ucid = creature_ucid_base + 770;
 		constexpr int self_test_creature_id = 1; // the slime self_test_creature places
 		// ids above any seeded row
 		constexpr int ring_item_id = self_test_ids::combat_stats_ring_item_id;
@@ -526,7 +526,7 @@ namespace hb::server
 		      "combat stats: a blow from behind is never blocked");
 
 		// 3. DODGED: a chance of 0 always misses; no harm, no wear, the attacker trains +1, the creature wakes.
-		npc placed = self_test_creature(creature_guid, field->identity.id, centre.x - 1, centre.y);
+		npc placed = self_test_creature(creature_ucid, field->identity.id, centre.x - 1, centre.y);
 		placed.entity.set_faction(game::faction::enemy);
 		placed.is_aggressive = false; // passive, but it wanders: a blow, landed or not, turns it on the striker
 		placed.max_hp = sturdy_hp;
@@ -537,8 +537,8 @@ namespace hb::server
 		sim.m_combat.physical.chance_min_pct = 0;
 		sim.m_combat.physical.chance_max_pct = 0;
 		const net::character_mastery_entry before_dodge = entry_of(player, hand_to_hand_mastery_id);
-		const std::optional<net::swing_resolution> dodged = swing_at(creature_guid, safe_off, false);
-		npc* creature = sim.find_npc(creature_guid);
+		const std::optional<net::swing_resolution> dodged = swing_at(creature_ucid, safe_off, false);
+		npc* creature = sim.find_npc(creature_ucid);
 		check(dodged.has_value() && dodged->outcome == net::swing_outcome::dodged && creature != nullptr &&
 		          creature->current_hp == sturdy_hp && creature->awake &&
 		          advanced_by(before_dodge, entry_of(player, hand_to_hand_mastery_id), mastery_units_attempt),
@@ -587,8 +587,8 @@ namespace hb::server
 			creature->leash_pulled = true;
 			creature->leash_radius = 0;
 			creature->spawn_x = centre.x + far_spawn_tiles;
-			const bool evaded = refused_unharmed(creature_guid, net::swing_outcome::evaded);
-			creature = sim.find_npc(creature_guid);
+			const bool evaded = refused_unharmed(creature_ucid, net::swing_outcome::evaded);
+			creature = sim.find_npc(creature_ucid);
 			if (creature != nullptr)
 			{
 				creature->leash_pulled = false;
@@ -628,8 +628,8 @@ namespace hb::server
 		{ return static_cast<std::uint8_t>((facing + game::direction_count / 2) % game::direction_count); };
 		const net::character_mastery_entry before_arrow_dodge = entry_of(player, hand_to_hand_mastery_id);
 		const std::optional<net::ranged_impact> arrow_dodged =
-			land_arrow_now(creature_guid, facing_away_from(creature != nullptr ? creature->entity.facing() : 0));
-		creature = sim.find_npc(creature_guid);
+			land_arrow_now(creature_ucid, facing_away_from(creature != nullptr ? creature->entity.facing() : 0));
+		creature = sim.find_npc(creature_ucid);
 		check(arrow_dodged.has_value() && arrow_dodged->hit == net::attack_hit_dodged && arrow_dodged->damage == 0 &&
 		          creature != nullptr && creature->current_hp == sturdy_hp && sim.m_pending_arrows.empty() &&
 		          advanced_by(before_arrow_dodge, entry_of(player, hand_to_hand_mastery_id), mastery_units_attempt),
@@ -717,15 +717,15 @@ namespace hb::server
 			journal.calls.clear();
 		};
 		install(hook_block_over_cap);
-		creature = sim.find_npc(creature_guid);
+		creature = sim.find_npc(creature_ucid);
 		check(creature != nullptr &&
 		          sim.creature_block_chance(*creature, player_id, damage_delivery::melee, at) ==
 		              seeded_rules.block_hard_cap_pct,
 		      "combat stats: a script's block chance of 90 is clamped to the hard cap");
 		sim.m_combat.physical.block_hard_cap_pct = percent_dice_sides;
 		install(hook_block_full);
-		const std::optional<net::swing_resolution> creature_blocked = swing_at(creature_guid, safe_off, false);
-		creature = sim.find_npc(creature_guid);
+		const std::optional<net::swing_resolution> creature_blocked = swing_at(creature_ucid, safe_off, false);
+		creature = sim.find_npc(creature_ucid);
 		check(creature_blocked.has_value() && creature_blocked->outcome == net::swing_outcome::blocked &&
 		          creature != nullptr && creature->current_hp == sturdy_hp && !journal.calls.empty(),
 		      "combat stats: a script's block chance of 100 blocks every front blow on a creature");

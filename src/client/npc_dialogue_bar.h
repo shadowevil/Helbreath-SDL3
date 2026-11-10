@@ -30,24 +30,24 @@ namespace hb::client
 		explicit npc_dialogue_bar(screen_context& context);
 
 		// wire -> bar: the interaction opened at the offering menu with this rolled greeting
-		void open_menu(std::uint32_t npc_guid, std::uint16_t creature_id, std::uint32_t greeting_id);
+		void open_menu(std::uint32_t npc_ucid, std::uint16_t creature_id, std::uint32_t greeting_id);
 		// wire -> bar: the conversation stands at this talk node
-		void show_node(std::uint32_t npc_guid, std::uint32_t node_id);
+		void show_node(std::uint32_t npc_ucid, std::uint32_t node_id);
 		// wire -> bar / local: the conversation is over
 		void close();
 
 		[[nodiscard]] bool active() const { return m_state != state::inactive; }
-		[[nodiscard]] std::uint32_t npc_guid() const { return m_npc_guid; }
+		[[nodiscard]] std::uint32_t npc_ucid() const { return m_npc_ucid; }
 
 		// bar -> wire: the owner points these at its send_npc_* helpers once, right after construction
-		std::function<void(std::uint32_t npc_guid, std::uint32_t offering_id)> m_on_offering;
+		std::function<void(std::uint32_t npc_ucid, std::uint32_t offering_id)> m_on_offering;
 		// whether an offering shows for our player (citizenship asks for a capped Traveler, a profession trainer an
 		// unlearned profession); unset = all
 		std::function<bool(const hb::shared::net::npc_offering_row& offering)> m_offering_shown;
 		// HB-0519: whether our player is a combatant; the engagement button's label follows it (unset = civilian)
 		std::function<bool()> m_is_combatant;
-		std::function<void(std::uint32_t npc_guid, std::uint32_t choice_id)> m_on_choice;
-		std::function<void(std::uint32_t npc_guid)> m_on_leave;
+		std::function<void(std::uint32_t npc_ucid, std::uint32_t choice_id)> m_on_choice;
+		std::function<void(std::uint32_t npc_ucid)> m_on_leave;
 
 		// true when consumed; the world stays visible but not clickable behind an open conversation
 		bool handle_event(const event& incoming);
@@ -187,7 +187,7 @@ namespace hb::client
 		std::unordered_map<std::string, int> m_portrait_slots; // filled with the art on the first open
 
 		state m_state = state::inactive;
-		std::uint32_t m_npc_guid = 0;
+		std::uint32_t m_npc_ucid = 0;
 		std::uint16_t m_creature_id = 0;
 		std::uint32_t m_greeting_id = 0; // menu state: the rolled greeting
 		std::uint32_t m_node_id = 0;     // node state: the current talk node

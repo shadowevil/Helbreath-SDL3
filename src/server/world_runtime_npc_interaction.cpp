@@ -40,7 +40,7 @@ namespace hb::server
 			return; // a corpse holds no conversations
 		}
 		interrupt_gathering(session); // an NPC click ends a herb pick (HB-0815)
-		npc* target = find_npc(request.npc_guid);
+		npc* target = find_npc(request.npc_ucid);
 		if (target == nullptr || target->dead || target->map_id != session.map_id)
 		{
 			return; // unknown, dying, or elsewhere: drop silently (like a stale attack request)
@@ -70,10 +70,10 @@ namespace hb::server
 		end_object_dialog(session, hb::shared::net::object_dialog_end_reason::superseded, true);
 		const npc_greeting& rolled =
 			greetings[static_cast<std::size_t>(m_roll.range(0, static_cast<int>(greetings.size()) - 1))];
-		session.talk_npc_guid = request.npc_guid;
+		session.talk_npc_ucid = request.npc_ucid;
 		session.talk_node_id = 0; // 0 = the offering menu
 		hb::shared::net::npc_interact_open open;
-		open.npc_guid = request.npc_guid;
+		open.npc_ucid = request.npc_ucid;
 		open.greeting_id = static_cast<std::uint32_t>(rolled.id);
 		session.conn.queue_message(open.serialize());
 	}
@@ -82,11 +82,11 @@ namespace hb::server
 	                                        const hb::shared::net::npc_offering_request& request)
 	{
 		namespace game = hb::shared::game;
-		if (session.talk_npc_guid == 0 || session.talk_npc_guid != request.npc_guid)
+		if (session.talk_npc_ucid == 0 || session.talk_npc_ucid != request.npc_ucid)
 		{
 			return; // no open conversation with that NPC
 		}
-		npc* target = find_npc(request.npc_guid);
+		npc* target = find_npc(request.npc_ucid);
 		if (target == nullptr || target->dead)
 		{
 			end_npc_interaction(session, true); // partner vanished under us
@@ -123,7 +123,7 @@ namespace hb::server
 		}
 		session.talk_node_id = static_cast<std::uint32_t>(found->talk_node_id);
 		hb::shared::net::npc_talk_state state;
-		state.npc_guid = request.npc_guid;
+		state.npc_ucid = request.npc_ucid;
 		state.node_id = session.talk_node_id;
 		session.conn.queue_message(state.serialize());
 	}
@@ -275,7 +275,7 @@ namespace hb::server
 	                                      const hb::shared::net::npc_choice_request& request)
 	{
 		namespace game = hb::shared::game;
-		if (session.talk_npc_guid == 0 || session.talk_npc_guid != request.npc_guid ||
+		if (session.talk_npc_ucid == 0 || session.talk_npc_ucid != request.npc_ucid ||
 		    session.talk_node_id == 0)
 		{
 			return; // no open conversation, or still on the offering menu (choices live inside nodes)
@@ -292,7 +292,7 @@ namespace hb::server
 		switch (static_cast<game::talk_action>(found->action))
 		{
 		case game::talk_action::branch:
-			follow_talk_branch(session, request.npc_guid, *found);
+			follow_talk_branch(session, request.npc_ucid, *found);
 			break;
 		case game::talk_action::close:
 			end_npc_interaction(session, true);
@@ -302,7 +302,7 @@ namespace hb::server
 		}
 	}
 
-	void world_runtime::follow_talk_branch(client_session& session, std::uint32_t npc_guid,
+	void world_runtime::follow_talk_branch(client_session& session, std::uint32_t npc_ucid,
 	                                       const npc_talk_choice& choice)
 	{
 		if (choice.next_node_id == 0 || m_dialogue.node_of(choice.next_node_id) == nullptr)
@@ -311,14 +311,14 @@ namespace hb::server
 		}
 		session.talk_node_id = static_cast<std::uint32_t>(choice.next_node_id);
 		hb::shared::net::npc_talk_state state;
-		state.npc_guid = npc_guid;
+		state.npc_ucid = npc_ucid;
 		state.node_id = session.talk_node_id;
 		session.conn.queue_message(state.serialize());
 	}
 
 	void world_runtime::handle_npc_leave(client_session& session, const hb::shared::net::npc_leave_request& request)
 	{
-		if (session.talk_npc_guid != 0 && session.talk_npc_guid == request.npc_guid)
+		if (session.talk_npc_ucid != 0 && session.talk_npc_ucid == request.npc_ucid)
 		{
 			end_npc_interaction(session, true);
 		}
@@ -326,7 +326,7 @@ namespace hb::server
 
 	void world_runtime::end_npc_interaction(client_session& session, bool notify)
 	{
-		if (session.talk_npc_guid == 0)
+		if (session.talk_npc_ucid == 0)
 		{
 			return;
 		}
@@ -334,20 +334,20 @@ namespace hb::server
 		if (notify)
 		{
 			hb::shared::net::npc_interact_end end;
-			end.npc_guid = session.talk_npc_guid;
+			end.npc_ucid = session.talk_npc_ucid;
 			session.conn.queue_message(end.serialize());
 		}
-		session.talk_npc_guid = 0;
+		session.talk_npc_ucid = 0;
 		session.talk_node_id = 0;
 		session.shop_id = 0; // an open shop lives inside the interaction; ending it closes the shop too
 		session.spell_shop_id = 0; // and so does an open spell shop
 	}
 
-	void world_runtime::end_npc_interactions_with(std::uint32_t npc_guid)
+	void world_runtime::end_npc_interactions_with(std::uint32_t npc_ucid)
 	{
 		for (client_session& client : m_clients)
 		{
-			if (client.entered && client.talk_npc_guid == npc_guid)
+			if (client.entered && client.talk_npc_ucid == npc_ucid)
 			{
 				end_npc_interaction(client, true);
 			}
@@ -356,7 +356,7 @@ namespace hb::server
 
 	void world_runtime::enforce_npc_interaction_range(client_session& session)
 	{
-		if (session.talk_npc_guid == 0)
+		if (session.talk_npc_ucid == 0)
 		{
 			return;
 		}
@@ -366,7 +366,7 @@ namespace hb::server
 	const npc* world_runtime::in_range_interaction_partner(client_session& session)
 	{
 		namespace game = hb::shared::game;
-		const npc* target = find_npc(session.talk_npc_guid);
+		const npc* target = find_npc(session.talk_npc_ucid);
 		if (target == nullptr || target->dead || target->map_id != session.map_id)
 		{
 			end_npc_interaction(session, true); // the partner vanished under us
