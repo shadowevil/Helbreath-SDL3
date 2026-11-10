@@ -51,7 +51,14 @@ Notes that save a session:
   of view: <id>`) with a hint to scroll first (`hb_wheel` over the window, then re-list). A slider reports `track` and
   `thumb` rects (a click on the rail jumps to that step) and its `value`. A dropdown reports `options`, `selected`
   and `value` (the selected text), and while its list is OPEN `option_rects` with `option_first` (the index of
-  `option_rects[0]`: only the rows the open list shows). Aim at an option's rect to pick it.
+  `option_rects[0]`: only the rows the open list shows). Aim at an option's rect to pick it. **While the list is open
+  every shown row is also a widget of its own, `<dropdown id>.option<N>` (N = the option index), kind `list_item`, label
+  the option text, value `on` for the selected one: `hb_click_widget {id:"<dropdown id>.option2"}`** (HB-0718).
+  `hb_widgets` filters: `screen` (owner substring), `prefix` (id prefix), `contains` (id or label substring).
+- **Inventory slots carry an `aim` point (HB-0718).** A bag item floats at its own position and a press picks by the
+  art's opaque pixels, so the slot's `x y w h` box can hold transparent pixels where a press grabs the WINDOW. `aim` is
+  `{x,y}` (logical) on a solid pixel the real pick resolves to that item; `hb_drag_slot {from:"slot3", to_x, to_y}`
+  (or `to_widget`) presses there, moves in legs and releases. No `aim` = no pixel of the art reaches it (covered).
 - **`npc_dialogue.*` ids** (HB-0361): `offering<N>`, `choice<N>`, `back` and `leave`. A way back is always `back`
   - the talk root's local Back and an answer node's authored "(back)" choice alike - and `choice<N>` is never the back
   button, so `npc_dialogue.back` is the same id on every node that has one (a second way back would be `back1`). Before

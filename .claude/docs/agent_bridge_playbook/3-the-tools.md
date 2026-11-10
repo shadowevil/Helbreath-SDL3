@@ -1,4 +1,4 @@
-# agent bridge playbook sect. 3 - the tools (43)
+# agent bridge playbook sect. 3 - the tools (46)
 
 *Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before calling a bridge tool you have not used this session, or when a tool's reply looks wrong. Section numbers cited inside are the playbook's (the index maps each to its file).*
 
@@ -171,6 +171,16 @@ Highlights:
   `hb_walk_to {wait:true}` that times out now CANCELS the walk (a walk to the tile the player stands on, reported as
   `walk cancelled at (x,y)`); `cancel_on_timeout:false` lets it run on. `hb_probe {frame_times:true, sections:["render"]}`
   keeps only the named sections of the frame-time report (about 15 KB whole); `from_ms` / `to_ms` windows the report.
+- **Bridge additions of HB-0718 (second pass).** NEW MCP TOOLS (an agent session must RESTART to see them):
+  `hb_close_window {name}` (a registry name from `hb_get_state` `windows`, `minimap`, or `all`; replies what it closed); the minimap closes through a bridge-only override, so the saved settings never change,
+  `hb_drag_slot {from, to_x+to_y | to_widget, steps?}` (presses on the item's art, see sect. 6) and
+  `hb_send_chat {value, open?, submit?}` (opens the chat box with Enter when `open:true`, CLEARS it, types, Enter;
+  `hb_text` on an open box APPENDS to whatever it holds). All three are batchable. `hb_get_state` and `hb_probe` carry
+  `player_facing` (0-7, 0 north, clockwise) and `player_facing_name`. `hb_cast_at {wait:false}` clicks the aim and
+  returns at once so a screenshot burst can catch the charge; read the outcome from the journal afterwards.
+  `chat_command_reply` journal events carry `text`, the reply as shown (resolved), beside `code`.
+  **`hb_batch` refuses a step with fields at its top level** (`{"tool":"hb_click","x":1,"y":2}`): they used to be
+  dropped and the click went to (0,0). Put them under `"arguments"`.
 - **A NEW MCP tool is not usable until the agent session restarts**: the tool list is fixed when the session
   starts, and a freshly added tool (`hb_set_god` was the case) is not batchable until its name is in `BATCH_ALLOWED`.
   A bot test agent needs `hb_set_god` in its own tool list; the PM can call it for the agent meanwhile.

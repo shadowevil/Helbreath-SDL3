@@ -724,6 +724,18 @@ namespace hb::client
 			           item_text::instance_name(ctx.content, item.name, item.affix_id), bounds);
 			agent_widget& widget = out.back();
 			widget.slot = static_cast<int>(i);
+			// the press point on the art itself: the nearest solid pixel the real pick resolves to THIS item
+			// (a lower item under another's art, or a pad of transparent pixels, would grab the wrong thing)
+			int aim_x = 0;
+			int aim_y = 0;
+			const auto picks_this_item = [&](int rel_x, int rel_y)
+			{
+				return item_at(item.pos_x + rel_x, item.pos_y + rel_y, ctx) == item.row_id;
+			};
+			if (frame >= 0 && m_item_masks.find_solid_point(frame, picks_this_item, aim_x, aim_y))
+			{
+				widget.aim = rect{origin_x + aim_x, origin_y + aim_y, 1, 1};
+			}
 			widget.item_id = item.item_id;
 			widget.quantity = item.quantity;
 			if (bag_item_disabled(item.row_id, item.quantity))

@@ -1977,7 +1977,10 @@ namespace hb::client
 			end_spell_study(true);
 		}
 		// Reconcile the minimap's open state with the setting; the single place the toggle takes effect.
-		const bool want_minimap = m_context.game.show_minimap && !m_minimap.is_empty();
+		bool want_minimap = m_context.game.show_minimap && !m_minimap.is_empty();
+#ifdef DEF_CLAUDE_TESTING
+		want_minimap = want_minimap && !m_agent_minimap_closed;
+#endif
 		if (want_minimap != m_dialogs.is_open(dialog_id::minimap))
 		{
 			want_minimap ? m_dialogs.open(dialog_id::minimap) : m_dialogs.close_by_id(dialog_id::minimap);

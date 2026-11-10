@@ -38,7 +38,7 @@ combat quirks, screen layouts, test fixtures) so you do not rediscover them.
   -> [`agent_bridge_playbook/2a-several-clients.md`](agent_bridge_playbook/2a-several-clients.md)
 - **2b reusable flows** - `hb_driver` / `hb_flow` (login, logout, switch, step, click_tile, mute, time_entry), the one-connection rule (CLI vs MCP), the logout-save proof, the pool accounts `pool01`..`pool10`. Read before writing any driver script, logging in or out, or asking the PM for an account.
   -> [`agent_bridge_playbook/2b-reusable-flows.md`](agent_bridge_playbook/2b-reusable-flows.md)
-- **3 the tools (43)** - one line each plus the options that bite (`hb_screenshot` region / scale / burst, `hb_get_state`, `hb_wait` / `hb_wait_for`, `hb_batch`, `hb_probe`, `hb_set_audio`, `hb_inject`, `hb_path_bench`). Read before calling a tool you have not used this session. Its `## Gotchas`: `hb_get_state` keys, held modifiers, drags, screenshot size, double-click, the 180 s batch budget.
+- **3 the tools (46)** - one line each plus the options that bite (`hb_screenshot` region / scale / burst, `hb_get_state`, `hb_wait` / `hb_wait_for`, `hb_batch`, `hb_probe`, `hb_set_audio`, `hb_inject`, `hb_path_bench`). Read before calling a tool you have not used this session. Its `## Gotchas`: `hb_get_state` keys, held modifiers, drags, screenshot size, double-click, the 180 s batch budget.
   -> [`agent_bridge_playbook/3-the-tools.md`](agent_bridge_playbook/3-the-tools.md)
 - **3a dying on purpose** - `hb_kill_player`, why nothing else can kill the player, what it does and does not fake. Read before testing anything gated on death.
   -> [`agent_bridge_playbook/3a-dying-on-purpose.md`](agent_bridge_playbook/3a-dying-on-purpose.md)

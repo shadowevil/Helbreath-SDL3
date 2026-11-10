@@ -1581,11 +1581,15 @@ namespace hb::client
 		const std::vector<std::string> args = resolve_typed_arguments(wire_args);
 		const bool waited_on = m_command_pending_id != 0 && request_id == m_command_pending_id;
 #ifdef DEF_CLAUDE_TESTING
+		// the reply as the player reads it (resolved, as shown), so a test asserts the words, not only the code
+		const std::string shown_text =
+			code == command_code_ok ? command_ok_text(args) : format_command_notice(code, args);
 		journal_record(journal_channel::chat_message, "chat_command_reply", [&](journal_fields& fields)
 		{
 			fields.add("request_id", static_cast<int>(request_id))
 				.add("code", static_cast<int>(code))
-				.add("matched", waited_on);
+				.add("matched", waited_on)
+				.add("text", shown_text);
 		});
 #endif
 		// HB-0634: a sent /reply latches the whisper channel on its target, as /to does; keyed on the result key.

@@ -153,6 +153,52 @@ namespace hb::client
 		return false;
 	}
 
+#ifdef DEF_CLAUDE_TESTING
+	bool item_hitmask::find_solid_point(int frame_index, const std::function<bool(int, int)>& accepts, int& rel_x,
+	                                    int& rel_y) const
+	{
+		if (!m_usable || frame_index < 0 || static_cast<std::size_t>(frame_index) >= m_frames.size())
+		{
+			return false;
+		}
+		const frame_mask& mask = m_frames[static_cast<std::size_t>(frame_index)];
+		if (!mask.has_solid)
+		{
+			return false;
+		}
+		const int centre_x = (mask.solid_left + mask.solid_right) / 2;
+		const int centre_y = (mask.solid_top + mask.solid_bottom) / 2;
+		struct candidate
+		{
+			int distance_sq = 0;
+			int x = 0;
+			int y = 0;
+		};
+		std::vector<candidate> candidates;
+		for (int y = mask.solid_top; y < mask.solid_bottom; ++y)
+		{
+			for (int x = mask.solid_left; x < mask.solid_right; ++x)
+			{
+				if (mask.solid[static_cast<std::size_t>(y) * mask.width + x] != 0)
+				{
+					candidates.push_back({(x - centre_x) * (x - centre_x) + (y - centre_y) * (y - centre_y), x, y});
+				}
+			}
+		}
+		std::ranges::sort(candidates, {}, &candidate::distance_sq);
+		for (const candidate& pixel : candidates)
+		{
+			if (accepts(mask.pivot_x + pixel.x, mask.pivot_y + pixel.y))
+			{
+				rel_x = mask.pivot_x + pixel.x;
+				rel_y = mask.pivot_y + pixel.y;
+				return true;
+			}
+		}
+		return false;
+	}
+#endif
+
 	const shadow_caster::contact_shape* item_hitmask::contact_shape_of(int frame_index) const
 	{
 		if (!m_usable || frame_index < 0 || static_cast<std::size_t>(frame_index) >= m_frames.size())

@@ -44,6 +44,12 @@ and take a closed key set (an unknown key is refused, naming the valid ones).
   reply gives the override, the `sky_time01` now drawn and the map's `map_light`; **it only shows on a
   `map_light: "cycle"` map** (`indoor` and `dungeon` maps hold their own light). `hb_get_state` reports
   `sky_time_override` (null while following the server). Put it back with `"off"` when you are done.
+- **`hb_entities` kinds `object` and `fish` (HB-0718).** Ask for them by name (`kinds:["object"]`, with a `radius`):
+  `object` rows are map objects (trees, rocks, gameobjects) with `gameobject_id` (the type), `display_id`, `tile`,
+  `depleted`, `felled`, `usable` and the art-centre `point` (not a proven click); `fish` rows are the cosmetic ambient fish
+  in view with `fish_index` (its own id space, no `object_id`), `size` (0-4), `glow` and a world `point`, so a look check can crop at one. Neither is in the default list.
+  Player and creature rows carry `facing` (0-7). **A creature's HP is NOT shown: the server never streams it** (only a
+  player's `entity_hp` arrives), so `hp` / `max_hp` appear for players only; creature HP needs a server change.
 - **`hb_set_god {on}`** turns bot god mode on or off for the attached agent (Debug only; HB-0724): the client sends it
   to the server inside `agent_flags` (bit 1, refused without the bot bit). It works on any screen: before the world is
   entered it stores the wish and replies `sent: false`, and the flags go out on entry. The wish is kept by the game, so

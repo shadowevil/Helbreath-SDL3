@@ -4,6 +4,7 @@
 #include "sprite.h"
 
 #include "shared/game/tile_geometry.h" // tile_pixels
+#include "shared/util/claude_testing.h"
 
 #include <array>
 #include <cstddef>
@@ -11,6 +12,7 @@
 #include <memory>
 #include <random>
 #include <string_view>
+#include <vector>
 
 namespace hb::client
 {
@@ -62,6 +64,18 @@ namespace hb::client
 		// the catch: the lured fish is gone from the water
 		void lure_caught();
 		[[nodiscard]] bool lured() const { return m_hook.active; }
+
+#ifdef DEF_CLAUDE_TESTING
+		// One visible fish as the bridge's `entities` lists it (HB-0718): world px, the baked size 0..4, its fade.
+		struct agent_fish
+		{
+			float x = 0.0f;
+			float y = 0.0f;
+			std::uint8_t size = 0;
+			float glow = 0.0f;
+		};
+		[[nodiscard]] std::vector<agent_fish> agent_visible() const;
+#endif
 
 	private:
 		static constexpr std::size_t size_count = 5;      // baked sizes: 7, 11, 15, 20, 27 px bodies
