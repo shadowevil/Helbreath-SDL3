@@ -191,10 +191,12 @@ namespace hb::client
 			double world_y = 0.0;
 		};
 		// Once per frame, before the world's draws: the bodies about to be drawn, so a compositor that renders them
-		// ahead (the 3D player models' atlas pre-pass) can. The base no-ops.
-		virtual void prepare_frame(std::span<const prepared_body> bodies)
+		// ahead (the 3D player models' atlas pre-pass) can; `output_composite` says whether the screen composites
+		// them in output space this frame. The base no-ops.
+		virtual void prepare_frame(std::span<const prepared_body> bodies, bool output_composite)
 		{
 			static_cast<void>(bodies);
+			static_cast<void>(output_composite);
 		}
 		// Whether this compositor draws bodies the world layer composites at the output resolution (renderer
 		// begin_output_capture): the screen then sends its effects and grass after them. The base never does.

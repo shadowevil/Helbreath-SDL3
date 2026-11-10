@@ -28,27 +28,30 @@ SamplerState resolved_sampler : register(s0, space2);
 
 cbuffer straighten_params : register(b0, space3)
 {
-	float4 row; // the row's place on the page (x, y) and its size (w, h), page px
+	float4 row; // the row's place on the page (x, y), its width and the cell side (= its height), page px
 };
 
 static const int neighbour_count = 4;
 static const int2 neighbours[neighbour_count] = {int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
 
-// one texel, read at its centre (exact under any filter), clamped to the row
-float4 resolved_at(int2 texel)
+// one texel, read at its centre (exact under any filter), clamped to its cell so no colour crosses into the next
+// (SampleLevel, not Load: the stage binds a texture-sampler pair, as every SDL_GPU fragment sampler is)
+float4 resolved_at(int2 texel, int2 first, int2 last)
 {
 	float width = 0.0;
 	float height = 0.0;
 	resolved_texture.GetDimensions(width, height);
-	int2 last = int2(row.zw) - int2(1, 1);
-	float2 centre = float2(clamp(texel, int2(0, 0), last)) + 0.5;
+	float2 centre = float2(clamp(texel, first, last)) + 0.5;
 	return resolved_texture.SampleLevel(resolved_sampler, centre / float2(width, height), 0.0);
 }
 
 float4 ps_main(vertex_output input) : SV_Target0
 {
 	int2 texel = int2(input.position.xy - row.xy);
-	float4 colour = resolved_at(texel);
+	int side = int(row.w);
+	int2 first = int2((texel.x / side) * side, 0);
+	int2 last = first + int2(side - 1, side - 1);
+	float4 colour = resolved_at(texel, first, last);
 	if (colour.a > 0.0)
 	{
 		return float4(colour.rgb / colour.a, colour.a);
@@ -57,7 +60,7 @@ float4 ps_main(vertex_output input) : SV_Target0
 	float4 best = float4(0.0, 0.0, 0.0, 0.0);
 	for (int index = 0; index < neighbour_count; ++index)
 	{
-		float4 beside = resolved_at(texel + neighbours[index]);
+		float4 beside = resolved_at(texel + neighbours[index], first, last);
 		if (beside.a > best.a)
 		{
 			best = beside;

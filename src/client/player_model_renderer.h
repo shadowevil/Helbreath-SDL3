@@ -43,7 +43,7 @@ namespace hb::client
 		[[nodiscard]] player_model_library* library();
 
 		// --- the frame: every player about to be drawn is posed into the atlas in one pre-pass ---
-		void prepare_frame(std::span<const prepared_body> bodies) override;
+		void prepare_frame(std::span<const prepared_body> bodies, bool output_composite) override;
 		[[nodiscard]] bool wants_output_composite() const override { return m_enabled && !m_failed; }
 		[[nodiscard]] bool composites_in_output(const hb::shared::game::entity& subject) override;
 
@@ -233,6 +233,9 @@ namespace hb::client
 		std::uint64_t m_frame_serial = 0;
 		std::chrono::steady_clock::time_point m_last_prepare{};
 		bool m_has_last_prepare = false;
+		// this frame's bodies composite in output space: their cells (and held hair and gear) take the sub-pixel
+		// place; otherwise everything of them lands on whole world px, as the sprite pass draws it
+		bool m_output_composite = false;
 #ifdef DEF_CLAUDE_TESTING
 		frame_stats m_stats{};
 		std::vector<hair_probe> m_hair_probes; // one per body, the latest draw's

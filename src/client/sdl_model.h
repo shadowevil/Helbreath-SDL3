@@ -88,6 +88,12 @@ namespace hb::client
 			std::array<float, 4> tint{};
 		};
 		static_assert(sizeof(fragment_params) == 16, "skinned_mesh.hlsl model_fragment_params is 16 bytes");
+		// model_straighten.hlsl straighten_params
+		struct straighten_params
+		{
+			std::array<float, 4> row{}; // x, y, width, cell side (page px)
+		};
+		static_assert(sizeof(straighten_params) == 16, "model_straighten.hlsl straighten_params is one float4");
 
 		// one submesh's GPU form: its index range and the texture it samples (the white stand-in when untextured)
 		struct gpu_submesh
@@ -119,8 +125,9 @@ namespace hb::client
 		// model_straighten.hlsl: no vertex input, one sampled texture and one uniform line in the fragment stage
 		[[nodiscard]] bool create_straighten_pipeline();
 		// The row just resolved into the strip, straightened into its page row at `row_y`, `row_width` x cell_side;
-		// a page's first row cycles and clears the page (last frame's draws may still read its old cells).
-		void straighten_row(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* page, int row_y, int row_width,
+		// a page's first row cycles and clears the page (last frame's draws may still read its old cells). False
+		// when the pass could not begin: the frame is cancelled, as for the cells' own pass.
+		[[nodiscard]] bool straighten_row(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* page, int row_y, int row_width,
 		                    int cell_side, bool page_start);
 		[[nodiscard]] bool create_targets();
 		// A page-sized colour target: drawn by the pipeline, then read back (the showcase).

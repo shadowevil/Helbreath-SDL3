@@ -240,7 +240,7 @@ namespace hb::client
 		return true;
 	}
 
-	void sdl_model::straighten_row(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* page, int row_y, int row_width,
+	bool sdl_model::straighten_row(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* page, int row_y, int row_width,
 	                               int cell_side, bool page_start)
 	{
 		constexpr std::uint32_t fullscreen_triangle_vertices = 3;
@@ -254,7 +254,7 @@ namespace hb::client
 		if (pass == nullptr)
 		{
 			report_render_fault("no straighten pass");
-			return;
+			return false;
 		}
 		SDL_BindGPUGraphicsPipeline(pass, m_straighten);
 		const SDL_GPUViewport viewport{0.0f, static_cast<float>(row_y), static_cast<float>(row_width),
@@ -264,11 +264,12 @@ namespace hb::client
 		SDL_SetGPUScissor(pass, &scissor);
 		const SDL_GPUTextureSamplerBinding resolved{m_strip_resolve, m_sampler};
 		SDL_BindGPUFragmentSamplers(pass, 0, &resolved, 1);
-		const std::array<float, 4> row{0.0f, static_cast<float>(row_y), static_cast<float>(row_width),
-		                               static_cast<float>(cell_side)};
-		SDL_PushGPUFragmentUniformData(commands, 0, row.data(), static_cast<std::uint32_t>(sizeof(row)));
+		const straighten_params params{{0.0f, static_cast<float>(row_y), static_cast<float>(row_width),
+		                                static_cast<float>(cell_side)}};
+		SDL_PushGPUFragmentUniformData(commands, 0, &params, static_cast<std::uint32_t>(sizeof(params)));
 		SDL_DrawGPUPrimitives(pass, fullscreen_triangle_vertices, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);
+		return true;
 	}
 
 	std::uint32_t sdl_model::mip_levels(int width, int height)
@@ -534,7 +535,7 @@ namespace hb::client
 		info.height = static_cast<std::uint32_t>(cell_side);
 		info.layer_count_or_depth = 1;
 		info.num_levels = 1;
-		// the resolve: single-sampled, the copy's source (drawn directly at 1x)
+		// the resolve: single-sampled, what straighten_row reads (drawn directly at 1x)
 		info.format = atlas_format;
 		info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
@@ -745,8 +746,12 @@ namespace hb::client
 			SDL_EndGPURenderPass(pass);
 			// the row's resolve, straight, into its page row (a row starts at the page's left edge)
 			const model_cell& first_cell = cells[row_first];
-			straighten_row(commands, pages[first_cell.page], first_cell.source.y,
-			               static_cast<int>(row_last - row_first) * cell_side, cell_side, page_start);
+			if (!straighten_row(commands, pages[first_cell.page], first_cell.source.y,
+			                    static_cast<int>(row_last - row_first) * cell_side, cell_side, page_start))
+			{
+				SDL_CancelGPUCommandBuffer(commands); // a row's cells would point at a page row never written
+				return 0;
+			}
 		}
 		if (!SDL_SubmitGPUCommandBuffer(commands))
 		{

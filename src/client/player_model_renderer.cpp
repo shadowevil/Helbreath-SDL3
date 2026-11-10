@@ -235,8 +235,9 @@ namespace hb::client
 		return true;
 	}
 
-	void player_model_renderer::prepare_frame(std::span<const prepared_body> bodies)
+	void player_model_renderer::prepare_frame(std::span<const prepared_body> bodies, bool output_composite)
 	{
+		m_output_composite = output_composite;
 		m_bodies.clear();
 		m_pose_keys.clear();
 		m_instances.clear();
@@ -372,8 +373,9 @@ namespace hb::client
 	{
 		// world px: the cell's texels at the output's resolution land 1:1 through the composite; anywhere else (the
 		// stamps) the whole cell lands on its world-size box (scale-ok: a GPU render sized to the output, not art).
-		// At the body's unrounded place in every pass, so the composite, the stamps and the mask agree.
-		const body_pose* const body = find_body(subject);
+		// At the body's unrounded place in every pass while it composites in output space (so the composite, the
+		// stamps and the mask agree); on whole px otherwise, beside the whole-px hair and gear of the sprite pass.
+		const body_pose* const body = m_output_composite ? find_body(subject) : nullptr;
 		const float shift_x = body != nullptr ? body->shift_x : 0.0f;
 		const float shift_y = body != nullptr ? body->shift_y : 0.0f;
 		const float per_pixel = cell.texels_per_pixel;

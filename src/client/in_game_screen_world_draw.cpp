@@ -397,7 +397,7 @@ namespace hb::client
 				m_model_bodies.push_back(entity_renderer::prepared_body{item.entity, center.x, center.y});
 			}
 		}
-		m_context.entities.prepare_frame(m_model_bodies);
+		m_context.entities.prepare_frame(m_model_bodies, m_output_bodies);
 	}
 
 	void in_game_screen::build_draw_items(double extra_seconds)
