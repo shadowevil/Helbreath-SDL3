@@ -341,6 +341,29 @@ namespace hb::client
 		return false;
 	}
 
+#ifdef DEF_CLAUDE_TESTING
+	std::vector<water_fish::agent_fish> water_fish::agent_visible() const
+	{
+		std::vector<agent_fish> out;
+		for (const group& g : m_groups)
+		{
+			if (!g.live)
+			{
+				continue;
+			}
+			for (std::uint8_t i = 0; i < g.count; ++i)
+			{
+				const member& m = g.members[i];
+				if (std::max(m.glow, m.last_glow) >= glow_visible)
+				{
+					out.push_back({m.x, m.y, m.size, m.glow});
+				}
+			}
+		}
+		return out;
+	}
+#endif
+
 	void water_fish::update(const water_surface& water, const living_area& area, double frame_seconds)
 	{
 		const clock::time_point start = clock::now();

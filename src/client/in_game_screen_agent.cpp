@@ -52,6 +52,10 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 	namespace
 	{
+		// direction.h's eight facings by index, for the bridge's facing readouts
+		constexpr std::array<std::string_view, hb::shared::game::direction_count> facing_names{
+			"north", "north_east", "east", "south_east", "south", "south_west", "west", "north_west"};
+
 		// A swing_resolution's outcome as the journal names it.
 		std::string_view swing_outcome_name(hb::shared::net::swing_outcome outcome)
 		{
@@ -376,6 +380,8 @@ namespace hb::client
 		}
 		probe["combat_stance"] = m_player.is_combat_stance();
 		probe["player_dead"] = m_player_dead;
+		probe["player_facing"] = m_player.facing();
+		probe["player_facing_name"] = facing_names[m_player.facing() % facing_names.size()];
 		// HB-0348: the live and drawn motes of the teleport pads
 		probe["teleport_smoke"] = {{"enabled", m_teleport_smoke.enabled()},
 		                           {"teleport_tiles", m_teleport_tiles.size()},
@@ -688,6 +694,9 @@ namespace hb::client
 			state["map"] = std::move(map);
 			state["map_id"] = m_map_name; // flat too, since a wait_for condition reads only top-level keys
 		}
+		// the own body's facing (0-7, direction.h), flat for wait_for; the name beside it reads without the table
+		state["player_facing"] = m_player.facing();
+		state["player_facing_name"] = facing_names[m_player.facing() % facing_names.size()];
 		state["sky_time01"] = m_sky_time01;
 		// set_time_of_day's freeze (lighting only), null while the sky follows the server; flat for wait_for
 		state["sky_time_override"] =
@@ -1147,6 +1156,20 @@ namespace hb::client
 		case agent_world_command::light_clock:
 			reply_json = agent_light_clock(request.light_clock_seconds);
 			return true;
+		case agent_world_command::close_window:
+		{
+			// the minimap is reconciled from its setting each update: a bridge-only override closes it, and the
+			// saved setting is never touched
+			const bool minimap_too = request.window_name == close_target::minimap || request.window_name == close_target::all;
+			std::vector<std::string> closed = m_dialogs.agent_close_windows(request.window_name);
+			if (minimap_too && !m_agent_minimap_closed && m_dialogs.is_open(dialog_id::minimap))
+			{
+				m_agent_minimap_closed = true;
+				closed.emplace_back(dialog_id_name(dialog_id::minimap));
+			}
+			reply_json = nlohmann::json{{"closed", closed}}.dump();
+			return true;
+		}
 		case agent_world_command::set_staff_tags:
 			m_staff_tags_hidden = !request.staff_tags_visible;
 			m_chat.m_staff_tags_hidden = m_staff_tags_hidden;
@@ -1385,7 +1408,9 @@ namespace hb::client
 			row["name"] = std::move(name);
 			row["display_id"] = subject.display_id();
 			row["tile"] = {static_cast<int>(subject.tile_x()), static_cast<int>(subject.tile_y())};
+			row["facing"] = subject.facing();
 			row["distance"] = distance;
+			// hp / max_hp: only what the server has streamed (a player's); a creature's hp is never sent
 			if (remote.hp >= 0)
 			{
 				row["hp"] = remote.hp;
@@ -1471,6 +1496,37 @@ namespace hb::client
 				rows.emplace_back(std::pair{distance, instance_id}, std::move(row));
 			}
 		}
+		// HB-0718: the ambient fish in view, so a look check can aim at one; listed only when kinds names "fish"
+		if (!request.kinds.empty() && wanted(entity_kind::fish))
+		{
+			std::uint32_t fish_index = 0;
+			for (const water_fish::agent_fish& fish : m_fish.agent_visible())
+			{
+				const int fish_tile_x = static_cast<int>(fish.x / tile_pixels);
+				const int fish_tile_y = static_cast<int>(fish.y / tile_pixels);
+				const int distance = game::chebyshev_distance(player_x, player_y, fish_tile_x, fish_tile_y);
+				const int view_x = m_camera.to_screen_x(fish.x);
+				const int view_y = m_camera.to_screen_y(fish.y);
+				const bool on_screen = agent_view_on_screen(view_x, view_y);
+				++fish_index;
+				if (!in_radius(distance) || (request.on_screen_only && !on_screen))
+				{
+					continue;
+				}
+				nlohmann::json row{{"fish_index", fish_index}, // its own id space: never an object_id
+				                   {"kind", entity_kind::fish},
+				                   {"name", "fish"},
+				                   {"size", fish.size},
+				                   {"glow", fish.glow},
+				                   {"tile", {fish_tile_x, fish_tile_y}},
+				                   {"distance", distance},
+				                   {"on_screen", on_screen},
+				                   {"clickable", false},
+				                   {"point", point_json(agent_point_from_view(view_x, view_y))},
+				                   {"point_kind", "world"}};
+				rows.emplace_back(std::pair{distance, fish_index}, std::move(row));
+			}
+		}
 		// HB-0820: the usable map objects (a plant, a station), so a test can find one without a pixel hunt; the point
 		// is the centre of the art rect the picker tests, not a proven click
 		nlohmann::json usable_objects = nlohmann::json::array();
@@ -1478,7 +1534,9 @@ namespace hb::client
 		{
 			const hb::shared::net::gameobject_interaction_cache_row* use = object_interaction(object_id);
 			const int distance = game::chebyshev_distance(player_x, player_y, object.tile_x, object.tile_y);
-			if (use == nullptr || !in_radius(distance))
+			// plain objects (trees, rocks) are listed only when kinds names "object"; usable ones always
+			const bool list_as_row = !request.kinds.empty() && wanted(entity_kind::object);
+			if ((use == nullptr && !list_as_row) || !in_radius(distance))
 			{
 				continue;
 			}
@@ -1492,6 +1550,28 @@ namespace hb::client
 			const int view_y = m_camera.to_screen_y(art_mid_y);
 			const bool on_screen = agent_view_on_screen(view_x, view_y);
 			if (request.on_screen_only && !on_screen)
+			{
+				continue;
+			}
+			if (list_as_row)
+			{
+				// the art-centre point is the picker's rect centre, not a proven click
+				nlohmann::json row{{"object_id", object_id},
+				                   {"kind", entity_kind::object},
+				                   {"gameobject_id", object.gameobject_id},
+				                   {"display_id", object.display_id},
+				                   {"tile", {object.tile_x, object.tile_y}},
+				                   {"distance", distance},
+				                   {"depleted", object.depleted},
+				                   {"felled", object.felled},
+				                   {"usable", use != nullptr},
+				                   {"on_screen", on_screen},
+				                   {"clickable", false},
+				                   {"point", point_json(agent_point_from_view(view_x, view_y))},
+				                   {"point_kind", "art"}};
+				rows.emplace_back(std::pair{distance, object_id}, std::move(row));
+			}
+			if (use == nullptr)
 			{
 				continue;
 			}

@@ -99,6 +99,7 @@ namespace hb::client
 			press_bench,
 			set_staff_tags,
 			set_tab_width_cap,
+			close_window,
 			unknown,
 		};
 		static constexpr auto command_names = std::to_array<std::pair<std::string_view, command>>({
@@ -141,6 +142,7 @@ namespace hb::client
 			{"light_clock", command::light_clock},
 			{"press_bench", command::press_bench},
 			{"set_tab_width_cap", command::set_tab_width_cap},
+			{"close_window", command::close_window},
 		});
 
 		// Agent key names -> the client key_code vocabulary (events.h); the same tokens client.json's hotkeys use.

@@ -4675,6 +4675,7 @@ namespace hb::client
 		void sync_agent_flags();
 		bool m_agent_attached = false;
 		std::uint8_t m_agent_flags_sent = 0; // the agent_flags last queued on this link (0 on a fresh one)
+		bool m_agent_minimap_closed = false; // HB-0718: close_window's bridge-only minimap override; never saved
 		bool m_agent_god = false;            // HB-0724: the game's god wish, copied in by agent_attached
 		// set_time_of_day (HB-0319): the frozen sky t, or nullopt to follow the server's clock. Lighting only.
 		std::optional<double> m_agent_sky_time_override;

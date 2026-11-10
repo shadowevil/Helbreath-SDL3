@@ -366,7 +366,7 @@ class fake_bridge(threading.Thread):
         if cmd == "widgets":
             return {"id": rid, "ok": True, "result": {"ui_width": 853, "ui_height": 480, "widgets": [
                 {"id": "inventory.slot0", "kind": "slot", "label": "", "owner": "dialog:inventory", "x": 10, "y": 20,
-                 "w": 32, "h": 32, "enabled": True, "slot": 0, "item_id": 115, "quantity": 2},
+                 "w": 32, "h": 32, "enabled": True, "slot": 0, "item_id": 115, "quantity": 2, "aim": {"x": 14, "y": 26}},
                 {"id": "inventory.slot1", "kind": "slot", "label": "", "owner": "dialog:inventory", "x": 50, "y": 20,
                  "w": 32, "h": 32, "enabled": True, "slot": 1, "quantity": 0},
                 {"id": "inventory.slot30", "kind": "slot", "label": "", "owner": "dialog:inventory", "x": 50, "y": 900,
@@ -430,6 +430,8 @@ class fake_bridge(threading.Thread):
         if cmd == "set_god":
             on = bool((request.get("args") or {}).get("on"))
             return {"id": rid, "ok": True, "result": {"god": on, "flags_wanted": 3 if on else 1, "sent": True}}
+        if cmd == "close_window":
+            return {"id": rid, "ok": True, "result": {"closed": [(request.get("args") or {}).get("name")]}}
         if cmd == "set_staff_tags":
             return {"id": rid, "ok": True, "result": {"visible": bool((request.get("args") or {}).get("visible"))}}
         if cmd == "fishing_auto_strike":
@@ -470,7 +472,7 @@ class fake_bridge(threading.Thread):
                            "tile_blocking": {"passable": True, "objects": [], "object_count": 0}},
                 "frame_times": {"window_frames": 600, "sections": {"render": {"p50_us": 900}}},
                 "draw_stats": {"world_draws": 12, "ui_draws": 34}}}
-        if cmd == "key":
+        if cmd in ("key", "mouse_move", "set_text"):
             return {"id": rid, "ok": True, "result": {}}
         if cmd == "journal_config":
             return {"id": rid, "ok": True, "result": {
@@ -879,6 +881,30 @@ check("hb_set_staff_tags sends {visible: false} and reports hidden", tags_wire =
 for bad in ({}, {"visible": "no"}):
     refused_tags = rpc("tools/call", {"name": "hb_set_staff_tags", "arguments": bad})
     check("hb_set_staff_tags refuses {}".format(bad), refused_tags["result"].get("isError") is True, refused_tags)
+
+closed = rpc("tools/call", {"name": "hb_close_window", "arguments": {"name": "minimap"}})
+check("hb_close_window sends the name and reports what closed", [r for r in bridge.seen if r["cmd"] == "close_window"][-1]["args"] == {"name": "minimap"}
+      and "closed: minimap" in closed["result"]["content"][0]["text"], closed)
+refused_close = rpc("tools/call", {"name": "hb_close_window", "arguments": {}})
+check("hb_close_window refuses a missing name", refused_close["result"].get("isError") is True, refused_close)
+
+flat_batch = rpc("tools/call", {"name": "hb_batch", "arguments": {"steps": [{"tool": "hb_click", "x": 5, "y": 6}]}})
+check("hb_batch refuses flat step fields instead of clicking (0,0)", flat_batch["result"].get("isError") is True
+      and "arguments" in flat_batch["result"]["content"][0]["text"], flat_batch)
+
+seen_before = len(bridge.seen)
+drag = rpc("tools/call", {"name": "hb_drag_slot", "arguments": {"from": "inventory.slot0", "to_x": 300, "to_y": 200, "steps": 2}})
+drag_cmds = [(r["cmd"], r["args"].get("x"), r["args"].get("y")) for r in bridge.seen[seen_before:] if r["cmd"] in ("mouse_down", "mouse_move", "mouse_up")]
+check("hb_drag_slot presses on the aim point, moves in legs, releases at the drop",
+      drag_cmds == [("mouse_down", 14, 26), ("mouse_move", 157, 113), ("mouse_move", 300, 200), ("mouse_up", 300, 200)], drag_cmds)
+empty_drag = rpc("tools/call", {"name": "hb_drag_slot", "arguments": {"from": "inventory.slot1", "to_x": 1, "to_y": 1}})
+check("hb_drag_slot refuses an empty slot", empty_drag["result"].get("isError") is True, empty_drag)
+
+seen_before = len(bridge.seen)
+chat = rpc("tools/call", {"name": "hb_send_chat", "arguments": {"value": "/who", "open": True}})
+chat_cmds = [(r["cmd"], (r["args"] or {}).get("name") or (r["args"] or {}).get("value")) for r in bridge.seen[seen_before:] if r["cmd"] in ("key", "set_text")]
+check("hb_send_chat opens, clears and types, then submits", chat_cmds == [("key", "enter"), ("set_text", "/who"), ("key", "enter")], chat_cmds)
+check("hb_send_chat clears far more than the default", [r for r in bridge.seen[seen_before:] if r["cmd"] == "set_text"][-1]["args"].get("clear", 0) >= 256, chat)
 
 auto = rpc("tools/call", {"name": "hb_fishing_auto_strike", "arguments": {"on": "pull", "delay_ms": 120}})
 auto_wire = [r for r in bridge.seen if r["cmd"] == "fishing_auto_strike"][-1]["args"]

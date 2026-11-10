@@ -677,6 +677,9 @@ namespace hb::client
 		};
 		// Every open window, back to front (the last entry is the front-most).
 		[[nodiscard]] std::vector<agent_window> agent_open_windows(const screen_context& ctx) const;
+		// Closes the open window named `name` ("all" = every one) that can close, never the settings-driven minimap;
+		// returns the names it closed (HB-0718).
+		[[nodiscard]] std::vector<std::string> agent_close_windows(std::string_view name);
 #endif
 
 	private:
