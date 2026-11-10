@@ -1,7 +1,7 @@
 {
   "id": "HB-0718",
   "summary": "Test harness gaps: screenshot cap ownership, pool placement, survival, frame-time window",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "backlog",
@@ -13,10 +13,11 @@
   ],
   "author": "pm",
   "created": "2026-10-22T05:12:31Z",
-  "updated": "2026-11-10T00:14:52Z",
+  "updated": "2026-11-10T04:17:35Z",
   "links": {
     "commits": [
-      "83e2475d"
+      "83e2475d",
+      "69220a61"
     ],
     "files": [],
     "tickets": [
@@ -54,6 +55,11 @@
       "author": "pm",
       "at": "2026-11-10T00:14:51Z",
       "body": "Client bridge items merged 2026-11-09 (83e2475d): entities object + fish kinds, facing, dropdown row widgets, close_window, slot aim + drag_slot, chat reply text, send_chat, cast_at wait:false, batch refuses flat steps; review findings fixed; build + smoke test pass; not yet exercised against a live client. Skipped: creature HP (server never streams it; a packet change). Left on this ticket: pool placement via a GM /goto command (user decision)."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-10T04:17:35Z",
+      "body": "Live verified 2026-11-09 on integration: /goto elvinecity 207 120 and /goto aresdencity land and name the map; unknown map and x-without-y refused. All gaps now fixed or closed: tools pass (d3413610), client bridge items (83e2475d), pool placement via GM /goto (69220a61) instead of the direct DB write (user decision). Creature HP stays off the wire (needs a packet change; not requested)."
     }
   ]
 }
