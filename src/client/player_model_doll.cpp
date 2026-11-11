@@ -363,9 +363,11 @@ namespace hb::client
 		const std::int32_t hair_piece = library.hair_piece(sex, look.hair_style);
 		if (hair_piece != no_hair_piece && library.hair_mesh(sex) != no_model_mesh)
 		{
-			draw.overlay_mesh = library.hair_mesh(sex);
-			draw.overlay_submesh = static_cast<std::uint32_t>(hair_piece);
-			draw.overlay_tint = instance.tints.hair;
+			model_overlay hair;
+			hair.mesh = library.hair_mesh(sex);
+			hair.submesh_mask = 1U << static_cast<std::uint32_t>(hair_piece);
+			hair.tint = instance.tints.hair;
+			static_cast<void>(draw.add_overlay(hair));
 		}
 #ifdef DEF_CLAUDE_TESTING
 		if (!m_morph_enabled)

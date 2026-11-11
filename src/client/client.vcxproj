@@ -326,6 +326,7 @@
     <ClCompile Include="sdl_grass.cpp" />
     <ClCompile Include="player_model_doll.cpp" />
     <ClCompile Include="player_model_library.cpp" />
+    <ClCompile Include="item_model_library.cpp" />
     <ClCompile Include="sdl_model.cpp" />
     <ClCompile Include="grass_presses.cpp" />
     <ClCompile Include="grass_press_overlay.cpp" />
@@ -543,6 +544,8 @@
     <ClInclude Include="model_gpu.h" />
     <ClInclude Include="player_model_doll.h" />
     <ClInclude Include="player_model_library.h" />
+    <ClInclude Include="item_model_library.h" />
+    <ClInclude Include="model_sex.h" />
     <ClInclude Include="model_shaders.h" />
     <ClInclude Include="sdl_model.h" />
     <ClInclude Include="grass_bake.h" />

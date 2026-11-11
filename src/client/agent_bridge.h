@@ -104,6 +104,7 @@ namespace hb::client
 			set_player_models,
 			model_bench,
 			doll_probe,
+			model_items_probe,
 			unknown,
 		};
 		static constexpr auto command_names = std::to_array<std::pair<std::string_view, command>>({
@@ -151,6 +152,7 @@ namespace hb::client
 			{"set_player_models", command::set_player_models},
 			{"model_bench", command::model_bench},
 			{"doll_probe", command::doll_probe},
+			{"model_items_probe", command::model_items_probe},
 		});
 
 		// Agent key names -> the client key_code vocabulary (events.h); the same tokens client.json's hotkeys use.
@@ -416,6 +418,9 @@ namespace hb::client
 		// under it drawn); the reply is the last draw's placement and its
 		// hands' grips in doll art px
 		static void run_doll_probe(const json& args, game& active_game, json& result, std::string& error);
+		// 3D items: per body drawn from a model last frame, the worn pieces drawn as meshes (key, display id) and the
+		// ones left to the sprites, the hidden cover zones and the overlay count; takes no arguments
+		static void run_model_items_probe(game& active_game, json& result, std::string& error);
 		// refused while no frame is being rendered, so a stale frame can never pass as evidence (HB-0118)
 		void run_screenshot(const json& args, renderer& target, json& result, std::string& error) const;
 		static void run_mouse_move(const json& args, game& active_game, renderer& target, std::string& error);

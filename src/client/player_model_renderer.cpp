@@ -1,6 +1,7 @@
 #include "player_model_renderer.h"
 
 #include "appearance_colors.h"
+#include "item_art.h"
 
 #include "shared/game/animation_table.h"
 #include "shared/game/appearance.h"
@@ -62,6 +63,130 @@ namespace hb::client
 			       (static_cast<std::uint32_t>(value.g) << channel_bits) | static_cast<std::uint32_t>(value.b);
 		};
 		return {pack(tints.skin), pack(tints.underwear), pack(tints.hair)};
+	}
+
+	std::uint64_t player_model_renderer::pack_tint(const std::optional<tint_recolor::tint_spec>& tint)
+	{
+		if (!tint.has_value())
+		{
+			return 0;
+		}
+		const auto channel = [](std::int16_t value) { return static_cast<std::uint64_t>(static_cast<std::uint16_t>(value)); };
+		return tint_present_bit | (static_cast<std::uint64_t>(tint->mode) << tint_mode_shift)
+		       | (channel(tint->r) << (tint_channel_bits * 2)) | (channel(tint->g) << tint_channel_bits) | channel(tint->b);
+	}
+
+	model_worn_piece player_model_renderer::worn_piece_of(std::size_t slot, const worn_key& key)
+	{
+		model_worn_piece piece;
+		piece.display_id = key.display_id;
+		piece.slot = static_cast<std::uint8_t>(slot);
+		piece.tinted = (key.tint & tint_present_bit) != 0;
+		if (piece.tinted)
+		{
+			const auto channel = [&key](std::uint32_t shift)
+			{
+				return static_cast<std::int16_t>(static_cast<std::uint16_t>((key.tint >> shift) & tint_channel_mask));
+			};
+			piece.tint.mode = static_cast<hb::shared::game::tint_blend>((key.tint >> tint_mode_shift) & tint_channel_mask);
+			piece.tint.r = channel(tint_channel_bits * 2);
+			piece.tint.g = channel(tint_channel_bits);
+			piece.tint.b = channel(0);
+		}
+		return piece;
+	}
+
+	std::uint32_t player_model_renderer::worn_key_of(const prepared_body& body, model_sex sex, pose_key& out)
+	{
+		out.worn = {};
+		std::uint32_t drawn = 0;
+		for (std::size_t at = 0; at < body.worn.size() && at < max_worn_mask; ++at)
+		{
+			const equipped_visual& piece = body.worn[at];
+			if (piece.equip_position < 0 || static_cast<std::size_t>(piece.equip_position) >= model_worn_slot_count
+			    || piece.display_id < 0)
+			{
+				continue;
+			}
+			worn_key& entry = out.worn[static_cast<std::size_t>(piece.equip_position)];
+			if (entry.present)
+			{
+				continue; // a second piece in a slot has no place in the cell: it stays a sprite
+			}
+			const auto display_id = static_cast<std::uint32_t>(piece.display_id);
+			// asked once here (library resolve asks again per pose): a piece that does not load, fit or upload
+			// is not a mesh, and so stays a sprite
+			if (m_library.items().view(display_id, sex) == nullptr)
+			{
+				continue;
+			}
+			entry = worn_key{true, display_id, pack_tint(item_art::tint_for(piece.display_id, piece.color))};
+			drawn |= 1U << at; // this very piece, not any piece of the same slot and display
+		}
+		return drawn;
+	}
+
+	std::size_t player_model_renderer::keep_sprite_worn(std::span<const equipped_visual> worn, std::uint32_t drawn)
+	{
+		if (drawn == 0)
+		{
+			return no_sprite_worn; // every piece is a sprite: the screen's own list stands
+		}
+		if (m_sprite_worn_used >= m_sprite_worn.size())
+		{
+			m_sprite_worn.emplace_back();
+		}
+		kept_worn& kept = m_sprite_worn[m_sprite_worn_used];
+		kept.sprites.clear();
+		kept.glowing.clear();
+		for (std::size_t at = 0; at < worn.size(); ++at)
+		{
+			const bool mesh = at < max_worn_mask && (drawn & (1U << at)) != 0;
+			if (!mesh)
+			{
+				kept.sprites.push_back(worn[at]);
+			}
+			else if (worn[at].glow != 0)
+			{
+				kept.glowing.push_back(worn[at]);
+			}
+		}
+		return m_sprite_worn_used++;
+	}
+
+	std::span<const equipped_visual> player_model_renderer::sprite_worn_for(const game::entity& subject,
+	                                                                        std::span<const equipped_visual> worn,
+	                                                                        bool flat)
+	{
+		const body_pose* const found = find_body(subject);
+		// a piece leaves the sprites only where the cell with its mesh is what this pass draws (cell_for, the same
+		// test the body draw makes); any other pass keeps every piece as a sprite
+		if (found == nullptr || found->sprite_worn == no_sprite_worn || cell_for(subject, flat) == nullptr)
+		{
+			return worn;
+		}
+		return m_sprite_worn[found->sprite_worn].sprites;
+	}
+
+	std::span<const equipped_visual> player_model_renderer::sprite_worn(const game::entity& subject,
+	                                                                    std::span<const equipped_visual> worn)
+	{
+		return sprite_worn_for(subject, worn, false);
+	}
+
+	void player_model_renderer::queue_mesh_glow_lights(const game::entity& subject, int x, int y, std::uint8_t alpha)
+	{
+		const body_pose* const found = find_body(subject);
+		if (alpha != entity_opaque_alpha || found == nullptr || found->sprite_worn == no_sprite_worn)
+		{
+			return; // a fading corpse does not glow, as the sprite path
+		}
+		// Only the light: the sprite's additive pulse (item_glows::sprite_tint_now) has no mesh counterpart yet. It
+		// needs a per-overlay additive term in the fragment cbuffer and a pose_key term for the pulse, so it waits.
+		for (const equipped_visual& piece : m_sprite_worn[found->sprite_worn].glowing)
+		{
+			m_sprites.queue_worn_glow_light(piece, subject.look(), subject.action(), subject.animation_frame(), x, y);
+		}
 	}
 
 	void player_model_renderer::light_key(const prepared_body& body, const model_sex_config& config, pose_key& out)
@@ -252,8 +377,10 @@ namespace hb::client
 		return next;
 	}
 
-	bool player_model_renderer::advance_body(const prepared_body& body, float frame_seconds, pose_key& out)
+	bool player_model_renderer::advance_body(const prepared_body& body, float frame_seconds, pose_key& out,
+	                                         std::uint32_t& drawn_mask)
 	{
+		drawn_mask = 0;
 		const game::entity& subject = *body.subject;
 		const game::appearance& look = subject.look();
 		const auto sex = static_cast<model_sex>(look.sex % model_sex_count);
@@ -417,6 +544,7 @@ namespace hb::client
 		out.tints = tint_key(appearance::tints_for(look));
 		out.visible = m_library.worn_visibility(sex);
 		out.hair_piece = m_library.hair_piece(sex, look.hair_style);
+		drawn_mask = worn_key_of(body, sex, out);
 		light_key(body, config, out);
 		return true;
 	}
@@ -441,10 +569,15 @@ namespace hb::client
 		m_bodies.clear();
 		m_pose_keys.clear();
 		m_instances.clear();
+		m_instance_worn.clear();
+		m_sprite_worn_used = 0;
+		m_pending_worn.clear();
+		m_items_probe_count = 0;
 		m_drawn_cells = 0;
 #ifdef DEF_CLAUDE_TESTING
 		m_stats = frame_stats{};
 		m_hair_probes.clear();
+		m_items_probes.clear();
 		m_stats.bodies = bodies.size();
 #endif
 		// this frame's clock step, from the wall clock (the animation is a picture, not the simulation)
@@ -464,7 +597,8 @@ namespace hb::client
 		for (const prepared_body& body : bodies)
 		{
 			pose_key key{};
-			if (body.subject == nullptr || !advance_body(body, frame_seconds, key))
+			std::uint32_t drawn_mask = 0;
+			if (body.subject == nullptr || !advance_body(body, frame_seconds, key, drawn_mask))
 			{
 				continue;
 			}
@@ -489,13 +623,37 @@ namespace hb::client
 				instance.visible_submeshes = key.visible;
 				instance.hair_piece = key.hair_piece;
 				m_instances.push_back(instance); // posed once: its flat footprint reuses the palette (below)
+				worn_list& list = m_instance_worn.emplace_back();
+				for (std::size_t slot = 0; slot < key.worn.size(); ++slot)
+				{
+					if (key.worn[slot].present)
+					{
+						list.pieces[list.count++] = worn_piece_of(slot, key.worn[slot]);
+					}
+				}
 			}
 			const auto below_whole = [](double value)
 			{
 				return static_cast<float>(value - std::round(value));
 			};
-			const body_pose prepared{key, pose, body.subject->id(), body.subject->action(), below_whole(body.world_x),
-			                         below_whole(body.world_y)};
+			body_pose prepared{key, pose, body.subject->id(), body.subject->action(), below_whole(body.world_x),
+			                   below_whole(body.world_y)};
+			// which pieces stay sprites is settled after resolve, once it is known which ones got an overlay
+			m_pending_worn.push_back(pending_worn{body.subject, body.worn, drawn_mask, pose, m_items_probe_count});
+#ifdef DEF_CLAUDE_TESTING
+			items_probe& probe = m_items_probes.emplace_back();
+			probe.id = body.subject->id();
+			probe.pose = pose;
+			for (const worn_key& piece : key.worn)
+			{
+				if (piece.present)
+				{
+					const item_model_info* const info = m_library.items().info(piece.display_id);
+					probe.meshes.push_back({info != nullptr ? info->key : std::string(), piece.display_id});
+				}
+			}
+			++m_items_probe_count;
+#endif
 			const auto known =
 				std::ranges::find(m_bodies, body.subject, [](const auto& entry) { return entry.first; });
 			if (known == m_bodies.end())
@@ -509,11 +667,50 @@ namespace hb::client
 		}
 		// a body gone from view loses its clock: it starts fresh when it comes back
 		std::erase_if(m_clocks, [this](const body_clock& clock) { return clock.seen != m_frame_serial; });
+		// each instance borrows its pose's worn list, now that none moves
+		for (std::size_t pose = 0; pose < m_instances.size(); ++pose)
+		{
+			m_instances[pose].worn = std::span<const model_worn_piece>(m_instance_worn[pose].pieces)
+			                             .first(m_instance_worn[pose].count);
+		}
 		m_library.resolve(m_instances, m_pose_draws, m_sources);
 		if (m_pose_draws.size() != m_instances.size())
 		{
 			m_bodies.clear(); // every instance was ready, so this is a fault: draw nothing from the atlas
 			return;
+		}
+		// A piece is a sprite unless the library drew it: one it could not give an overlay (the list full) goes back to
+		// the sprite list, so it is never drawn as neither; a mesh piece's glow light is queued only for drawn pieces.
+		for (const pending_worn& pending : m_pending_worn)
+		{
+			const model_draw& draw = m_pose_draws[pending.pose];
+			std::uint32_t drawn = pending.drawn;
+			for (std::size_t at = 0; at < pending.worn.size() && at < max_worn_mask; ++at)
+			{
+				const std::uint32_t id_plus_one = static_cast<std::uint32_t>(pending.worn[at].display_id) + 1;
+				const auto overlays = draw.overlay_span();
+				if ((drawn & (1U << at)) != 0
+				    && std::ranges::none_of(overlays, [id_plus_one](const model_overlay& overlay)
+				                            { return overlay.item_display_id == id_plus_one; }))
+				{
+					drawn &= ~(1U << at);
+				}
+			}
+			const auto known = std::ranges::find(m_bodies, pending.subject, [](const auto& entry) { return entry.first; });
+			const std::size_t kept = keep_sprite_worn(pending.worn, drawn);
+			if (known != m_bodies.end())
+			{
+				known->second.sprite_worn = kept;
+			}
+#ifdef DEF_CLAUDE_TESTING
+			items_probe& probe = m_items_probes[pending.probe];
+			for (const equipped_visual& piece : kept == no_sprite_worn
+			                                        ? pending.worn
+			                                        : std::span<const equipped_visual>(m_sprite_worn[kept].sprites))
+			{
+				probe.fallback.push_back(static_cast<std::uint32_t>(piece.display_id));
+			}
+#endif
 		}
 		// each pose's lit cell, then its flat footprint from the same palette (one pose sampled, not two)
 		m_draws.clear();
@@ -546,6 +743,11 @@ namespace hb::client
 			m_stats.modelled += drawn ? 1 : 0;
 		}
 		m_stats.sprite_fallbacks = m_stats.bodies - m_stats.modelled;
+		for (items_probe& probe : m_items_probes)
+		{
+			probe.hidden_zones = probe.pose < m_pose_draws.size() ? m_pose_draws[probe.pose].hidden_zones : 0;
+			probe.overlays = probe.pose < m_pose_draws.size() ? m_pose_draws[probe.pose].overlay_count : 0;
+		}
 		m_stats.morphed = static_cast<std::size_t>(std::ranges::count_if(
 			m_pose_draws, [](const model_draw& draw)
 			{ return std::ranges::any_of(draw.morph_weights, [](float weight) { return weight != 0.0f; }); }));
@@ -732,6 +934,7 @@ namespace hb::client
 			return;
 		}
 		draw_cell(subject, *cell, x, y, untinted_fade(alpha), tint_blend::alpha);
+		queue_mesh_glow_lights(subject, x, y, alpha);
 		draw_hair_piece(subject, x, y, alpha, nullptr);
 	}
 
@@ -747,6 +950,7 @@ namespace hb::client
 		// the cell already carries the skin and underwear colours, so the sheen adds `modulate` over it as it is
 		draw_cell(subject, *cell, x, y, untinted_fade(alpha), tint_blend::alpha);
 		draw_cell(subject, *cell, x, y, modulate, tint_blend::additive);
+		queue_mesh_glow_lights(subject, x, y, alpha);
 		draw_hair_piece(subject, x, y, alpha, &modulate);
 	}
 
@@ -759,8 +963,10 @@ namespace hb::client
 			m_sprites.draw_silhouette(subject, worn, x, y, tint, blend);
 			return;
 		}
-		draw_cell(subject, *cell, x, y, tint, blend);
-		m_sprites.stamp_worn(subject.look(), subject.action(), subject.animation_frame(), worn, x, y, tint, blend);
+		draw_cell(subject, *cell, x, y, tint, blend); // the footprint cell holds the worn meshes too
+		// only the pieces left to the sprites stamp theirs
+		m_sprites.stamp_worn(subject.look(), subject.action(), subject.animation_frame(), sprite_worn_for(subject, worn, true), x, y,
+		                     tint, blend);
 	}
 
 	void player_model_renderer::draw_ghost(const game::appearance& look, std::uint8_t action, std::size_t frame,

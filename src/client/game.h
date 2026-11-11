@@ -168,6 +168,15 @@ namespace hb::client
 			return false;
 		}
 
+		// agent_bridge model_items_probe (3D items): for each body drawn from a model last frame, the worn pieces drawn
+		// as meshes and those left to the sprites, its hidden cover zones and overlay count
+		[[nodiscard]] virtual bool agent_model_items_probe(std::string& reply_json, std::string& error)
+		{
+			static_cast<void>(reply_json);
+			error = "no game";
+			return false;
+		}
+
 		// agent_bridge model_bench (wave 9): `count` client-side dummy players around the local one, bodies drawn as
 		// sprites or models, timed over `seconds` of frames after a warm-up; false (with `error`) when it cannot start.
 		// The reply is collected by agent_model_bench_result once the window closes. `lineup`: every dummy stands, its

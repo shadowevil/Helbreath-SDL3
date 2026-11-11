@@ -2,7 +2,9 @@
 
 #include "model_math.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -25,8 +27,12 @@ namespace hb::client
 		std::array<float, 2> uv{};
 		std::array<std::uint8_t, model_influences> joints{};
 		std::array<float, model_influences> weights{};
+		// the body zone this vertex belongs to (glTF _COVER_ZONE, 0..max_cover_zone; 0 = none); wave 3 hides by it
+		std::uint32_t cover_zone = 0;
 	};
-	static_assert(sizeof(model_gpu_vertex) == 52, "skinned_mesh.hlsl vertex_input is 52 bytes");
+	static_assert(sizeof(model_gpu_vertex) == 56, "skinned_mesh.hlsl vertex_input is 56 bytes");
+	// zone ids are 0 (none) and 1..31, so a zone set fits one u32 mask
+	inline constexpr std::uint32_t max_cover_zone = 31;
 
 	// One embedded image (a material's base colour), decoded to RGBA8.
 	struct model_gpu_image
@@ -46,6 +52,95 @@ namespace hb::client
 	// How far a garment's depth is pulled toward the camera, model metres: skin pokes through the hems by up to
 	// 13 mm in deep hip bends (measured on the export), so cloth always wins there. Depth only: the outline holds.
 	inline constexpr float model_cloth_depth_bias_metres = 0.015f;
+
+	// THE WORN ITEM MESHES (3D items, wave 3): a draw carries the hair and one piece per equip slot as overlays on the
+	// body's palette. The equip positions run 0..15 (shared/game/item.h equip_position), so a worn list has this many
+	// slots; the overlay list holds the hair and one piece for each.
+	inline constexpr std::size_t model_worn_slot_count = 16;
+	inline constexpr std::size_t max_model_overlays = 1 + model_worn_slot_count;
+	// Each rank of an item draws this much nearer the camera (model metres) on top of the cloth bias, so a residual
+	// poke of an inner layer through an outer one draws behind it (rank 0: the body, underwear and the hair).
+	inline constexpr float model_rank_depth_bias_metres = 0.004f;
+	// zone bit 0 is "no zone": never hidden, whatever a covers mask says
+	inline constexpr std::uint32_t model_hideable_zones = ~1U;
+
+	// How an item's colour reaches its albedo (item_art::tint_for's tint_spec; skinned_mesh.hlsl tint_offset.w).
+	enum class model_tint_mode : std::uint8_t
+	{
+		none = 0,      // the texture as authored
+		add = 1,       // signed offsets laid over the albedo (the 1999 item colour)
+		luminance = 2, // the target hue at the texture's own brightness (tint_recolor::recolor_pixel)
+	};
+	// A tint offset as the fragment stage takes it: add = signed channels / 255; luminance = the target colour, 0..1
+	struct model_tint
+	{
+		model_tint_mode mode = model_tint_mode::none;
+		std::array<float, 3> rgb{};
+		[[nodiscard]] bool operator==(const model_tint&) const = default;
+	};
+
+	// The CPU mirror of skinned_mesh.hlsl's apply_item_tint (the self-test holds it to tint_recolor::recolor_pixel):
+	// `albedo` is the texel, 0..1; `exponent` is tint_recolor::luma_exponent of the texture's mean luminance.
+	namespace model_tint_math
+	{
+		inline constexpr float luma_red = 0.3f; // the W3C "color" blend's weights, as tint_recolor.cpp
+		inline constexpr float luma_green = 0.59f;
+		inline constexpr float luma_blue = 0.11f;
+
+		[[nodiscard]] inline float luminance(const std::array<float, 3>& c)
+		{
+			return luma_red * c[0] + luma_green * c[1] + luma_blue * c[2];
+		}
+
+		[[nodiscard]] inline std::array<float, 3> with_luminance(const std::array<float, 3>& c, float target)
+		{
+			constexpr float min_span = 1.0e-6f;
+			const float shift = target - luminance(c);
+			std::array<float, 3> out{c[0] + shift, c[1] + shift, c[2] + shift};
+			const float lum = luminance(out);
+			const float low = std::min({out[0], out[1], out[2]});
+			const float high = std::max({out[0], out[1], out[2]});
+			if (low < 0.0f)
+			{
+				const float span = std::max(lum - low, min_span);
+				for (float& channel : out)
+				{
+					channel = lum + (channel - lum) * lum / span;
+				}
+			}
+			if (high > 1.0f)
+			{
+				const float span = std::max(high - lum, min_span);
+				for (float& channel : out)
+				{
+					channel = lum + (channel - lum) * (1.0f - lum) / span;
+				}
+			}
+			return out;
+		}
+
+		[[nodiscard]] inline std::array<float, 3> apply(const model_tint& tint, float exponent,
+		                                                const std::array<float, 3>& albedo)
+		{
+			std::array<float, 3> out = albedo;
+			if (tint.mode == model_tint_mode::add)
+			{
+				for (std::size_t channel = 0; channel < out.size(); ++channel)
+				{
+					out[channel] = std::clamp(albedo[channel] + tint.rgb[channel], 0.0f, 1.0f);
+				}
+			}
+			else if (tint.mode == model_tint_mode::luminance)
+			{
+				out = with_luminance(tint.rgb, std::pow(luminance(albedo), exponent));
+				for (float& channel : out)
+				{
+					channel = std::clamp(channel, 0.0f, 1.0f);
+				}
+			}
+			return out;
+		}
+	}
 
 	// One run of the index list drawn with one material; image indexes the mesh's images, -1 = untextured.
 	struct model_gpu_submesh

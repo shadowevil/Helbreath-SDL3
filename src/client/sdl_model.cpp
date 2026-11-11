@@ -24,6 +24,7 @@ namespace hb::client
 		constexpr float flat_on = 1.0f; // skinned_mesh.hlsl tint.a: the flat white footprint
 		constexpr float flat_off = 0.0f;
 		constexpr float max_sampled_lod = 16.0f; // every level a texture has (a 65536 px side): no clamp in practice
+		constexpr std::size_t overlay_mask_bits = 32; // model_overlay::submesh_mask is a u32
 		constexpr std::size_t depth_bias_lane = 3; // skinned_mesh.hlsl cell.w
 		constexpr std::size_t morph_count_lane = 3; // skinned_mesh.hlsl view_x.w
 		constexpr SDL_GPUTextureFormat atlas_format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
@@ -165,6 +166,7 @@ namespace hb::client
 			{2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, static_cast<std::uint32_t>(offsetof(model_gpu_vertex, uv))},
 			{3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, static_cast<std::uint32_t>(offsetof(model_gpu_vertex, joints))},
 			{4, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, static_cast<std::uint32_t>(offsetof(model_gpu_vertex, weights))},
+			{5, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, static_cast<std::uint32_t>(offsetof(model_gpu_vertex, cover_zone))},
 		}};
 		SDL_GPUColorTargetDescription colour{};
 		colour.format = atlas_format; // no blend: each fragment replaces the cleared cell, opaque
@@ -618,6 +620,8 @@ namespace hb::client
 		                  static_cast<float>(cell.anchor_y), static_cast<float>(palette_base)};
 		params.cell = {1.0f / static_cast<float>(cell.source.width), 1.0f / static_cast<float>(cell.source.height),
 		               1.0f / model_depth_range_metres, 0.0f};
+		// the body's own pieces: its joints only, and the zones the worn items above it cover dropped
+		params.item = {mesh.joint_count, 0, draw.hidden_zones & model_hideable_zones, 0};
 		bind_mesh(pass, mesh, draw.morph_weights, params);
 		// the body's lights are the same for every piece; only the tint changes
 		fragment_params shade{};
@@ -633,20 +637,79 @@ namespace hb::client
 			{
 				continue;
 			}
-			draw_part(commands, pass, mesh.submeshes[index], draw.tints[index], draw.flat, params, shade);
+			part_look look{};
+			look.tint = draw.tints[index];
+			draw_part(commands, pass, mesh.submeshes[index], look, draw.flat, params, shade);
 		}
-		// the overlay (the hair) on the same palette, so only a mesh with the body's joint count may take it
-		const bool overlay = draw.overlay_mesh != no_model_mesh && draw.overlay_mesh <= m_meshes.size()
-		                     && m_meshes[draw.overlay_mesh - 1].joint_count == mesh.joint_count
-		                     && draw.overlay_submesh < m_meshes[draw.overlay_mesh - 1].submeshes.size();
-		if (overlay)
+		// the overlays (the hair, the worn items) on the same palette
+		for (const model_overlay& overlay : draw.overlay_span())
 		{
-			const gpu_mesh& piece = m_meshes[draw.overlay_mesh - 1];
-			// the weights follow the body's key order, not the overlay's: the overlay takes none
-			bind_mesh(pass, piece, model_morph_weights{}, params);
-			draw_part(commands, pass, piece.submeshes[draw.overlay_submesh], draw.overlay_tint, draw.flat, params,
-			          shade);
+			static_cast<void>(draw_overlay(commands, pass, draw, overlay, mesh, params, shade));
 		}
+	}
+
+	void sdl_model::report_overlay_fault(model_mesh_id mesh, overlay_fault reason)
+	{
+		// once per (mesh, reason): a frame's worth of the same fault would flood the log
+		const std::pair<model_mesh_id, overlay_fault> key{mesh, reason};
+		if (std::ranges::find(m_overlay_faults, key) != m_overlay_faults.end())
+		{
+			return;
+		}
+		m_overlay_faults.push_back(key);
+		constexpr std::array<std::string_view, 3> texts{"is not an uploaded mesh",
+		                                                "holds a joint count other than the body's plus its tail",
+		                                                "has tail joints outside the draw's palette"};
+		log::warning("player models: overlay mesh {} {} (not drawn)", mesh, texts[static_cast<std::size_t>(reason)]);
+	}
+
+	bool sdl_model::draw_overlay(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const model_draw& draw,
+	                             const model_overlay& overlay, const gpu_mesh& body, vertex_params& params,
+	                             fragment_params& shade)
+	{
+		// a piece is posed by the body's palette: its joints are the body's, then tail_count of its own that the draw's
+		// palette holds from tail_base on
+		const bool known = overlay.mesh != no_model_mesh && overlay.mesh <= m_meshes.size();
+		if (!known)
+		{
+			report_overlay_fault(overlay.mesh, overlay_fault::unknown_mesh);
+			return false;
+		}
+		const gpu_mesh& piece = m_meshes[overlay.mesh - 1];
+		if (piece.joint_count != body.joint_count + overlay.tail_count)
+		{
+			report_overlay_fault(overlay.mesh, overlay_fault::joint_count);
+			return false;
+		}
+		if (overlay.tail_count != 0
+		    && (overlay.tail_base < body.joint_count
+		        || static_cast<std::size_t>(overlay.tail_base) + overlay.tail_count > draw.palette.size()))
+		{
+			report_overlay_fault(overlay.mesh, overlay_fault::tail_outside_palette);
+			return false;
+		}
+		params.item = {body.joint_count, overlay.tail_base, overlay.hidden_zones & model_hideable_zones, 0};
+		// the weights follow the body's key order, not the overlay's: the overlay takes none
+		bind_mesh(pass, piece, model_morph_weights{}, params);
+		const float rank_bias = static_cast<float>(overlay.rank) * model_rank_depth_bias_metres;
+		// a hair model holds a submesh per style, so the mask runs the width of its type, not max_model_submeshes
+		for (std::size_t index = 0; index < piece.submeshes.size() && index < overlay_mask_bits; ++index)
+		{
+			if ((overlay.submesh_mask & (1U << index)) == 0)
+			{
+				continue;
+			}
+			part_look look{};
+			look.tint = overlay.tint;
+			if (index < max_model_submeshes && (overlay.tint_mask & (1U << index)) != 0)
+			{
+				look.item_tint = overlay.item_tint;
+				look.exponent = overlay.tint_exponent[index];
+			}
+			look.rank_bias_metres = rank_bias;
+			draw_part(commands, pass, piece.submeshes[index], look, draw.flat, params, shade);
+		}
+		return true;
 	}
 
 	void sdl_model::bind_mesh(SDL_GPURenderPass* pass, const gpu_mesh& mesh, const model_morph_weights& weights,
@@ -668,14 +731,19 @@ namespace hb::client
 	}
 
 	void sdl_model::draw_part(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const gpu_submesh& part,
-	                          const color& tint, bool flat, vertex_params& params, fragment_params& shade)
+	                          const part_look& look, bool flat, vertex_params& params, fragment_params& shade)
 	{
-		params.cell[depth_bias_lane] = part.depth_bias_metres; // per piece: cloth wins its hems against skin
+		// per piece: cloth wins its hems against skin, and a higher rank wins against a lower one
+		params.cell[depth_bias_lane] = part.depth_bias_metres + look.rank_bias_metres;
 		SDL_PushGPUVertexUniformData(commands, 0, &params, sizeof(params));
 		const SDL_GPUTextureSamplerBinding binding{part.texture, m_sampler};
 		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+		const color& tint = look.tint;
 		shade.tint = {static_cast<float>(tint.r) / channel_max, static_cast<float>(tint.g) / channel_max,
 		              static_cast<float>(tint.b) / channel_max, flat ? flat_on : flat_off};
+		shade.tint_offset = {look.item_tint.rgb[0], look.item_tint.rgb[1], look.item_tint.rgb[2],
+		                     static_cast<float>(look.item_tint.mode)};
+		shade.tint_curve = {look.exponent, 0.0f, 0.0f, 0.0f};
 		SDL_PushGPUFragmentUniformData(commands, 0, &shade, sizeof(shade));
 		SDL_DrawGPUIndexedPrimitives(pass, part.index_count, 1, part.first_index, 0, 0);
 	}
@@ -733,8 +801,9 @@ namespace hb::client
 		for (std::size_t index = 0; index < limit; ++index)
 		{
 			const model_draw& draw = draws[index];
+			// the body's joints, then any tail joints its worn items append: never fewer than the body's
 			const bool known = draw.mesh != no_model_mesh && draw.mesh <= m_meshes.size() &&
-			                   draw.palette.size() == m_meshes[draw.mesh - 1].joint_count;
+			                   draw.palette.size() >= m_meshes[draw.mesh - 1].joint_count;
 			if (!known)
 			{
 				break; // cells are handed out in draw order, so the first unusable draw ends the run

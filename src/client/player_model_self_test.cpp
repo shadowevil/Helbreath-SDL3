@@ -4,6 +4,7 @@
 
 #include "player_model.h"
 #include "player_model_library.h" // the material names
+#include "tint_recolor.h"          // recolor_pixel: what the item tint maths is held to
 
 #include "asset_archives.h"
 
@@ -305,6 +306,163 @@ namespace hb::client
 		constexpr auto expected_hair_styles = std::to_array<std::uint8_t>({0, 1, 3, 4, 5, 6, 7});
 		constexpr std::uint8_t bald_style = 2;
 
+		// The item meshes (models/items/<key>_<sex>.glb, data/item_models.json): absent = an empty library; present =
+		// every entry loads for both sexes on the body's skeleton, zones fit a 32-bit mask, display ids are unique and
+		// the tint materials are real. The bodies' _COVER_ZONE (absent = 0) is read within the same range.
+		void check_items(const asset_archives& archives, const std::function<void(bool, std::string_view)>& expect)
+		{
+			player_model_library library;
+			const bool loaded = library.load(archives);
+			item_model_library& items = library.items();
+			for (std::size_t sex_index = 0; sex_index < sexes.size(); ++sex_index)
+			{
+				const player_model* body = library.model(static_cast<model_sex>(sex_index));
+				if (body == nullptr)
+				{
+					continue;
+				}
+				std::size_t zoned = 0;
+				bool in_range = true;
+				for (const player_model::vertex& vertex : body->vertices())
+				{
+					zoned += vertex.cover_zone != 0 ? 1 : 0;
+					in_range = in_range && vertex.cover_zone <= max_cover_zone;
+				}
+				expect(in_range, std::format("item models: the {} body's cover zones are all <= {} ({} of {} vertices "
+				                             "zoned)", sexes[sex_index], max_cover_zone, zoned, body->vertices().size()));
+			}
+			if (archives.read_data(item_models_entry).empty())
+			{
+				expect(loaded && items.empty(), std::format("item models: {} is absent, so the library is empty",
+				                                            item_models_entry));
+				return;
+			}
+			expect(!items.empty(), std::format("item models: {} holds {} items", item_models_entry, items.item_count()));
+			std::vector<std::uint32_t> seen_ids;
+			for (std::size_t index = 0; index < items.item_count(); ++index)
+			{
+				const item_model_info& info = items.item_at(index);
+				bool unique = true;
+				for (const std::uint32_t display_id : info.display_ids)
+				{
+					unique = unique && std::ranges::find(seen_ids, display_id) == seen_ids.end();
+					seen_ids.push_back(display_id);
+				}
+				expect(unique, std::format("item models: {} display ids are on no other key", info.key));
+				for (std::size_t sex_index = 0; sex_index < sexes.size(); ++sex_index)
+				{
+					const auto which = static_cast<model_sex>(sex_index);
+					const player_model* body = library.model(which);
+					const player_model* model = items.find_key(info.key, which);
+					expect(model != nullptr && body != nullptr, std::format("item models: {} {} loads on the body's "
+					                                                         "skeleton ({} tail joints)", info.key,
+					                                                         sexes[sex_index],
+					                                                         items.tail_joints(info.key, which)));
+					if (model == nullptr || body == nullptr)
+					{
+						continue;
+					}
+					expect(model->joints().size() == body->joints().size() + items.tail_joints(info.key, which),
+					       std::format("item models: {} {} joints are the body's {} plus its tail", info.key,
+					                   sexes[sex_index], body->joints().size()));
+					const std::size_t zone_count = std::max<std::size_t>(items.zone_names().size(), 1);
+					expect(std::ranges::all_of(model->vertices(), [zone_count](const player_model::vertex& vertex)
+					                           { return vertex.cover_zone < zone_count; }),
+					       std::format("item models: {} {} vertices name only listed zones", info.key,
+					                   sexes[sex_index]));
+					// this sex's covers (a list serves both, an object names each) name only listed zones
+					const std::uint32_t listed = zone_count >= 32 ? ~0U : (1U << zone_count) - 1;
+					expect((info.covers[sex_index] & ~listed) == 0 && (info.covers_doll[sex_index] & ~listed) == 0,
+					       std::format("item models: {} {} covers name only listed zones", info.key, sexes[sex_index]));
+					const bool real = std::ranges::all_of(info.tint_materials, [model](const std::string& material)
+					                                      { return model->find_submesh(material) >= 0; });
+					expect(real, std::format("item models: {} {} tint materials are materials of the mesh", info.key,
+					                         sexes[sex_index]));
+				}
+			}
+		}
+
+		// Worn items' draw rules that need no assets: the luminance tint's maths (the HLSL port, mirrored in
+		// model_tint_math) held to tint_recolor::recolor_pixel over sample pixels and tints, the add tint's clamp, and the
+		// hidden-zone rule (the union of the covers of every piece of a HIGHER rank; zone 0 never hidden).
+		void check_item_draw_maths(const std::function<void(bool, std::string_view)>& expect)
+		{
+			constexpr float channel_scale = 255.0f;
+			constexpr int byte_tolerance = 1; // the CPU rounds to a byte, the mirror stays in float
+			const std::array<color, 8> pixels{{{255, 255, 255, 255}, {0, 0, 0, 255}, {128, 128, 128, 255},
+			                                   {200, 150, 100, 255}, {20, 40, 220, 255}, {240, 10, 10, 255},
+			                                   {90, 200, 60, 255}, {250, 250, 5, 255}}};
+			const std::array<color, 6> tints{{{255, 0, 0, 255}, {0, 0, 0, 255}, {255, 255, 255, 255},
+			                                  {30, 60, 200, 255}, {240, 220, 40, 255}, {128, 128, 128, 255}}};
+			const std::array<float, 3> exponents{0.5f, 1.0f, 2.0f};
+			bool luminance_matches = true;
+			for (const color& pixel : pixels)
+			{
+				for (const color& tint : tints)
+				{
+					for (const float exponent : exponents)
+					{
+						const color cpu = tint_recolor::recolor_pixel(pixel, tint, 1.0f, exponent);
+						model_tint mirror;
+						mirror.mode = model_tint_mode::luminance;
+						mirror.rgb = {static_cast<float>(tint.r) / channel_scale, static_cast<float>(tint.g) / channel_scale,
+						              static_cast<float>(tint.b) / channel_scale};
+						const std::array<float, 3> texel{static_cast<float>(pixel.r) / channel_scale,
+						                                 static_cast<float>(pixel.g) / channel_scale,
+						                                 static_cast<float>(pixel.b) / channel_scale};
+						const std::array<float, 3> gpu = model_tint_math::apply(mirror, exponent, texel);
+						const std::array<int, 3> cpu_bytes{cpu.r, cpu.g, cpu.b};
+						for (std::size_t channel = 0; channel < gpu.size(); ++channel)
+						{
+							const int gpu_byte = static_cast<int>(std::lround(gpu[channel] * channel_scale));
+							luminance_matches = luminance_matches && std::abs(gpu_byte - cpu_bytes[channel]) <= byte_tolerance;
+						}
+					}
+				}
+			}
+			expect(luminance_matches, "item tint: the shader's luminance tint matches tint_recolor::recolor_pixel (+-1)");
+			// the add tint: the sprite adds the signed offset to the byte and clamps (recolor_frame's add mode)
+			bool add_matches = true;
+			for (const color& pixel : pixels)
+			{
+				for (const int offset : {-300, -90, 0, 60, 255})
+				{
+					model_tint add;
+					add.mode = model_tint_mode::add;
+					add.rgb = {static_cast<float>(offset) / channel_scale, 0.0f, 0.0f};
+					const std::array<float, 3> texel{static_cast<float>(pixel.r) / channel_scale,
+					                                 static_cast<float>(pixel.g) / channel_scale,
+					                                 static_cast<float>(pixel.b) / channel_scale};
+					const int gpu_red = static_cast<int>(std::lround(model_tint_math::apply(add, 1.0f, texel)[0] * channel_scale));
+					add_matches = add_matches && gpu_red == std::clamp(static_cast<int>(pixel.r) + offset, 0, 255);
+				}
+			}
+			expect(add_matches, "item tint: the shader's add tint is the sprite's signed offset, clamped");
+			// the spec -> shader conversion: add keeps the sign, luminance clamps the target colour to a byte
+			tint_recolor::tint_spec add_spec;
+			add_spec.mode = hb::shared::game::tint_blend::add;
+			add_spec.r = -51;
+			add_spec.g = 102;
+			add_spec.b = 0;
+			const model_tint add_tint = player_model_library::item_tint_of(add_spec);
+			tint_recolor::tint_spec lum_spec = add_spec;
+			lum_spec.mode = hb::shared::game::tint_blend::luminance;
+			const model_tint lum_tint = player_model_library::item_tint_of(lum_spec);
+			expect(add_tint.mode == model_tint_mode::add && add_tint.rgb[0] < 0.0f && add_tint.rgb[1] > 0.0f
+			           && lum_tint.mode == model_tint_mode::luminance && lum_tint.rgb[0] == 0.0f
+			           && lum_tint.rgb[1] > 0.0f,
+			       "item tint: a tint_spec becomes its shader tint (add signed, luminance clamped)");
+			// the hidden-zone rule: rank 3 covers zone 2, rank 2 zones 2 and 5, rank 1 zone 7 and "none" (zone 0)
+			const std::array<model_cover, 3> worn{{{3, 1U << 2}, {2, (1U << 2) | (1U << 5)}, {1, (1U << 7) | 1U}}};
+			const std::uint32_t body_hidden = player_model_library::hidden_zones_above(worn, 0);
+			const std::uint32_t under_hidden = player_model_library::hidden_zones_above(worn, 1);
+			const std::uint32_t mid_hidden = player_model_library::hidden_zones_above(worn, 2);
+			const std::uint32_t top_hidden = player_model_library::hidden_zones_above(worn, 3);
+			expect(body_hidden == ((1U << 2) | (1U << 5) | (1U << 7)) && under_hidden == ((1U << 2) | (1U << 5))
+			           && mid_hidden == (1U << 2) && top_hidden == 0,
+			       "item draw: a layer hides the zones of every piece of a higher rank, never zone 0, never its own rank");
+		}
+
 		void check_hair(const asset_archives& archives, const std::function<void(bool, std::string_view)>& expect)
 		{
 			player_model_library library;
@@ -359,9 +517,11 @@ namespace hb::client
 				std::vector<model_draw> draws;
 				std::vector<std::size_t> sources;
 				library.resolve(instances, draws, sources);
-				const bool overlays = draws.size() == instances.size() && draws[0].overlay_mesh != no_model_mesh
-				                      && draws[0].overlay_submesh == static_cast<std::uint32_t>(with_hair.hair_piece)
-				                      && draws[0].overlay_tint == hair_colour && draws[1].overlay_mesh == no_model_mesh;
+				const bool overlays = draws.size() == instances.size() && draws[0].overlay_count == 1
+				                      && draws[0].overlays[0].mesh != no_model_mesh
+				                      && draws[0].overlays[0].submesh_mask
+				                             == (1U << static_cast<std::uint32_t>(with_hair.hair_piece))
+				                      && draws[0].overlays[0].tint == hair_colour && draws[1].overlay_count == 0;
 				expect(overlays, std::format("player model {}: a hair style draws its piece in the hair colour, bald none",
 				                             sex));
 			}
@@ -673,6 +833,8 @@ namespace hb::client
 		check_sampling_rules(expect);
 		check_palette_sharing(archives, expect);
 		check_hair(archives, expect);
+		check_items(archives, expect);
+		check_item_draw_maths(expect);
 		check_corrective_maths(expect);
 		check_correctives(archives, expect);
 		check_foot_contacts(archives, expect);

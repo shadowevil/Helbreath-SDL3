@@ -722,6 +722,9 @@
     <ClCompile Include="player_model_library.cpp">
       <Filter>helbreath\entities\models</Filter>
     </ClCompile>
+    <ClCompile Include="item_model_library.cpp">
+      <Filter>helbreath\entities\models</Filter>
+    </ClCompile>
     <ClCompile Include="sdl_model.cpp">
       <Filter>engine\rendering</Filter>
     </ClCompile>
@@ -1500,6 +1503,12 @@
       <Filter>helbreath\entities\models</Filter>
     </ClInclude>
     <ClInclude Include="player_model_library.h">
+      <Filter>helbreath\entities\models</Filter>
+    </ClInclude>
+    <ClInclude Include="item_model_library.h">
+      <Filter>helbreath\entities\models</Filter>
+    </ClInclude>
+    <ClInclude Include="model_sex.h">
       <Filter>helbreath\entities\models</Filter>
     </ClInclude>
     <ClInclude Include="model_shaders.h">

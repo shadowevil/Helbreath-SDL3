@@ -131,6 +131,33 @@ namespace hb::client
 			return true;
 		}
 
+		// The custom vertex attribute naming a vertex's body zone (UNSIGNED_BYTE, SCALAR; absent = zone 0).
+		constexpr std::string_view cover_zone_attribute = "_COVER_ZONE";
+
+		// The primitive's _COVER_ZONE accessor, or nullptr when it has none or a wrong shape (logged, ignored).
+		[[nodiscard]] const cgltf_accessor* find_cover_zone(const cgltf_primitive& primitive, std::size_t count,
+		                                                    std::string_view node, std::string_view label)
+		{
+			for (std::size_t index = 0; index < primitive.attributes_count; ++index)
+			{
+				const cgltf_attribute& attribute = primitive.attributes[index];
+				if (attribute.name == nullptr || attribute.name != cover_zone_attribute)
+				{
+					continue;
+				}
+				const cgltf_accessor* accessor = attribute.data;
+				if (accessor == nullptr || accessor->component_type != cgltf_component_type_r_8u
+				    || accessor->type != cgltf_type_scalar || accessor->count != count)
+				{
+					log::warning("player model {}: {} of {} is not one u8 per vertex (ignored)", label,
+					             cover_zone_attribute, node);
+					return nullptr;
+				}
+				return accessor;
+			}
+			return nullptr;
+		}
+
 		// Skin joint index per document node (-1 for a node outside the skeleton).
 		[[nodiscard]] std::vector<std::int32_t> map_nodes_to_joints(const cgltf_data& data, const cgltf_skin& skin)
 		{
@@ -463,6 +490,8 @@ namespace hb::client
 		{
 			return false;
 		}
+		const cgltf_accessor* zones = find_cover_zone(primitive, count, node, label);
+		std::size_t clamped_zones = 0;
 		const std::size_t base = m_vertices.size();
 		m_vertices.resize(base + count);
 		for (std::size_t index = 0; index < count; ++index)
@@ -487,6 +516,27 @@ namespace hb::client
 				}
 				out.joints[slot] = static_cast<std::uint8_t>(ids[slot]);
 			}
+			if (zones != nullptr)
+			{
+				cgltf_uint zone = 0;
+				if (!cgltf_accessor_read_uint(zones, index, &zone, 1))
+				{
+					log::error("player model {}: vertex {} has an unreadable {}", label, base + index,
+					           cover_zone_attribute);
+					return false;
+				}
+				if (zone > max_cover_zone)
+				{
+					++clamped_zones;
+					zone = 0;
+				}
+				out.cover_zone = zone;
+			}
+		}
+		if (clamped_zones != 0)
+		{
+			log::warning("player model {}: {} vertices of {} name a cover zone past {} (set to 0)", label,
+			             clamped_zones, node, max_cover_zone);
 		}
 		if (!read_morph(primitive, targets, count, node, label))
 		{

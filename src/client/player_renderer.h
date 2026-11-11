@@ -78,6 +78,13 @@ namespace hb::client
 		[[nodiscard]] std::size_t worn_glow_light_count() const override { return m_glow_lights.size(); }
 		void worn_glow_light_foot(std::size_t index, int& x, int& y) const override;
 		void draw_worn_glow_light(std::size_t index) override;
+		// Queues a worn piece's glow light without drawing the piece (a 3D body draws it as a mesh): the same light as
+		// draw_worn_piece queues, from the piece's sprite footprint at this action and frame. Nothing when queueing is
+		// off, the piece has no light, or no sprite art exists for the action.
+		// The one place the light's gating lives: draw_worn_piece calls this overload, with the pak's sprite slot.
+		void queue_worn_glow_light(const equipped_visual& piece, std::size_t item_sprite, std::size_t frame, int x, int y);
+		void queue_worn_glow_light(const equipped_visual& piece, const hb::shared::game::appearance& look,
+		                           std::uint8_t action_id, std::size_t frame, int x, int y);
 
 		// --- the self-composite trio (entity_renderer) ---
 		// Each layer and piece re-drawn additively right after it is drawn; hair included, unlike the silhouette.

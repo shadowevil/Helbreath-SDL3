@@ -201,7 +201,19 @@ namespace hb::client
 			double world_x = 0.0;
 			double world_y = 0.0;
 			std::array<body_light, max_model_lights> lights{}; // the strongest nearby, in no order
+			// the gear it wears (the list the sprite draws take): a compositor with 3D item meshes draws what it can
+			// as meshes and hands back the rest through sprite_worn; borrowed for the frame
+			std::span<const equipped_visual> worn;
 		};
+		// The part of `worn` the SPRITE draws must still cover for this subject: a compositor that drew some pieces as
+		// 3D meshes this frame leaves out those; any other body, and the base, returns `worn` whole. Borrowed until the
+		// next call or frame.
+		[[nodiscard]] virtual std::span<const equipped_visual> sprite_worn(const hb::shared::game::entity& subject,
+		                                                                   std::span<const equipped_visual> worn)
+		{
+			static_cast<void>(subject);
+			return worn;
+		}
 		// Once per frame, before the world's draws: the bodies about to be drawn, so a compositor that renders them
 		// ahead (the 3D player models' atlas pre-pass) can; `output_composite` says whether the screen composites
 		// them in output space this frame. The base no-ops.

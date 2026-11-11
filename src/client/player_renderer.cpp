@@ -396,15 +396,34 @@ namespace hb::client
 			{
 				art->draw_tinted_additive(m_target, art_frame, x, y, item_glows::sprite_tint_now(*glow));
 				// HB-0870: its light is the piece's own footprint, queued for the light layer at this same blit point
-				if (glow->light.present && m_queue_glow_light)
-				{
-					if (shadow_caster* silhouette = equipment_silhouette(piece.model); silhouette != nullptr)
-					{
-						m_glow_lights.push_back({silhouette, glow, item_sprite, frame, x + m_glow_light_x_shift, y,
-						                         is_weapon(piece)});
-					}
-				}
+				queue_worn_glow_light(piece, item_sprite, frame, x, y);
 			}
+		}
+	}
+
+	void player_renderer::queue_worn_glow_light(const equipped_visual& piece, const game::appearance& look,
+	                                            std::uint8_t action_id, std::size_t frame, int x, int y)
+	{
+		queue_worn_glow_light(piece, worn_item_sprite(look, action_id), frame, x, y);
+	}
+
+	void player_renderer::queue_worn_glow_light(const equipped_visual& piece, std::size_t item_sprite, std::size_t frame,
+	                                            int x, int y)
+	{
+		const item_glows::item_glow* glow = item_glows::find(piece.glow);
+		if (!m_queue_glow_light || glow == nullptr || !glow->light.present)
+		{
+			return;
+		}
+		// no pak, or a placeholder slot for this action, has no footprint
+		sprite_collection* pak = equipment_pak(piece.model);
+		if (pak == nullptr || item_sprite >= pak->slot_count() || (*pak)[item_sprite].get_frame_count() < game::direction_count)
+		{
+			return;
+		}
+		if (shadow_caster* silhouette = equipment_silhouette(piece.model); silhouette != nullptr)
+		{
+			m_glow_lights.push_back({silhouette, glow, item_sprite, frame, x + m_glow_light_x_shift, y, is_weapon(piece)});
 		}
 	}
 

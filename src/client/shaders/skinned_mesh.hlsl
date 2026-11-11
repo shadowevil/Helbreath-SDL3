@@ -27,6 +27,9 @@ cbuffer model_vertex_params : register(b0, space1)
 	float4 project; // px per metre, foot anchor x, foot anchor y (cell px), palette_base (joints)
 	float4 cell;    // 1 / cell width, 1 / cell height, 1 / the depth range (metres), the piece's depth bias (metres)
 	float4 morph_weights; // per key, in the mesh's key order (the doll's key, the pose correctives)
+	// worn items (3D items): x = the body's joint count; y = this piece's first tail joint in the palette (relative to
+	// palette_base); z = the cover zones whose vertices are dropped (bit n = zone n); w unused
+	uint4 item_params;
 };
 #endif
 
@@ -38,6 +41,10 @@ SamplerState base_sampler : register(s0, space2);
 cbuffer model_fragment_params : register(b0, space3)
 {
 	float4 tint; // rgb multiplied over the texture; a: 1 = a flat white footprint, 0 = lit
+	// the item colour (3D items): rgb = signed offsets / 255 (add) or the target colour (luminance); w = the mode,
+	// 0 none, 1 add, 2 luminance (model_gpu.h model_tint_mode)
+	float4 tint_offset;
+	float4 tint_curve; // x = the luminance mode's exponent (tint_recolor::luma_exponent of the texture)
 	// wave 7b: the nearby lights, the strongest first: the unit direction toward each in view space (w unused), and
 	// the share of the body's light it brings per channel (a unused; all zero = no light)
 	float4 light_direction[MAX_MODEL_LIGHTS];
@@ -62,6 +69,11 @@ static const float point_strength = 0.85;
 static const float depth_centre = 0.5; // the model origin's depth: half the range in front of it, half behind
 static const uint influences = 4;
 static const float flat_threshold = 0.5; // tint.a is 0 or 1
+static const float hidden_clip = 2.0;    // a clip position outside the volume on every axis (w = 1)
+static const float tint_add_mode = 0.5;  // tint_offset.w: above it add, above tint_luminance_mode luminance
+static const float tint_luminance_mode = 1.5;
+static const float3 luma_weights = float3(0.3, 0.59, 0.11); // tint_recolor.cpp: the W3C "color" blend's
+static const float min_span = 1.0e-6;
 
 struct vertex_input
 {
@@ -70,6 +82,7 @@ struct vertex_input
 	[[vk::location(2)]] float2 uv : TEXCOORD2;
 	[[vk::location(3)]] uint4 joints : TEXCOORD3;
 	[[vk::location(4)]] float4 weights : TEXCOORD4;
+	[[vk::location(5)]] uint cover_zone : TEXCOORD5; // the body zone: dropped while its bit is in item_params.z
 };
 
 struct vertex_output
@@ -83,7 +96,9 @@ struct vertex_output
 // joint j's palette matrix applied to (v, w): w = 1 a point, w = 0 a direction
 float3 apply_joint(uint joint, float3 v, float w)
 {
-	const uint first = (uint(project.w) + joint) * 4;
+	// a joint past the body's is one of this piece's tail joints: they sit in the palette after the body's
+	const uint slot = joint < item_params.x ? joint : item_params.y + (joint - item_params.x);
+	const uint first = (uint(project.w) + slot) * 4;
 	return palette[first].xyz * v.x + palette[first + 1].xyz * v.y + palette[first + 2].xyz * v.z
 	       + palette[first + 3].xyz * w;
 }
@@ -118,6 +133,15 @@ vertex_output vs_main(vertex_input input, uint vertex_id : SV_VertexID)
 	const float px_x = project.y + view.x * project.x;
 	const float px_y = project.z - view.y * project.x;
 	vertex_output output;
+	// a vertex of a covered zone leaves the clip volume (z past the far plane, x and y outside), so its triangle drops;
+	// zones are per face, so a triangle's vertices agree and none is left stretched
+	if (((item_params.z >> input.cover_zone) & 1u) != 0u)
+	{
+		output.position = float4(hidden_clip, hidden_clip, hidden_clip, 1.0);
+		output.normal = float3(0.0, 0.0, 1.0);
+		output.uv = input.uv;
+		return output;
+	}
 	// cell px to NDC (+y up), the nearer the smaller the depth
 	// the bias pulls a garment's depth toward the camera (never its outline), so cloth wins its hems against skin
 	output.position = float4(px_x * cell.x * 2.0 - 1.0, 1.0 - px_y * cell.y * 2.0,
@@ -130,6 +154,45 @@ vertex_output vs_main(vertex_input input, uint vertex_id : SV_VertexID)
 #endif
 
 #ifdef FRAGMENT_STAGE
+float luminance_of(float3 c)
+{
+	return dot(c, luma_weights);
+}
+
+// tint_recolor.cpp with_luminance: SetLum then ClipColor (model_gpu.h model_tint_math::with_luminance mirrors it; the
+// gamut tests use the unclipped colour's extremes, as the CPU does)
+float3 with_luminance(float3 c, float target)
+{
+	float3 result = c + (target - luminance_of(c));
+	const float lum = luminance_of(result);
+	const float low = min(result.r, min(result.g, result.b));
+	const float high = max(result.r, max(result.g, result.b));
+	if (low < 0.0)
+	{
+		result = lum + (result - lum) * lum / max(lum - low, min_span);
+	}
+	if (high > 1.0)
+	{
+		result = lum + (result - lum) * (1.0 - lum) / max(high - lum, min_span);
+	}
+	return result;
+}
+
+// the item colour over a texel before lighting: add = the 1999 signed offsets, luminance = tint_recolor::recolor_pixel
+// at full strength (model_gpu.h model_tint_math::apply mirrors it)
+float3 apply_item_tint(float3 texel)
+{
+	if (tint_offset.w > tint_luminance_mode)
+	{
+		return saturate(with_luminance(tint_offset.rgb, pow(luminance_of(texel), tint_curve.x)));
+	}
+	if (tint_offset.w > tint_add_mode)
+	{
+		return saturate(texel + tint_offset.rgb);
+	}
+	return texel;
+}
+
 float4 ps_main(vertex_output input, bool front_face : SV_IsFrontFace) : SV_Target0
 {
 	if (tint.a > flat_threshold)
@@ -152,7 +215,7 @@ float4 ps_main(vertex_output input, bool front_face : SV_IsFrontFace) : SV_Targe
 		pointed += share * (point_floor + point_strength * saturate(dot(n, light_direction[index].xyz)));
 	}
 	const float3 light = fixed_light * saturate(kept) + pointed;
-	const float3 albedo = base_texture.Sample(base_sampler, input.uv).rgb * tint.rgb;
+	const float3 albedo = apply_item_tint(base_texture.Sample(base_sampler, input.uv).rgb) * tint.rgb;
 	return float4(saturate(albedo * light), 1.0); // opaque, so straight and premultiplied alpha agree
 }
 #endif

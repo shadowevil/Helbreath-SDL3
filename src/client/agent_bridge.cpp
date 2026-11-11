@@ -717,6 +717,9 @@ namespace hb::client
 		case command::doll_probe:
 			run_doll_probe(args, active_game, result, error);
 			break;
+		case command::model_items_probe:
+			run_model_items_probe(active_game, result, error);
+			break;
 		case command::screenshot:
 			run_screenshot(args, target, result, error);
 			break;
@@ -1033,6 +1036,23 @@ namespace hb::client
 		catch (const std::exception&)
 		{
 			error = "doll probe reply serialization failed";
+		}
+	}
+
+	void agent_bridge::run_model_items_probe(game& active_game, json& result, std::string& error)
+	{
+		std::string reply;
+		if (!active_game.agent_model_items_probe(reply, error))
+		{
+			return;
+		}
+		try
+		{
+			result = json::parse(reply);
+		}
+		catch (const std::exception&)
+		{
+			error = "model items probe reply serialization failed";
 		}
 	}
 

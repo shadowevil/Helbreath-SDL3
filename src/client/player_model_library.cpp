@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -205,6 +206,7 @@ namespace hb::client
 				}
 			}
 		}
+		m_items.load(archives, {m_sexes[0].model.get(), m_sexes[1].model.get()});
 		return any;
 	}
 
@@ -351,23 +353,26 @@ namespace hb::client
 	}
 
 	bool player_model_library::same_skeleton(const player_model& body, const player_model& hair,
-	                                         std::string_view label)
+	                                         std::string_view label, std::size_t* tail)
 	{
 		const std::span<const player_model::joint> mine = hair.joints();
 		const std::span<const player_model::joint> wanted = body.joints();
-		if (mine.size() != wanted.size())
+		if (mine.size() < wanted.size() || (tail == nullptr && mine.size() != wanted.size()))
 		{
-			log::error("player models: {} has {} joints, the body {}; the sprite hair stays", label, mine.size(),
-			           wanted.size());
+			log::error("player models: {} has {} joints, the body {}; refused", label, mine.size(), wanted.size());
 			return false;
 		}
-		for (std::size_t index = 0; index < mine.size(); ++index)
+		if (tail != nullptr)
+		{
+			*tail = mine.size() - wanted.size();
+		}
+		for (std::size_t index = 0; index < wanted.size(); ++index)
 		{
 			const auto close = [](float a, float b) { return std::abs(a - b) <= inverse_bind_tolerance; };
 			if (mine[index].name != wanted[index].name
 			    || !std::ranges::equal(mine[index].inverse_bind.m, wanted[index].inverse_bind.m, close))
 			{
-				log::error("player models: {} joint {} ({}) is not the body's ({}); the sprite hair stays", label, index,
+				log::error("player models: {} joint {} ({}) is not the body's ({}); refused", label, index,
 				           mine[index].name, wanted[index].name);
 				return false;
 			}
@@ -386,6 +391,7 @@ namespace hb::client
 		std::unique_ptr<player_model> hair = player_model::load(archives, slot.config.hair_entry);
 		if (hair == nullptr || !same_skeleton(*slot.model, *hair, slot.config.hair_entry))
 		{
+			log::warning("player models: {} is not usable on the body; the sprite hair stays", slot.config.hair_entry);
 			return;
 		}
 		// each hair_<n> node is style n; a style with no node is bald
@@ -430,6 +436,7 @@ namespace hb::client
 			}
 			any = any || slot.mesh != no_model_mesh;
 		}
+		m_items.attach(target); // the item meshes upload on their first request
 		return any;
 	}
 
@@ -700,18 +707,130 @@ namespace hb::client
 	}
 #endif
 
-	bool player_model_library::same_pose(const posed_sample& posed, const model_instance& instance)
+	bool player_model_library::same_pose(const posed_sample& posed, const model_instance& instance,
+	                                     std::span<const std::uint32_t> tails)
 	{
 		const auto same_sample = [](const model_clip_sample& a, const model_clip_sample& b)
 		{
 			return a.time_seconds == b.time_seconds && a.loop == b.loop && a.clip == b.clip;
 		};
 		if (posed.sex != instance.sex || posed.blend_weight != instance.blend_weight
-		    || !same_sample(posed.pose, instance.pose))
+		    || !same_sample(posed.pose, instance.pose) || !std::ranges::equal(posed.tail_ids, tails))
 		{
 			return false;
 		}
 		return instance.blend_weight >= 1.0f || same_sample(posed.blend_from, instance.blend_from);
+	}
+
+	std::uint32_t player_model_library::hidden_zones_above(std::span<const model_cover> worn, std::int32_t rank)
+	{
+		std::uint32_t hidden = 0;
+		for (const model_cover& piece : worn)
+		{
+			if (piece.rank > rank)
+			{
+				hidden |= piece.covers;
+			}
+		}
+		return hidden & model_hideable_zones;
+	}
+
+	model_tint player_model_library::item_tint_of(const tint_recolor::tint_spec& spec)
+	{
+		constexpr float channel_scale = 255.0f; // the palette's channels are 0..255 (offsets -255..255)
+		const std::array<int, 3> channels{spec.r, spec.g, spec.b};
+		model_tint tint;
+		if (spec.mode == hb::shared::game::tint_blend::add)
+		{
+			tint.mode = model_tint_mode::add;
+			for (std::size_t channel = 0; channel < channels.size(); ++channel)
+			{
+				tint.rgb[channel] = static_cast<float>(channels[channel]) / channel_scale;
+			}
+			return tint;
+		}
+		tint.mode = model_tint_mode::luminance;
+		for (std::size_t channel = 0; channel < channels.size(); ++channel)
+		{
+			tint.rgb[channel] = static_cast<float>(std::clamp(channels[channel], 0, channel_max)) / channel_scale;
+		}
+		return tint;
+	}
+
+	void player_model_library::add_item_overlays(const instance_pieces& pieces, model_sex sex, std::size_t body_joints,
+	                                             model_draw& draw)
+	{
+		if (pieces.count == 0)
+		{
+			return;
+		}
+		const std::span<const resolved_piece> worn = std::span<const resolved_piece>(m_pieces).subspan(pieces.first, pieces.count);
+		m_covers.clear();
+		for (const resolved_piece& piece : worn)
+		{
+			m_covers.push_back(model_cover{piece.view->info->rank_order, piece.view->info->covers[static_cast<std::size_t>(sex)]});
+		}
+		draw.hidden_zones = hidden_zones_above(m_covers, 0); // the body is rank 0
+		for (std::size_t index = 0; index < worn.size(); ++index)
+		{
+			const resolved_piece& piece = worn[index];
+			model_overlay overlay;
+			overlay.mesh = piece.view->mesh;
+			overlay.item_display_id = piece.worn.display_id + 1; // how the renderer learns the piece was drawn
+			overlay.submesh_mask = piece.view->submesh_mask;
+			if (piece.worn.tinted)
+			{
+				overlay.item_tint = item_tint_of(piece.worn.tint);
+				overlay.tint_mask = piece.view->tint_mask;
+				// the tint colour as tint_recolor::recolor_frame reads the spec: each channel clamped to a byte
+				const auto byte_of = [](int value)
+				{
+					return static_cast<std::uint8_t>(std::clamp(value, 0, channel_max));
+				};
+				const color target{byte_of(piece.worn.tint.r), byte_of(piece.worn.tint.g), byte_of(piece.worn.tint.b),
+				                   static_cast<std::uint8_t>(channel_max)};
+				for (std::size_t submesh = 0; submesh < piece.view->mean_luma.size(); ++submesh)
+				{
+					overlay.tint_exponent[submesh] = tint_recolor::luma_exponent(piece.view->mean_luma[submesh], target);
+				}
+			}
+			overlay.tail_base = static_cast<std::uint32_t>(body_joints) + piece.tail_offset;
+			overlay.tail_count = piece.view->tail_joints;
+			overlay.hidden_zones = hidden_zones_above(m_covers, m_covers[index].rank);
+			overlay.rank = static_cast<std::uint32_t>(m_covers[index].rank); // never negative (refused at load)
+			static_cast<void>(draw.add_overlay(overlay));
+		}
+	}
+
+	player_model_library::instance_pieces player_model_library::resolve_pieces(const model_instance& instance)
+	{
+		instance_pieces out;
+		out.first = m_pieces.size();
+		out.tail_first = m_tail_pool.size();
+		for (const model_worn_piece& worn : instance.worn)
+		{
+			if (m_pieces.size() - out.first >= model_worn_slot_count)
+			{
+				break; // the overlay list holds the hair and one piece per slot
+			}
+			const item_view* const view = m_items.view(worn.display_id, instance.sex);
+			if (view == nullptr)
+			{
+				continue; // not drawable here: the renderer keeps such a piece a sprite
+			}
+			resolved_piece& piece = m_pieces.emplace_back();
+			piece.view = view;
+			piece.worn = worn;
+			piece.tail_offset = out.tail_joints;
+			if (view->tail_joints > 0)
+			{
+				out.tail_joints += view->tail_joints;
+				m_tail_pool.push_back(worn.display_id);
+			}
+		}
+		out.count = m_pieces.size() - out.first;
+		out.tail_count = m_tail_pool.size() - out.tail_first;
+		return out;
 	}
 
 	void player_model_library::resolve(std::span<const model_instance> instances, std::vector<model_draw>& draws,
@@ -721,12 +840,20 @@ namespace hb::client
 		sources.clear();
 		m_head_tops.clear();
 		m_posed.clear();
-		// every palette lands in m_palettes before any span is taken, so no growth moves one under a draw
+		m_pieces.clear();
+		m_tail_pool.clear();
+		m_instance_pieces.clear();
+		// every palette lands in m_palettes before any span is taken, so no growth moves one under a draw; an
+		// instance's palette is its body's joints, then the tail joints of its worn pieces (an upper bound: a pose
+		// shared with an earlier one takes no room)
 		std::size_t joints = 0;
 		for (const model_instance& instance : instances)
 		{
 			const sex_slot& slot = m_sexes[static_cast<std::size_t>(instance.sex)];
-			joints += slot.model != nullptr && slot.mesh != no_model_mesh ? slot.model->joints().size() : 0;
+			const bool drawable = slot.model != nullptr && slot.mesh != no_model_mesh;
+			const instance_pieces pieces = drawable ? resolve_pieces(instance) : instance_pieces{};
+			m_instance_pieces.push_back(pieces);
+			joints += drawable ? slot.model->joints().size() + pieces.tail_joints : 0;
 		}
 		m_palettes.resize(joints);
 		std::size_t at = 0;
@@ -739,8 +866,11 @@ namespace hb::client
 				continue;
 			}
 			const player_model& model = *slot.model;
-			const auto shared = std::ranges::find_if(m_posed, [&instance](const posed_sample& posed)
-			                                         { return same_pose(posed, instance); });
+			const instance_pieces& pieces = m_instance_pieces[index];
+			const std::span<const std::uint32_t> tails =
+				std::span<const std::uint32_t>(m_tail_pool).subspan(pieces.tail_first, pieces.tail_count);
+			const auto shared = std::ranges::find_if(m_posed, [&instance, tails](const posed_sample& posed)
+			                                         { return same_pose(posed, instance, tails); });
 			std::size_t posed_index = static_cast<std::size_t>(shared - m_posed.begin());
 			if (shared == m_posed.end())
 			{
@@ -753,12 +883,30 @@ namespace hb::client
 				posed.blend_from = instance.blend_from;
 				posed.blend_weight = instance.blend_weight;
 				posed.palette_at = at;
-				posed.joints = m_palette_scratch.size();
+				const std::size_t body_joints = m_palette_scratch.size();
+				posed.joints = body_joints + pieces.tail_joints;
+				posed.tail_ids.assign(tails.begin(), tails.end());
 				model_pose_sampler::corrective_weights(slot.correctives, m_pose, posed.morphs);
 				const std::vector<model_math::mat4>& globals = m_sampler.globals();
 				if (slot.head_joint >= 0 && static_cast<std::size_t>(slot.head_joint) < globals.size())
 				{
 					posed.head = globals[static_cast<std::size_t>(slot.head_joint)];
+				}
+				// each tail piece's own joints, sampled on its skeleton at the same clips (after the body's reads of
+				// m_pose and the sampler's globals above, which this overwrites)
+				for (std::size_t at_piece = 0; at_piece < pieces.count; ++at_piece)
+				{
+					const resolved_piece& piece = m_pieces[pieces.first + at_piece];
+					if (piece.view->tail_joints == 0)
+					{
+						continue;
+					}
+					sample_instance(*piece.view->model, instance);
+					m_sampler.compute_palette(*piece.view->model, m_pose, m_palette_scratch);
+					const std::span<const model_math::mat4> tail =
+						std::span<const model_math::mat4>(m_palette_scratch).subspan(body_joints, piece.view->tail_joints);
+					std::ranges::copy(tail, m_palettes.begin() + static_cast<std::ptrdiff_t>(
+												at + body_joints + piece.tail_offset));
 				}
 				at += posed.joints;
 				posed_index = m_posed.size() - 1;
@@ -771,12 +919,16 @@ namespace hb::client
 			draw.tints = tints_for(model, slot.config, instance);
 			draw.visible_submeshes = instance.visible_submeshes;
 			draw.morph_weights = posed.morphs;
-			if (instance.hair_piece != no_hair_piece && slot.hair_mesh != no_model_mesh)
+			constexpr std::int32_t mask_bits = 32; // model_overlay::submesh_mask is a u32
+			if (instance.hair_piece != no_hair_piece && instance.hair_piece < mask_bits && slot.hair_mesh != no_model_mesh)
 			{
-				draw.overlay_mesh = slot.hair_mesh;
-				draw.overlay_submesh = static_cast<std::uint32_t>(instance.hair_piece);
-				draw.overlay_tint = instance.tints.hair;
+				model_overlay hair;
+				hair.mesh = slot.hair_mesh;
+				hair.submesh_mask = 1U << static_cast<std::uint32_t>(instance.hair_piece);
+				hair.tint = instance.tints.hair;
+				static_cast<void>(draw.add_overlay(hair));
 			}
+			add_item_overlays(pieces, instance.sex, slot.model->joints().size(), draw);
 			draws.push_back(draw);
 			sources.push_back(index);
 			m_head_tops.push_back(posed.head.has_value() ? head_top_of(slot, *posed.head, draw.camera)

@@ -1116,6 +1116,30 @@ namespace hb::client
 		return true;
 	}
 
+	bool helbreath_game::agent_model_items_probe(std::string& reply_json, std::string& error)
+	{
+		if (!m_model_entities.has_value())
+		{
+			error = "the player compositor is not built yet";
+			return false;
+		}
+		nlohmann::json bodies = nlohmann::json::array();
+		for (const player_model_renderer::items_probe& probe : m_model_entities->last_items_probes())
+		{
+			nlohmann::json meshes = nlohmann::json::array();
+			for (const player_model_renderer::item_piece_probe& piece : probe.meshes)
+			{
+				meshes.push_back({{"key", piece.key}, {"display_id", piece.display_id}});
+			}
+			bodies.push_back({{"id", probe.id}, {"meshes", meshes}, {"fallback", probe.fallback},
+			                  {"hidden_zones", probe.hidden_zones}, {"overlays", probe.overlays}});
+		}
+		nlohmann::json reply;
+		reply["bodies"] = bodies;
+		reply_json = reply.dump();
+		return true;
+	}
+
 	bool helbreath_game::agent_doll_probe(std::optional<int> time_ms, std::optional<bool> morph,
 	                                      std::optional<bool> underwear, std::string& reply_json, std::string& error)
 	{

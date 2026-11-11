@@ -398,6 +398,7 @@ namespace hb::client
 				const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
 				entity_renderer::prepared_body& body =
 					m_model_bodies.emplace_back(entity_renderer::prepared_body{item.entity, center.x, center.y});
+				body.worn = worn_of(item);
 				if (shaded)
 				{
 					body.lights = body_lights_at(center.x, center.y);
@@ -1443,9 +1444,11 @@ namespace hb::client
 		return worn;
 	}
 
-	void in_game_screen::draw_player_equipment(const game::entity& subject, std::span<const equipped_visual> worn,
+	void in_game_screen::draw_player_equipment(const game::entity& subject, std::span<const equipped_visual> all_worn,
 	                                           int x, int y, std::uint8_t alpha, const color* self_composite)
 	{
+		// the pieces a 3D body already drew as meshes are not drawn again as sprites
+		const std::span<const equipped_visual> worn = m_context.entities.sprite_worn(subject, all_worn);
 		if (worn.empty())
 		{
 			return;
@@ -1463,9 +1466,10 @@ namespace hb::client
 	}
 
 	void in_game_screen::draw_player_equipment_under(const game::entity& subject,
-	                                                 std::span<const equipped_visual> worn, int x, int y,
+	                                                 std::span<const equipped_visual> all_worn, int x, int y,
 	                                                 std::uint8_t alpha, const color* self_composite)
 	{
+		const std::span<const equipped_visual> worn = m_context.entities.sprite_worn(subject, all_worn);
 		if (worn.empty())
 		{
 			return;

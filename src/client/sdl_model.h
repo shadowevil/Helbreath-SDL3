@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 struct SDL_GPUDevice;
@@ -74,7 +75,7 @@ namespace hb::client
 		static constexpr std::uint32_t vertex_uniform_buffers = 1;
 		static constexpr std::uint32_t fragment_samplers = 1;      // the submesh's base colour
 		static constexpr std::uint32_t fragment_uniform_buffers = 1;
-		static constexpr std::uint32_t vertex_attributes = 5;      // position, normal, uv, joints, weights
+		static constexpr std::uint32_t vertex_attributes = 6;      // position, normal, uv, joints, weights, cover zone
 		static constexpr float depth_clear = 1.0f;                 // the far plane: every model fragment is nearer
 		// a buffer made bigger takes half again what it needs, so a growing crowd does not remake it every frame
 		static constexpr std::size_t headroom_divisor = 2;
@@ -88,17 +89,31 @@ namespace hb::client
 			std::array<float, 4> project{};
 			std::array<float, 4> cell{};
 			model_morph_weights morph_weights{}; // one lane per shape key, in the mesh's key order
+			// worn items: the body's joint count, this piece's first tail joint, the hidden cover zones, unused
+			std::array<std::uint32_t, 4> item{};
 		};
-		static_assert(sizeof(vertex_params) == 96, "skinned_mesh.hlsl model_vertex_params is 96 bytes");
+		static_assert(sizeof(vertex_params) == 112, "skinned_mesh.hlsl model_vertex_params is 112 bytes");
 		static_assert(max_model_morphs == 4, "skinned_mesh.hlsl's morph weights are one float4");
 		struct fragment_params
 		{
 			std::array<float, 4> tint{};
+			std::array<float, 4> tint_offset{}; // the item colour: rgb, then the model_tint_mode
+			std::array<float, 4> tint_curve{};  // x: the luminance mode's exponent
 			std::array<std::array<float, 4>, max_model_lights> light_direction{}; // xyz; w unused
 			std::array<std::array<float, 4>, max_model_lights> light_share{};     // rgb; a unused
 		};
-		static_assert(sizeof(fragment_params) == 16 * (1 + 2 * max_model_lights),
-		              "skinned_mesh.hlsl model_fragment_params is a tint line, then a direction and a share per light");
+		static_assert(sizeof(fragment_params) == 16 * (3 + 2 * max_model_lights),
+		              "skinned_mesh.hlsl model_fragment_params is a tint, an item colour and a curve line, then a "
+		              "direction and a share per light");
+		// how one submesh is coloured: the multiply tint, the item colour (mode none when it has none) with its
+		// luminance exponent, and the extra depth bias of its piece's rank
+		struct part_look
+		{
+			color tint = untinted_color;
+			model_tint item_tint{};
+			float exponent = 1.0f;
+			float rank_bias_metres = 0.0f;
+		};
 		// model_straighten.hlsl straighten_params
 		struct straighten_params
 		{
@@ -175,7 +190,21 @@ namespace hb::client
 		               vertex_params& params) const;
 		// one submesh of the bound mesh, with its depth bias and tint, under the cell's camera and lights
 		void draw_part(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const gpu_submesh& part,
-		               const color& tint, bool flat, vertex_params& params, fragment_params& shade);
+		               const part_look& look, bool flat, vertex_params& params, fragment_params& shade);
+		// Why an overlay was not drawn (the library vets fit before it chooses a mesh over a sprite, so this is a fault
+		// guard); each (mesh, reason) is logged once.
+		enum class overlay_fault : std::uint8_t
+		{
+			unknown_mesh,
+			joint_count,
+			tail_outside_palette,
+		};
+		void report_overlay_fault(model_mesh_id mesh, overlay_fault reason);
+		std::vector<std::pair<model_mesh_id, overlay_fault>> m_overlay_faults;
+		// one overlay (the hair, a worn item) of the draw: false when it does not fit the body's palette (skipped)
+		bool draw_overlay(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const model_draw& draw,
+		                  const model_overlay& overlay, const gpu_mesh& body, vertex_params& params,
+		                  fragment_params& shade);
 		[[nodiscard]] bool ensure_strip(cell_strip& strip, int width, int cell_side);
 		void release_strip(cell_strip& strip);
 		// cell `index` on pages `page_side` px square

@@ -16,6 +16,7 @@
 #include <optional>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -71,6 +72,9 @@ namespace hb::client
 		void draw_pose_silhouette(const hb::shared::game::appearance& look, std::uint8_t action, std::size_t frame,
 		                          std::span<const equipped_visual> worn, int x, int y, const color& tint,
 		                          tint_blend blend) override;
+		// the worn pieces the 3D body did not draw as meshes (per-piece fallback to the sprites)
+		[[nodiscard]] std::span<const equipped_visual> sprite_worn(const hb::shared::game::entity& subject,
+		                                                           std::span<const equipped_visual> worn) override;
 		void draw_equipment(const hb::shared::game::appearance& look, std::span<const equipped_visual> worn,
 		                    std::uint8_t action, std::size_t frame, int x, int y, std::uint8_t facing,
 		                    std::uint8_t alpha) override;
@@ -134,6 +138,23 @@ namespace hb::client
 			float offset_y = 0.0f; // world px, unrounded (the composite draws the hair there)
 		};
 		[[nodiscard]] std::span<const hair_probe> last_hair_probes() const { return m_hair_probes; }
+		// Per body drawn from a model last frame (bridge model_items_probe): the worn pieces drawn as meshes (the
+		// item's key and display id) and those left to the sprites, the body's hidden cover zones and its overlay count
+		struct item_piece_probe
+		{
+			std::string key;
+			std::uint32_t display_id = 0;
+		};
+		struct items_probe
+		{
+			std::uint32_t id = 0;
+			std::size_t pose = 0; // its pose's draw, which the hidden zones and overlay count are read from
+			std::vector<item_piece_probe> meshes;
+			std::vector<std::uint32_t> fallback; // display ids
+			std::uint32_t hidden_zones = 0;
+			std::size_t overlays = 0;
+		};
+		[[nodiscard]] std::span<const items_probe> last_items_probes() const { return m_items_probes; }
 #endif
 
 	private:
@@ -160,6 +181,7 @@ namespace hb::client
 		static constexpr int soft_shadow_layers = 3;
 		static constexpr std::uint32_t channel_bits = 8;
 		static constexpr std::size_t tint_key_colors = 3; // skin, underwear, hair
+		static constexpr std::size_t no_sprite_worn = static_cast<std::size_t>(-1);
 		// a light's view direction, per axis: 10 bits (three fill a key word) are finer than a cell's shading shows
 		static constexpr std::uint32_t light_direction_bits = 10;
 		static constexpr std::uint32_t light_direction_steps = (1U << light_direction_bits) - 1;
@@ -170,6 +192,23 @@ namespace hb::client
 		static constexpr float signed_unit_half = 0.5f;
 		// a light this close to the body's aim point (world px) has no side to come from: the light layer lifts it whole
 		static constexpr float light_min_reach_px = 4.0f;
+
+		// One worn piece drawn as a mesh, as the pose key holds it
+		struct worn_key
+		{
+			bool present = false;
+			std::uint32_t display_id = 0;
+			std::uint64_t tint = 0; // pack_tint
+
+			[[nodiscard]] bool operator==(const worn_key&) const = default;
+		};
+		// A tint_for result as one word (0 = untinted): the top bit marks one, then the blend mode and the channels
+		static constexpr std::uint64_t tint_present_bit = 1ULL << 63;
+		static constexpr std::uint32_t tint_mode_shift = 48;
+		static constexpr std::uint32_t tint_channel_bits = 16;
+		static constexpr std::uint64_t tint_channel_mask = 0xFFFF;
+		[[nodiscard]] static std::uint64_t pack_tint(const std::optional<tint_recolor::tint_spec>& tint);
+		[[nodiscard]] static model_worn_piece worn_piece_of(std::size_t slot, const worn_key& key);
 
 		// What makes two bodies draw the same: one cell serves every body with an equal key.
 		struct pose_key
@@ -186,6 +225,9 @@ namespace hb::client
 			std::array<std::uint32_t, tint_key_colors> tints{}; // skin, underwear and hair, each packed rgb
 			std::uint32_t visible = all_model_submeshes;
 			std::int32_t hair_piece = no_hair_piece; // the hair model's submesh the look wears
+			// the worn pieces drawn as meshes, by equip slot; a piece with no ready mesh stays a sprite and is not here,
+			// so it never splits a cell. The tint is packed (pack_tint); different tints or items are different cells.
+			std::array<worn_key, model_worn_slot_count> worn{};
 			// wave 7b: the lights shading the cell, quantized (light_direction_bits per view axis, a share's
 			// channel_bits per channel); a body under no light keeps all zero and shares its cell as before
 			std::array<std::uint32_t, max_model_lights> light_directions{};
@@ -203,6 +245,8 @@ namespace hb::client
 			// every pass (the composite, the stamps, the mask), so they all agree
 			float shift_x = 0.0f;
 			float shift_y = 0.0f;
+			// the pool entry of the worn pieces that stay sprites (m_sprite_worn); no_sprite_worn = every piece does
+			std::size_t sprite_worn = no_sprite_worn;
 		};
 		// One body's animation clock, kept across frames (wave 7): the clip and its time, the crossfade from the
 		// action left behind, the turned facing, and where the body stood last frame (its stride).
@@ -244,7 +288,8 @@ namespace hb::client
 
 		// Advances a body's clock by this frame and gives the pose it shows, or false when no model can draw it (the
 		// sprites do): walk and run by the ground covered, idles on their own clock, one-shots over the action.
-		[[nodiscard]] bool advance_body(const prepared_body& body, float frame_seconds, pose_key& out);
+		[[nodiscard]] bool advance_body(const prepared_body& body, float frame_seconds, pose_key& out,
+		                                std::uint32_t& drawn_mask);
 		[[nodiscard]] body_clock& clock_for(std::uint32_t id, bool& fresh);
 		// a clip's time after `metres` of ground (a distance-driven loop) or `seconds` (any other clip)
 		[[nodiscard]] float advanced(model_sex sex, const player_model::clip& clip, float time, bool loop,
@@ -281,6 +326,31 @@ namespace hb::client
 		// The body's lights into its key: each direction turned into the camera's view (pitch only: the body's own
 		// facing turns the mesh, not the world's lights), quantized; and back out to the cell's draw.
 		static void light_key(const prepared_body& body, const model_sex_config& config, pose_key& out);
+		// The body's worn pieces that have a ready 3D mesh, into the key's slots (the library loads and uploads each
+		// item's mesh on its first ask); a second piece in a slot, or one without a mesh, is left to the sprites.
+		// Returns which of body.worn (by index, the first max_worn_mask) it drew as meshes.
+		[[nodiscard]] std::uint32_t worn_key_of(const prepared_body& body, model_sex sex, pose_key& out);
+		// The worn pieces not in `drawn` (bit i = body.worn[i] is a mesh), kept for sprite_worn: a pool entry (or
+		// no_sprite_worn when no piece is a mesh)
+		[[nodiscard]] std::size_t keep_sprite_worn(std::span<const equipped_visual> worn, std::uint32_t drawn);
+		// A body's worn list and which pieces were chosen as meshes, held until resolve says which got an overlay
+		struct pending_worn
+		{
+			const hb::shared::game::entity* subject = nullptr;
+			std::span<const equipped_visual> worn;
+			std::uint32_t drawn = 0;
+			std::size_t pose = 0;
+			std::size_t probe = 0; // its items_probe (testing builds)
+		};
+		std::vector<pending_worn> m_pending_worn;
+		std::size_t m_items_probe_count = 0;
+		// sprite_worn for the lit cell (flat = false) or the footprint cell (flat = true): a piece is left out of the
+		// sprites only where THAT cell is what draws the body
+		[[nodiscard]] std::span<const equipped_visual> sprite_worn_for(const hb::shared::game::entity& subject,
+		                                                               std::span<const equipped_visual> worn, bool flat);
+		// The mesh pieces' worn glow lights, queued as the sprite path queues them (the sprite's own footprint)
+		void queue_mesh_glow_lights(const hb::shared::game::entity& subject, int x, int y, std::uint8_t alpha);
+		static constexpr std::size_t max_worn_mask = 32; // body.worn indices a drawn mask can name
 		static void lights_of(const pose_key& key, model_draw& draw);
 		[[nodiscard]] const body_pose* find_body(const hb::shared::game::entity& subject) const;
 
@@ -296,6 +366,21 @@ namespace hb::client
 		// this frame's poses, rebuilt by prepare_frame (the vectors keep their capacity across frames)
 		std::vector<pose_key> m_pose_keys;
 		std::vector<model_instance> m_instances; // one per pose
+		// one per pose: the worn meshes its instance draws (a model_instance borrows the list; set after the last pose)
+		struct worn_list
+		{
+			std::array<model_worn_piece, model_worn_slot_count> pieces{};
+			std::size_t count = 0;
+		};
+		std::vector<worn_list> m_instance_worn;
+		// per body drawn from a model with some piece as a mesh: the pieces left to the sprites (vectors reused)
+		struct kept_worn
+		{
+			std::vector<equipped_visual> sprites; // the pieces left to the sprites
+			std::vector<equipped_visual> glowing; // the mesh pieces with a worn glow: their light is queued as sprites'
+		};
+		std::vector<kept_worn> m_sprite_worn;
+		std::size_t m_sprite_worn_used = 0;
 		std::vector<model_draw> m_pose_draws;    // one per pose, as resolved
 		std::vector<model_draw> m_draws;         // two per pose: lit, then flat (sharing the lit draw's palette)
 		// per pose: where the head tops out, world px from the feet (the sprite hair sits on it); nullopt = unknown
@@ -318,6 +403,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		frame_stats m_stats{};
 		std::vector<hair_probe> m_hair_probes; // one per body, the latest draw's
+		std::vector<items_probe> m_items_probes; // one per body drawn from a model, this frame's
 #endif
 	};
 

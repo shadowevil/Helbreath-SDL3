@@ -237,6 +237,25 @@ namespace hb::client
 		virtual ~texture() = default;
 	};
 
+	// One extra mesh on a body's skeleton, drawn after the body's own submeshes in the same cell: the 3D hair, or a worn
+	// item. It is posed by the draw's palette: the body's joints first (the mesh's own joint count), then each
+	// item's tail joints, this piece's starting at tail_base (a joint index into the palette).
+	struct model_overlay
+	{
+		model_mesh_id mesh = no_model_mesh;
+		std::uint32_t submesh_mask = 0; // bit i draws submesh i of the mesh
+		color tint = untinted_color;    // multiplied over the texture (the hair colour)
+		model_tint item_tint{};         // the item colour, over the submeshes in tint_mask
+		std::uint32_t tint_mask = 0;    // the submeshes item_tint reaches (item_models.json tint_materials)
+		// per submesh: tint_recolor::luma_exponent of its texture, for a luminance tint
+		std::array<float, max_model_submeshes> tint_exponent{};
+		std::uint32_t tail_base = 0;
+		std::uint32_t tail_count = 0;   // joints the mesh holds past the body's
+		std::uint32_t hidden_zones = 0; // cover zones whose vertices this piece drops (a worn item above it hides them)
+		std::uint32_t rank = 0;         // item_models.json rank: higher draws nearer, 0 = body layer
+		std::uint32_t item_display_id = 0; // the worn piece's display id + 1 (0: not an item, the hair)
+	};
+
 	// One posed model to draw into an atlas cell this frame (player_model_library::resolve builds them).
 	struct model_draw
 	{
@@ -250,11 +269,26 @@ namespace hb::client
 		// drives, and model_morph_doll at 1 on the character sheet doll only; all 0 reads no offset
 		model_morph_weights morph_weights{};
 		std::array<model_light, max_model_lights> lights{}; // wave 7b: the nearby lights shading it (unused: no share)
-		// a second mesh on the same skeleton, posed by this palette (the 3D hair): one of its submeshes, drawn after
-		// the body's in the same cell; no_model_mesh = none
-		model_mesh_id overlay_mesh = no_model_mesh;
-		std::uint32_t overlay_submesh = 0;
-		color overlay_tint = untinted_color;
+		// cover zones whose body vertices are dropped (OR of `covers` of every worn item of a higher rank than the body)
+		std::uint32_t hidden_zones = 0;
+		// the hair, then the worn item meshes (3D items), each posed by this palette; the first overlay_count count
+		std::array<model_overlay, max_model_overlays> overlays{};
+		std::size_t overlay_count = 0;
+
+		// appends an overlay; false (dropped) when the list is full
+		bool add_overlay(const model_overlay& overlay)
+		{
+			if (overlay_count >= overlays.size())
+			{
+				return false;
+			}
+			overlays[overlay_count++] = overlay;
+			return true;
+		}
+		[[nodiscard]] std::span<const model_overlay> overlay_span() const
+		{
+			return std::span<const model_overlay>(overlays).first(overlay_count);
+		}
 	};
 
 	// Where a model_draw landed: its page of the model atlas, its rect there and the feet in that rect (texels), and how
