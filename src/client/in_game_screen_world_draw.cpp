@@ -391,8 +391,8 @@ namespace hb::client
 		const bool shaded = m_context.entities.wants_output_composite();
 		for (const draw_item& item : m_draw_items)
 		{
-			// a shadow-only item's body is off-view: its shadow stays on the sprite data
-			if (item.entity != nullptr && !item.is_creature && !item.shadow_only)
+			// a shadow-only item's body is off-view but posed too: a 3D body casts its own shadow onto the view
+			if (item.entity != nullptr && !item.is_creature)
 			{
 				// where the sprite pass will draw it, so the 3D walk advances by the ground it really covers
 				const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);

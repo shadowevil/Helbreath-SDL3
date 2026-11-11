@@ -83,6 +83,9 @@ namespace hb::client
 		// stamp's dropped-item mark needs it, so every marked pixel is marked whole (HB-0745).
 		void use_hard_edges() { m_hard_edges = true; }
 
+		// The mode's tip blur radius (shadow px): a band softens from 0 at its contact to this at its tip.
+		[[nodiscard]] static int tip_blur_for(shadow_mode mode);
+
 		[[nodiscard]] bool is_loaded() const
 		{
 			return !m_sheets.empty();
@@ -174,7 +177,6 @@ namespace hb::client
 		static constexpr std::string_view band_sprite_name = "shadow";
 		static constexpr std::string_view silhouette_sprite_name = "silhouette";
 
-		[[nodiscard]] static int tip_blur_for(shadow_mode mode);
 		[[nodiscard]] static std::uint64_t cache_key(std::size_t sheet, std::size_t frame);
 
 		// A band is keyed by its cell AND the knobs that shaped its bake.
