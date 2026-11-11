@@ -105,17 +105,24 @@ namespace hb::client::model_math
 
 	[[nodiscard]] inline mat4 multiply(const mat4& a, const mat4& b)
 	{
+		// raw floats, the sum written out: checked indexing was the cost in Debug (same terms, same order)
+		constexpr std::size_t column_x = 0;
+		constexpr std::size_t column_y = 1;
+		constexpr std::size_t column_z = 2;
+		constexpr std::size_t column_w = 3;
 		mat4 out{};
+		const float* const left = a.m.data();
+		const float* const right = b.m.data();
+		float* const result = out.m.data();
 		for (std::size_t col = 0; col < mat4_rows; ++col)
 		{
+			const float* const column = right + col * mat4_rows;
 			for (std::size_t row = 0; row < mat4_rows; ++row)
 			{
-				float sum = 0.0f;
-				for (std::size_t k = 0; k < mat4_rows; ++k)
-				{
-					sum += a.m[k * mat4_rows + row] * b.m[col * mat4_rows + k];
-				}
-				out.m[col * mat4_rows + row] = sum;
+				result[col * mat4_rows + row] = left[column_x * mat4_rows + row] * column[column_x]
+				                                + left[column_y * mat4_rows + row] * column[column_y]
+				                                + left[column_z * mat4_rows + row] * column[column_z]
+				                                + left[column_w * mat4_rows + row] * column[column_w];
 			}
 		}
 		return out;

@@ -1,0 +1,1102 @@
+[
+	{
+		"atlas": {
+			"cell_side": 0,
+			"cells_max": 0,
+			"cells_per_page": 0,
+			"pages_max": 0
+		},
+		"atlas_render_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"bodies_per_frame": {
+			"modelled": 0.0,
+			"offered": 2.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"count": 1,
+		"frame_ms": {
+			"max": 110.9376,
+			"mean": 3.722988756515264,
+			"p50": 3.4936,
+			"p95": 4.8423,
+			"p99": 5.7306
+		},
+		"frames": 2686,
+		"mode": "sprite",
+		"phase_ms": {
+			"head": 0.0,
+			"keys": 0.0,
+			"other": 0.0,
+			"palette": 0.0,
+			"resolve": 0.0,
+			"sample": 0.0
+		},
+		"prepass_ms": {
+			"max": 0.0326,
+			"mean": 0.001708935219657476,
+			"p50": 0.0016,
+			"p95": 0.0026,
+			"p99": 0.0034
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 1,
+		"warmup_seconds": 1.0,
+		"config": "before",
+		"build": "Debug"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 4,
+			"cells_per_page": 36,
+			"pages_max": 1
+		},
+		"atlas_render_ms": {
+			"max": 0.5779,
+			"mean": 0.18030320163487729,
+			"p50": 0.1704,
+			"p95": 0.2634,
+			"p99": 0.346
+		},
+		"bodies_per_frame": {
+			"modelled": 2.0,
+			"offered": 2.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.4047,
+			"mean": 0.030482493188010894,
+			"p50": 0.0278,
+			"p95": 0.0444,
+			"p99": 0.0692
+		},
+		"count": 1,
+		"frame_ms": {
+			"max": 13.5549,
+			"mean": 6.814231811989103,
+			"p50": 6.4889,
+			"p95": 9.2786,
+			"p99": 10.552
+		},
+		"frames": 1468,
+		"mode": "model",
+		"phase_ms": {
+			"head": 0.023111035422343374,
+			"keys": 0.042461716621253406,
+			"other": 0.01711008174386919,
+			"palette": 0.23243569482288823,
+			"resolve": 0.6588020435967314,
+			"sample": 0.3804799046321527
+		},
+		"prepass_ms": {
+			"max": 1.661,
+			"mean": 0.8912558583106266,
+			"p50": 0.843,
+			"p95": 1.2353,
+			"p99": 1.3909
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 1,
+		"warmup_seconds": 1.0,
+		"config": "before",
+		"build": "Debug"
+	},
+	{
+		"atlas": {
+			"cell_side": 0,
+			"cells_max": 0,
+			"cells_per_page": 0,
+			"pages_max": 0
+		},
+		"atlas_render_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"bodies_per_frame": {
+			"modelled": 0.0,
+			"offered": 11.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"count": 10,
+		"frame_ms": {
+			"max": 58.1285,
+			"mean": 3.931712308297285,
+			"p50": 3.7366,
+			"p95": 5.1903,
+			"p99": 6.3835
+		},
+		"frames": 2543,
+		"mode": "sprite",
+		"phase_ms": {
+			"head": 0.0,
+			"keys": 0.0,
+			"other": 0.0,
+			"palette": 0.0,
+			"resolve": 0.0,
+			"sample": 0.0
+		},
+		"prepass_ms": {
+			"max": 0.0642,
+			"mean": 0.001710931970114031,
+			"p50": 0.0016,
+			"p95": 0.0025,
+			"p99": 0.0033
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 10,
+		"warmup_seconds": 1.0,
+		"config": "before",
+		"build": "Debug"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 22,
+			"cells_per_page": 36,
+			"pages_max": 1
+		},
+		"atlas_render_ms": {
+			"max": 4.3486,
+			"mean": 0.32786830065359496,
+			"p50": 0.3034,
+			"p95": 0.4504,
+			"p99": 0.6101
+		},
+		"bodies_per_frame": {
+			"modelled": 11.0,
+			"offered": 11.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.8362,
+			"mean": 0.11188213507625279,
+			"p50": 0.1011,
+			"p95": 0.1645,
+			"p99": 0.2247
+		},
+		"count": 10,
+		"frame_ms": {
+			"max": 56.2284,
+			"mean": 10.892350762527235,
+			"p50": 10.2908,
+			"p95": 14.4341,
+			"p99": 16.7327
+		},
+		"frames": 918,
+		"mode": "model",
+		"phase_ms": {
+			"head": 0.12191742919389972,
+			"keys": 0.09501372549019607,
+			"other": 0.056196187363834464,
+			"palette": 1.2976450980392165,
+			"resolve": 3.5623306100217826,
+			"sample": 2.07757265795207
+		},
+		"prepass_ms": {
+			"max": 7.3751,
+			"mean": 4.00258986928105,
+			"p50": 3.8211,
+			"p95": 5.4746,
+			"p99": 6.2947
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 10,
+		"warmup_seconds": 1.0,
+		"config": "before",
+		"build": "Debug"
+	},
+	{
+		"atlas": {
+			"cell_side": 0,
+			"cells_max": 0,
+			"cells_per_page": 0,
+			"pages_max": 0
+		},
+		"atlas_render_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"bodies_per_frame": {
+			"modelled": 0.0,
+			"offered": 51.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"count": 50,
+		"frame_ms": {
+			"max": 67.6386,
+			"mean": 5.614450589556438,
+			"p50": 5.3216,
+			"p95": 7.7462,
+			"p99": 9.3256
+		},
+		"frames": 1781,
+		"mode": "sprite",
+		"phase_ms": {
+			"head": 0.0,
+			"keys": 0.0,
+			"other": 0.0,
+			"palette": 0.0,
+			"resolve": 0.0,
+			"sample": 0.0
+		},
+		"prepass_ms": {
+			"max": 0.2111,
+			"mean": 0.0021637843907917013,
+			"p50": 0.0018,
+			"p95": 0.003,
+			"p99": 0.0039
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 50,
+		"warmup_seconds": 1.0,
+		"config": "before",
+		"build": "Debug"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 102,
+			"cells_per_page": 36,
+			"pages_max": 3
+		},
+		"atlas_render_ms": {
+			"max": 35.8951,
+			"mean": 0.911571671388103,
+			"p50": 0.7578,
+			"p95": 1.1148,
+			"p99": 1.3771
+		},
+		"bodies_per_frame": {
+			"modelled": 51.0,
+			"offered": 51.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 1.062,
+			"mean": 0.4679042492917846,
+			"p50": 0.4261,
+			"p95": 0.7065,
+			"p99": 0.8992
+		},
+		"count": 50,
+		"frame_ms": {
+			"max": 61.506,
+			"mean": 28.32382266288952,
+			"p50": 27.3682,
+			"p95": 35.172,
+			"p99": 41.1384
+		},
+		"frames": 353,
+		"mode": "model",
+		"phase_ms": {
+			"head": 0.5812124645892347,
+			"keys": 0.3627133144475921,
+			"other": 0.23389405099150135,
+			"palette": 6.20403824362606,
+			"resolve": 16.760805382436267,
+			"sample": 9.717654107648727
+		},
+		"prepass_ms": {
+			"max": 50.7956,
+			"mean": 18.06940254957508,
+			"p50": 17.3802,
+			"p95": 22.5938,
+			"p99": 27.4948
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 50,
+		"warmup_seconds": 1.0,
+		"config": "before",
+		"build": "Debug"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 22,
+			"cells_per_page": 36,
+			"pages_max": 1
+		},
+		"atlas_render_ms": {
+			"max": 528.9512,
+			"mean": 1.1476932153392332,
+			"p50": 0.3585,
+			"p95": 0.5518,
+			"p99": 0.7127
+		},
+		"bodies_per_frame": {
+			"modelled": 11.0,
+			"offered": 11.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.5332,
+			"mean": 0.16232005899705013,
+			"p50": 0.1557,
+			"p95": 0.2865,
+			"p99": 0.4009
+		},
+		"count": 10,
+		"frame_ms": {
+			"max": 687.7626,
+			"mean": 14.746998672566376,
+			"p50": 12.595,
+			"p95": 17.4203,
+			"p99": 38.2396
+		},
+		"frames": 678,
+		"mode": "model",
+		"phase_ms": {
+			"head": 0.14643289085545733,
+			"keys": 0.13211312684365778,
+			"other": 0.061191297935103375,
+			"palette": 0.28502964601769903,
+			"resolve": 0.9013581120943945,
+			"sample": 0.39677610619469045
+		},
+		"prepass_ms": {
+			"max": 530.2436,
+			"mean": 2.201101474926252,
+			"p50": 1.4037,
+			"p95": 1.9318,
+			"p99": 2.2787
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 10,
+		"warmup_seconds": 1.0,
+		"config": "step1",
+		"build": "Debug"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 102,
+			"cells_per_page": 36,
+			"pages_max": 3
+		},
+		"atlas_render_ms": {
+			"max": 1.731,
+			"mean": 0.8668341176470596,
+			"p50": 0.8234,
+			"p95": 1.2928,
+			"p99": 1.4309
+		},
+		"bodies_per_frame": {
+			"modelled": 51.0,
+			"offered": 51.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 1.8662,
+			"mean": 0.6063250980392154,
+			"p50": 0.5451,
+			"p95": 0.9239,
+			"p99": 1.3752
+		},
+		"count": 50,
+		"frame_ms": {
+			"max": 69.2975,
+			"mean": 19.602344509803913,
+			"p50": 19.2887,
+			"p95": 24.5187,
+			"p99": 29.2478
+		},
+		"frames": 510,
+		"mode": "model",
+		"phase_ms": {
+			"head": 0.664919607843138,
+			"keys": 0.4949984313725494,
+			"other": 0.22380862745098018,
+			"palette": 1.2796068627450978,
+			"resolve": 3.675858431372551,
+			"sample": 1.4796821568627463
+		},
+		"prepass_ms": {
+			"max": 8.9702,
+			"mean": 5.077569411764705,
+			"p50": 5.0065,
+			"p95": 6.6595,
+			"p99": 7.8429
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 50,
+		"warmup_seconds": 1.0,
+		"config": "step1",
+		"build": "Debug"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 22,
+			"cells_per_page": 36,
+			"pages_max": 1
+		},
+		"atlas_render_ms": {
+			"max": 5.1689,
+			"mean": 0.35451267281105975,
+			"p50": 0.3263,
+			"p95": 0.4826,
+			"p99": 0.6862
+		},
+		"bodies_per_frame": {
+			"modelled": 11.0,
+			"offered": 11.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.5812,
+			"mean": 0.14774642857142845,
+			"p50": 0.1311,
+			"p95": 0.2102,
+			"p99": 0.3148
+		},
+		"count": 10,
+		"frame_ms": {
+			"max": 123.8288,
+			"mean": 11.527289976958528,
+			"p50": 11.1234,
+			"p95": 14.792,
+			"p99": 16.469
+		},
+		"frames": 868,
+		"mode": "model",
+		"phase_ms": {
+			"head": 0.12480483870967744,
+			"keys": 0.12848859447004599,
+			"other": 0.030501612903225808,
+			"palette": 0.2256847926267281,
+			"posed": 8.0,
+			"resolve": 0.7134725806451614,
+			"sample": 0.31894262672811075
+		},
+		"prepass_ms": {
+			"max": 5.8558,
+			"mean": 1.216796428571428,
+			"p50": 1.146,
+			"p95": 1.6452,
+			"p99": 1.9329
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 10,
+		"warmup_seconds": 1.0,
+		"config": "step2",
+		"build": "Debug"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 102,
+			"cells_per_page": 36,
+			"pages_max": 3
+		},
+		"atlas_render_ms": {
+			"max": 153.8666,
+			"mean": 1.3206658536585363,
+			"p50": 0.9142,
+			"p95": 1.2441,
+			"p99": 1.6022
+		},
+		"bodies_per_frame": {
+			"modelled": 51.0,
+			"offered": 51.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 2.1565,
+			"mean": 0.6573037940379399,
+			"p50": 0.6609,
+			"p95": 0.8884,
+			"p99": 1.0658
+		},
+		"count": 50,
+		"frame_ms": {
+			"max": 237.5247,
+			"mean": 27.121575067750687,
+			"p50": 22.0312,
+			"p95": 50.7552,
+			"p99": 108.0901
+		},
+		"frames": 369,
+		"mode": "model",
+		"phase_ms": {
+			"head": 0.5885200542005418,
+			"keys": 0.5236208672086718,
+			"other": 0.11282737127371267,
+			"palette": 0.2951401084010841,
+			"posed": 8.0,
+			"resolve": 1.393750135501356,
+			"sample": 0.3605607046070459
+		},
+		"prepass_ms": {
+			"max": 155.4212,
+			"mean": 3.278203794037942,
+			"p50": 2.8915,
+			"p95": 3.7272,
+			"p99": 4.3135
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 50,
+		"warmup_seconds": 1.0,
+		"config": "step2",
+		"build": "Debug"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 22,
+			"cells_per_page": 36,
+			"pages_max": 1
+		},
+		"atlas_render_ms": {
+			"max": 8.954,
+			"mean": 0.41970499325236166,
+			"p50": 0.4146,
+			"p95": 0.5366,
+			"p99": 0.6581
+		},
+		"bodies_per_frame": {
+			"modelled": 11.0,
+			"offered": 11.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.381,
+			"mean": 0.16730607287449395,
+			"p50": 0.1749,
+			"p95": 0.2195,
+			"p99": 0.2996
+		},
+		"count": 10,
+		"frame_ms": {
+			"max": 111.5384,
+			"mean": 13.49044291497976,
+			"p50": 13.4566,
+			"p95": 16.0115,
+			"p99": 18.1424
+		},
+		"frames": 741,
+		"mode": "model",
+		"phase_ms": {
+			"head": 0.029037112010796246,
+			"keys": 0.14990256410256417,
+			"other": 0.036658704453441285,
+			"palette": 0.25746828609986494,
+			"posed": 8.0,
+			"resolve": 0.6943040485829962,
+			"sample": 0.35505870445344123
+		},
+		"prepass_ms": {
+			"max": 10.0745,
+			"mean": 1.2880491228070168,
+			"p50": 1.3218,
+			"p95": 1.578,
+			"p99": 2.0238
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 10,
+		"warmup_seconds": 1.0,
+		"config": "step3",
+		"build": "Debug"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 102,
+			"cells_per_page": 36,
+			"pages_max": 3
+		},
+		"atlas_render_ms": {
+			"max": 33.765,
+			"mean": 1.0041984644913629,
+			"p50": 0.9758,
+			"p95": 1.2387,
+			"p99": 1.6525
+		},
+		"bodies_per_frame": {
+			"modelled": 51.0,
+			"offered": 51.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 1.5211,
+			"mean": 0.6871796545105562,
+			"p50": 0.7185,
+			"p95": 0.8972,
+			"p99": 1.172
+		},
+		"count": 50,
+		"frame_ms": {
+			"max": 147.5525,
+			"mean": 19.207661804222653,
+			"p50": 18.9796,
+			"p95": 22.8264,
+			"p99": 27.2384
+		},
+		"frames": 521,
+		"mode": "model",
+		"phase_ms": {
+			"head": 0.11065047984644903,
+			"keys": 0.5523232245681382,
+			"other": 0.11785566218809997,
+			"palette": 0.30776641074856054,
+			"posed": 8.0,
+			"resolve": 0.9369184261036481,
+			"sample": 0.3614535508637238
+		},
+		"prepass_ms": {
+			"max": 35.3181,
+			"mean": 2.5347184261036464,
+			"p50": 2.5768,
+			"p95": 3.1277,
+			"p99": 3.6186
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 50,
+		"warmup_seconds": 1.0,
+		"config": "step3",
+		"build": "Debug"
+	},
+	{
+		"atlas": {
+			"cell_side": 0,
+			"cells_max": 0,
+			"cells_per_page": 0,
+			"pages_max": 0
+		},
+		"atlas_render_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"bodies_per_frame": {
+			"modelled": 0.0,
+			"offered": 2.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"count": 1,
+		"frame_ms": {
+			"max": 125.2458,
+			"mean": 6.554463695937082,
+			"p50": 6.1216,
+			"p95": 8.7457,
+			"p99": 9.6651
+		},
+		"frames": 1526,
+		"mode": "sprite",
+		"prepass_ms": {
+			"max": 0.0156,
+			"mean": 0.002500720838794223,
+			"p50": 0.0022,
+			"p95": 0.0039,
+			"p99": 0.0051
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 1,
+		"warmup_seconds": 1.0,
+		"config": "after",
+		"build": "Debug"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 4,
+			"cells_per_page": 36,
+			"pages_max": 1
+		},
+		"atlas_render_ms": {
+			"max": 0.7135,
+			"mean": 0.19682762331838558,
+			"p50": 0.1842,
+			"p95": 0.2824,
+			"p99": 0.3556
+		},
+		"bodies_per_frame": {
+			"modelled": 2.0,
+			"offered": 2.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.249,
+			"mean": 0.037357399103139,
+			"p50": 0.0334,
+			"p95": 0.055,
+			"p99": 0.0808
+		},
+		"count": 1,
+		"frame_ms": {
+			"max": 66.8536,
+			"mean": 8.968037668161447,
+			"p50": 8.4563,
+			"p95": 12.0741,
+			"p99": 14.0565
+		},
+		"frames": 1115,
+		"mode": "model",
+		"prepass_ms": {
+			"max": 1.429,
+			"mean": 0.4042138116591932,
+			"p50": 0.375,
+			"p95": 0.5691,
+			"p99": 0.6881
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 1,
+		"warmup_seconds": 1.0,
+		"config": "after",
+		"build": "Debug"
+	},
+	{
+		"atlas": {
+			"cell_side": 0,
+			"cells_max": 0,
+			"cells_per_page": 0,
+			"pages_max": 0
+		},
+		"atlas_render_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"bodies_per_frame": {
+			"modelled": 0.0,
+			"offered": 11.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"count": 10,
+		"frame_ms": {
+			"max": 126.3331,
+			"mean": 6.63070013262599,
+			"p50": 6.1285,
+			"p95": 9.6843,
+			"p99": 12.8405
+		},
+		"frames": 1508,
+		"mode": "sprite",
+		"prepass_ms": {
+			"max": 0.0704,
+			"mean": 0.0025976790450928295,
+			"p50": 0.0022,
+			"p95": 0.0041,
+			"p99": 0.0056
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 10,
+		"warmup_seconds": 1.0,
+		"config": "after",
+		"build": "Debug"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 22,
+			"cells_per_page": 36,
+			"pages_max": 1
+		},
+		"atlas_render_ms": {
+			"max": 10.3538,
+			"mean": 0.34586090308370054,
+			"p50": 0.2885,
+			"p95": 0.5275,
+			"p99": 0.9325
+		},
+		"bodies_per_frame": {
+			"modelled": 11.0,
+			"offered": 11.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 24.1502,
+			"mean": 0.16452676211453748,
+			"p50": 0.1167,
+			"p95": 0.2107,
+			"p99": 0.3386
+		},
+		"count": 10,
+		"frame_ms": {
+			"max": 84.1713,
+			"mean": 11.00861795154186,
+			"p50": 9.5671,
+			"p95": 18.7384,
+			"p99": 40.0763
+		},
+		"frames": 908,
+		"mode": "model",
+		"prepass_ms": {
+			"max": 11.2059,
+			"mean": 1.0281549559471364,
+			"p50": 0.9047,
+			"p95": 1.5358,
+			"p99": 2.3339
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 10,
+		"warmup_seconds": 1.0,
+		"config": "after",
+		"build": "Debug"
+	},
+	{
+		"atlas": {
+			"cell_side": 0,
+			"cells_max": 0,
+			"cells_per_page": 0,
+			"pages_max": 0
+		},
+		"atlas_render_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"bodies_per_frame": {
+			"modelled": 0.0,
+			"offered": 51.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"count": 50,
+		"frame_ms": {
+			"max": 61.6588,
+			"mean": 6.956650173973561,
+			"p50": 6.5573,
+			"p95": 9.4839,
+			"p99": 11.0212
+		},
+		"frames": 1437,
+		"mode": "sprite",
+		"prepass_ms": {
+			"max": 0.1577,
+			"mean": 0.00247752261656228,
+			"p50": 0.002,
+			"p95": 0.0039,
+			"p99": 0.0052
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 50,
+		"warmup_seconds": 1.0,
+		"config": "after",
+		"build": "Debug"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 102,
+			"cells_per_page": 36,
+			"pages_max": 3
+		},
+		"atlas_render_ms": {
+			"max": 1.8367,
+			"mean": 0.733500273224044,
+			"p50": 0.6635,
+			"p95": 1.06,
+			"p99": 1.3265
+		},
+		"bodies_per_frame": {
+			"modelled": 51.0,
+			"offered": 51.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 10.5056,
+			"mean": 0.5345579234972685,
+			"p50": 0.4684,
+			"p95": 0.7753,
+			"p99": 0.9044
+		},
+		"count": 50,
+		"frame_ms": {
+			"max": 40.7081,
+			"mean": 13.64596789617485,
+			"p50": 13.0796,
+			"p95": 18.197,
+			"p99": 20.9561
+		},
+		"frames": 732,
+		"mode": "model",
+		"prepass_ms": {
+			"max": 5.1907,
+			"mean": 1.8591203551912556,
+			"p50": 1.7067,
+			"p95": 2.6364,
+			"p99": 2.989
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 50,
+		"warmup_seconds": 1.0,
+		"config": "after",
+		"build": "Debug"
+	},
+	{
+		"atlas": {
+			"cell_side": 0,
+			"cells_max": 0,
+			"cells_per_page": 0,
+			"pages_max": 0
+		},
+		"atlas_render_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"bodies_per_frame": {
+			"modelled": 0.0,
+			"offered": 51.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"count": 50,
+		"frame_ms": {
+			"max": 9.2715,
+			"mean": 2.2201890985790405,
+			"p50": 2.0052,
+			"p95": 3.507,
+			"p99": 4.6726
+		},
+		"frames": 4504,
+		"mode": "sprite",
+		"prepass_ms": {
+			"max": 0.0145,
+			"mean": 0.00030539520426286197,
+			"p50": 0.0003,
+			"p95": 0.0005,
+			"p99": 0.0006
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 50,
+		"warmup_seconds": 1.0,
+		"config": "release_after",
+		"build": "Release"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 102,
+			"cells_per_page": 36,
+			"pages_max": 3
+		},
+		"atlas_render_ms": {
+			"max": 1.6839,
+			"mean": 0.47156136631331014,
+			"p50": 0.4271,
+			"p95": 0.7142,
+			"p99": 0.8268
+		},
+		"bodies_per_frame": {
+			"modelled": 51.0,
+			"offered": 51.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 1.2362,
+			"mean": 0.4383107184923437,
+			"p50": 0.3959,
+			"p95": 0.6563,
+			"p99": 0.7591
+		},
+		"count": 50,
+		"frame_ms": {
+			"max": 24.7956,
+			"mean": 11.777719434628969,
+			"p50": 8.1665,
+			"p95": 22.3789,
+			"p99": 23.9882
+		},
+		"frames": 849,
+		"mode": "model",
+		"prepass_ms": {
+			"max": 1.8795,
+			"mean": 0.6365259128386345,
+			"p50": 0.5824,
+			"p95": 0.9413,
+			"p99": 1.0695
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 50,
+		"warmup_seconds": 1.0,
+		"config": "release_after",
+		"build": "Release"
+	}
+]

@@ -20,6 +20,8 @@
 #include <format>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -148,6 +150,25 @@ namespace hb::client
 			expect(near(model_pose_sampler::sample_track(turning, 0.5f), math::axis_angle(up, quarter_turn * 0.5f)),
 			       "player model: a rotation track takes the shortest arc across the hemisphere flip");
 
+			// the key-rate guess walks to the right key on uneven keys (a wrong guess either way), as the search does
+			player_model::track<math::vec3> uneven{};
+			uneven.times = {0.0f, 0.1f, 0.2f, 1.6f, 1.7f, 2.0f};
+			uneven.values = {math::vec3{0.0f, 0.0f, 0.0f}, math::vec3{1.0f, 0.0f, 0.0f}, math::vec3{2.0f, 0.0f, 0.0f},
+			                 math::vec3{3.0f, 0.0f, 0.0f}, math::vec3{4.0f, 0.0f, 0.0f}, math::vec3{5.0f, 0.0f, 0.0f}};
+			player_model::track<math::vec3> guessed = uneven;
+			guessed.keys_per_second = static_cast<float>(uneven.times.size() - 1) / uneven.times.back();
+			bool guess_matches = true;
+			for (const float probe : {0.05f, 0.1f, 0.15f, 0.9f, 1.6f, 1.65f, 1.85f, 1.99f})
+			{
+				guess_matches = guess_matches && near(model_pose_sampler::sample_track(guessed, probe),
+				                                      model_pose_sampler::sample_track(uneven, probe));
+			}
+			expect(guess_matches, "player model: the key-rate guess reads the same keys as the search");
+			player_model::track<math::vec3> held = uneven;
+			held.constant = true;
+			expect(near(model_pose_sampler::sample_track(held, 1.65f), uneven.values[0]),
+			       "player model: a constant track reads its first key at any time");
+
 			model_pose from{};
 			model_pose to{};
 			from.local.resize(1);
@@ -159,6 +180,115 @@ namespace hb::client
 			expect(near(mixed.local[0].translation, math::vec3{1.0f, 2.0f, 0.0f}) &&
 			           near(mixed.local[0].rotation, math::axis_angle(up, quarter_turn * 0.5f)),
 			       "player model: a half-weight crossfade lands halfway in translation and rotation");
+		}
+
+		// resolve's palette sharing: an instance posed exactly as an earlier one shares its palette (identical to its
+		// own, head top unchanged); any difference in sex, clip, time, crossfade weight or source poses it apart
+		void check_palette_sharing(const asset_archives& archives,
+		                           const std::function<void(bool, std::string_view)>& expect)
+		{
+			player_model_library library;
+			const bool loaded = library.load(archives);
+			const player_model* const male = library.model(model_sex::male);
+			const player_model* const female = library.model(model_sex::female);
+			constexpr std::size_t clips_needed = 3;
+			expect(loaded && male != nullptr && female != nullptr && male->clips().size() >= clips_needed,
+			       "player model: palette sharing has both models and three clips to pose");
+			if (!loaded || male == nullptr || female == nullptr || male->clips().size() < clips_needed)
+			{
+				return;
+			}
+			library.stand_in_meshes();
+			const std::span<const player_model::clip> clips = male->clips();
+			constexpr float base_share = 0.37f;  // the base pose's place in its clip
+			constexpr float later_share = 0.47f; // a different time in the same clip
+			constexpr float from_share = 0.2f;
+			constexpr float other_from_share = 0.4f;
+			constexpr float half_weight = 0.5f;
+			constexpr float quarter_weight = 0.25f;
+			constexpr float turned_degrees = 135.0f; // facing is per draw: never a reason to pose apart
+			const auto at = [](const player_model::clip& clip, float share)
+			{
+				return model_clip_sample{clip.name, clip.duration_seconds * share, true};
+			};
+			model_instance base{};
+			base.pose = at(clips[0], base_share);
+			model_instance twin = base;
+			twin.facing_degrees = turned_degrees;
+			model_instance other_clip = base;
+			other_clip.pose = at(clips[1], base_share);
+			model_instance other_time = base;
+			other_time.pose = at(clips[0], later_share);
+			model_instance blended = base;
+			blended.blend_from = at(clips[1], from_share);
+			blended.blend_weight = half_weight;
+			model_instance blended_twin = blended;
+			blended_twin.facing_degrees = turned_degrees;
+			model_instance other_weight = blended;
+			other_weight.blend_weight = quarter_weight;
+			model_instance other_from_time = blended;
+			other_from_time.blend_from = at(clips[1], other_from_share);
+			model_instance other_from_clip = blended;
+			other_from_clip.blend_from = at(clips[2], from_share);
+			model_instance other_sex = base;
+			other_sex.sex = model_sex::female;
+			const std::vector<model_instance> instances{base,         twin,         other_clip,      other_time,
+			                                            blended,      blended_twin, other_weight,    other_from_time,
+			                                            other_from_clip, other_sex};
+			// each one's place in instances
+			constexpr std::size_t base_at = 0;
+			constexpr std::size_t twin_at = 1;
+			constexpr std::size_t other_clip_at = 2;
+			constexpr std::size_t other_time_at = 3;
+			constexpr std::size_t blended_at = 4;
+			constexpr std::size_t blended_twin_at = 5;
+			constexpr std::size_t other_weight_at = 6;
+			constexpr std::size_t other_from_clip_at = 8;
+			constexpr std::size_t other_sex_at = 9;
+			std::vector<model_draw> draws;
+			std::vector<std::size_t> sources;
+			library.resolve(instances, draws, sources);
+			expect(draws.size() == instances.size(), "player model: palette sharing resolves every instance");
+			if (draws.size() != instances.size())
+			{
+				return;
+			}
+			const auto shares = [&draws](std::size_t a, std::size_t b)
+			{
+				return draws[a].palette.data() == draws[b].palette.data();
+			};
+			expect(shares(twin_at, base_at) && shares(blended_twin_at, blended_at),
+			       "player model: an instance posed as an earlier one shares its palette");
+			bool apart = !shares(other_clip_at, base_at) && !shares(other_time_at, base_at)
+			             && !shares(blended_at, base_at) && !shares(other_sex_at, base_at);
+			for (std::size_t index = other_weight_at; index <= other_from_clip_at; ++index)
+			{
+				apart = apart && !shares(index, blended_at); // weight, crossfade time, crossfade clip
+			}
+			expect(apart, "player model: a different clip, time, weight, crossfade source or sex is posed apart");
+			// a shared draw against the same instance resolved alone: the same palette, the same head top
+			const auto alone_matches = [&](std::size_t index)
+			{
+				const std::vector<math::mat4> shared(draws[index].palette.begin(), draws[index].palette.end());
+				const std::optional<model_head_top> shared_head = library.head_tops()[index];
+				std::vector<model_draw> single;
+				std::vector<std::size_t> single_sources;
+				library.resolve(std::span<const model_instance>(&instances[index], 1), single, single_sources);
+				if (single.size() != 1 || single[0].palette.size() != shared.size())
+				{
+					return false;
+				}
+				const std::optional<model_head_top> head = library.head_tops()[0];
+				const bool same_head =
+					head.has_value() == shared_head.has_value()
+					&& (!head.has_value() || (head->x == shared_head->x && head->y == shared_head->y));
+				const auto same_matrix = [](const math::mat4& a, const math::mat4& b) { return a.m == b.m; };
+				return same_head && std::ranges::equal(single[0].palette, shared, same_matrix);
+			};
+			const bool twin_alone = alone_matches(twin_at);
+			library.resolve(instances, draws, sources); // the batch again: alone_matches replaced it
+			expect(twin_alone && alone_matches(blended_twin_at),
+			       "player model: a shared palette and its head top match the instance posed alone");
 		}
 	}
 
@@ -181,6 +311,7 @@ namespace hb::client
 		};
 
 		check_sampling_rules(expect);
+		check_palette_sharing(archives, expect);
 
 		const std::vector<std::uint8_t> config_bytes = archives.read_data(player_models_entry);
 		const nlohmann::json config = nlohmann::json::parse(config_bytes.begin(), config_bytes.end(), nullptr, false);

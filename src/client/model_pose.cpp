@@ -41,32 +41,55 @@ namespace hb::client
 	}
 
 	template <typename value_type>
+	std::size_t model_pose_sampler::key_before(const player_model::track<value_type>& track, float time)
+	{
+		// raw pointers: a hot loop over checked containers costs several times the maths in Debug
+		const float* const times = track.times.data();
+		const std::size_t last = track.times.size() - 1;
+		if (!(track.keys_per_second > 0.0f))
+		{
+			const float* const next = std::upper_bound(times, times + last + 1, time);
+			return static_cast<std::size_t>(next - times) - 1;
+		}
+		// the guess from the key rate (exact for evenly spaced keys), walked to the key it must be
+		// clamped as a float first: a cast of an out-of-range (or infinite) float is undefined
+		const float guess = std::min((time - times[0]) * track.keys_per_second, static_cast<float>(last - 1));
+		std::size_t previous = guess > 0.0f ? static_cast<std::size_t>(guess) : 0;
+		while (times[previous + 1] <= time)
+		{
+			++previous;
+		}
+		while (times[previous] > time)
+		{
+			--previous;
+		}
+		return previous;
+	}
+
+	template <typename value_type>
 	value_type model_pose_sampler::sample_track(const player_model::track<value_type>& track, float time)
 	{
-		const std::vector<float>& times = track.times;
-		if (time <= times.front())
+		const float* const times = track.times.data();
+		const value_type* const values = track.values.data();
+		const std::size_t last = track.times.size() - 1;
+		if (track.constant || time <= times[0])
 		{
-			return track.values.front();
+			return values[0];
 		}
-		if (time >= times.back())
+		if (time >= times[last])
 		{
-			return track.values.back();
+			return values[last];
 		}
-		// the first key after time; one exists, since time is below the last
-		const std::size_t next = static_cast<std::size_t>(
-			std::distance(times.begin(), std::upper_bound(times.begin(), times.end(), time)));
-		if (next == 0 || next >= times.size())
-		{
-			return track.values.back(); // unreachable for finite, ordered keys (the loader refuses others)
-		}
-		const std::size_t previous = next - 1;
+		// times[0] < time < times[last], so the key before time and the one after both exist
+		const std::size_t previous = key_before(track, time);
+		const std::size_t next = previous + 1;
 		if (track.mode == player_model::interpolation::step)
 		{
-			return track.values[previous];
+			return values[previous];
 		}
 		const float span = times[next] - times[previous];
 		const float fraction = span > 0.0f ? (time - times[previous]) / span : 0.0f;
-		return model_math::lerp(track.values[previous], track.values[next], fraction);
+		return model_math::lerp(values[previous], values[next], fraction);
 	}
 
 	// the two value types a track holds, for callers outside this file (the self-test's hand-built tracks)
@@ -86,19 +109,22 @@ namespace hb::client
 		const std::span<const player_model::joint> joints = model.joints();
 		const float time = clip_time(clip.duration_seconds, time_seconds, loop);
 		out.local.resize(joints.size());
-		for (std::size_t index = 0; index < joints.size(); ++index)
+		const player_model::joint* const joint_data = joints.data();
+		const player_model::joint_tracks* const clip_tracks = clip.joints.data();
+		model_math::joint_transform* const locals = out.local.data();
+		const std::size_t animated = std::min(joints.size(), clip.joints.size());
+		for (std::size_t index = 0; index < animated; ++index)
 		{
-			const model_math::joint_transform& rest = joints[index].rest;
-			model_math::joint_transform& local = out.local[index];
-			if (index >= clip.joints.size())
-			{
-				local = rest;
-				continue;
-			}
-			const player_model::joint_tracks& tracks = clip.joints[index];
+			const model_math::joint_transform& rest = joint_data[index].rest;
+			model_math::joint_transform& local = locals[index];
+			const player_model::joint_tracks& tracks = clip_tracks[index];
 			local.translation = sample_or_rest(tracks.translation, time, rest.translation);
 			local.rotation = sample_or_rest(tracks.rotation, time, rest.rotation);
 			local.scale = sample_or_rest(tracks.scale, time, rest.scale);
+		}
+		for (std::size_t index = animated; index < joints.size(); ++index)
+		{
+			locals[index] = joint_data[index].rest;
 		}
 	}
 
@@ -110,17 +136,21 @@ namespace hb::client
 			return;
 		}
 		const float t = std::clamp(weight, 0.0f, 1.0f);
-		out.local.resize(from.local.size());
-		for (std::size_t index = 0; index < from.local.size(); ++index)
+		const std::size_t count = from.local.size();
+		out.local.resize(count);
+		const model_math::joint_transform* const from_data = from.local.data();
+		const model_math::joint_transform* const to_data = to.local.data();
+		model_math::joint_transform* const out_data = out.local.data();
+		for (std::size_t index = 0; index < count; ++index)
 		{
 			// read both inputs before writing: out may be from or to
-			const model_math::joint_transform& a = from.local[index];
-			const model_math::joint_transform& b = to.local[index];
+			const model_math::joint_transform& a = from_data[index];
+			const model_math::joint_transform& b = to_data[index];
 			model_math::joint_transform mixed{};
 			mixed.translation = model_math::lerp(a.translation, b.translation, t);
 			mixed.rotation = model_math::lerp(a.rotation, b.rotation, t);
 			mixed.scale = model_math::lerp(a.scale, b.scale, t);
-			out.local[index] = mixed;
+			out_data[index] = mixed;
 		}
 	}
 
@@ -128,14 +158,20 @@ namespace hb::client
 	{
 		const std::span<const player_model::joint> joints = model.joints();
 		m_globals.resize(joints.size());
-		for (const std::uint16_t index : model.evaluation_order())
+		const player_model::joint* const joint_data = joints.data();
+		const model_math::joint_transform* const locals = pose.local.data();
+		const std::size_t posed = pose.local.size();
+		model_math::mat4* const globals = m_globals.data();
+		const std::span<const std::uint16_t> order = model.evaluation_order();
+		const std::uint16_t* const order_data = order.data();
+		for (std::size_t at = 0; at < order.size(); ++at)
 		{
-			const player_model::joint& joint = joints[index];
-			const model_math::mat4 local =
-				model_math::from_transform(index < pose.local.size() ? pose.local[index] : joint.rest);
+			const std::uint16_t index = order_data[at];
+			const player_model::joint& joint = joint_data[index];
+			const model_math::mat4 local = model_math::from_transform(index < posed ? locals[index] : joint.rest);
 			const model_math::mat4& parent =
-				joint.parent < 0 ? joint.root_parent_world : m_globals[static_cast<std::size_t>(joint.parent)];
-			m_globals[index] = model_math::multiply(parent, local);
+				joint.parent < 0 ? joint.root_parent_world : globals[static_cast<std::size_t>(joint.parent)];
+			globals[index] = model_math::multiply(parent, local);
 		}
 	}
 
@@ -145,9 +181,12 @@ namespace hb::client
 		compute_globals(model, pose);
 		const std::span<const player_model::joint> joints = model.joints();
 		palette.resize(joints.size());
+		const player_model::joint* const joint_data = joints.data();
+		const model_math::mat4* const globals = m_globals.data();
+		model_math::mat4* const out = palette.data();
 		for (std::size_t index = 0; index < joints.size(); ++index)
 		{
-			palette[index] = model_math::multiply(m_globals[index], joints[index].inverse_bind);
+			out[index] = model_math::multiply(globals[index], joint_data[index].inverse_bind);
 		}
 	}
 

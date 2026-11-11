@@ -71,6 +71,8 @@ namespace hb::client
 			std::vector<float> times;
 			std::vector<value_type> values; // one per time
 			interpolation mode = interpolation::linear;
+			float keys_per_second = 0.0f; // set at load: the key index guess (0 = binary search)
+			bool constant = false;        // set at load: every value equal, so any time reads the first
 
 			[[nodiscard]] bool empty() const
 			{

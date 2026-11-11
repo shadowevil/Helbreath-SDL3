@@ -63,6 +63,31 @@ namespace hb::client
 			return true;
 		}
 
+		[[nodiscard]] bool same_value(const math::vec3& a, const math::vec3& b)
+		{
+			return a.x == b.x && a.y == b.y && a.z == b.z;
+		}
+
+		[[nodiscard]] bool same_value(const math::quat& a, const math::quat& b)
+		{
+			return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w;
+		}
+
+		// Below this a track's keys share one instant: no usable key rate, so the sampler searches.
+		constexpr float min_key_span_seconds = 1.0e-6f;
+
+		// The sampler's shortcuts: the key rate and whether the track never changes.
+		template <typename value_type>
+		void finish_track(player_model::track<value_type>& out)
+		{
+			const std::size_t count = out.times.size();
+			const float span = out.times.back() - out.times.front();
+			out.keys_per_second =
+				count > 1 && span >= min_key_span_seconds ? static_cast<float>(count - 1) / span : 0.0f;
+			out.constant = std::ranges::all_of(out.values, [&out](const value_type& value)
+			                                   { return same_value(value, out.values.front()); });
+		}
+
 		// One sampler's keys into out, stretching duration to its last key; false (logged) on a malformed sampler.
 		template <typename value_type>
 		[[nodiscard]] bool read_track(const cgltf_animation_sampler& sampler, player_model::track<value_type>& out,
@@ -102,6 +127,7 @@ namespace hb::client
 				}
 			}
 			duration = std::max(duration, out.times.back());
+			finish_track(out);
 			return true;
 		}
 

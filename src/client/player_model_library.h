@@ -149,6 +149,10 @@ namespace hb::client
 		// and its index is absent from `sources`). The draws borrow this library's palettes until the next resolve.
 		void resolve(std::span<const model_instance> instances, std::vector<model_draw>& draws,
 		             std::vector<std::size_t>& sources);
+#ifdef DEF_CLAUDE_TESTING
+		// Self-test only: every loaded model takes a stand-in mesh id, so resolve runs with no renderer.
+		void stand_in_meshes();
+#endif
 		// Per draw of the last resolve: the top of the head in world px from the feet (x right, y down, negative is
 		// up), where the sprite hair sits; nullopt when the model has no head joint.
 		[[nodiscard]] std::span<const std::optional<model_head_top>> head_tops() const { return m_head_tops; }
@@ -201,8 +205,23 @@ namespace hb::client
 		// The pose an instance asks for into m_pose (crossfaded from blend_from while blend_weight < 1).
 		void sample_instance(const player_model& model, const model_instance& instance);
 		void sample_into(const player_model& model, const model_clip_sample& sample, model_pose& out) const;
-		// The head top of the pose compute_palette just built (m_sampler's globals), for a draw with `camera`.
-		[[nodiscard]] std::optional<model_head_top> head_top_of(const sex_slot& slot, const model_camera& camera) const;
+		// One skeleton posed this resolve: every instance sampling the same clips at the same times shares its palette
+		// (facing, colours and lights are per draw; the palette is not), so a crowd in step is posed once.
+		struct posed_sample
+		{
+			model_sex sex = model_sex::male;
+			model_clip_sample pose{};
+			model_clip_sample blend_from{};
+			float blend_weight = 1.0f;
+			std::size_t palette_at = 0; // in m_palettes
+			std::size_t joints = 0;
+			std::optional<model_math::mat4> head; // the head joint's model-space matrix; none without a head joint
+		};
+		// Whether an instance poses exactly as an earlier sample did (the crossfade source compared only while used).
+		[[nodiscard]] static bool same_pose(const posed_sample& posed, const model_instance& instance);
+		// The head top of a pose whose head joint sits at `head` (model space), for a draw with `camera`.
+		[[nodiscard]] std::optional<model_head_top> head_top_of(const sex_slot& slot, const model_math::mat4& head,
+		                                                        const model_camera& camera) const;
 		// slot.crown_local from the model's bind-pose vertices
 		static void find_crown(sex_slot& slot);
 		// deep enough to hold the top seen from any facing at the camera's pitch (a 9 cm skull at 27 degrees tops out
@@ -216,7 +235,8 @@ namespace hb::client
 		model_pose_sampler m_sampler;
 		model_pose m_pose;
 		model_pose m_from_pose;
-		std::vector<model_math::mat4> m_palettes; // this frame's, every draw's after the last
+		std::vector<model_math::mat4> m_palettes; // this frame's, one per posed sample after the last
+		std::vector<posed_sample> m_posed;        // this resolve's
 		std::vector<model_math::mat4> m_palette_scratch;
 		std::vector<std::optional<model_head_top>> m_head_tops; // per draw of the last resolve
 	};

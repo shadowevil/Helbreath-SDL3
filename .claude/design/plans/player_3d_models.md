@@ -70,13 +70,20 @@ with the sprite path kept as the fallback. No tickets for this effort (user, 202
    lights (lamps, spell lights) and an optional rim/spec. Today: fixed key + fill + 0.35 ambient in skinned_mesh.hlsl,
    times the world light layer in the composite. DONE 2026-11-10 (tuning, over-expose, point lights); skin albedo +
    normal map still open (needs Blender work; the model's warmer skin shows under warm lamps).
+7c. Shadows (added 2026-11-10, user asked): today the body casts the SPRITE shadow (milestone 1 delegation). Replace it
+   with the model's own shadow: the posed mesh flattened onto the ground along the sun/moon direction the sprite
+   shadows use (a shear projection rendered dark into the atlas cell, or a second cell), drawn under the body with the
+   sprite shadow's alpha and the existing shadow ordering; lamp shadow claims as sprites do. After the Debug pose work
+   (same files).
 8. Setting + lang keys + Graphics toggle - switches live; sprite mode pixel-identical to before.
 9. Measurement - Debug and Release, 1 / 10 / 50 players (`.claude/docs/performance_measurement.md`). Baseline at the
    current 8k-tri body first, then the same scenes with 4k and 2k exports (the export script's decimation target);
    pick the lowest count that still reads right (user, 2026-11-10: "measure performance to see if we need to reduce
    verticies ... always best to get a baseline"). DONE 2026-11-10 (`.claude/metrics/player_models/baseline_2026-11-10.md`):
    triangles are not the cost (4k/2k = 8k within noise) - keep 8k; the cost is the per-body CPU pose pre-pass (Debug
-   ~0.3 ms/body, 50 bodies +16.5 ms; Release +1.4 ms) -> next optimisation targets pose sampling in Debug.
+   ~0.3 ms/body, 50 bodies +16.5 ms; Release +1.4 ms) -> next optimisation targets pose sampling in Debug. DONE
+   2026-11-10 (`pose_opt_2026-11-10.md`): Debug pre-pass at 50 bodies 18.07 -> 1.86 ms (palette sharing flatters the
+   bench; an out-of-step crowd costs ~0.1 ms/body). Release frame time to re-measure on an idle machine.
 
 Parallel: underwear meshes (male, female) from Tripo3D -> fit and skin to the body skeleton in Blender.
 
