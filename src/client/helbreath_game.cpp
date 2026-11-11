@@ -470,6 +470,15 @@ namespace hb::client
 		{
 			m_screen_context->interpolation_alpha = interpolation_alpha;
 		}
+		// the Graphics "Player models" choice, applied live (the bridge's set_player_models writes the same field)
+		if (m_model_entities.has_value() && m_screen_context.has_value())
+		{
+			const bool wanted = m_screen_context->graphics.player_models == player_model_style::model;
+			if (m_model_entities->models_enabled() != wanted)
+			{
+				m_model_entities->set_models_enabled(wanted);
+			}
+		}
 		m_screen_manager.render(target);
 
 		// the game cursor above interactive screens (the OS cursor is hidden; passive screens opt out)
@@ -886,6 +895,12 @@ namespace hb::client
 		{
 			error = "the player compositor is not built yet";
 			return false;
+		}
+		// through the Graphics setting itself, so the Settings row shows it and the per-frame sync keeps it; unsaved
+		// (a test switch, never written to client.json unless the row is changed and saved)
+		if (m_screen_context.has_value())
+		{
+			m_screen_context->graphics.player_models = on ? player_model_style::model : player_model_style::sprite;
 		}
 		m_model_entities->set_models_enabled(on);
 		// asked now, so the reply says whether bodies will really draw in 3D or fall back to the sprites

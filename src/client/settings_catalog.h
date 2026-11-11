@@ -57,6 +57,7 @@ namespace hb::client::settings_catalog
 		vsync,
 		world_antialiasing,
 		shadows,
+		player_models,
 		light_tone,
 		no_effect_light_pools,
 		tree_sway,

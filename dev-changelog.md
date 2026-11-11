@@ -16,6 +16,7 @@
 - Pose sampled at 240 Hz and each body placed at its sub-pixel world position in every pass (composite, depth stamp, player mask, footprint); with the output composite off, cells draw at whole px alongside the sprite hair and gear.
 - Underwear and body skin tinted from the character's appearance: body tint = `skin_base_color` x skin row / 255; garments recoloured by the underwear colour; `body_under_<slot>` hidden while that slot is worn; cloth depth bias 1.5 cm.
 - Sprite hair over a 3D body anchored per draw to the skull cap's highest projected point, fractional in the composite; a `hair` material seam (tinted by hair colour, replaces the sprite hair) and hair colour in the pose key for the coming 3D hair meshes.
+- Graphics setting "Player models" (Quality section, both settings surfaces; `client.json` graphics.player_models: sprite | model, default sprite; lang keys `settings.row_player_models`, `settings.hint_player_models`, `settings.opt_player_models_sprite`, `settings.opt_player_models_model`) switches bodies live via a per-frame sync in `helbreath_game::render`; greyed where `renderer::models_available()` is false.
 - DEF_CLAUDE_TESTING bridge commands `set_player_models {on}` (live toggle, default off; reports atlas pages/cell size/texels per pixel, composite draws and per-body hair numbers) and `model_atlas {path}` (showcase rendered into its own target and saved as PNG).
 
 **Changed**

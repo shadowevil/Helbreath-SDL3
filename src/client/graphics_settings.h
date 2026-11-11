@@ -38,6 +38,14 @@ namespace hb::client
 		soft,       // sharp base, the tip fully feathers out
 	};
 
+	// How player characters are drawn (client.json "player_models"): the 1999 sprite sheets, or the 3D models
+	// rendered at the window's resolution (where the machine can run them; elsewhere they stay sprites).
+	enum class player_model_style : std::uint8_t
+	{
+		sprite, // the default
+		model,
+	};
+
 	// Anti-aliasing strength, a percent: the steps the World and UI rows offer (HB-0396). 0 draws exactly as before
 	// with no shader; the world's 100 is its plain bilinear look, the UI's the xBR bake of its art in full.
 	inline constexpr std::array<int, 6> aa_strength_steps{0, 10, 25, 50, 75, 100};
@@ -166,6 +174,7 @@ namespace hb::client
 		bool vsync = true;
 		aspect_mode aspect = aspect_mode::letterbox;
 		shadow_mode shadow = shadow_mode::crisp; // object/entity shadow style (default = the authentic crisp look)
+		player_model_style player_models = player_model_style::sprite; // applied live by the game each frame
 		light_tone light_tone_choice = light_tone::warm; // the sun's colour set (client.json "light_tone")
 		// HB-0884: effects, spells and ability auras throw no light pool (nor its shadows); their own art still glows
 		bool no_effect_light_pools = false;

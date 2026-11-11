@@ -195,7 +195,7 @@ namespace hb::client::settings_catalog
 
 		// --- the table: label, control, hint, section AND binding on one row, so a mismatch shows ---------
 
-		constexpr std::array<entry, 18> graphics_entries{{
+		constexpr std::array<entry, 19> graphics_entries{{
 			{setting_id::resolution, kind::dropdown, "settings.row_resolution", "settings.hint_resolution",
 			 section_display,
 			 [](const settings_bundle& values) {
@@ -286,6 +286,20 @@ namespace hb::client::settings_catalog
 
 			{setting_id::shadows, kind::dropdown, "settings.row_shadows", "settings.hint_shadows", section_quality,
 			 read_shadow, write_shadow, live_graphics},
+
+			// read live by the game each frame, which switches the player compositor; standing disabled where the
+			// renderer has no model path (settings_control_bank::disable_unsupported)
+			{setting_id::player_models, kind::dropdown, "settings.row_player_models", "settings.hint_player_models",
+			 section_quality,
+			 [](const settings_bundle& values)
+			 { return setting_value::from_index(static_cast<int>(values.graphics.player_models)); },
+			 [](settings_bundle& values, setting_value chosen)
+			 {
+				 values.graphics.player_models = chosen.as_index() == static_cast<int>(player_model_style::model)
+				                                     ? player_model_style::model
+				                                     : player_model_style::sprite;
+			 },
+			 save_graphics},
 
 			// read live by the sun fill each frame; the re-apply here is what persists it
 			{setting_id::light_tone, kind::dropdown, "settings.row_light_tone", "settings.hint_light_tone",
@@ -739,6 +753,9 @@ namespace hb::client::settings_catalog
 		static constexpr std::array<std::string_view, 4> shadow_options{
 			{"settings.opt_shadow_off", "settings.opt_shadow_crisp", "settings.opt_shadow_crisp_soft",
 			 "settings.opt_shadow_soft"}};
+		// player_model_style: sprite / model (the index IS the value)
+		static constexpr std::array<std::string_view, 2> player_model_options{
+			{"settings.opt_player_models_sprite", "settings.opt_player_models_model"}};
 		// light_tone: warm / neutral
 		static constexpr std::array<std::string_view, 2> light_tone_options{
 			{"settings.opt_light_warm", "settings.opt_light_neutral"}};
@@ -801,6 +818,8 @@ namespace hb::client::settings_catalog
 			return aspect_options;
 		case setting_id::shadows:
 			return shadow_options;
+		case setting_id::player_models:
+			return player_model_options;
 		case setting_id::light_tone:
 			return light_tone_options;
 		case setting_id::grass_quality:

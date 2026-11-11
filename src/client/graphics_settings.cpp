@@ -32,6 +32,9 @@ namespace hb::client
 			 {shadow_mode::crisp_soft, "crisp_soft"},
 			 {shadow_mode::soft, "soft"}}};
 
+		constexpr client_config::name_table<player_model_style, 2> player_model_names{
+			{{player_model_style::sprite, "sprite"}, {player_model_style::model, "model"}}};
+
 		constexpr client_config::name_table<light_tone, 2> light_tone_names{
 			{{light_tone::warm, "warm"}, {light_tone::neutral, "neutral"}}};
 
@@ -85,6 +88,10 @@ namespace hb::client
 			settings.shadow = client_config::parse_name(
 				shadow_names, graphics.value("shadow_mode", client_config::name_of(shadow_names, settings.shadow)),
 				settings.shadow, "shadow_mode");
+			settings.player_models = client_config::parse_name(
+				player_model_names,
+				graphics.value("player_models", client_config::name_of(player_model_names, settings.player_models)),
+				settings.player_models, "player_models");
 			settings.light_tone_choice = client_config::parse_name(
 				light_tone_names,
 				graphics.value("light_tone", client_config::name_of(light_tone_names, settings.light_tone_choice)),
@@ -150,6 +157,7 @@ namespace hb::client
 		graphics["vsync"] = settings.vsync;
 		graphics["aspect_mode"] = client_config::name_of(aspect_names, settings.aspect);
 		graphics["shadow_mode"] = client_config::name_of(shadow_names, settings.shadow);
+		graphics["player_models"] = client_config::name_of(player_model_names, settings.player_models);
 		graphics["light_tone"] = client_config::name_of(light_tone_names, settings.light_tone_choice);
 		graphics["no_effect_light_pools"] = settings.no_effect_light_pools;
 		graphics["world_antialiasing"] = settings.world_antialiasing;

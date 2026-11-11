@@ -203,7 +203,7 @@ namespace hb::client
 		}
 	}
 
-	void settings_control_bank::disable_unsupported(const renderer& target)
+	void settings_control_bank::disable_unsupported(renderer& target)
 	{
 		// the grass needs the depth stamp's shader; without it there is no grass at all, so its rows stand greyed
 		if (!target.grass_available())
@@ -213,6 +213,11 @@ namespace hb::client
 			disable(settings_catalog::setting_id::grass_height);
 			disable(settings_catalog::setting_id::grass_displacement);
 			disable(settings_catalog::setting_id::grass_quality);
+		}
+		// the 3D player models need the model path (Vulkan); without it every body is a sprite whatever the row says
+		if (!target.models_available())
+		{
+			disable(settings_catalog::setting_id::player_models);
 		}
 	}
 
