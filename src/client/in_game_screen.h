@@ -263,6 +263,9 @@ namespace hb::client
 		// HB-0723: the byte is gm_mode_none / gm_mode_gm / gm_mode_bot (a bot draws the bot_tag)
 		std::uint8_t gm_mode = hb::shared::net::gm_mode_none;
 		bool dead = false;          // an entity that took its killing blow (playing the dying animation)
+		// drawn here only, never known to the server (model_bench's dummies): no pick, target, interaction,
+		// occupancy or name list ever takes it, so no request can carry its id
+		bool client_only = false;
 		double fade_elapsed = -1.0;   // corpse fade clock: < 0 = not fading; counts up once retired (entity_vanished)
 		// The last streamed entity_hp (-1 = never sent); recorded for the journal, not drawn (1999 drew no bar).
 		int hp = -1;
@@ -4668,6 +4671,39 @@ namespace hb::client
 		                                     std::string& error);
 		// press_bench live_path "old": corpses press with every death frame's shape, built by the brute force
 		bool m_press_legacy = false;
+		// MODEL BENCH (wave 9): client-side dummy players around the local one, never sent to or heard of by the
+		// server, each posed differently (sex, colours, facing, a stance, a walk or run back and forth, an attack or
+		// a cast) so no two share a model cell. Their ids sit far above any the server hands out.
+		enum class bench_role : std::uint8_t
+		{
+			stand_peace,
+			stand_combat,
+			walk,
+			run,
+			attack,
+			cast,
+			count,
+		};
+		struct bench_body
+		{
+			std::uint32_t id = 0;
+			std::int16_t home_x = 0;
+			std::int16_t home_y = 0;
+			bench_role role = bench_role::stand_peace;
+			bool away = false; // a walker or runner is on (or heading to) its second tile
+		};
+		// far above every id range the server hands out (server/: players count up from 1, creature ucids from
+		// creature_ucid_base 0x20000000 in npc.h, ground items from 0x30000000 and map objects / fields from
+		// 0x40000000 in world_runtime.h and map_service.h); a dummy is client_only besides, so its id never leaves
+		static constexpr std::uint32_t bench_body_id_base = 0xFFFF0000u;
+		static constexpr int max_bench_bodies = 256;
+		[[nodiscard]] bool agent_bench_spawn(int count, std::string& reply_json);
+		void agent_bench_clear();
+		// a tile a dummy may stand on: on the map, passable and free of any real body
+		[[nodiscard]] bool bench_tile_free(int tile_x, int tile_y) const;
+		// per update: keeps every bench body in its role (a slide when the last ended, an attack or cast again)
+		void drive_bench_bodies();
+		std::vector<bench_body> m_bench_bodies;
 		// hb_get_state's path: the Debug tab's picks and the last requests.
 		[[nodiscard]] std::string agent_path_json() const;
 		std::vector<hb::shared::net::message> m_agent_injected; // drained by poll_network, after the socket's own

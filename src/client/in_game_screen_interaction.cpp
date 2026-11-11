@@ -49,7 +49,7 @@ namespace hb::client
 
 	bool in_game_screen::attackable_target(const remote_entity& remote) const
 	{
-		if (remote.sim == nullptr || remote.dead)
+		if (remote.sim == nullptr || remote.dead || remote.client_only)
 		{
 			return false; // a corpse is identifiable (read who died) but never a target; the server refuses too
 		}
@@ -283,7 +283,7 @@ namespace hb::client
 		for (const auto& entry : m_remote_entities)
 		{
 			const remote_entity& remote = entry.second;
-			if (remote.sim == nullptr)
+			if (remote.sim == nullptr || remote.client_only)
 			{
 				continue;
 			}
@@ -340,7 +340,8 @@ namespace hb::client
 		}
 		for (const auto& [id, remote] : m_remote_entities)
 		{
-			if (remote.sim != nullptr && remote.sim->tile_x() == tile.x && remote.sim->tile_y() == tile.y)
+			if (remote.sim != nullptr && !remote.client_only && remote.sim->tile_x() == tile.x &&
+			    remote.sim->tile_y() == tile.y)
 			{
 				hit = pick_of(id, remote);
 				self.hides_pick = false;
@@ -1562,7 +1563,7 @@ namespace hb::client
 
 	bool in_game_screen::npc_interactable(const remote_entity& remote) const
 	{
-		if (!remote.is_creature || remote.dead || remote.creature_id == 0)
+		if (!remote.is_creature || remote.dead || remote.creature_id == 0 || remote.client_only)
 		{
 			return false;
 		}

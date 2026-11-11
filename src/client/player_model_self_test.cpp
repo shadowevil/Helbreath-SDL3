@@ -12,6 +12,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -37,18 +38,20 @@ namespace hb::client
 		constexpr std::size_t expected_body_triangle_count = 8000;
 		constexpr std::size_t expected_direction_count = 8; // the 1999 game's eight facings
 		constexpr std::size_t expected_rgb_channels = 3;    // skin_base_color: red, green, blue
-		constexpr auto expected_clips = std::to_array<std::pair<std::string_view, float>>({
-			{"stand_peace", 6.0f},
-			{"stand_combat", 2.5333f},
-			{"walking_peace", 1.4667f},
-			{"walking_combat", 1.1f},
-			{"running", 2.5667f}, // the slower jog (running2.fbx), both sexes
-			{"attack_melee", 1.5f},
-			{"attack_bow", 2.1f},
-			{"attack_bowing_peace", 2.7333f},
-			{"spell_cast_windup", 3.2667f},
-			{"being_hit", 1.2333f},
-			{"dying", 4.6667f},
+		// the clips every export carries; their lengths are the source animations' own (a re-export may change one), so
+		// the check is that each has a length and both sexes agree on it, not a number written here
+		constexpr auto expected_clips = std::to_array<std::string_view>({
+			"stand_peace",
+			"stand_combat",
+			"walking_peace",
+			"walking_combat",
+			"running",
+			"attack_melee",
+			"attack_bow",
+			"attack_bowing_peace",
+			"spell_cast_windup",
+			"being_hit",
+			"dying",
 		});
 		constexpr auto sexes = std::to_array<std::string_view>({"male", "female"});
 		constexpr float duration_tolerance_seconds = 0.001f;
@@ -184,6 +187,8 @@ namespace hb::client
 		expect(config.is_object(), std::format("player model: {} parses", player_models_entry));
 
 		std::vector<std::string> loaded;
+		// the first loaded sex's clip lengths, which the other must match (the same animations retargeted)
+		std::vector<std::pair<std::string_view, float>> first_durations;
 		for (const std::string_view sex : sexes)
 		{
 			const nlohmann::json side = config.is_object() ? config.value(std::string(sex), nlohmann::json::object())
@@ -222,12 +227,23 @@ namespace hb::client
 			                   body_triangles));
 			expect(model->clips().size() == expected_clips.size(),
 			       std::format("player model {}: {} clips (got {})", sex, expected_clips.size(), model->clips().size()));
-			for (const auto& [name, duration] : expected_clips)
+			const bool first_sex = first_durations.empty();
+			for (const std::string_view name : expected_clips)
 			{
 				const player_model::clip* clip = model->find_clip(name);
-				expect(clip != nullptr && std::abs(clip->duration_seconds - duration) <= duration_tolerance_seconds,
-				       std::format("player model {}: clip {} lasts {} s (got {})", sex, name, duration,
-				                   clip != nullptr ? clip->duration_seconds : -1.0f));
+				const float duration = clip != nullptr ? clip->duration_seconds : 0.0f;
+				expect(duration > 0.0f, std::format("player model {}: clip {} is there and lasts over 0 s (got {})", sex,
+				                                    name, duration));
+				if (first_sex)
+				{
+					first_durations.emplace_back(name, duration);
+					continue;
+				}
+				const auto other = std::ranges::find(first_durations, name, &std::pair<std::string_view, float>::first);
+				expect(other != first_durations.end() &&
+				           std::abs(other->second - duration) <= duration_tolerance_seconds,
+				       std::format("player model {}: clip {} lasts as long as in the first model ({} s, got {})", sex, name,
+				                   other != first_durations.end() ? other->second : 0.0f, duration));
 			}
 			// named first: items() over value()'s temporary would iterate a destroyed object (the wave 6 crash)
 			const nlohmann::json clip_map = side.value("clips", nlohmann::json::object());

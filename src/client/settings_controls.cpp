@@ -178,8 +178,8 @@ namespace hb::client
 			return {};
 		}
 		const slot& found = m_slots[index];
-		return bound_setting{found.def, found.tog.get(), found.drop.get(), found.sld.get(), found.seg.get(),
-		                     found.btn.get()};
+		return bound_setting{found.def,       found.tog.get(), found.drop.get(), found.sld.get(),
+		                     found.seg.get(), found.btn.get(), found.pinned.get()};
 	}
 
 	void settings_control_bank::disable(settings_catalog::setting_id which)
@@ -214,9 +214,17 @@ namespace hb::client
 			disable(settings_catalog::setting_id::grass_displacement);
 			disable(settings_catalog::setting_id::grass_quality);
 		}
-		// the 3D player models need the model path (Vulkan); without it every body is a sprite whatever the row says
+		// the 3D player models need the model path (Vulkan); without it every body is a sprite, so the row shows
+		// Sprites (a saved "model" is kept for a machine that can run it)
 		if (!target.models_available())
 		{
+			constexpr auto shown = settings_catalog::setting_value::from_index(static_cast<int>(player_model_style::sprite));
+			slot& models = m_slots[static_cast<std::size_t>(settings_catalog::setting_id::player_models)];
+			*models.pinned = shown;
+			if (models.drop != nullptr)
+			{
+				models.drop->set_selected(shown.as_index());
+			}
 			disable(settings_catalog::setting_id::player_models);
 		}
 	}
@@ -323,7 +331,8 @@ namespace hb::client
 		{
 			return;
 		}
-		const settings_catalog::setting_value current = row.def->read(values);
+		const settings_catalog::setting_value current =
+			row.pinned != nullptr && !row.pinned->empty() ? *row.pinned : row.def->read(values);
 		if (current.empty())
 		{
 			return; // nothing to show for it - leave the control where it is

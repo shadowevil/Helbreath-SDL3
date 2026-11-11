@@ -16,7 +16,9 @@
 - Pose sampled at 240 Hz and each body placed at its sub-pixel world position in every pass (composite, depth stamp, player mask, footprint); with the output composite off, cells draw at whole px alongside the sprite hair and gear.
 - Underwear and body skin tinted from the character's appearance: body tint = `skin_base_color` x skin row / 255; garments recoloured by the underwear colour; `body_under_<slot>` hidden while that slot is worn; cloth depth bias 1.5 cm.
 - Sprite hair over a 3D body anchored per draw to the skull cap's highest projected point, fractional in the composite; a `hair` material seam (tinted by hair colour, replaces the sprite hair) and hair colour in the pose key for the coming 3D hair meshes.
-- Graphics setting "Player models" (Quality section, both settings surfaces; `client.json` graphics.player_models: sprite | model, default sprite; lang keys `settings.row_player_models`, `settings.hint_player_models`, `settings.opt_player_models_sprite`, `settings.opt_player_models_model`) switches bodies live via a per-frame sync in `helbreath_game::render`; greyed where `renderer::models_available()` is false.
+- Graphics setting "Player models" (Quality section, both settings surfaces; `client.json` graphics.player_models: sprite | model, default sprite; lang keys `settings.row_player_models`, `settings.hint_player_models`, `settings.opt_player_models_sprite`, `settings.opt_player_models_model`) switches bodies live via a per-frame sync in `helbreath_game::render`; greyed and shown as Sprites where `renderer::models_available()` is false, keeping the saved choice.
+- The run uses the original Mixamo `running` clip (the `running2` jog was tried and reverted as stiff), stride re-measured (male 2.114 m, female 2.175 m per loop, one gait cycle); the self-test checks clip presence and cross-sex agreement instead of fixed durations.
+- DEF_CLAUDE_TESTING bridge command `model_bench {count, mode, seconds}`: client-only dummy players (`remote_entity::client_only`, skipped by every pick, target, interact, occupancy and name path) of mixed looks and actions on free in-bounds tiles; reports frame/pre-pass/atlas/composite ms (nearest-rank percentiles), atlas use and modelled/fallback counts; overrides the Player models sync for the run only and fails cleanly if the world is left.
 - DEF_CLAUDE_TESTING bridge commands `set_player_models {on}` (live toggle, default off; reports atlas pages/cell size/texels per pixel, composite draws and per-body hair numbers) and `model_atlas {path}` (showcase rendered into its own target and saved as PNG).
 
 **Changed**
@@ -27,7 +29,8 @@
 
 **Added**
 
-- `src/tools/scripts/blender/export_player_glb.py` (Blender 5.2 headless): Mixamo FBX -> glb per sex with unit fix, ~8k-tri decimate, <= 4 influences, root travel stripped, dying hips pinned, Tripo underwear shrinkwrapped and weight-transferred, body split by covered faces, `CLIP_FILE_OVERRIDES` (`running` <- `running2.fbx` jog) and per-sex reports and previews.
+- `src/tools/scripts/blender/export_player_glb.py` (Blender 5.2 headless): Mixamo FBX -> glb per sex with unit fix, ~8k-tri decimate, <= 4 influences, root travel stripped, dying hips pinned, Tripo underwear shrinkwrapped and weight-transferred, body split by covered faces, `CLIP_FILE_OVERRIDES` (empty after the jog revert), `--target-tris` / `--out-dir` for measurement exports, and per-sex reports and previews.
+- Wave 9 baseline `.claude/metrics/player_models/baseline_2026-11-10.{md,json}`: Debug and Release, 1/10/50 bodies, 8k/4k/2k bodies - triangle count is not the cost; the per-body CPU pose pre-pass is (Debug ~0.3 ms/body).
 - `.claude/design/plans/player_3d_models.md`: decisions (camera, clips, underwear, transitions, poke-through, hair as 3D meshes with runtime sway, window-resolution compositing, lighting wave 7b) and waves 1-9.
 - cgltf added to `gen_third_party_notices.py`, the THIRD-PARTY-NOTICES files and `external/readme.md`.
 

@@ -36,9 +36,10 @@ CLIP_STEMS = [
 	"stand_peace", "stand_combat", "walking_peace", "walking_combat", "running",
 	"attack_melee", "attack_bow", "attack_bowing_peace", "spell_cast_windup", "being_hit", "dying",
 ]
-# Clip -> replacement FBX stem, used for a sex only when that file exists (user 2026-11-10: running2 is a jog that
-# matches the in-game move speed). The clip keeps its own name in the .glb.
-CLIP_FILE_OVERRIDES = {"running": "running2"}
+# Clip -> replacement FBX stem, used for a sex only when that file exists; the clip keeps its own name in the .glb.
+# Empty: the running2 jog was tried and reverted (user 2026-11-10: "it feels... stiff"); distance-based timing now
+# plays the original run at its stride speed.
+CLIP_FILE_OVERRIDES = {}
 # Locomotion: the game moves the entity, so these always lose horizontal travel.
 LOCOMOTION_STEMS = {"walking_peace", "walking_combat", "running"}
 # Coordinator ruling 2026-11-10: the corpse stays on its tile, so these hold the hips' horizontal start
@@ -157,6 +158,9 @@ def parse_args():
 	parser = argparse.ArgumentParser(prog="export_player_glb")
 	parser.add_argument("--sex", required=True, choices=["male", "female"])
 	parser.add_argument("--compare-body", default=None)
+	# Wave 9 measurement exports (e.g. 4000 / 2000 into working/player_renders/glb_4k); defaults keep the shipped build.
+	parser.add_argument("--target-tris", type=int, default=TARGET_TRIS)
+	parser.add_argument("--out-dir", default=OUT_DIR)
 	return parser.parse_args(argv)
 
 
@@ -1264,7 +1268,11 @@ def find_failures(report, file_check):
 
 
 def main():
+	global TARGET_TRIS, OUT_DIR, FITTED_DIR
 	args = parse_args()
+	TARGET_TRIS = args.target_tris
+	OUT_DIR = os.path.abspath(args.out_dir)
+	FITTED_DIR = os.path.join(OUT_DIR, "fitted")
 	os.makedirs(OUT_DIR, exist_ok=True)
 	os.makedirs(FITTED_DIR, exist_ok=True)
 	os.makedirs(SCRATCH_DIR, exist_ok=True)

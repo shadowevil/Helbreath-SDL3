@@ -73,7 +73,9 @@ with the sprite path kept as the fallback. No tickets for this effort (user, 202
 9. Measurement - Debug and Release, 1 / 10 / 50 players (`.claude/docs/performance_measurement.md`). Baseline at the
    current 8k-tri body first, then the same scenes with 4k and 2k exports (the export script's decimation target);
    pick the lowest count that still reads right (user, 2026-11-10: "measure performance to see if we need to reduce
-   verticies ... always best to get a baseline").
+   verticies ... always best to get a baseline"). DONE 2026-11-10 (`.claude/metrics/player_models/baseline_2026-11-10.md`):
+   triangles are not the cost (4k/2k = 8k within noise) - keep 8k; the cost is the per-body CPU pose pre-pass (Debug
+   ~0.3 ms/body, 50 bodies +16.5 ms; Release +1.4 ms) -> next optimisation targets pose sampling in Debug.
 
 Parallel: underwear meshes (male, female) from Tripo3D -> fit and skin to the body skeleton in Blender.
 

@@ -102,6 +102,7 @@ namespace hb::client
 			close_window,
 			model_atlas,
 			set_player_models,
+			model_bench,
 			unknown,
 		};
 		static constexpr auto command_names = std::to_array<std::pair<std::string_view, command>>({
@@ -147,6 +148,7 @@ namespace hb::client
 			{"close_window", command::close_window},
 			{"model_atlas", command::model_atlas},
 			{"set_player_models", command::set_player_models},
+			{"model_bench", command::model_bench},
 		});
 
 		// Agent key names -> the client key_code vocabulary (events.h); the same tokens client.json's hotkeys use.
@@ -235,6 +237,14 @@ namespace hb::client
 		static constexpr int max_would_block_spins = 100000;
 		// Enough backspaces to empty any client textbox; extras on a shorter field are harmless no-ops.
 		static constexpr int default_field_clear_backspaces = 64;
+
+		// model_bench's bounds (wave 9): a crowd past a full screen, and a window inside a test's patience
+		static constexpr int max_model_bench_count = 256;
+		static constexpr int min_model_bench_seconds = 1; // whole seconds
+		static constexpr int max_model_bench_seconds = 60;
+		static constexpr int default_model_bench_seconds = 10;
+		static constexpr std::string_view model_bench_mode_sprite = "sprite";
+		static constexpr std::string_view model_bench_mode_model = "model";
 
 		// wait_for bounds, so a runaway caller cannot turn the bridge into a leak or a hang.
 		static constexpr std::size_t max_pending_waits = 8;
@@ -491,6 +501,11 @@ namespace hb::client
 
 		// wait_for: true when registered (no reply owed yet); false when rejected (`error` says why).
 		bool register_wait(const json& request, const json& args, std::string& error);
+		// model_bench {count, mode: "sprite" | "model", seconds?}: true when started (answered by settle_bench when its
+		// window closes); false when refused (`error` says why).
+		bool start_model_bench(const json& request, const json& args, game& active_game, std::string& error);
+		// One pass per frame: the started bench's reply, once the game has it.
+		void settle_bench(game& active_game);
 		// Does this event satisfy an event condition (channel, type and every `match` key)?
 		[[nodiscard]] static bool event_satisfies(const wait_condition& condition, const journal_event& recorded,
 		                                          const json& data);
@@ -508,6 +523,7 @@ namespace hb::client
 		hb::shared::net::tcp_socket m_client;  // one client at a time (the MCP server bridge process)
 		std::string m_inbound;                 // accumulates bytes until a full '\n'-terminated line arrives
 		std::vector<pending_wait> m_pending_waits;
+		std::optional<json> m_pending_bench; // the running model_bench's request id, its reply owed
 		std::vector<journal_event> m_wait_events; // settle_waits scratch, so a held wait allocates nothing
 		bool m_frame_rendered = true; // this frame drew (false while minimized); poll's argument, kept for the commands
 	};

@@ -75,7 +75,8 @@ namespace hb::client
 		}
 		for (const auto& entry : m_remote_entities)
 		{
-			if (entry.second.sim != nullptr && entry.second.sim->tile_x() == tile_x && entry.second.sim->tile_y() == tile_y)
+			if (entry.second.sim != nullptr && !entry.second.client_only && entry.second.sim->tile_x() == tile_x &&
+			    entry.second.sim->tile_y() == tile_y)
 			{
 				return false; // a body, a corpse included
 			}

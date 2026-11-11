@@ -37,7 +37,11 @@
 #include <nlohmann/json.hpp>
 #endif
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <numeric>
 #include <format>
 #include <optional>
 #include <utility>
@@ -473,13 +477,22 @@ namespace hb::client
 		// the Graphics "Player models" choice, applied live (the bridge's set_player_models writes the same field)
 		if (m_model_entities.has_value() && m_screen_context.has_value())
 		{
-			const bool wanted = m_screen_context->graphics.player_models == player_model_style::model;
+			bool wanted = m_screen_context->graphics.player_models == player_model_style::model;
+#ifdef DEF_CLAUDE_TESTING
+			if (m_model_bench.running)
+			{
+				wanted = m_model_bench.models; // the bench's mode overrides the setting, which it never writes
+			}
+#endif
 			if (m_model_entities->models_enabled() != wanted)
 			{
 				m_model_entities->set_models_enabled(wanted);
 			}
 		}
 		m_screen_manager.render(target);
+#ifdef DEF_CLAUDE_TESTING
+		model_bench_frame(target);
+#endif
 
 		// the game cursor above interactive screens (the OS cursor is hidden; passive screens opt out)
 		const bool draw_cursor = m_screen_manager.cursor_visible() && m_screen_context.has_value();
@@ -726,6 +739,179 @@ namespace hb::client
 	std::vector<agent_widget> helbreath_game::agent_widgets()
 	{
 		return m_screen_manager.current_screen_widgets();
+	}
+
+	bool helbreath_game::agent_model_bench_start(int count, bool models, double seconds, std::string& error)
+	{
+		if (m_model_bench.running)
+		{
+			error = "a model_bench is already running";
+			return false;
+		}
+		if (!m_screen_context.has_value() || !m_model_entities.has_value())
+		{
+			error = "the game is not up yet";
+			return false;
+		}
+		agent_world_request spawn{};
+		spawn.command = agent_world_command::model_bench_spawn;
+		spawn.bench_count = count;
+		std::string spawned_json;
+		if (!m_screen_manager.current_screen_world(spawn, spawned_json, error))
+		{
+			return false; // not in the world
+		}
+		const nlohmann::json spawned = nlohmann::json::parse(spawned_json, nullptr, false);
+		const std::size_t placed = spawned.is_object() ? spawned.value("spawned", std::size_t{0}) : 0;
+		if (placed == 0)
+		{
+			error = "model_bench found no free tile around the player for a dummy";
+			return false;
+		}
+		m_model_bench = model_bench_run{};
+		m_model_bench_reply.reset();
+		m_model_bench.spawned = placed;
+		m_model_bench.running = true;
+		m_model_bench.models = models; // an override on the player-models sync; the setting is never written
+		m_model_bench.count = count;
+		m_model_bench.seconds = seconds;
+		const auto reserved = static_cast<std::size_t>(std::ceil(seconds * model_bench_reserved_fps));
+		for (std::vector<double>* series : {&m_model_bench.frame_ms, &m_model_bench.prepare_ms,
+		                                    &m_model_bench.atlas_render_ms, &m_model_bench.composite_ms})
+		{
+			series->reserve(reserved);
+		}
+		const auto now = std::chrono::steady_clock::now();
+		m_model_bench.measure_from = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+			                                   std::chrono::duration<double>(model_bench_warmup_seconds));
+		m_model_bench.measure_until = m_model_bench.measure_from +
+		                              std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+			                              std::chrono::duration<double>(seconds));
+		return true;
+	}
+
+	bool helbreath_game::agent_model_bench_result(std::string& reply_json)
+	{
+		if (!m_model_bench_reply.has_value())
+		{
+			return false;
+		}
+		reply_json = std::move(*m_model_bench_reply);
+		m_model_bench_reply.reset();
+		return true;
+	}
+
+	void helbreath_game::model_bench_frame(const renderer& target)
+	{
+		if (!m_model_bench.running)
+		{
+			return;
+		}
+		const auto now = std::chrono::steady_clock::now();
+		model_bench_run& bench = m_model_bench;
+		// a map change or a logout drops the dummies with the world's entities: the run ends there, as a failure
+		agent_world_request status{};
+		status.command = agent_world_command::model_bench_status;
+		std::string status_json;
+		std::string status_error;
+		const bool in_world = m_screen_manager.current_screen_world(status, status_json, status_error);
+		const nlohmann::json alive = nlohmann::json::parse(status_json, nullptr, false);
+		if (!in_world || !alive.is_object() || alive.value("alive", std::size_t{0}) == 0)
+		{
+			finish_model_bench("model_bench ended early: the world was left (a map change or a logout)");
+			return;
+		}
+		// a frame is the time from the last render to this one: the whole loop (update, draw, present)
+		if (bench.has_last_frame && bench.last_frame >= bench.measure_from)
+		{
+			bench.frame_ms.push_back(std::chrono::duration<double, std::milli>(now - bench.last_frame).count());
+			const player_model_renderer::frame_stats& stats = m_model_entities->last_stats();
+			const renderer::model_output_stats output = target.last_model_output_stats();
+			bench.prepare_ms.push_back(stats.prepare_ms);
+			bench.atlas_render_ms.push_back(stats.atlas_render_ms);
+			bench.composite_ms.push_back(bench.models ? output.composite_ms : 0.0);
+			bench.bodies_total += stats.bodies;
+			bench.modelled_total += stats.modelled;
+			bench.fallbacks_total += stats.sprite_fallbacks;
+			// sprite bodies use no atlas: its stats stay zero rather than show a page left from an earlier run
+			if (bench.models)
+			{
+				bench.pages_max = std::max(bench.pages_max, output.pages);
+				bench.cells_max = std::max(bench.cells_max, stats.cells);
+				bench.cells_per_page = output.cells_per_page;
+				bench.cell_side = output.cell_side;
+			}
+		}
+		bench.last_frame = now;
+		bench.has_last_frame = true;
+		if (now >= bench.measure_until)
+		{
+			finish_model_bench({});
+		}
+	}
+
+	void helbreath_game::finish_model_bench(std::string_view failure)
+	{
+		model_bench_run& bench = m_model_bench;
+		bench.running = false; // the next frame's sync puts the bodies back as the setting says
+		agent_world_request clear{};
+		clear.command = agent_world_command::model_bench_clear;
+		std::string ignored_reply;
+		std::string ignored_error;
+		static_cast<void>(m_screen_manager.current_screen_world(clear, ignored_reply, ignored_error)); // a left world took them already
+		if (!failure.empty())
+		{
+			m_model_bench_reply = nlohmann::json{{"error", failure}, {"frames", bench.frame_ms.size()}}.dump();
+			return;
+		}
+		// mean and nearest-rank percentiles of one series
+		const auto summary = [](std::vector<double> values)
+		{
+			nlohmann::json out = nlohmann::json::object();
+			if (values.empty())
+			{
+				return out;
+			}
+			std::ranges::sort(values);
+			// the nearest rank: the ceil(share x n)-th smallest, one-based
+			const auto rank = [&values](double share)
+			{
+				const double ordinal = std::ceil(share * static_cast<double>(values.size()));
+				const std::size_t index = ordinal < 1.0 ? 0 : static_cast<std::size_t>(ordinal) - 1;
+				return values[std::min(index, values.size() - 1)];
+			};
+			constexpr double median = 0.5;
+			constexpr double p95 = 0.95;
+			constexpr double p99 = 0.99;
+			out["mean"] = std::accumulate(values.begin(), values.end(), 0.0) / static_cast<double>(values.size());
+			out["p50"] = rank(median);
+			out["p95"] = rank(p95);
+			out["p99"] = rank(p99);
+			out["max"] = values.back();
+			return out;
+		};
+		const double frames = static_cast<double>(std::max<std::size_t>(bench.frame_ms.size(), 1));
+		nlohmann::json reply;
+		reply["mode"] = bench.models ? "model" : "sprite";
+		reply["count"] = bench.count;
+		reply["spawned"] = bench.spawned;
+		reply["seconds"] = bench.seconds;
+		reply["warmup_seconds"] = model_bench_warmup_seconds;
+		reply["frames"] = bench.frame_ms.size();
+		reply["frame_ms"] = summary(bench.frame_ms);
+		reply["prepass_ms"] = summary(bench.prepare_ms);
+		reply["atlas_render_ms"] = summary(bench.atlas_render_ms);
+		reply["composite_ms"] = summary(bench.composite_ms);
+		reply["atlas"] = {{"pages_max", bench.pages_max}, {"cells_max", bench.cells_max},
+		                  {"cells_per_page", bench.cells_per_page}, {"cell_side", bench.cell_side}};
+		reply["bodies_per_frame"] = {{"offered", static_cast<double>(bench.bodies_total) / frames},
+		                             {"modelled", static_cast<double>(bench.modelled_total) / frames},
+		                             {"sprite_fallbacks", static_cast<double>(bench.fallbacks_total) / frames}};
+		// the setting the bodies return to (the bench never wrote it)
+		const bool setting_models = m_screen_context.has_value() &&
+		                            m_screen_context->graphics.player_models == player_model_style::model;
+		reply["setting_mode"] = setting_models ? "model" : "sprite";
+		m_model_bench_reply = reply.dump();
 	}
 
 	void helbreath_game::agent_frame_presented()

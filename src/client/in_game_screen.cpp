@@ -500,6 +500,9 @@ namespace hb::client
 		m_camera.end_slide();
 		m_spell_cooldowns.clear(); // the server's cooldowns live on the session: a fresh entry starts with none
 		m_remote_entities.clear();
+#ifdef DEF_CLAUDE_TESTING
+		m_bench_bodies.clear(); // model_bench's dummies went with them
+#endif
 		m_player_ability_aura = 0; // HB-0869: the server resends the own aura with the new map
 		m_player_ability_aura_since = {};
 		m_pets.clear(); // re-sent with their owners on the new map
@@ -606,6 +609,9 @@ namespace hb::client
 		m_teleport_smoke.set_hovered_tile(false, 0, 0);
 		m_teleport_smoke.invalidate();
 		m_remote_entities.clear();
+#ifdef DEF_CLAUDE_TESTING
+		m_bench_bodies.clear(); // model_bench's dummies went with them
+#endif
 		m_player_ability_aura = 0; // HB-0869: as the map-entry reset above
 		m_player_ability_aura_since = {};
 		m_pets.clear();
@@ -2253,6 +2259,9 @@ namespace hb::client
 		{
 			return entry.second.fade_elapsed >= corpse_fade_seconds;
 		});
+#ifdef DEF_CLAUDE_TESTING
+		drive_bench_bodies(); // model_bench's dummies (none outside a bench)
+#endif
 
 		// Fire a queued attack once settled, in reach and not mid-swing.
 		if (m_pending_attack_id != 0)
@@ -4017,7 +4026,7 @@ namespace hb::client
 		std::vector<chat_value_candidate> out;
 		for (const auto& [object_id, entity] : m_remote_entities)
 		{
-			if (!entity.is_creature && !entity.display_name.empty())
+			if (!entity.is_creature && !entity.client_only && !entity.display_name.empty())
 			{
 				out.push_back(chat_value_candidate{entity.display_name, entity.display_name});
 			}

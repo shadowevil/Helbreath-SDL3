@@ -33,6 +33,9 @@ namespace hb::client
 		slider* sld = nullptr;
 		segmented_control* seg = nullptr;
 		kit_button* btn = nullptr; // an action row's button
+		// what a row the machine cannot honour SHOWS instead of its saved value (nullptr or empty: the saved value);
+		// the saved value is untouched, since a disabled control never writes
+		const settings_catalog::setting_value* pinned = nullptr;
 
 		[[nodiscard]] bool has_control() const
 		{
@@ -109,6 +112,8 @@ namespace hb::client
 			std::unique_ptr<slider> sld;
 			std::unique_ptr<segmented_control> seg;
 			std::unique_ptr<kit_button> btn;
+			// bound_setting::pinned points into it: on the heap, so the pointer outlives a move of the bank
+			std::unique_ptr<settings_catalog::setting_value> pinned = std::make_unique<settings_catalog::setting_value>();
 		};
 
 		// gathers one category's rows from the built slots (build() runs it once per category)

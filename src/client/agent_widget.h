@@ -239,6 +239,9 @@ namespace hb::client
 		press_bench,         // time the grass press field builds of every creature's death pose, or pick the live path (HB-0748)
 		set_staff_tags,      // show or hide the GM / bot tags over characters and in the chat log (HB-0871)
 		close_window,        // close one open window by registry name (the minimap included), or every closable one (HB-0718)
+		model_bench_spawn,   // model_bench's client-side dummy players around the local one (wave 9)
+		model_bench_clear,   // ...and their removal
+		model_bench_status,  // how many of them are still in the world (a map change or a logout drops them)
 	};
 
 	// press_bench's live_path words (HB-0748) - a wire contract with the MCP bridge: the pre-HB-0748 press, or the shipped.
@@ -300,6 +303,8 @@ namespace hb::client
 		std::optional<int> press_display_id;
 		int press_repeats = 0;
 		std::string press_live_path;
+		// model_bench_spawn: how many dummy players
+		int bench_count = 0;
 	};
 
 	// Marks a widget NOT visible when its centre (where a click would land) is outside the viewport that clips it.

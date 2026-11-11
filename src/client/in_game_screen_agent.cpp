@@ -1,6 +1,7 @@
 #include "in_game_screen.h"
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+#include "appearance_colors.h" // model_bench's dummy colours
 #include "content_cache.h"
 #include "grass_bake.h" // press_bench (HB-0748)
 #include "grass_look_dialog.h" // gated internally by DEF_CLAUDE_TESTING
@@ -1170,6 +1171,15 @@ namespace hb::client
 			reply_json = nlohmann::json{{"closed", closed}}.dump();
 			return true;
 		}
+		case agent_world_command::model_bench_spawn:
+			return agent_bench_spawn(request.bench_count, reply_json);
+		case agent_world_command::model_bench_clear:
+			agent_bench_clear();
+			reply_json = "{}";
+			return true;
+		case agent_world_command::model_bench_status:
+			reply_json = nlohmann::json{{"alive", m_bench_bodies.size()}}.dump();
+			return true;
 		case agent_world_command::set_staff_tags:
 			m_staff_tags_hidden = !request.staff_tags_visible;
 			m_chat.m_staff_tags_hidden = m_staff_tags_hidden;
@@ -1902,7 +1912,7 @@ namespace hb::client
 		}
 		for (const auto& entry : m_remote_entities)
 		{
-			if (entry.second.sim != nullptr && !entry.second.dead)
+			if (entry.second.sim != nullptr && !entry.second.dead && !entry.second.client_only)
 			{
 				fixture.occupants.push_back(game::tile_coord{entry.second.sim->tile_x(), entry.second.sim->tile_y()});
 			}
@@ -2286,6 +2296,135 @@ namespace hb::client
 		                            {"rows", std::move(rows)}}
 		                 .dump();
 		return true;
+	}
+
+	bool in_game_screen::agent_bench_spawn(int count, std::string& reply_json)
+	{
+		agent_bench_clear();
+		const int wanted = std::clamp(count, 0, max_bench_bodies);
+		// every colour the cache offers, stepped through so neighbours differ (none yet: the lowest-id fallback)
+		const std::vector<std::uint16_t> skins = appearance::ids_of(game::appearance_usage::skin);
+		const std::vector<std::uint16_t> underwear = appearance::ids_of(game::appearance_usage::underwear);
+		const std::vector<std::uint16_t> hair = appearance::ids_of(game::appearance_usage::hair);
+		const auto pick = [](const std::vector<std::uint16_t>& ids, std::size_t index) -> std::uint8_t
+		{
+			constexpr std::uint8_t first_colour_id = 1; // 0 is never a colour (appearance::is_valid)
+			return ids.empty() ? first_colour_id : static_cast<std::uint8_t>(ids[index % ids.size()]);
+		};
+		// a checkerboard spiral out from the player: every body on its own tile, its odd neighbour free for a step
+		constexpr int checker = 2;
+		constexpr int facing_stride = 3; // co-prime with the eight facings, so neighbours face apart
+		const std::int16_t centre_x = m_player.tile_x();
+		const std::int16_t centre_y = m_player.tile_y();
+		for (int ring = 1; static_cast<int>(m_bench_bodies.size()) < wanted && ring <= max_bench_bodies; ++ring)
+		{
+			for (int dy = -ring; dy <= ring && static_cast<int>(m_bench_bodies.size()) < wanted; ++dy)
+			{
+				for (int dx = -ring; dx <= ring && static_cast<int>(m_bench_bodies.size()) < wanted; ++dx)
+				{
+					const int tile_x = centre_x + dx;
+					const int tile_y = centre_y + dy;
+					// a ring tile, on the board's colour, that is on the map, passable and no real body's
+					if (std::max(std::abs(dx), std::abs(dy)) != ring || (dx + dy) % checker != 0 ||
+					    !bench_tile_free(tile_x, tile_y))
+					{
+						continue;
+					}
+					const std::size_t index = m_bench_bodies.size();
+					bench_body body{};
+					body.id = bench_body_id_base + static_cast<std::uint32_t>(index);
+					body.home_x = static_cast<std::int16_t>(tile_x);
+					body.home_y = static_cast<std::int16_t>(tile_y);
+					body.role = static_cast<bench_role>(index % static_cast<std::size_t>(bench_role::count));
+					// a walker or runner needs its east tile too; without it the body stands
+					const bool mover = body.role == bench_role::walk || body.role == bench_role::run;
+					if (mover && !bench_tile_free(tile_x + 1, tile_y))
+					{
+						body.role = bench_role::stand_peace;
+					}
+					auto player = std::make_unique<game::player>();
+					game::appearance& look = player->look();
+					look.sex = static_cast<std::uint8_t>(index % game::appearance_sex_count);
+					look.skin = pick(skins, index);
+					look.underwear_color = pick(underwear, index / game::appearance_sex_count);
+					look.hair_color = pick(hair, index / checker);
+					const std::size_t hair_styles = std::max<std::size_t>(1, game::animations().hair_style_count);
+					look.hair_style = static_cast<std::uint8_t>(index % hair_styles);
+					player->set_attack_swing_seconds(m_attack_swing_seconds);
+					player->set_id(body.id);
+					player->set_tile(body.home_x, body.home_y);
+					player->set_direction(static_cast<std::uint8_t>((index * facing_stride) % game::direction_count));
+					player->start_action(body.role == bench_role::stand_combat ? game::entity_action::stand_combat
+					                                                           : game::entity_action::stand_peace);
+					remote_entity& remote = m_remote_entities[body.id];
+					remote = remote_entity{};
+					remote.client_only = true;
+					remote.sim = std::move(player);
+					m_bench_bodies.push_back(body);
+				}
+			}
+		}
+		reply_json = nlohmann::json{{"spawned", m_bench_bodies.size()}, {"first_id", bench_body_id_base}}.dump();
+		return true;
+	}
+
+	bool in_game_screen::bench_tile_free(int tile_x, int tile_y) const
+	{
+		return m_map.in_bounds(tile_x, tile_y) && m_map.is_passable(tile_x, tile_y) &&
+		       !tile_entity_occupied(tile_x, tile_y);
+	}
+
+	void in_game_screen::agent_bench_clear()
+	{
+		for (const bench_body& body : m_bench_bodies)
+		{
+			m_remote_entities.erase(body.id);
+		}
+		m_bench_bodies.clear();
+	}
+
+	void in_game_screen::drive_bench_bodies()
+	{
+		for (bench_body& body : m_bench_bodies)
+		{
+			const auto found = m_remote_entities.find(body.id);
+			if (found == m_remote_entities.end() || found->second.sim == nullptr)
+			{
+				continue;
+			}
+			game::entity& sim = *found->second.sim;
+			switch (body.role)
+			{
+			case bench_role::walk:
+			case bench_role::run:
+				// back and forth between home and the tile east of it, a new step the moment the last one lands
+				if (!sim.is_sliding())
+				{
+					body.away = !body.away;
+					const std::int16_t to_x = body.away ? static_cast<std::int16_t>(body.home_x + 1) : body.home_x;
+					sim.slide_to(to_x, body.home_y, body.away ? game::direction::east : game::direction::west,
+					             body.role == bench_role::run);
+				}
+				break;
+			case bench_role::attack:
+			case bench_role::cast:
+			{
+				const auto wanted = static_cast<std::uint8_t>(body.role == bench_role::attack
+				                                                  ? game::entity_action::attack_combat
+				                                                  : game::entity_action::spell_charge);
+				if (sim.action() != wanted || sim.action_finished())
+				{
+					static_cast<void>(sim.start_action(wanted));
+				}
+				break;
+			}
+			case bench_role::stand_peace:
+			case bench_role::stand_combat:
+			case bench_role::count:
+			default:
+				break; // a stance holds by itself
+			}
+		}
 	}
 #endif
 } // namespace hb::client

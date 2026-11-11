@@ -154,6 +154,24 @@ namespace hb::client
 			return false;
 		}
 
+		// agent_bridge model_bench (wave 9): `count` client-side dummy players around the local one, bodies drawn as
+		// sprites or models, timed over `seconds` of frames after a warm-up; false (with `error`) when it cannot start.
+		// The reply is collected by agent_model_bench_result once the window closes.
+		[[nodiscard]] virtual bool agent_model_bench_start(int count, bool models, double seconds, std::string& error)
+		{
+			static_cast<void>(count);
+			static_cast<void>(models);
+			static_cast<void>(seconds);
+			error = "no game";
+			return false;
+		}
+		// True once, with the finished bench's reply (a JSON object); false while one runs or none has finished.
+		[[nodiscard]] virtual bool agent_model_bench_result(std::string& reply_json)
+		{
+			static_cast<void>(reply_json);
+			return false;
+		}
+
 		// agent_bridge markers: called by the application after every present, so the first present of a new screen
 		// can be journalled (ui.screen / first_frame_presented)
 		virtual void agent_frame_presented() {}

@@ -665,6 +665,7 @@ namespace hb::client
 			float texels_per_pixel = 1.0f;
 			std::size_t composited_draws = 0;
 			std::size_t capture_scopes = 0;
+			double composite_ms = 0.0; // the last world layer's output composite, CPU (steady clock)
 		};
 		[[nodiscard]] virtual model_output_stats last_model_output_stats() const = 0;
 		// HB-0884's press map overlay: ask the next draw_grass to copy the map back, and the newest copy that has arrived

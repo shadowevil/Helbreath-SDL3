@@ -971,7 +971,14 @@ namespace hb::client
 			const float down = world_rect.h / static_cast<float>(m_world_view_h);
 			m_model_output_scale = std::max(across, down);
 			// the 3D bodies and the sprite layers over them, at the output resolution, under the blades and late layer
+#ifdef DEF_CLAUDE_TESTING
+			const auto composite_started = std::chrono::steady_clock::now();
+#endif
 			composite_output_draws(world_rect, offset_x, offset_y);
+#ifdef DEF_CLAUDE_TESTING
+			m_model_stats.composite_ms =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - composite_started).count();
+#endif
 		}
 		m_output_draws.clear();
 		m_output_scopes.clear();

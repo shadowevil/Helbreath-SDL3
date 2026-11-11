@@ -237,6 +237,20 @@ namespace hb::client
 
 	void player_model_renderer::prepare_frame(std::span<const prepared_body> bodies, bool output_composite)
 	{
+#ifdef DEF_CLAUDE_TESTING
+		// the whole pre-pass's CPU time, written however it returns
+		struct prepare_clock
+		{
+			frame_stats& stats;
+			std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+			~prepare_clock()
+			{
+				stats.prepare_ms =
+					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+			}
+		};
+		const prepare_clock clock{m_stats};
+#endif
 		m_output_composite = output_composite;
 		m_bodies.clear();
 		m_pose_keys.clear();
@@ -326,7 +340,15 @@ namespace hb::client
 		const std::span<const std::optional<model_head_top>> heads = m_library.head_tops();
 		m_head_tops.assign(heads.begin(), heads.end());
 		m_cells.resize(m_draws.size());
+#ifdef DEF_CLAUDE_TESTING
+		const auto render_started = std::chrono::steady_clock::now();
+#endif
 		m_drawn_cells = m_target.render_model_cells(m_draws, m_cells);
+#ifdef DEF_CLAUDE_TESTING
+		m_stats.atlas_render_ms =
+			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - render_started).count();
+		m_stats.cells = m_drawn_cells;
+#endif
 #ifdef DEF_CLAUDE_TESTING
 		m_stats.poses = std::min(m_pose_keys.size(), m_drawn_cells / cells_per_pose);
 		for (const auto& entry : m_bodies)

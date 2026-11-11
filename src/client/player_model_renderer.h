@@ -94,13 +94,18 @@ namespace hb::client
 		void configure_entity(hb::shared::game::entity& subject) override { m_sprites.configure_entity(subject); }
 
 #ifdef DEF_CLAUDE_TESTING
-		// The last prepare_frame: bodies offered, distinct poses, bodies with a cell, and bodies left to the sprites.
+		// The last prepare_frame: bodies offered, distinct poses, bodies with a cell, and bodies left to the sprites;
+		// the atlas cells drawn; and its CPU time (steady clock, ms): the whole pre-pass, and the atlas render's
+		// share of it (the GPU submit included, the GPU's own work not)
 		struct frame_stats
 		{
 			std::size_t bodies = 0;
 			std::size_t poses = 0;
 			std::size_t modelled = 0;
 			std::size_t sprite_fallbacks = 0;
+			std::size_t cells = 0;
+			double prepare_ms = 0.0;
+			double atlas_render_ms = 0.0;
 		};
 		[[nodiscard]] const frame_stats& last_stats() const { return m_stats; }
 		// The sprite hair's placement over each 3D body this frame (world px, y down from the feet): the model's

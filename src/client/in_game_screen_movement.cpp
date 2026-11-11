@@ -154,9 +154,9 @@ namespace hb::client
 		// Any other live entity on the tile, the occupancy the server's move validation uses.
 		for (const auto& entry : m_remote_entities)
 		{
-			if (entry.second.sim == nullptr || entry.second.dead)
+			if (entry.second.sim == nullptr || entry.second.dead || entry.second.client_only)
 			{
-				continue; // a corpse does not block the tile, matching the server (1999 behavior)
+				continue; // a corpse does not block the tile, matching the server (1999 behavior); nor a dummy
 			}
 			const game::entity& other = *entry.second.sim;
 			if (other.tile_x() == tile_x && other.tile_y() == tile_y)
@@ -289,9 +289,9 @@ namespace hb::client
 		occupied.reserve(m_remote_entities.size());
 		for (const auto& entry : m_remote_entities)
 		{
-			if (entry.second.sim == nullptr || entry.second.dead)
+			if (entry.second.sim == nullptr || entry.second.dead || entry.second.client_only)
 			{
-				continue;
+				continue; // the server's occupants only: a dummy is nowhere on its map
 			}
 			occupied.insert(pack_tile(entry.second.sim->tile_x(), entry.second.sim->tile_y()));
 		}

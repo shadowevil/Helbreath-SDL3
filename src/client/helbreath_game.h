@@ -81,6 +81,8 @@ namespace hb::client
 		                                     std::string& reply_json, std::string& error) override;
 		[[nodiscard]] bool agent_set_player_models(bool on, const renderer& target, std::string& reply_json,
 		                                           std::string& error) override;
+		[[nodiscard]] bool agent_model_bench_start(int count, bool models, double seconds, std::string& error) override;
+		[[nodiscard]] bool agent_model_bench_result(std::string& reply_json) override;
 		input_modifiers agent_set_modifier_latch(std::optional<bool> shift, std::optional<bool> ctrl,
 		                                         std::optional<bool> alt) override;
 #endif
@@ -240,6 +242,42 @@ namespace hb::client
 		bool m_agent_god = false;
 		// set_god: stores the wish on any screen and reports whether it is queued on the link yet.
 		[[nodiscard]] bool agent_set_god(bool on, std::string& reply_json, std::string& error);
+
+		// MODEL BENCH (wave 9): one run at a time. The frames of the warm-up (the models' first load, the atlas's
+		// first pages) are not counted; every frame after it until the window closes is, then the dummies go and
+		// the player-models setting is put back as it was.
+		static constexpr double model_bench_warmup_seconds = 1.0;
+		// the sample vectors are reserved for this many frames a second, so a run never reallocates mid-window
+		static constexpr double model_bench_reserved_fps = 1000.0;
+		struct model_bench_run
+		{
+			bool running = false;
+			bool models = false;
+			int count = 0;
+			double seconds = 0.0;
+			std::size_t spawned = 0;
+			std::chrono::steady_clock::time_point measure_from{};
+			std::chrono::steady_clock::time_point measure_until{};
+			std::chrono::steady_clock::time_point last_frame{};
+			bool has_last_frame = false;
+			std::vector<double> frame_ms;
+			std::vector<double> prepare_ms;
+			std::vector<double> atlas_render_ms;
+			std::vector<double> composite_ms;
+			std::size_t bodies_total = 0;
+			std::size_t modelled_total = 0;
+			std::size_t fallbacks_total = 0;
+			std::size_t pages_max = 0;
+			std::size_t cells_max = 0;
+			std::size_t cells_per_page = 0;
+			int cell_side = 0;
+		};
+		// per rendered frame: samples the frame while a bench runs and closes it when its window is over
+		void model_bench_frame(const renderer& target);
+		// the dummies removed and the reply built; a non-empty `failure` makes it an error reply (the world was left)
+		void finish_model_bench(std::string_view failure);
+		model_bench_run m_model_bench;
+		std::optional<std::string> m_model_bench_reply; // a finished bench's reply, until collected
 #endif
 	};
 

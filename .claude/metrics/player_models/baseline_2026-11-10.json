@@ -1,0 +1,1178 @@
+[
+	{
+		"atlas": {
+			"cell_side": 0,
+			"cells_max": 0,
+			"cells_per_page": 0,
+			"pages_max": 0
+		},
+		"atlas_render_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"bodies_per_frame": {
+			"modelled": 0.0,
+			"offered": 2.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"count": 1,
+		"frame_ms": {
+			"max": 16.6467,
+			"mean": 6.393998913043469,
+			"p50": 6.0067,
+			"p95": 9.0402,
+			"p99": 11.1556
+		},
+		"frames": 1564,
+		"mode": "sprite",
+		"prepass_ms": {
+			"max": 0.0531,
+			"mean": 0.002176662404092088,
+			"p50": 0.0019,
+			"p95": 0.0033,
+			"p99": 0.0042
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 1,
+		"warmup_seconds": 1.0,
+		"config": "debug_8k"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 4,
+			"cells_per_page": 36,
+			"pages_max": 1
+		},
+		"atlas_render_ms": {
+			"max": 0.4657,
+			"mean": 0.17957708006279405,
+			"p50": 0.1676,
+			"p95": 0.2706,
+			"p99": 0.3347
+		},
+		"bodies_per_frame": {
+			"modelled": 2.0,
+			"offered": 2.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.2881,
+			"mean": 0.031563029827315535,
+			"p50": 0.0285,
+			"p95": 0.0456,
+			"p99": 0.0931
+		},
+		"count": 1,
+		"frame_ms": {
+			"max": 13.9971,
+			"mean": 7.8509075353218245,
+			"p50": 7.5333,
+			"p95": 10.4706,
+			"p99": 11.9106
+		},
+		"frames": 1274,
+		"mode": "model",
+		"prepass_ms": {
+			"max": 3.5929,
+			"mean": 0.9088905808477254,
+			"p50": 0.8497,
+			"p95": 1.2868,
+			"p99": 1.5392
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 1,
+		"warmup_seconds": 1.0,
+		"config": "debug_8k"
+	},
+	{
+		"atlas": {
+			"cell_side": 0,
+			"cells_max": 0,
+			"cells_per_page": 0,
+			"pages_max": 0
+		},
+		"atlas_render_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"bodies_per_frame": {
+			"modelled": 0.0,
+			"offered": 11.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"count": 10,
+		"frame_ms": {
+			"max": 11.9872,
+			"mean": 5.854380679156904,
+			"p50": 5.6156,
+			"p95": 7.9157,
+			"p99": 9.448
+		},
+		"frames": 1708,
+		"mode": "sprite",
+		"prepass_ms": {
+			"max": 0.0694,
+			"mean": 0.0018185011709601889,
+			"p50": 0.0016,
+			"p95": 0.0027,
+			"p99": 0.0036
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 10,
+		"warmup_seconds": 1.0,
+		"config": "debug_8k"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 22,
+			"cells_per_page": 36,
+			"pages_max": 1
+		},
+		"atlas_render_ms": {
+			"max": 1.0357,
+			"mean": 0.24802431102362169,
+			"p50": 0.2359,
+			"p95": 0.3482,
+			"p99": 0.4984
+		},
+		"bodies_per_frame": {
+			"modelled": 11.0,
+			"offered": 11.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.3774,
+			"mean": 0.0948384842519686,
+			"p50": 0.0896,
+			"p95": 0.1295,
+			"p99": 0.1781
+		},
+		"count": 10,
+		"frame_ms": {
+			"max": 38.7074,
+			"mean": 9.849762893700788,
+			"p50": 9.4466,
+			"p95": 12.503,
+			"p99": 16.6727
+		},
+		"frames": 1016,
+		"mode": "model",
+		"prepass_ms": {
+			"max": 15.3999,
+			"mean": 3.427337007874011,
+			"p50": 3.3271,
+			"p95": 3.9249,
+			"p99": 5.7812
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 10,
+		"warmup_seconds": 1.0,
+		"config": "debug_8k"
+	},
+	{
+		"atlas": {
+			"cell_side": 0,
+			"cells_max": 0,
+			"cells_per_page": 0,
+			"pages_max": 0
+		},
+		"atlas_render_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"bodies_per_frame": {
+			"modelled": 0.0,
+			"offered": 51.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"count": 50,
+		"frame_ms": {
+			"max": 57.6073,
+			"mean": 7.765528183229811,
+			"p50": 7.1577,
+			"p95": 10.8006,
+			"p99": 17.3983
+		},
+		"frames": 1288,
+		"mode": "sprite",
+		"prepass_ms": {
+			"max": 0.0211,
+			"mean": 0.001863121118012428,
+			"p50": 0.0017,
+			"p95": 0.003,
+			"p99": 0.0042
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 50,
+		"warmup_seconds": 1.0,
+		"config": "debug_8k"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 102,
+			"cells_per_page": 36,
+			"pages_max": 3
+		},
+		"atlas_render_ms": {
+			"max": 133.9082,
+			"mean": 0.9682898058252426,
+			"p50": 0.6247,
+			"p95": 0.7941,
+			"p99": 0.9328
+		},
+		"bodies_per_frame": {
+			"modelled": 51.0,
+			"offered": 51.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.6754,
+			"mean": 0.37808276699029136,
+			"p50": 0.3682,
+			"p95": 0.4482,
+			"p99": 0.5441
+		},
+		"count": 50,
+		"frame_ms": {
+			"max": 157.5587,
+			"mean": 24.272899029126208,
+			"p50": 23.6044,
+			"p95": 28.2675,
+			"p99": 30.0085
+		},
+		"frames": 412,
+		"mode": "model",
+		"prepass_ms": {
+			"max": 147.9811,
+			"mean": 15.097437621359234,
+			"p50": 14.6098,
+			"p95": 16.7587,
+			"p99": 19.3922
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 50,
+		"warmup_seconds": 1.0,
+		"config": "debug_8k"
+	},
+	{
+		"atlas": {
+			"cell_side": 0,
+			"cells_max": 0,
+			"cells_per_page": 0,
+			"pages_max": 0
+		},
+		"atlas_render_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"bodies_per_frame": {
+			"modelled": 0.0,
+			"offered": 2.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"count": 1,
+		"frame_ms": {
+			"max": 165.2783,
+			"mean": 3.7467064818283946,
+			"p50": 3.571,
+			"p95": 5.0679,
+			"p99": 6.3235
+		},
+		"frames": 2669,
+		"mode": "sprite",
+		"prepass_ms": {
+			"max": 0.0055,
+			"mean": 0.0003663169726489231,
+			"p50": 0.0003,
+			"p95": 0.0006,
+			"p99": 0.0008
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 1,
+		"warmup_seconds": 1.0,
+		"config": "release_8k"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 4,
+			"cells_per_page": 36,
+			"pages_max": 1
+		},
+		"atlas_render_ms": {
+			"max": 1.6352,
+			"mean": 0.13133959868959844,
+			"p50": 0.1221,
+			"p95": 0.2023,
+			"p99": 0.2756
+		},
+		"bodies_per_frame": {
+			"modelled": 2.0,
+			"offered": 2.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.271,
+			"mean": 0.025644021294021237,
+			"p50": 0.0235,
+			"p95": 0.0378,
+			"p99": 0.0561
+		},
+		"count": 1,
+		"frame_ms": {
+			"max": 142.1127,
+			"mean": 4.0963346437346555,
+			"p50": 3.8834,
+			"p95": 5.2332,
+			"p99": 6.0601
+		},
+		"frames": 2442,
+		"mode": "model",
+		"prepass_ms": {
+			"max": 2.2333,
+			"mean": 0.17109201474201485,
+			"p50": 0.1599,
+			"p95": 0.2559,
+			"p99": 0.3598
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 1,
+		"warmup_seconds": 1.0,
+		"config": "release_8k"
+	},
+	{
+		"atlas": {
+			"cell_side": 0,
+			"cells_max": 0,
+			"cells_per_page": 0,
+			"pages_max": 0
+		},
+		"atlas_render_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"bodies_per_frame": {
+			"modelled": 0.0,
+			"offered": 11.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"count": 10,
+		"frame_ms": {
+			"max": 138.0552,
+			"mean": 4.10663108829569,
+			"p50": 3.9637,
+			"p95": 5.3331,
+			"p99": 6.0461
+		},
+		"frames": 2435,
+		"mode": "sprite",
+		"prepass_ms": {
+			"max": 0.0242,
+			"mean": 0.0003843531827515317,
+			"p50": 0.0003,
+			"p95": 0.0006,
+			"p99": 0.0008
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 10,
+		"warmup_seconds": 1.0,
+		"config": "release_8k"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 22,
+			"cells_per_page": 36,
+			"pages_max": 1
+		},
+		"atlas_render_ms": {
+			"max": 5.0174,
+			"mean": 0.22367987191216837,
+			"p50": 0.2081,
+			"p95": 0.3337,
+			"p99": 0.459
+		},
+		"bodies_per_frame": {
+			"modelled": 11.0,
+			"offered": 11.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.6109,
+			"mean": 0.11386582799634029,
+			"p50": 0.1022,
+			"p95": 0.1666,
+			"p99": 0.2144
+		},
+		"count": 10,
+		"frame_ms": {
+			"max": 105.3959,
+			"mean": 4.5741524702653145,
+			"p50": 4.4437,
+			"p95": 5.9851,
+			"p99": 6.6652
+		},
+		"frames": 2186,
+		"mode": "model",
+		"prepass_ms": {
+			"max": 5.1944,
+			"mean": 0.38769913083257096,
+			"p50": 0.3661,
+			"p95": 0.5565,
+			"p99": 0.726
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 10,
+		"warmup_seconds": 1.0,
+		"config": "release_8k"
+	},
+	{
+		"atlas": {
+			"cell_side": 0,
+			"cells_max": 0,
+			"cells_per_page": 0,
+			"pages_max": 0
+		},
+		"atlas_render_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"bodies_per_frame": {
+			"modelled": 0.0,
+			"offered": 51.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"count": 50,
+		"frame_ms": {
+			"max": 11.3189,
+			"mean": 5.045747198384655,
+			"p50": 4.9502,
+			"p95": 6.6076,
+			"p99": 7.477
+		},
+		"frames": 1981,
+		"mode": "sprite",
+		"prepass_ms": {
+			"max": 0.023,
+			"mean": 0.0004091872791519395,
+			"p50": 0.0004,
+			"p95": 0.0006,
+			"p99": 0.0011
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 50,
+		"warmup_seconds": 1.0,
+		"config": "release_8k"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 102,
+			"cells_per_page": 36,
+			"pages_max": 3
+		},
+		"atlas_render_ms": {
+			"max": 44.2381,
+			"mean": 0.6116444805194801,
+			"p50": 0.5585,
+			"p95": 0.8294,
+			"p99": 1.0501
+		},
+		"bodies_per_frame": {
+			"modelled": 51.0,
+			"offered": 51.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 3.2411,
+			"mean": 0.4943532467532465,
+			"p50": 0.4432,
+			"p95": 0.7051,
+			"p99": 0.846
+		},
+		"count": 50,
+		"frame_ms": {
+			"max": 50.4778,
+			"mean": 6.492585649350656,
+			"p50": 6.3621,
+			"p95": 8.438,
+			"p99": 9.4199
+		},
+		"frames": 1540,
+		"mode": "model",
+		"prepass_ms": {
+			"max": 44.8575,
+			"mean": 1.1964992857142853,
+			"p50": 1.1244,
+			"p95": 1.6099,
+			"p99": 1.9477
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 50,
+		"warmup_seconds": 1.0,
+		"config": "release_8k"
+	},
+	{
+		"atlas": {
+			"cell_side": 0,
+			"cells_max": 0,
+			"cells_per_page": 0,
+			"pages_max": 0
+		},
+		"atlas_render_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"bodies_per_frame": {
+			"modelled": 0.0,
+			"offered": 2.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"count": 1,
+		"frame_ms": {
+			"max": 7.5434,
+			"mean": 3.1368955771643714,
+			"p50": 2.989,
+			"p95": 4.3255,
+			"p99": 4.9727
+		},
+		"frames": 3188,
+		"mode": "sprite",
+		"prepass_ms": {
+			"max": 0.0159,
+			"mean": 0.00031348808030111917,
+			"p50": 0.0003,
+			"p95": 0.0004,
+			"p99": 0.0005
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 1,
+		"warmup_seconds": 1.0,
+		"config": "release_4k"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 4,
+			"cells_per_page": 36,
+			"pages_max": 1
+		},
+		"atlas_render_ms": {
+			"max": 0.4982,
+			"mean": 0.12804173441734396,
+			"p50": 0.1146,
+			"p95": 0.2081,
+			"p99": 0.283
+		},
+		"bodies_per_frame": {
+			"modelled": 2.0,
+			"offered": 2.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.1696,
+			"mean": 0.025094502516453777,
+			"p50": 0.0219,
+			"p95": 0.038,
+			"p99": 0.0703
+		},
+		"count": 1,
+		"frame_ms": {
+			"max": 10.2354,
+			"mean": 3.8724165698799795,
+			"p50": 3.6582,
+			"p95": 5.5547,
+			"p99": 6.3131
+		},
+		"frames": 2583,
+		"mode": "model",
+		"prepass_ms": {
+			"max": 0.6022,
+			"mean": 0.164442237708091,
+			"p50": 0.1478,
+			"p95": 0.2606,
+			"p99": 0.3447
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 1,
+		"warmup_seconds": 1.0,
+		"config": "release_4k"
+	},
+	{
+		"atlas": {
+			"cell_side": 0,
+			"cells_max": 0,
+			"cells_per_page": 0,
+			"pages_max": 0
+		},
+		"atlas_render_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"bodies_per_frame": {
+			"modelled": 0.0,
+			"offered": 11.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"count": 10,
+		"frame_ms": {
+			"max": 7.3507,
+			"mean": 3.6789480868285445,
+			"p50": 3.491,
+			"p95": 5.16,
+			"p99": 5.7699
+		},
+		"frames": 2718,
+		"mode": "sprite",
+		"prepass_ms": {
+			"max": 0.0012,
+			"mean": 0.0003266372332597417,
+			"p50": 0.0003,
+			"p95": 0.0005,
+			"p99": 0.0006
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 10,
+		"warmup_seconds": 1.0,
+		"config": "release_4k"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 22,
+			"cells_per_page": 36,
+			"pages_max": 1
+		},
+		"atlas_render_ms": {
+			"max": 0.7878,
+			"mean": 0.20511329530495814,
+			"p50": 0.183,
+			"p95": 0.3124,
+			"p99": 0.3836
+		},
+		"bodies_per_frame": {
+			"modelled": 11.0,
+			"offered": 11.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.3821,
+			"mean": 0.10840925844668702,
+			"p50": 0.0964,
+			"p95": 0.1615,
+			"p99": 0.2179
+		},
+		"count": 10,
+		"frame_ms": {
+			"max": 134.7937,
+			"mean": 4.388659236507246,
+			"p50": 4.0811,
+			"p95": 6.0213,
+			"p99": 6.6152
+		},
+		"frames": 2279,
+		"mode": "model",
+		"prepass_ms": {
+			"max": 1.3572,
+			"mean": 0.35735906099166276,
+			"p50": 0.3219,
+			"p95": 0.5251,
+			"p99": 0.6489
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 10,
+		"warmup_seconds": 1.0,
+		"config": "release_4k"
+	},
+	{
+		"atlas": {
+			"cell_side": 0,
+			"cells_max": 0,
+			"cells_per_page": 0,
+			"pages_max": 0
+		},
+		"atlas_render_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"bodies_per_frame": {
+			"modelled": 0.0,
+			"offered": 51.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"count": 50,
+		"frame_ms": {
+			"max": 145.9161,
+			"mean": 4.921595324803154,
+			"p50": 4.5462,
+			"p95": 6.5618,
+			"p99": 7.5312
+		},
+		"frames": 2032,
+		"mode": "sprite",
+		"prepass_ms": {
+			"max": 0.0014,
+			"mean": 0.00034473425196849915,
+			"p50": 0.0003,
+			"p95": 0.0005,
+			"p99": 0.0006
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 50,
+		"warmup_seconds": 1.0,
+		"config": "release_4k"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 102,
+			"cells_per_page": 36,
+			"pages_max": 3
+		},
+		"atlas_render_ms": {
+			"max": 1.2106,
+			"mean": 0.5771748201438858,
+			"p50": 0.5411,
+			"p95": 0.807,
+			"p99": 0.9698
+		},
+		"bodies_per_frame": {
+			"modelled": 51.0,
+			"offered": 51.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 1.2359,
+			"mean": 0.5003580117724007,
+			"p50": 0.4479,
+			"p95": 0.7136,
+			"p99": 0.8097
+		},
+		"count": 50,
+		"frame_ms": {
+			"max": 10.3956,
+			"mean": 6.541987311968609,
+			"p50": 6.3381,
+			"p95": 8.5318,
+			"p99": 9.2771
+		},
+		"frames": 1529,
+		"mode": "model",
+		"prepass_ms": {
+			"max": 2.8396,
+			"mean": 1.1723429692609537,
+			"p50": 1.1011,
+			"p95": 1.6124,
+			"p99": 1.7893
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 50,
+		"warmup_seconds": 1.0,
+		"config": "release_4k"
+	},
+	{
+		"atlas": {
+			"cell_side": 0,
+			"cells_max": 0,
+			"cells_per_page": 0,
+			"pages_max": 0
+		},
+		"atlas_render_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"bodies_per_frame": {
+			"modelled": 0.0,
+			"offered": 2.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"count": 1,
+		"frame_ms": {
+			"max": 173.9323,
+			"mean": 7.858389366692732,
+			"p50": 7.3568,
+			"p95": 10.3103,
+			"p99": 11.5048
+		},
+		"frames": 1279,
+		"mode": "sprite",
+		"prepass_ms": {
+			"max": 0.023,
+			"mean": 0.002458874120406555,
+			"p50": 0.0022,
+			"p95": 0.0038,
+			"p99": 0.0047
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 1,
+		"warmup_seconds": 1.0,
+		"config": "debug_2k"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 4,
+			"cells_per_page": 36,
+			"pages_max": 1
+		},
+		"atlas_render_ms": {
+			"max": 0.6532,
+			"mean": 0.19811237842617158,
+			"p50": 0.1902,
+			"p95": 0.2789,
+			"p99": 0.3304
+		},
+		"bodies_per_frame": {
+			"modelled": 2.0,
+			"offered": 2.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.2617,
+			"mean": 0.03622245800176838,
+			"p50": 0.033,
+			"p95": 0.0538,
+			"p99": 0.0945
+		},
+		"count": 1,
+		"frame_ms": {
+			"max": 130.9539,
+			"mean": 8.845297789566763,
+			"p50": 8.4472,
+			"p95": 11.5392,
+			"p99": 12.5287
+		},
+		"frames": 1131,
+		"mode": "model",
+		"prepass_ms": {
+			"max": 4.0903,
+			"mean": 0.9190875331564983,
+			"p50": 0.8761,
+			"p95": 1.2739,
+			"p99": 1.414
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 1,
+		"warmup_seconds": 1.0,
+		"config": "debug_2k"
+	},
+	{
+		"atlas": {
+			"cell_side": 0,
+			"cells_max": 0,
+			"cells_per_page": 0,
+			"pages_max": 0
+		},
+		"atlas_render_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"bodies_per_frame": {
+			"modelled": 0.0,
+			"offered": 11.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"count": 10,
+		"frame_ms": {
+			"max": 135.5269,
+			"mean": 7.503102700675182,
+			"p50": 6.9919,
+			"p95": 9.681,
+			"p99": 11.0569
+		},
+		"frames": 1333,
+		"mode": "sprite",
+		"prepass_ms": {
+			"max": 0.0241,
+			"mean": 0.0022657164291072745,
+			"p50": 0.0021,
+			"p95": 0.0034,
+			"p99": 0.0043
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 10,
+		"warmup_seconds": 1.0,
+		"config": "debug_2k"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 22,
+			"cells_per_page": 36,
+			"pages_max": 1
+		},
+		"atlas_render_ms": {
+			"max": 9.6325,
+			"mean": 0.39512460317460313,
+			"p50": 0.3528,
+			"p95": 0.5085,
+			"p99": 0.6834
+		},
+		"bodies_per_frame": {
+			"modelled": 11.0,
+			"offered": 11.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.3568,
+			"mean": 0.1412911111111111,
+			"p50": 0.1254,
+			"p95": 0.1984,
+			"p99": 0.2503
+		},
+		"count": 10,
+		"frame_ms": {
+			"max": 141.258,
+			"mean": 15.880673492063506,
+			"p50": 15.1301,
+			"p95": 19.5145,
+			"p99": 21.8316
+		},
+		"frames": 630,
+		"mode": "model",
+		"prepass_ms": {
+			"max": 13.4157,
+			"mean": 4.712636349206352,
+			"p50": 4.4622,
+			"p95": 6.2362,
+			"p99": 6.5678
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 10,
+		"warmup_seconds": 1.0,
+		"config": "debug_2k"
+	},
+	{
+		"atlas": {
+			"cell_side": 0,
+			"cells_max": 0,
+			"cells_per_page": 0,
+			"pages_max": 0
+		},
+		"atlas_render_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"bodies_per_frame": {
+			"modelled": 0.0,
+			"offered": 51.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.0,
+			"mean": 0.0,
+			"p50": 0.0,
+			"p95": 0.0,
+			"p99": 0.0
+		},
+		"count": 50,
+		"frame_ms": {
+			"max": 17.9791,
+			"mean": 9.807659862610404,
+			"p50": 9.428,
+			"p95": 13.0226,
+			"p99": 14.8566
+		},
+		"frames": 1019,
+		"mode": "sprite",
+		"prepass_ms": {
+			"max": 0.0178,
+			"mean": 0.0023789008832188208,
+			"p50": 0.0022,
+			"p95": 0.0035,
+			"p99": 0.0045
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 50,
+		"warmup_seconds": 1.0,
+		"config": "debug_2k"
+	},
+	{
+		"atlas": {
+			"cell_side": 308,
+			"cells_max": 102,
+			"cells_per_page": 36,
+			"pages_max": 3
+		},
+		"atlas_render_ms": {
+			"max": 26.5364,
+			"mean": 0.8276655976676391,
+			"p50": 0.7181,
+			"p95": 1.0203,
+			"p99": 1.1426
+		},
+		"bodies_per_frame": {
+			"modelled": 51.0,
+			"offered": 51.0,
+			"sprite_fallbacks": 0.0
+		},
+		"composite_ms": {
+			"max": 0.9416,
+			"mean": 0.46668629737609363,
+			"p50": 0.4307,
+			"p95": 0.7052,
+			"p99": 0.8334
+		},
+		"count": 50,
+		"frame_ms": {
+			"max": 82.5285,
+			"mean": 29.18228804664722,
+			"p50": 28.1662,
+			"p95": 34.9725,
+			"p99": 56.7989
+		},
+		"frames": 343,
+		"mode": "model",
+		"prepass_ms": {
+			"max": 40.2698,
+			"mean": 17.02152011661809,
+			"p50": 16.6593,
+			"p95": 20.1823,
+			"p99": 22.5812
+		},
+		"seconds": 10.0,
+		"setting_mode": "model",
+		"spawned": 50,
+		"warmup_seconds": 1.0,
+		"config": "debug_2k"
+	}
+]

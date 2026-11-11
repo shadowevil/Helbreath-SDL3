@@ -544,6 +544,7 @@ namespace hb::client
 		m_inbound.clear();
 		// a wait answered into a closed socket would reach the NEXT client as a reply it never asked for
 		m_pending_waits.clear();
+		m_pending_bench.reset(); // the bench still ends and cleans up; its reply is never collected
 	}
 
 	bool agent_bridge::send_reply(const json& reply)
@@ -627,6 +628,7 @@ namespace hb::client
 
 		// a wait registered above whose state condition already holds is answered right here
 		settle_waits(active_game);
+		settle_bench(active_game);
 	}
 
 	//-----------------------------------------------------------------------------
@@ -793,6 +795,9 @@ namespace hb::client
 		case command::wait_for:
 			// registered = answered by settle_waits later; only a rejected request answers now
 			return !register_wait(request, args, error);
+		case command::model_bench:
+			// started = answered by settle_bench when its window closes; only a refused request answers now
+			return !start_model_bench(request, args, active_game, error);
 		case command::unknown:
 		default:
 			error = "unknown cmd: " + cmd;
@@ -931,6 +936,74 @@ namespace hb::client
 		{
 			error = "model atlas reply serialization failed";
 		}
+	}
+
+	bool agent_bridge::start_model_bench(const json& request, const json& args, game& active_game, std::string& error)
+	{
+		if (m_pending_bench.has_value())
+		{
+			error = "a model_bench is already running";
+			return false;
+		}
+		int count = 0;
+		std::string mode;
+		int seconds = default_model_bench_seconds;
+		if (!read_arg(args, "count", 0, count, error) || !read_arg(args, "mode", std::string(), mode, error) ||
+		    !read_arg(args, "seconds", default_model_bench_seconds, seconds, error))
+		{
+			return false;
+		}
+		if (count < 1 || count > max_model_bench_count)
+		{
+			error = std::format("model_bench count must be 1..{}", max_model_bench_count);
+			return false;
+		}
+		if (mode != model_bench_mode_sprite && mode != model_bench_mode_model)
+		{
+			error = "model_bench mode must be \"sprite\" or \"model\"";
+			return false;
+		}
+		if (seconds < min_model_bench_seconds || seconds > max_model_bench_seconds)
+		{
+			error = std::format("model_bench seconds must be {}..{}", min_model_bench_seconds, max_model_bench_seconds);
+			return false;
+		}
+		if (!active_game.agent_model_bench_start(count, mode == model_bench_mode_model, static_cast<double>(seconds),
+		                                         error))
+		{
+			return false;
+		}
+		m_pending_bench = request.is_object() ? request.value("id", json(nullptr)) : json(nullptr);
+		return true;
+	}
+
+	void agent_bridge::settle_bench(game& active_game)
+	{
+		std::string reply_json;
+		if (!m_pending_bench.has_value() || !m_client.is_open() || !active_game.agent_model_bench_result(reply_json))
+		{
+			return;
+		}
+		json reply;
+		reply["id"] = *m_pending_bench;
+		m_pending_bench.reset();
+		const json parsed = json::parse(reply_json, nullptr, false);
+		if (parsed.is_discarded())
+		{
+			reply["ok"] = false;
+			reply["error"] = "model bench reply serialization failed";
+		}
+		else if (parsed.is_object() && parsed.contains("error"))
+		{
+			reply["ok"] = false; // ended early (the world was left); the dummies are gone either way
+			reply["error"] = parsed["error"];
+		}
+		else
+		{
+			reply["ok"] = true;
+			reply["result"] = parsed;
+		}
+		static_cast<void>(send_reply(reply)); // a failed send drops the client itself
 	}
 
 	void agent_bridge::run_set_player_models(const json& args, game& active_game, const renderer& target, json& result,
