@@ -71,6 +71,10 @@ namespace hb::client
 		// Whether its falloff hardens into a rim as it burns harder; false for a pure gradient like the focus light.
 		bool hard_edged = true;
 
+		// Whether it shades a 3D body from its own side (wave 7b); false for a light that only lifts what it covers:
+		// the player's focus light, a body's own glow.
+		bool directional = true;
+
 		// Whether a burning source is SEEN at `height`: the over-exposed bloom that makes a lamp read as lit.
 		bool visible_source = false;
 

@@ -920,6 +920,7 @@ namespace hb::client
 		m_grass_high_pending = false;
 		m_late_active = false;
 		m_light_layer_drawn = false;
+		m_overexpose_under_bodies = false;
 		m_output_draws.clear(); // last frame's held draws (kept only if a world layer never closed)
 		m_output_scopes.clear();
 		m_output_capturing = false;
@@ -1130,6 +1131,7 @@ namespace hb::client
 		if (m_overexpose_target == nullptr || m_overexpose_w != m_world_target_w
 		    || m_overexpose_h != m_world_target_h)
 		{
+			destroy_stamp_reader(m_model_composite_state); // it binds the over-expose layer
 			if (m_overexpose_target != nullptr)
 			{
 				SDL_DestroyTexture(m_overexpose_target);
@@ -1193,6 +1195,9 @@ namespace hb::client
 		COUNT_DRAW(m_overexpose_target);
 		note_layer_draw();
 		SDL_RenderTexture(m_renderer, m_overexpose_target, nullptr, nullptr);
+		// onto the world layer it lies UNDER the output-space bodies, so their composite adds it; onto the late layer
+		// (opened after the bodies' sprite pass) it is composited over them already
+		m_overexpose_under_bodies = restore_to == m_world_target;
 	}
 
 	// True iff the depth buffer is now the target: every failure exit leaves the caller's target untouched,
@@ -3098,6 +3103,19 @@ namespace hb::client
 		return true;
 	}
 
+	float sdl_renderer::overexpose_lane_for(std::uint32_t blend)
+	{
+		switch (static_cast<SDL_BlendMode>(blend))
+		{
+		case SDL_BLENDMODE_BLEND:
+			return overexpose_lane_straight;
+		case SDL_BLENDMODE_BLEND_PREMULTIPLIED:
+			return overexpose_lane_premultiplied;
+		default:
+			return overexpose_lane_none; // an additive, modulating or custom draw lands on a world that holds it
+		}
+	}
+
 	SDL_GPURenderState* sdl_renderer::model_composite_state(std::span<SDL_GPUTexture* const> bound)
 	{
 		if (m_model_composite_state != nullptr && std::ranges::equal(bound, m_model_composite_bound))
@@ -3114,13 +3132,16 @@ namespace hb::client
 			m_model_composite_failed = true;
 			return nullptr;
 		}
-		// the light layer (the third of ours) is read LINEAR, as High's blades read it; the stamps and mask per texel
+		// the light layer (the third of ours) and the over-expose layer (the fifth) are read LINEAR, as High's blades
+		// read the light (scale-ok: soft light fields at world resolution, never art); the stamps and mask per texel
 		constexpr std::size_t light_binding = 2;
+		constexpr std::size_t overexpose_binding = 4;
 		std::array<SDL_GPUTextureSamplerBinding, model_composite_bindings> bindings{};
 		for (std::size_t index = 0; index < bound.size() && index < bindings.size(); ++index)
 		{
 			bindings[index].texture = bound[index];
-			bindings[index].sampler = index == light_binding ? m_linear_sampler : m_point_sampler;
+			const bool smooth = index == light_binding || index == overexpose_binding;
+			bindings[index].sampler = smooth ? m_linear_sampler : m_point_sampler;
 		}
 		m_model_composite_state = create_render_state(
 			m_model_composite_shader, std::span<const SDL_GPUTextureSamplerBinding>(bindings), "model composite");
@@ -3151,10 +3172,12 @@ namespace hb::client
 		                            && m_occluder.height == m_world_target_h
 		                            && gpu_texture_of(m_occluder.texture) != nullptr;
 		const bool lit = m_light_layer_drawn && gpu_texture_of(m_light_target) != nullptr;
+		const bool overexposed = m_overexpose_under_bodies && gpu_texture_of(m_overexpose_target) != nullptr;
 		const std::array<SDL_GPUTexture*, model_composite_bindings> bound{
 			order_valid ? gpu_texture_of(m_order.texture) : stand_in,
 			occluder_valid ? gpu_texture_of(m_occluder.texture) : stand_in,
-			lit ? gpu_texture_of(m_light_target) : stand_in, stand_in};
+			lit ? gpu_texture_of(m_light_target) : stand_in, stand_in,
+			overexposed ? gpu_texture_of(m_overexpose_target) : stand_in};
 		// another render state still bound (never expected here: the world's passes are over) is let go, so the
 		// held draws are still cut and lit, never flashed plain; only a state that cannot be built latches the
 		// composite off
@@ -3177,14 +3200,19 @@ namespace hb::client
 		constexpr std::size_t index_lane = 8;
 		constexpr std::size_t walk_lane = 10;
 		constexpr std::size_t reveal_lane = 12;
+		constexpr std::size_t overexpose_lane = 14;
 		// a composite that cannot run draws the held draws plain this frame (uncut, unlit) rather than lose them;
 		// the failure is latched, so the next frames draw the bodies in the sprite pass as before
 		bool shaded = state != nullptr;
 		std::size_t bound_scope = m_output_scopes.size(); // none yet
+		float bound_overexpose = overexpose_lane_none;
 		for (const output_draw& held : m_output_draws)
 		{
-			if (shaded && held.scope != bound_scope)
+			const float overexpose = overexposed ? overexpose_lane_for(held.blend) : overexpose_lane_none;
+			if (shaded && (held.scope != bound_scope || overexpose != bound_overexpose))
 			{
+				params[overexpose_lane] = overexpose;
+				bound_overexpose = overexpose;
 				const output_scope& scope = m_output_scopes[held.scope];
 				params[row_lane] = scope.subject_row;
 				params[index_lane] = static_cast<float>(std::min(scope.draw_index, order_stamp_max_index));

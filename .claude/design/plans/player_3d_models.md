@@ -68,7 +68,8 @@ with the sprite path kept as the fallback. No tickets for this effort (user, 202
 7b. Lighting (after wave 7): tune the key/fill/ambient to sit with the 1999 art and add the over-exposure (highlight)
    layer to the composite; then a greyscale skin albedo + normal map (tinted by skin colour); then directional point
    lights (lamps, spell lights) and an optional rim/spec. Today: fixed key + fill + 0.35 ambient in skinned_mesh.hlsl,
-   times the world light layer in the composite.
+   times the world light layer in the composite. DONE 2026-11-10 (tuning, over-expose, point lights); skin albedo +
+   normal map still open (needs Blender work; the model's warmer skin shows under warm lamps).
 8. Setting + lang keys + Graphics toggle - switches live; sprite mode pixel-identical to before.
 9. Measurement - Debug and Release, 1 / 10 / 50 players (`.claude/docs/performance_measurement.md`). Baseline at the
    current 8k-tri body first, then the same scenes with 4k and 2k exports (the export script's decimation target);

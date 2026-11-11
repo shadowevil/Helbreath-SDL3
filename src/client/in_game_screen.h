@@ -385,6 +385,7 @@ namespace hb::client
 		static constexpr int channel_max = 255;
 		static constexpr float channel_max_float = 255.0f;
 		static constexpr double channel_max_double = 255.0;
+		static constexpr std::size_t colour_channels = 3; // r, g, b
 		static constexpr std::uint8_t opaque_alpha = 255;
 		static constexpr color unlit_color = world_colors::unlit;
 		// Whole-number percentages, for the readouts that show one.
@@ -1108,7 +1109,21 @@ namespace hb::client
 		// 0 that a half-covered edge still reads as a body
 		static constexpr std::uint8_t grass_body_mark = 64;
 
+		// A pool at a ground point: its drawn tiers' sum there and at its own centre (0 outside the pool), and the
+		// fitting's cone (coned: the point lies in the cone's soft edge, kept by `cone`).
+		struct pool_shape
+		{
+			double tiers = 0.0;
+			double centre = 0.0;
+			double cone = 1.0;
+			bool coned = false;
+		};
+		[[nodiscard]] static pool_shape pool_shape_at(const light_emitter& emitter, double x, double y);
 		[[nodiscard]] static double local_shadow_claim(const light_emitter& emitter, double caster_x, double caster_y);
+		// Wave 7b: the strongest lights at a body's ground point that shade a 3D body from their side, each with its
+		// share of the light the light layer shows there (entity_renderer::body_light).
+		[[nodiscard]] std::array<entity_renderer::body_light, max_model_lights> body_lights_at(double world_x,
+		                                                                                      double world_y) const;
 
 		// The band wave: two non-harmonic rates (rad/s) so it never visibly repeats, weighted to peak at 1.
 		static constexpr double band_wave_speed_a = 0.9;

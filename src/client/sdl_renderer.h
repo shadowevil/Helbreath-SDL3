@@ -719,8 +719,14 @@ namespace hb::client
 			std::array<int, 4> clip{};         // world-target px
 			std::size_t scope = 0;
 		};
-		static constexpr std::uint32_t model_composite_samplers = 5; // sprite, order, occluder, light, bubble mask
-		static constexpr std::size_t model_composite_bindings = 4;   // ours: from t1
+		// sprite, order, occluder, light, bubble mask, over-expose
+		static constexpr std::uint32_t model_composite_samplers = 6;
+		static constexpr std::size_t model_composite_bindings = 5; // ours: from t1
+		// model_composite.hlsl extras.z: how a held draw takes the over-expose layer, by its blend
+		static constexpr float overexpose_lane_none = 0.0f;          // additive and the rest: the world under has it
+		static constexpr float overexpose_lane_straight = 1.0f;      // straight alpha: added whole
+		static constexpr float overexpose_lane_premultiplied = 2.0f; // premultiplied: added by coverage
+		[[nodiscard]] static float overexpose_lane_for(std::uint32_t blend);
 		// stamp map, stamp texel line, modes, extras; then the bubble's lines
 		static constexpr std::size_t model_composite_header_floats = 16;
 		static constexpr std::size_t model_composite_uniform_floats =
@@ -824,6 +830,8 @@ namespace hb::client
 		int m_overexpose_h = 0;
 		bool m_overexpose_active = false;
 		bool m_overexpose_dirty = false; // HB-0884: something drew into it since its clear; a clean one adds nothing
+		// this frame's layer was added to the world layer, under the output-space bodies: their composite adds it too
+		bool m_overexpose_under_bodies = false;
 		SDL_Texture* m_overexpose_return = nullptr;
 
 		// the depth stamp: every sprite's sort row, sampled by the light compare

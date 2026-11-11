@@ -604,6 +604,14 @@ namespace hb::client
 		SDL_BindGPUVertexBuffers(pass, 0, &vertices, 1);
 		const SDL_GPUBufferBinding indices{mesh.indices, 0};
 		SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+		// the body's lights are the same for every piece; only the tint changes
+		fragment_params shade{};
+		for (std::size_t light = 0; light < max_model_lights; ++light)
+		{
+			const model_light& source = draw.lights[light];
+			shade.light_direction[light] = {source.direction[0], source.direction[1], source.direction[2], 0.0f};
+			shade.light_share[light] = {source.share[0], source.share[1], source.share[2], 0.0f};
+		}
 		for (std::size_t index = 0; index < mesh.submeshes.size() && index < max_model_submeshes; ++index)
 		{
 			if ((draw.visible_submeshes & (1U << index)) == 0)
@@ -616,8 +624,8 @@ namespace hb::client
 			const SDL_GPUTextureSamplerBinding binding{part.texture, m_sampler};
 			SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
 			const color& tint = draw.tints[index];
-			const fragment_params shade{{static_cast<float>(tint.r) / channel_max, static_cast<float>(tint.g) / channel_max,
-			                             static_cast<float>(tint.b) / channel_max, draw.flat ? flat_on : flat_off}};
+			shade.tint = {static_cast<float>(tint.r) / channel_max, static_cast<float>(tint.g) / channel_max,
+			              static_cast<float>(tint.b) / channel_max, draw.flat ? flat_on : flat_off};
 			SDL_PushGPUFragmentUniformData(commands, 0, &shade, sizeof(shade));
 			SDL_DrawGPUIndexedPrimitives(pass, part.index_count, 1, part.first_index, 0, 0);
 		}

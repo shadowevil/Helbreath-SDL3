@@ -86,8 +86,11 @@ namespace hb::client
 		struct fragment_params
 		{
 			std::array<float, 4> tint{};
+			std::array<std::array<float, 4>, max_model_lights> light_direction{}; // xyz; w unused
+			std::array<std::array<float, 4>, max_model_lights> light_share{};     // rgb; a unused
 		};
-		static_assert(sizeof(fragment_params) == 16, "skinned_mesh.hlsl model_fragment_params is 16 bytes");
+		static_assert(sizeof(fragment_params) == 16 * (1 + 2 * max_model_lights),
+		              "skinned_mesh.hlsl model_fragment_params is a tint line, then a direction and a share per light");
 		// model_straighten.hlsl straighten_params
 		struct straighten_params
 		{

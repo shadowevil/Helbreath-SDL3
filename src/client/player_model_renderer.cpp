@@ -64,6 +64,77 @@ namespace hb::client
 		return {pack(tints.skin), pack(tints.underwear), pack(tints.hair)};
 	}
 
+	void player_model_renderer::light_key(const prepared_body& body, const model_sex_config& config, pose_key& out)
+	{
+		out.light_directions.fill(0);
+		out.light_shares.fill(0);
+		if (config.px_per_metre <= 0.0f)
+		{
+			return;
+		}
+		// the world's lights through the camera's pitch alone: model metres x east, y up, z south (toward the viewer);
+		// made only for a body some light reaches (most bodies, and every one by day, have none)
+		std::optional<model_math::mat4> view;
+		const float aim_px = model_light_aim_metres * config.px_per_metre;
+		const auto quantize = [](float value, std::uint32_t steps)
+		{
+			return static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * static_cast<float>(steps)));
+		};
+		for (std::size_t index = 0; index < max_model_lights; ++index)
+		{
+			const body_light& light = body.lights[index];
+			const std::array<float, light_axes> towards{light.offset_x, light.height - aim_px, light.offset_y};
+			const float reach = std::hypot(towards[0], towards[1], towards[2]);
+			// the share as the key holds it: a light too faint to keep a whole step is no light, so an effectively
+			// unlit body keeps the all-zero key and shares its cell
+			std::uint32_t share = 0;
+			for (std::size_t axis = 0; axis < light_axes; ++axis)
+			{
+				share |= quantize(light.share[axis], channel_steps) << (channel_bits * axis);
+			}
+			if (reach < light_min_reach_px || share == 0)
+			{
+				continue;
+			}
+			if (!view)
+			{
+				view = model_view_rotation(model_camera{config.camera_pitch_degrees, 0.0f, config.px_per_metre});
+			}
+			std::uint32_t direction = 0;
+			for (std::size_t axis = 0; axis < light_axes; ++axis)
+			{
+				const float turned = (view->at(axis, 0) * towards[0] + view->at(axis, 1) * towards[1]
+				                      + view->at(axis, 2) * towards[2]) / reach;
+				direction |= quantize((turned + signed_unit_offset) * signed_unit_half, light_direction_steps)
+				             << (light_direction_bits * axis);
+			}
+			out.light_directions[index] = direction;
+			out.light_shares[index] = share;
+		}
+	}
+
+	void player_model_renderer::lights_of(const pose_key& key, model_draw& draw)
+	{
+		for (std::size_t index = 0; index < max_model_lights; ++index)
+		{
+			model_light& light = draw.lights[index];
+			if (key.light_shares[index] == 0)
+			{
+				light = model_light{}; // no light: no share, so the shader keeps the fixed rig whole
+				continue;
+			}
+			for (std::size_t axis = 0; axis < light_axes; ++axis)
+			{
+				const std::uint32_t direction =
+					(key.light_directions[index] >> (light_direction_bits * axis)) & light_direction_steps;
+				light.direction[axis] = static_cast<float>(direction) / static_cast<float>(light_direction_steps)
+				                        / signed_unit_half - signed_unit_offset;
+				const std::uint32_t share = (key.light_shares[index] >> (channel_bits * axis)) & channel_steps;
+				light.share[axis] = static_cast<float>(share) / static_cast<float>(channel_steps);
+			}
+		}
+	}
+
 	player_model_renderer::body_clock& player_model_renderer::clock_for(std::uint32_t id, bool& fresh)
 	{
 		const auto found = std::ranges::find(m_clocks, id, &body_clock::id);
@@ -232,6 +303,7 @@ namespace hb::client
 		                  % static_cast<std::uint32_t>(full_turn_degrees * facing_steps_per_degree);
 		out.tints = tint_key(appearance::tints_for(look));
 		out.visible = m_library.worn_visibility(sex);
+		light_key(body, config, out);
 		return true;
 	}
 
@@ -330,8 +402,10 @@ namespace hb::client
 		}
 		// each pose's lit cell, then its flat footprint from the same palette (one pose sampled, not two)
 		m_draws.clear();
-		for (const model_draw& lit : m_pose_draws)
+		for (std::size_t pose = 0; pose < m_pose_draws.size(); ++pose)
 		{
+			model_draw& lit = m_pose_draws[pose];
+			lights_of(m_pose_keys[pose], lit);
 			m_draws.push_back(lit);
 			model_draw flat = lit;
 			flat.flat = true;

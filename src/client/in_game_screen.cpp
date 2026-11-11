@@ -2825,7 +2825,8 @@ namespace hb::client
 				               .produces_shadows = false,
 				               .occludable = false,
 				               .weather_dimmed = false,
-				               .hard_edged = false});
+				               .hard_edged = false,
+				               .directional = false});
 				gather_fixture_lights(extra_seconds); // the authored lamps: objects, then tiles and map spots
 				// The same interpolated instant the bugs are drawn at.
 				gather_firefly_lights(extra_seconds);

@@ -137,27 +137,26 @@ namespace hb::client
 		return color{static_cast<std::uint8_t>(whole), fraction, 0, opaque_alpha};
 	}
 
-	double in_game_screen::local_shadow_claim(const light_emitter& emitter, double caster_x, double caster_y)
+	in_game_screen::pool_shape in_game_screen::pool_shape_at(const light_emitter& emitter, double x, double y)
 	{
-		const double dx = (caster_x - emitter.world_x) / emitter.radius;
-		const double dy = (caster_y - emitter.world_y) / emitter.radius_y;
+		pool_shape shape;
+		const double dx = (x - emitter.world_x) / emitter.radius;
+		const double dy = (y - emitter.world_y) / emitter.radius_y;
 		const double field_distance = std::hypot(dx, dy); // 1 on the pool's ellipse, whatever its aspect
 		if (field_distance >= 1.0)
 		{
-			return 0.0;
+			return shape;
 		}
-		const double field = pool_field_share * glow_falloff(field_distance, 0.0, pool_field_power);
-		double beam = 0.0;
-		double centre = pool_field_share;
-		// The drawn tier's own curve on both draw paths, so the claim matches the light the screen shows.
+		shape.tiers = pool_field_share * glow_falloff(field_distance, 0.0, pool_field_power);
+		shape.centre = pool_field_share;
+		// The drawn tier's own curve on both draw paths, so the shape matches the light the screen shows.
 		if (emitter.hard_edged)
 		{
-			beam = pool_beam_share * glow_falloff(field_distance / pool_beam_fraction,
-			                                      beam_plateau_for_rung(beam_rung_for(emitter)),
-			                                      pool_beam_power);
-			centre += pool_beam_share;
+			shape.tiers += pool_beam_share * glow_falloff(field_distance / pool_beam_fraction,
+			                                              beam_plateau_for_rung(beam_rung_for(emitter)),
+			                                              pool_beam_power);
+			shape.centre += pool_beam_share;
 		}
-		double claim = light_controller::pool_strength(emitter) * lamp_shadow_authority * (field + beam) / centre;
 		// The fitting's aim: the same angular test make_cone_glow bakes, evaluated in ground space.
 		if (emitter.cone_degrees < full_circle_degrees)
 		{
@@ -173,15 +172,126 @@ namespace hb::client
 				std::abs(std::remainder(std::atan2(dy, dx) - facing, two_pi));
 			if (off_axis >= half_angle)
 			{
-				return 0.0; // outside the cone: this light does not reach the caster at all
+				return pool_shape{}; // outside the cone: this light does not reach the point at all
 			}
 			if (off_axis > solid_angle)
 			{
-				claim *= 1.0 - smoothstep01((off_axis - solid_angle)
-				                             / std::max(min_cone_edge_radians, half_angle - solid_angle));
+				shape.cone = 1.0 - smoothstep01((off_axis - solid_angle)
+				                                / std::max(min_cone_edge_radians, half_angle - solid_angle));
+				shape.coned = true;
 			}
 		}
+		return shape;
+	}
+
+	double in_game_screen::local_shadow_claim(const light_emitter& emitter, double caster_x, double caster_y)
+	{
+		const pool_shape shape = pool_shape_at(emitter, caster_x, caster_y);
+		if (shape.centre <= 0.0)
+		{
+			return 0.0;
+		}
+		double claim = light_controller::pool_strength(emitter) * lamp_shadow_authority * shape.tiers / shape.centre;
+		if (shape.coned)
+		{
+			claim *= shape.cone;
+		}
 		return claim;
+	}
+
+	std::array<entity_renderer::body_light, max_model_lights> in_game_screen::body_lights_at(double world_x,
+	                                                                                        double world_y) const
+	{
+		using body_light = entity_renderer::body_light;
+		std::array<body_light, max_model_lights> strongest{};
+		std::array<double, max_model_lights> strengths{}; // the brightest channel of each kept light
+		// what lights everything alike (sun, moon, the weather's floor), per channel, as the light layer adds it
+		std::array<double, colour_channels> ambient{};
+		std::array<double, colour_channels> pointed{}; // every kept light's level, summed
+		const auto level_of = [](std::uint8_t channel, double scale)
+		{
+			return static_cast<double>(channel) / channel_max_double * scale;
+		};
+		for (const light_emitter& emitter : m_lights.emitters())
+		{
+			if (emitter.shape == light_shape::fill)
+			{
+				const double scale = pool_intensity(emitter);
+				ambient[0] += level_of(emitter.tint.r, scale);
+				ambient[1] += level_of(emitter.tint.g, scale);
+				ambient[2] += level_of(emitter.tint.b, scale);
+				continue;
+			}
+			// a channel has no one place to shine from; a light that only lifts what it covers has no side
+			if (emitter.shape != light_shape::radial || !emitter.directional || emitter.radius <= 0.0
+			    || emitter.radius_y <= 0.0)
+			{
+				continue;
+			}
+			const pool_shape shape = pool_shape_at(emitter, world_x, world_y);
+			if (shape.centre <= 0.0)
+			{
+				continue;
+			}
+			// the pool's depth compare, as light_depth.hlsl cuts it off a sprite: a body standing in front of the
+			// light's row does not receive it (the sprite beside it would stay dark), ramping over the same softness
+			double received = 1.0;
+			if (emitter.occludable && m_context.game.debug_depth_lit)
+			{
+				const double light_row = emitter.depth_row_override.value_or(emitter.world_y / tile_pixels);
+				const double ahead = world_y / tile_pixels - light_row;
+				received = 1.0 - std::clamp(ahead / static_cast<double>(pool_depth_softness), 0.0, 1.0);
+				if (received <= 0.0)
+				{
+					continue;
+				}
+			}
+			// the level the pool lays here: a lamp's two tiers each at their share, a soft light's one tier whole
+			const double reach =
+				(emitter.hard_edged ? shape.tiers : shape.tiers / shape.centre) * shape.cone * received;
+			const double scale = pool_intensity(emitter) * reach;
+			const std::array<double, colour_channels> level{level_of(emitter.tint.r, scale),
+			                                                 level_of(emitter.tint.g, scale),
+			                                                 level_of(emitter.tint.b, scale)};
+			const double peak = std::max({level[0], level[1], level[2]});
+			// keep the strongest few, weakest out first
+			const auto weakest = std::ranges::min_element(strengths);
+			if (peak <= *weakest)
+			{
+				continue;
+			}
+			const auto slot = static_cast<std::size_t>(weakest - strengths.begin());
+			strengths[slot] = peak;
+			body_light& kept = strongest[slot];
+			kept.offset_x = static_cast<float>(emitter.world_x + emitter.source_offset_x - world_x);
+			kept.offset_y = static_cast<float>(emitter.world_y - world_y);
+			kept.height = static_cast<float>(emitter.height);
+			for (std::size_t channel = 0; channel < colour_channels; ++channel)
+			{
+				kept.share[channel] = static_cast<float>(level[channel]);
+			}
+		}
+		for (const body_light& kept : strongest)
+		{
+			for (std::size_t channel = 0; channel < colour_channels; ++channel)
+			{
+				pointed[channel] += kept.share[channel];
+			}
+		}
+		// each light's share of what the light layer shows here: it saturates at white, so past it the lights' part
+		// is only what the ambient leaves room for
+		for (std::size_t channel = 0; channel < colour_channels; ++channel)
+		{
+			const double floor = std::min(ambient[channel], 1.0);
+			const double shown = std::min(floor + pointed[channel], 1.0);
+			const double room = shown - floor;
+			const double scale = pointed[channel] > 0.0 && shown > 0.0 ? room / pointed[channel] / shown : 0.0;
+			for (body_light& kept : strongest)
+			{
+				kept.share[channel] = static_cast<float>(kept.share[channel] * scale);
+			}
+		}
+		return strongest;
 	}
 
 	shadow_projection in_game_screen::combined_projection_at(double world_x, double world_y) const
@@ -604,6 +714,7 @@ namespace hb::client
 			emitter.occludable = true;
 			emitter.weather_dimmed = false;
 			emitter.hard_edged = false;
+			emitter.directional = false; // the body's own glow: it has no side to come from
 			m_lights.push(emitter);
 		};
 		for (const auto& remote : m_remote_entities)

@@ -387,6 +387,8 @@ namespace hb::client
 	void in_game_screen::prepare_player_bodies(double extra_seconds)
 	{
 		m_model_bodies.clear();
+		// the nearby lights shade only a 3D body (a sprite's shading is in its art)
+		const bool shaded = m_context.entities.wants_output_composite();
 		for (const draw_item& item : m_draw_items)
 		{
 			// a shadow-only item's body is off-view: its shadow stays on the sprite data
@@ -394,7 +396,12 @@ namespace hb::client
 			{
 				// where the sprite pass will draw it, so the 3D walk advances by the ground it really covers
 				const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
-				m_model_bodies.push_back(entity_renderer::prepared_body{item.entity, center.x, center.y});
+				entity_renderer::prepared_body& body =
+					m_model_bodies.emplace_back(entity_renderer::prepared_body{item.entity, center.x, center.y});
+				if (shaded)
+				{
+					body.lights = body_lights_at(center.x, center.y);
+				}
 			}
 		}
 		m_context.entities.prepare_frame(m_model_bodies, m_output_bodies);

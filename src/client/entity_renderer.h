@@ -2,10 +2,12 @@
 
 #include "appearance_colors.h" // item_color
 #include "graphics_settings.h" // shadow_mode
+#include "model_gpu.h"         // max_model_lights
 #include "shadow.h"            // shadow_projection
 
 #include "shared/game/entity.h"
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -184,11 +186,21 @@ namespace hb::client
 		// --- the frame ---
 		// One body about to be drawn, at its continuous render position (world px): a compositor that animates by the
 		// distance a body moves reads it.
+		// A light near it (wave 7b): where the source sits from the body's ground point (world px: x east, y south,
+		// height up), and the share of the light reaching the body it brings, per channel (all zero = unused).
+		struct body_light
+		{
+			float offset_x = 0.0f;
+			float offset_y = 0.0f;
+			float height = 0.0f;
+			std::array<float, 3> share{};
+		};
 		struct prepared_body
 		{
 			const hb::shared::game::entity* subject = nullptr;
 			double world_x = 0.0;
 			double world_y = 0.0;
+			std::array<body_light, max_model_lights> lights{}; // the strongest nearby, in no order
 		};
 		// Once per frame, before the world's draws: the bodies about to be drawn, so a compositor that renders them
 		// ahead (the 3D player models' atlas pre-pass) can; `output_composite` says whether the screen composites

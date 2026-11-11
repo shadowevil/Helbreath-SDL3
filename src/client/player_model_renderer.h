@@ -141,6 +141,16 @@ namespace hb::client
 		static constexpr std::size_t cells_per_pose = 2;
 		static constexpr std::uint32_t channel_bits = 8;
 		static constexpr std::size_t tint_key_colors = 3; // skin, underwear, hair (the coming hair piece's colour)
+		// a light's view direction, per axis: 10 bits (three fill a key word) are finer than a cell's shading shows
+		static constexpr std::uint32_t light_direction_bits = 10;
+		static constexpr std::uint32_t light_direction_steps = (1U << light_direction_bits) - 1;
+		static constexpr std::uint32_t channel_steps = (1U << channel_bits) - 1;
+		static constexpr std::size_t light_axes = 3;
+		// a unit direction's axis (-1..1) to the key's 0..1 and back: (v + offset) * half, and v / half - offset
+		static constexpr float signed_unit_offset = 1.0f;
+		static constexpr float signed_unit_half = 0.5f;
+		// a light this close to the body's aim point (world px) has no side to come from: the light layer lifts it whole
+		static constexpr float light_min_reach_px = 4.0f;
 
 		// What makes two bodies draw the same: one cell serves every body with an equal key.
 		struct pose_key
@@ -156,6 +166,10 @@ namespace hb::client
 			std::uint32_t facing_step = 0; // the turned facing, in facing_steps_per_degree
 			std::array<std::uint32_t, tint_key_colors> tints{}; // skin, underwear and hair, each packed rgb
 			std::uint32_t visible = all_model_submeshes;
+			// wave 7b: the lights shading the cell, quantized (light_direction_bits per view axis, a share's
+			// channel_bits per channel); a body under no light keeps all zero and shares its cell as before
+			std::array<std::uint32_t, max_model_lights> light_directions{};
+			std::array<std::uint32_t, max_model_lights> light_shares{};
 
 			[[nodiscard]] bool operator==(const pose_key&) const = default;
 		};
@@ -209,6 +223,10 @@ namespace hb::client
 		                     const color* modulate);
 		[[nodiscard]] static std::array<std::uint32_t, tint_key_colors> tint_key(
 			const appearance::appearance_tints& tints);
+		// The body's lights into its key: each direction turned into the camera's view (pitch only: the body's own
+		// facing turns the mesh, not the world's lights), quantized; and back out to the cell's draw.
+		static void light_key(const prepared_body& body, const model_sex_config& config, pose_key& out);
+		static void lights_of(const pose_key& key, model_draw& draw);
 		[[nodiscard]] const body_pose* find_body(const hb::shared::game::entity& subject) const;
 
 		renderer& m_target;

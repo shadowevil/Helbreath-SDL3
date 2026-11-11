@@ -2,8 +2,10 @@
 // vs_main skins each vertex by its 4 joints from the bone palette (column-major 4x4 matrices as 4 float4 columns,
 // model_math::mat4; this draw's skeleton starts at palette_base), turns it by the camera (yaw, then pitch, in metres)
 // and maps metres to cell px (px_per_metre, the foot anchor at the model origin). ps_main lights it with a fixed key
-// and fill over an ambient floor, multiplies the submesh's tint over its texture (a 1x1 white when it has none) and
-// writes opaque colour; a FLAT draw writes plain white instead, the footprint a status silhouette or stamp tints. Vertex layout: model_gpu_vertex (model_gpu.h, keep in step).
+// and fill over an ambient floor, hands each nearby light's share of that light to the side facing it, multiplies
+// the submesh's tint over its texture (a 1x1 white when it has none) and writes opaque colour; a FLAT draw writes
+// plain white instead, the footprint a status silhouette or stamp tints. Vertex layout: model_gpu_vertex
+// (model_gpu.h, keep in step).
 // SDL_GPU bindings: vertex storage buffers t[n] in space0 and uniforms b[n] in space1; fragment textures t[n] and
 // samplers s[n] in space2 and uniforms b[n] in space3. A standalone pipeline, so slot 0 is ours. Built once per stage
 // (-D VERTEX_STAGE / -D FRAGMENT_STAGE), so neither blob declares the other stage's resources.
@@ -25,19 +27,31 @@ cbuffer model_vertex_params : register(b0, space1)
 Texture2D<float4> base_texture : register(t0, space2);
 SamplerState base_sampler : register(s0, space2);
 
+#define MAX_MODEL_LIGHTS 4 // model_gpu.h max_model_lights (keep in step)
 cbuffer model_fragment_params : register(b0, space3)
 {
 	float4 tint; // rgb multiplied over the texture; a: 1 = a flat white footprint, 0 = lit
+	// wave 7b: the nearby lights, the strongest first: the unit direction toward each in view space (w unused), and
+	// the share of the body's light it brings per channel (a unused; all zero = no light)
+	float4 light_direction[MAX_MODEL_LIGHTS];
+	float4 light_share[MAX_MODEL_LIGHTS];
 };
 #endif
 
 // the fixed lights, in view space (x right, y up, z toward the viewer): a key from above left and in front, a softer
-// fill from the right, and the ambient floor every surface keeps
+// fill from the right, and the ambient floor every surface keeps. Wave 7b, measured against the 1999 sprite body
+// beside it: the art's lit side peaks near its albedo and its shade falls to about a fifth of it, so the floor is low
+// and the key carries the form (the lit peak ~1.1, the front ~0.75, the turned-away side 0.15)
 static const float3 key_direction = float3(-0.45, 0.65, 0.6);
 static const float3 fill_direction = float3(0.7, 0.1, 0.45);
-static const float key_strength = 0.7;
-static const float fill_strength = 0.25;
-static const float ambient_strength = 0.35;
+static const float key_strength = 0.85;
+static const float fill_strength = 0.15;
+static const float ambient_strength = 0.15;
+// a nearby light's own rig (wave 7b): the floor its share keeps on the side turned away and what the side facing it
+// gains, the fixed rig's floor and key, so a lamp where the key sits reads as the key (no brighter: the light layer
+// already lifts the body by it, as it lifts a sprite) and one anywhere else moves the light round the body
+static const float point_floor = 0.15;
+static const float point_strength = 0.85;
 static const float depth_centre = 0.5; // the model origin's depth: half the range in front of it, half behind
 static const uint influences = 4;
 static const float flat_threshold = 0.5; // tint.a is 0 or 1
@@ -100,8 +114,20 @@ float4 ps_main(vertex_output input) : SV_Target0
 		return float4(1.0, 1.0, 1.0, 1.0);
 	}
 	const float3 n = normalize(input.normal);
-	const float light = ambient_strength + key_strength * saturate(dot(n, normalize(key_direction)))
-	                    + fill_strength * saturate(dot(n, normalize(fill_direction)));
+	const float fixed_light = ambient_strength + key_strength * saturate(dot(n, normalize(key_direction)))
+	                          + fill_strength * saturate(dot(n, normalize(fill_direction)));
+	// each nearby light takes its share of the body's light off the fixed rig and shines it from its own side; the
+	// composite's light layer still sets the overall level, so a share moves light across the body, never adds it
+	float3 kept = float3(1.0, 1.0, 1.0);
+	float3 pointed = float3(0.0, 0.0, 0.0);
+	[unroll]
+	for (uint index = 0; index < MAX_MODEL_LIGHTS; ++index)
+	{
+		const float3 share = light_share[index].rgb;
+		kept -= share;
+		pointed += share * (point_floor + point_strength * saturate(dot(n, light_direction[index].xyz)));
+	}
+	const float3 light = fixed_light * saturate(kept) + pointed;
 	const float3 albedo = base_texture.Sample(base_sampler, input.uv).rgb * tint.rgb;
 	return float4(saturate(albedo * light), 1.0); // opaque, so straight and premultiplied alpha agree
 }

@@ -4,7 +4,8 @@
 // as the sprite pass would have hidden it: under whatever the sprite pass drew after the body there (the order stamp,
 // model_order_hlsl: a translucent drawer lets it show through by what it leaves, art the bubble fades by the fade),
 // and where a large object's nearer column covers it (the walk-behind test, against the occluder stamp). It is lit
-// by the light layer the world was multiplied by.
+// by the light layer the world was multiplied by, then the over-expose layer is added, as the world got it after the
+// multiply (only through an alpha blend: the world under the draw already holds it, so an additive draw adds none).
 // SDL_GPU render-state bindings, as walk_behind_hlsl: SDL's sprite at t0; ours from t1 in space2, uniforms at b1 space3.
 Texture2D<float4> sprite_texture : register(t0, space2);
 SamplerState sprite_sampler : register(s0, space2);
@@ -16,6 +17,8 @@ Texture2D<float4> light_texture : register(t3, space2);    // the light layer (L
 SamplerState light_sampler : register(s3, space2);
 Texture2D<float4> mask_texture : register(t4, space2);     // HB-0681: the bubble's footprint mask
 SamplerState mask_sampler : register(s4, space2);
+Texture2D<float4> overexpose_texture : register(t5, space2); // the over-expose layer (LINEAR), added past the multiply
+SamplerState overexpose_sampler : register(s5, space2);
 
 // SLOT 1, NOT 0. Whole float4 lines; the last four are bubble_fade_hlsl's, so bubble_math.hlsli reads them as is.
 cbuffer model_composite_params : register(b1, space3)
@@ -23,7 +26,8 @@ cbuffer model_composite_params : register(b1, space3)
 	float4 stamp_map;      // output px -> world target px: x * stamp_map.xy + stamp_map.zw
 	float4 stamp_texel;    // 1 / the stamps' size (w, h), the subject's row (stamp units), the coverage cut
 	float4 modes;          // the body's draw index, lit (1), walk-behind test (1), unused
-	float4 extras;         // walk-behind reveal in the bubble (1), order stamp valid (1), unused, unused
+	float4 extras;         // walk-behind reveal in the bubble (1), order stamp valid (1), over-expose (overexpose_*),
+	                       // unused
 	float4 bubble_ellipse; // HB-0342: the bubble's centre and the core ellipse's semi-axes in target px
 	float4 bubble_shape;   // margin (whole fade), feather (beyond it), the live fade (0 = none), whole (1 = unfaded)
 	float4 mask_area;      // HB-0681: the mask's origin (target px), px per texel, enabled (0 = no mask)
@@ -40,6 +44,9 @@ struct pixel_input
 static const float code_step = 255.0;  // one 8-bit channel's codes
 static const float faded_flag = 128.0; // the order code's top bit: the drawer is art the bubble fades
 static const float alpha_floor = 0.002; // below this a pixel adds nothing: discard it
+// extras.z: how the draw takes the over-expose layer, by its blend (sdl_renderer composite_output_draws)
+static const float overexpose_straight = 0.5;      // above: a straight alpha blend, the layer added whole
+static const float overexpose_premultiplied = 1.5; // above: a premultiplied blend, the layer scaled by coverage
 
 #include "bubble_math.hlsli"
 
@@ -109,6 +116,13 @@ float4 main(pixel_input input) : SV_Target0
 	{
 		// world * light, as end_light_layer multiplies the world target (white is a no-op)
 		texel.rgb *= light_texture.Sample(light_sampler, uv).rgb;
+	}
+	if (extras.z > overexpose_straight)
+	{
+		// as end_overexpose_layer ADDs it (its colour times its own alpha); a premultiplied draw adds it by coverage
+		float4 over = overexpose_texture.Sample(overexpose_sampler, uv);
+		float share = extras.z > overexpose_premultiplied ? texel.a : 1.0;
+		texel.rgb += over.rgb * over.a * share;
 	}
 	return texel;
 }

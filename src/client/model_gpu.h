@@ -74,6 +74,21 @@ namespace hb::client
 	inline constexpr std::size_t max_model_submeshes = 8;
 	inline constexpr std::uint32_t all_model_submeshes = (1U << max_model_submeshes) - 1;
 
+	// THE POINT LIGHTS (wave 7b): a body is shaded from at most this many nearby lights (lamps, spell light), the
+	// strongest; skinned_mesh.hlsl model_fragment_params holds this many (keep in step).
+	inline constexpr std::size_t max_model_lights = 4;
+	// One of them, as the cell is lit: the unit direction toward it in view space (x right, y up, z toward the
+	// viewer), and the share of the light reaching the body that it brings, per channel (0..1, the shares summing to
+	// at most 1; all zero = unused). The world light layer still sets HOW bright the body is (the composite multiplies
+	// by it, as for a sprite); a share only moves that light to the side facing its source.
+	struct model_light
+	{
+		std::array<float, 3> direction{};
+		std::array<float, 3> share{};
+	};
+	// where a light is aimed at on the body: the model origin is the feet, so about the waist of a 1.76 m figure
+	inline constexpr float model_light_aim_metres = 1.0f;
+
 	// THE CELL: one posed model's box, in WORLD px. 1.76 m at 33.25 px/m is ~59 px tall; the cell leaves room for a
 	// raised arm, a lunge, a body lying down. It is rendered at the window's resolution (the world layer's upscale
 	// factor), so its texels are cell_side / model_cell_width per world px, and composited over the upscaled world.
