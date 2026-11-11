@@ -353,6 +353,14 @@ namespace hb::client
 		draw.tints = player_model_library::tints_for(*model, library.config(sex), instance);
 		draw.visible_submeshes = library.worn_visibility(sex);
 		draw.morph_weight = doll_morph_weight;
+		// the 3D hair, on the body's palette, where the sex has it (the sheet then skips the sprite hair)
+		const std::int32_t hair_piece = library.hair_piece(sex, look.hair_style);
+		if (hair_piece != no_hair_piece && library.hair_mesh(sex) != no_model_mesh)
+		{
+			draw.overlay_mesh = library.hair_mesh(sex);
+			draw.overlay_submesh = static_cast<std::uint32_t>(hair_piece);
+			draw.overlay_tint = instance.tints.hair;
+		}
 #ifdef DEF_CLAUDE_TESTING
 		draw.morph_weight = m_morph_enabled ? doll_morph_weight : 0.0f;
 		if (!m_underwear_shown)

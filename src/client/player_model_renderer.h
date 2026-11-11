@@ -28,8 +28,9 @@ namespace hb::client
 	// underwear from its cell of the model atlas, a sprite of model_cell_width world px at the foot anchor whose cell
 	// is rendered at the output resolution. In the world's sprite pass the screen holds the body and the layers over it
 	// for the output-space composite (renderer begin_output_capture), which cuts and lights them as the sprite pass
-	// would; anywhere else (the depth stamp, the player mask) the cell draws at world size. The hair, the worn gear,
-	// the shadow, the ground contact and the hitmask stay on the sprite data. Any call it cannot serve goes to the
+	// would; anywhere else (the depth stamp, the player mask, the shadow) the cell draws at world size. The hair is 3D
+	// too where the sex has a hair model (else the sprite hair); the worn gear, the ground contact and the hitmask
+	// stay on the sprite data. Any call it cannot serve goes to the
 	// sprites: models off, the model or the action's clip missing (pickup), no Vulkan model path, a page the GPU
 	// refused, or a body the frame did not prepare (a doll on another screen).
 	class player_model_renderer final : public entity_renderer
@@ -57,6 +58,10 @@ namespace hb::client
 		void draw_silhouette(const hb::shared::game::entity& subject, std::span<const equipped_visual> worn, int x,
 		                     int y, const color& tint, tint_blend blend) override;
 
+		// the footprint cell laid along the projection (draw_cell_shadow); the sprite shadow for a body without one
+		void draw_shadow(const hb::shared::game::entity& subject, int x, int y, shadow_mode mode,
+		                 const shadow_projection& projection) override;
+
 		// --- the sprite data, forwarded whole ---
 		void draw_ghost(const hb::shared::game::appearance& look, std::uint8_t action, std::size_t frame, int x, int y,
 		                std::uint8_t alpha) override;
@@ -69,8 +74,6 @@ namespace hb::client
 		void draw_equipment_under_body(const hb::shared::game::appearance& look,
 		                               std::span<const equipped_visual> worn, std::uint8_t action, std::size_t frame,
 		                               int x, int y, std::uint8_t facing, std::uint8_t alpha) override;
-		void draw_shadow(const hb::shared::game::entity& subject, int x, int y, shadow_mode mode,
-		                 const shadow_projection& projection) override;
 		[[nodiscard]] const shadow_caster::contact_shape* ground_contact(const hb::shared::game::entity& subject,
 		                                                              bool lying) override;
 		void draw_equipment_self_composite(const hb::shared::game::appearance& look,
@@ -146,8 +149,10 @@ namespace hb::client
 		static constexpr float half_weight = 0.5f;
 		// a pose takes two cells: lit, and its flat white footprint
 		static constexpr std::size_t cells_per_pose = 2;
+		// a soft shadow mode's tip: the band laid this many times, its tip spread across the mode's blur radius
+		static constexpr int soft_shadow_layers = 3;
 		static constexpr std::uint32_t channel_bits = 8;
-		static constexpr std::size_t tint_key_colors = 3; // skin, underwear, hair (the coming hair piece's colour)
+		static constexpr std::size_t tint_key_colors = 3; // skin, underwear, hair
 		// a light's view direction, per axis: 10 bits (three fill a key word) are finer than a cell's shading shows
 		static constexpr std::uint32_t light_direction_bits = 10;
 		static constexpr std::uint32_t light_direction_steps = (1U << light_direction_bits) - 1;
@@ -173,6 +178,7 @@ namespace hb::client
 			std::uint32_t facing_step = 0; // the turned facing, in facing_steps_per_degree
 			std::array<std::uint32_t, tint_key_colors> tints{}; // skin, underwear and hair, each packed rgb
 			std::uint32_t visible = all_model_submeshes;
+			std::int32_t hair_piece = no_hair_piece; // the hair model's submesh the look wears
 			// wave 7b: the lights shading the cell, quantized (light_direction_bits per view axis, a share's
 			// channel_bits per channel); a body under no light keeps all zero and shares its cell as before
 			std::array<std::uint32_t, max_model_lights> light_directions{};
@@ -221,11 +227,28 @@ namespace hb::client
 		[[nodiscard]] static float turned(float facing, float target, float max_step);
 		// The body's lit (flat = false) or footprint cell this frame, or nullptr: the sprites draw it.
 		[[nodiscard]] const model_cell* cell_for(const hb::shared::game::entity& subject, bool flat);
+		// Where a cell lands (world px): its top-left and how many texels make one world px.
+		struct cell_place
+		{
+			float left = 0.0f;
+			float top = 0.0f;
+			float texels_per_pixel = 1.0f;
+		};
+		[[nodiscard]] cell_place place_cell(const hb::shared::game::entity& subject, const model_cell& cell, int x,
+		                                    int y) const;
 		void draw_cell(const hb::shared::game::entity& subject, const model_cell& cell, int x, int y,
 		               const color& tint, tint_blend blend) const;
-		// The hair over the body. THE SEAM for 3D hair: while the model carries no hair piece this is the sprite hair
-		// (native art, nearest-upscaled by the composite); a model with one draws it in its cell (tinted by the hair
-		// colour in player_model_library::tints_for) and this draws nothing.
+		// The body's own shadow: its footprint cell laid along the projection as a sprite band is (shadow.cpp).
+		void draw_cell_shadow(const hb::shared::game::entity& subject, const model_cell& cell, int x, int y,
+		                      shadow_mode mode, const shadow_projection& projection) const;
+		// The band above the ground line onto its quad: once, or in soft_shadow_layers layers whose tips spread across
+		// `blur` world px and compound to `darkness`.
+		void draw_shadow_band(const texture& atlas, const rect& band, const quad_corners& corner_xs,
+		                      const quad_corners& corner_ys, int blur, float darkness) const;
+		// A darkness 0..1 as the alpha of a black tint.
+		[[nodiscard]] static std::uint8_t shadow_alpha(float darkness);
+		// The hair over the body: nothing when the sex has 3D hair (the cell carries it, tinted by the hair colour);
+		// otherwise the sprite hair (native art, nearest-upscaled by the composite), moved onto the 3D head.
 		void draw_hair_piece(const hb::shared::game::entity& subject, int x, int y, std::uint8_t alpha,
 		                     const color* modulate);
 		[[nodiscard]] static std::array<std::uint32_t, tint_key_colors> tint_key(

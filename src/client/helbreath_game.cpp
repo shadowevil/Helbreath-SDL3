@@ -741,7 +741,8 @@ namespace hb::client
 		return m_screen_manager.current_screen_widgets();
 	}
 
-	bool helbreath_game::agent_model_bench_start(int count, bool models, double seconds, std::string& error)
+	bool helbreath_game::agent_model_bench_start(int count, bool models, double seconds, bool lineup,
+	                                             std::string& error)
 	{
 		if (m_model_bench.running)
 		{
@@ -756,6 +757,7 @@ namespace hb::client
 		agent_world_request spawn{};
 		spawn.command = agent_world_command::model_bench_spawn;
 		spawn.bench_count = count;
+		spawn.bench_lineup = lineup;
 		std::string spawned_json;
 		if (!m_screen_manager.current_screen_world(spawn, spawned_json, error))
 		{

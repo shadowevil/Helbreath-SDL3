@@ -1172,7 +1172,7 @@ namespace hb::client
 			return true;
 		}
 		case agent_world_command::model_bench_spawn:
-			return agent_bench_spawn(request.bench_count, reply_json);
+			return agent_bench_spawn(request.bench_count, request.bench_lineup, reply_json);
 		case agent_world_command::model_bench_clear:
 			agent_bench_clear();
 			reply_json = "{}";
@@ -2298,7 +2298,7 @@ namespace hb::client
 		return true;
 	}
 
-	bool in_game_screen::agent_bench_spawn(int count, std::string& reply_json)
+	bool in_game_screen::agent_bench_spawn(int count, bool lineup, std::string& reply_json)
 	{
 		agent_bench_clear();
 		const int wanted = std::clamp(count, 0, max_bench_bodies);
@@ -2314,6 +2314,8 @@ namespace hb::client
 		// a checkerboard spiral out from the player: every body on its own tile, its odd neighbour free for a step
 		constexpr int checker = 2;
 		constexpr int facing_stride = 3; // co-prime with the eight facings, so neighbours face apart
+		// a lineup's first block faces the viewer
+		constexpr std::size_t lineup_south = static_cast<std::size_t>(game::direction::south);
 		const std::int16_t centre_x = m_player.tile_x();
 		const std::int16_t centre_y = m_player.tile_y();
 		for (int ring = 1; static_cast<int>(m_bench_bodies.size()) < wanted && ring <= max_bench_bodies; ++ring)
@@ -2335,7 +2337,8 @@ namespace hb::client
 					body.id = bench_body_id_base + static_cast<std::uint32_t>(index);
 					body.home_x = static_cast<std::int16_t>(tile_x);
 					body.home_y = static_cast<std::int16_t>(tile_y);
-					body.role = static_cast<bench_role>(index % static_cast<std::size_t>(bench_role::count));
+					body.role = lineup ? bench_role::stand_peace
+					                   : static_cast<bench_role>(index % static_cast<std::size_t>(bench_role::count));
 					// a walker or runner needs its east tile too; without it the body stands
 					const bool mover = body.role == bench_role::walk || body.role == bench_role::run;
 					if (mover && !bench_tile_free(tile_x + 1, tile_y))
@@ -2349,11 +2352,14 @@ namespace hb::client
 					look.underwear_color = pick(underwear, index / game::appearance_sex_count);
 					look.hair_color = pick(hair, index / checker);
 					const std::size_t hair_styles = std::max<std::size_t>(1, game::animations().hair_style_count);
-					look.hair_style = static_cast<std::uint8_t>(index % hair_styles);
+					const std::size_t style_step = lineup ? index / game::appearance_sex_count : index;
+					look.hair_style = static_cast<std::uint8_t>(style_step % hair_styles);
 					player->set_attack_swing_seconds(m_attack_swing_seconds);
 					player->set_id(body.id);
 					player->set_tile(body.home_x, body.home_y);
-					player->set_direction(static_cast<std::uint8_t>((index * facing_stride) % game::direction_count));
+					const std::size_t lineup_block = index / (hair_styles * game::appearance_sex_count);
+					const std::size_t facing = lineup ? lineup_south + lineup_block * facing_stride : index * facing_stride;
+					player->set_direction(static_cast<std::uint8_t>(facing % game::direction_count));
 					player->start_action(body.role == bench_role::stand_combat ? game::entity_action::stand_combat
 					                                                           : game::entity_action::stand_peace);
 					remote_entity& remote = m_remote_entities[body.id];

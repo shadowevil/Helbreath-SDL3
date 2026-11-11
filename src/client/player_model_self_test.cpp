@@ -1,4 +1,5 @@
-// 3D player models, waves 3-4: both .glb load from models.hba, and the pose sampler's bind pose, ends and loops hold.
+// 3D player models, waves 3-4: both .glb load from models.hba, and the pose sampler's bind pose, ends and loops hold;
+// the hair models sit on the body's skeleton and map each style to its piece.
 
 #include "player_model.h"
 #include "player_model_library.h" // the material names
@@ -291,6 +292,74 @@ namespace hb::client
 			expect(twin_alone && alone_matches(blended_twin_at),
 			       "player model: a shared palette and its head top match the instance posed alone");
 		}
+
+		// The 3D hair (models/hair_<sex>.glb, pack_hair_glb.py): one hair_<n> mesh per style but the bald one, all
+		// drawn in material "hair", on the body's skeleton (same joints, same order); the library maps each style to
+		// its piece and draws it as the body draw's overlay in the hair colour.
+		constexpr auto expected_hair_styles = std::to_array<std::uint8_t>({0, 1, 3, 4, 5, 6, 7});
+		constexpr std::uint8_t bald_style = 2;
+
+		void check_hair(const asset_archives& archives, const std::function<void(bool, std::string_view)>& expect)
+		{
+			player_model_library library;
+			const bool loaded = library.load(archives);
+			library.stand_in_meshes();
+			for (std::size_t sex_index = 0; sex_index < sexes.size(); ++sex_index)
+			{
+				const std::string_view sex = sexes[sex_index];
+				const auto which = static_cast<model_sex>(sex_index);
+				const std::string& entry = library.config(which).hair_entry;
+				expect(loaded && !entry.empty(), std::format("player model {}: {} names its hair model", sex,
+				                                             player_models_entry));
+				const std::unique_ptr<player_model> hair = entry.empty() ? nullptr : player_model::load(archives, entry);
+				const player_model* const body = library.model(which);
+				expect(hair != nullptr && body != nullptr, std::format("player model {}: {} loads", sex, entry));
+				if (hair == nullptr || body == nullptr)
+				{
+					continue;
+				}
+				const bool same_joints =
+					std::ranges::equal(hair->joints(), body->joints(), {}, &player_model::joint::name,
+					                   &player_model::joint::name);
+				expect(same_joints, std::format("player model {}: the hair's {} joints are the body's, in its order (got {})",
+				                                sex, body->joints().size(), hair->joints().size()));
+				expect(hair->submeshes().size() == expected_hair_styles.size(),
+				       std::format("player model {}: the hair holds {} meshes (got {})", sex, expected_hair_styles.size(),
+				                   hair->submeshes().size()));
+				expect(std::ranges::all_of(hair->submeshes(), [](const player_model::submesh& part)
+				                           { return part.material == model_material_hair; }),
+				       std::format("player model {}: every hair mesh is drawn in material {}", sex, model_material_hair));
+				expect(hair->clips().empty(), std::format("player model {}: the hair carries no clips", sex));
+				expect(library.has_hair(which) && library.hair_model(which) != nullptr,
+				       std::format("player model {}: the library takes the hair (the sprite hair is not drawn)", sex));
+				bool mapped = library.hair_piece(which, bald_style) == no_hair_piece;
+				for (const std::uint8_t style : expected_hair_styles)
+				{
+					const std::int32_t piece = library.hair_piece(which, style);
+					mapped = mapped && piece >= 0 && static_cast<std::size_t>(piece) < hair->submeshes().size()
+					         && hair->submeshes()[static_cast<std::size_t>(piece)].node
+					                == std::format("{}{}", model_hair_node_prefix, style);
+				}
+				expect(mapped, std::format("player model {}: each style maps to its hair_<n> mesh, bald to none", sex));
+				// one draw with hair, one bald: the first carries the overlay in the hair colour, the second none
+				constexpr color hair_colour{200, 40, 20, 255};
+				model_instance with_hair{};
+				with_hair.sex = which;
+				with_hair.tints.hair = hair_colour;
+				with_hair.hair_piece = library.hair_piece(which, expected_hair_styles.back());
+				model_instance bald = with_hair;
+				bald.hair_piece = library.hair_piece(which, bald_style);
+				const std::array<model_instance, 2> instances{with_hair, bald};
+				std::vector<model_draw> draws;
+				std::vector<std::size_t> sources;
+				library.resolve(instances, draws, sources);
+				const bool overlays = draws.size() == instances.size() && draws[0].overlay_mesh != no_model_mesh
+				                      && draws[0].overlay_submesh == static_cast<std::uint32_t>(with_hair.hair_piece)
+				                      && draws[0].overlay_tint == hair_colour && draws[1].overlay_mesh == no_model_mesh;
+				expect(overlays, std::format("player model {}: a hair style draws its piece in the hair colour, bald none",
+				                             sex));
+			}
+		}
 	}
 
 	bool player_model_self_test(const asset_archives& archives)
@@ -313,6 +382,7 @@ namespace hb::client
 
 		check_sampling_rules(expect);
 		check_palette_sharing(archives, expect);
+		check_hair(archives, expect);
 
 		const std::vector<std::uint8_t> config_bytes = archives.read_data(player_models_entry);
 		const nlohmann::json config = nlohmann::json::parse(config_bytes.begin(), config_bytes.end(), nullptr, false);

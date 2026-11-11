@@ -167,6 +167,11 @@ namespace hb::client
 		void draw_cell(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const model_draw& draw,
 		               const gpu_mesh& mesh, std::uint32_t palette_base, const model_cell& cell, int target_x,
 		               int target_y);
+		// the mesh's vertices, indices and morph offsets bound, its morph weight set in params (0 without offsets)
+		void bind_mesh(SDL_GPURenderPass* pass, const gpu_mesh& mesh, float morph_weight, vertex_params& params) const;
+		// one submesh of the bound mesh, with its depth bias and tint, under the cell's camera and lights
+		void draw_part(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const gpu_submesh& part,
+		               const color& tint, bool flat, vertex_params& params, fragment_params& shade);
 		[[nodiscard]] bool ensure_strip(cell_strip& strip, int width, int cell_side);
 		void release_strip(cell_strip& strip);
 		// cell `index` on pages `page_side` px square

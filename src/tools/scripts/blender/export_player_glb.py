@@ -7,7 +7,9 @@ the one 65-bone skin; every clip is a named animation (the FBX file stem) with h
 Re-imports the result, checks it, and writes player_<sex>.json plus small preview PNGs next to the .glb.
 
 usage: blender -b --factory-startup -P src/tools/scripts/blender/export_player_glb.py -- --sex male
-       [--compare-body <previous player_<sex>.glb>]
+       [--compare-body <previous player_<sex>.glb>] [--out-dir <dir>] [--no-doll-key]
+The doll pose's corrective shape key (working/player_renders/doll_pose/<sex>_doll_groin.npz) rides along as the
+morph target doll_groin, weight 0, on every mesh it moves.
 """
 
 import argparse
@@ -20,7 +22,7 @@ import tempfile
 import bmesh
 import bpy
 import numpy
-from mathutils import Vector
+from mathutils import Vector, geometry
 from mathutils.bvhtree import BVHTree
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
@@ -35,7 +37,27 @@ BASE_STEM = "base"
 CLIP_STEMS = [
 	"stand_peace", "stand_combat", "walking_peace", "walking_combat", "running",
 	"attack_melee", "attack_bow", "attack_bowing_peace", "spell_cast_windup", "being_hit", "dying",
+	"doll_pose",
 ]
+# One keyed pose for the character-menu doll (user 2026-11-10: "a static pose, no animation"): it has no travel to
+# strip and fewer than two keys, so it skips strip_root_travel.
+STATIC_STEMS = {"doll_pose"}
+# Corrective shape key for the doll pose's groin (user 2026-11-10): exported as a glTF morph target of this name, weight 0;
+# the client sets it to 1 in the character menu only. Source: rest-space deltas on the full-resolution body, authored
+# with the doll pose and resampled here onto the decimated body and the garments.
+DOLL_KEY_NAME = "doll_groin"
+DOLL_KEY_DIR = os.path.join(ROOT, "working", "player_renders", "doll_pose")
+# Deltas shorter than this (m) count as zero: a sampled key that is all zero on a mesh is not exported there.
+DOLL_KEY_ZERO_M = 1e-6
+# A decimated vertex further than this (m) from the full-resolution surface means the npz belongs to another mesh.
+DOLL_KEY_MAX_SURFACE_GAP_M = 0.03
+# Garments sit off the skin by WRAP_OFFSET_M plus kept folds (<= FOLD_MAX_M) and folded hem rims (measured 0.018 m
+# worst), so their bound is looser; past it the piece is not where the fit put it.
+DOLL_KEY_MAX_GARMENT_GAP_M = 0.04
+# The rest delta is A^-1 * offset with A = the vertex's weighted doll-pose bone rotations. A vertex whose bone-listed
+# weight total is below this, or whose A is near-singular (condition number above the cap), gets no delta (counted).
+DOLL_KEY_MIN_WEIGHT_TOTAL = 0.01
+DOLL_KEY_MAX_CONDITION = 1e6
 # Clip -> replacement FBX stem, used for a sex only when that file exists; the clip keeps its own name in the .glb.
 # Empty: the running2 jog was tried and reverted (user 2026-11-10: "it feels... stiff"); distance-based timing now
 # plays the original run at its stride speed.
@@ -161,6 +183,8 @@ def parse_args():
 	# Wave 9 measurement exports (e.g. 4000 / 2000 into working/player_renders/glb_4k); defaults keep the shipped build.
 	parser.add_argument("--target-tris", type=int, default=TARGET_TRIS)
 	parser.add_argument("--out-dir", default=OUT_DIR)
+	# Baseline export without the doll_groin morph target (comparison runs).
+	parser.add_argument("--no-doll-key", action="store_true")
 	return parser.parse_args(argv)
 
 
@@ -328,6 +352,87 @@ def clean_weights(obj):
 	return max_influences(obj.data)
 
 
+def load_doll_key(sex):
+	"""(tree over the full-resolution rest body, its vertices, triangles, doll-pose offsets, per-bone doll-pose
+	rotations), or None when the sex has no key file. Space: this script's body space after the import rotation is
+	applied (Z-up, metres)."""
+	path = os.path.join(DOLL_KEY_DIR, "%s_%s.npz" % (sex, DOLL_KEY_NAME))
+	if not os.path.exists(path):
+		return None
+	with numpy.load(path) as data:
+		verts = [Vector(row) for row in data["rest_verts"]]
+		faces = [tuple(int(i) for i in row) for row in data["faces"]]
+		offsets = [Vector(row) for row in data["posed_offsets"]]
+		deform = {str(name): numpy.array(matrix)[:3, :3] for name, matrix in zip(data["bone_names"], data["bone_deform"])}
+	return {"path": path, "tree": BVHTree.FromPolygons(verts, faces), "verts": verts, "faces": faces, "offsets": offsets, "deform": deform}
+
+
+def add_doll_key(obj, source):
+	"""Add DOLL_KEY_NAME to obj. Each vertex takes the doll-pose displacement interpolated at its nearest point on the
+	source surface and turns it into a rest-space delta through its OWN skin weights (k = A^-1 * offset, A = the
+	weighted doll-pose bone rotations), so the decimated body and the garments land where the authored full-resolution
+	key puts the skin whatever their weights. Call after the object's last modifier_apply (a mesh with shape keys
+	cannot apply modifiers). Weights in groups that are not doll-pose bones are ignored and the rest renormalised, as
+	the armature modifier does; a vertex with too little bone weight or a near-singular blend gets no delta and is
+	counted. Returns a stats dict (nonzero_vertices, max_delta_m, max_surface_gap_m, degenerate_vertices,
+	min_bone_weight_total)."""
+	world = obj.matrix_world
+	to_local = world.to_3x3().inverted()
+	groups = {group.index: group.name for group in obj.vertex_groups}
+	if obj.data.shape_keys is None:
+		obj.shape_key_add(name="Basis", from_mix=False)
+	key = obj.shape_key_add(name=DOLL_KEY_NAME, from_mix=False)
+	key.value = 0.0
+	nonzero = 0
+	largest = 0.0
+	gap = 0.0
+	degenerate = 0
+	min_total = None
+	for vertex, point in zip(obj.data.vertices, key.data):
+		location, _, face, distance = source["tree"].find_nearest(world @ vertex.co)
+		gap = max(gap, distance)
+		a, b, c = (source["verts"][i] for i in source["faces"][face])
+		oa, ob, oc = (source["offsets"][i] for i in source["faces"][face])
+		if oa.length < DOLL_KEY_ZERO_M and ob.length < DOLL_KEY_ZERO_M and oc.length < DOLL_KEY_ZERO_M:
+			continue
+		offset = geometry.barycentric_transform(location, a, b, c, a + oa, b + ob, c + oc) - location
+		blend = numpy.zeros((3, 3))
+		total = 0.0
+		for group in vertex.groups:
+			name = groups.get(group.group)
+			if name in source["deform"] and group.weight > 0.0:
+				blend += group.weight * source["deform"][name]
+				total += group.weight
+		min_total = total if min_total is None else min(min_total, total)
+		if total < DOLL_KEY_MIN_WEIGHT_TOTAL or numpy.linalg.cond(blend / total) > DOLL_KEY_MAX_CONDITION:
+			degenerate += 1
+			continue
+		delta = Vector(numpy.linalg.solve(blend / total, numpy.array(offset)))
+		if delta.length < DOLL_KEY_ZERO_M:
+			continue
+		point.co = vertex.co + to_local @ delta
+		nonzero += 1
+		largest = max(largest, delta.length)
+	obj.active_shape_key_index = 0
+	if degenerate:
+		log("%s: %d vertices with a degenerate bone blend got no %s delta" % (obj.data.name, degenerate, DOLL_KEY_NAME))
+	return {"nonzero_vertices": nonzero, "max_delta_m": round(largest, 4), "max_surface_gap_m": round(gap, 4),
+		"degenerate_vertices": degenerate, "min_bone_weight_total": None if min_total is None else round(min_total, 4)}
+
+
+def drop_empty_doll_key(obj):
+	"""Remove the shape keys from a mesh whose doll key moves nothing (after the split, most pieces)."""
+	keys = obj.data.shape_keys
+	if keys is None or DOLL_KEY_NAME not in keys.key_blocks:
+		return False
+	basis = keys.key_blocks[0]
+	block = keys.key_blocks[DOLL_KEY_NAME]
+	if any((point.co - base.co).length >= DOLL_KEY_ZERO_M for point, base in zip(block.data, basis.data)):
+		return False
+	obj.shape_key_clear()
+	return True
+
+
 def apply_skin_material(body):
 	material = bpy.data.materials.new(SKIN_MATERIAL)
 	bsdf = material.node_tree.nodes.get("Principled BSDF")
@@ -347,6 +452,8 @@ def strip_root_travel(action, stem, rest_rotation):
 	for fcurve in list(bag.fcurves):
 		if not fcurve.data_path.startswith("pose.bones"):
 			bag.fcurves.remove(fcurve)
+	if stem in STATIC_STEMS:
+		return 0.0
 	path = 'pose.bones["%s"].location' % ROOT_BONE
 	curves = [bag.fcurves.find(path, index=axis) for axis in range(3)]
 	if any(curve is None for curve in curves):
@@ -813,6 +920,8 @@ def split_body(body, hidden):
 			continue
 		before = set(bpy.data.objects)
 		make_active([body])
+		# Edit mode loads the active shape key as the mesh; the basis must be active or it is overwritten on exit.
+		body.active_shape_key_index = 0
 		bpy.ops.object.mode_set(mode="EDIT")
 		bpy.ops.mesh.select_mode(type="FACE")
 		bpy.ops.mesh.select_all(action="DESELECT")
@@ -859,7 +968,7 @@ def render_hidden_preview(body_parts, pieces, sex):
 	armature.data.pose_position = "POSE"
 
 
-def build_scene(sex, report, texture_size):
+def build_scene(sex, report, texture_size, doll_key=True):
 	source_dir = os.path.join(SOURCE_DIR, sex)
 	present = {os.path.splitext(name)[0] for name in os.listdir(source_dir) if name.lower().endswith(".fbx")}
 	report["clips_missing"] = [stem for stem in CLIP_STEMS if stem not in present]
@@ -921,6 +1030,23 @@ def build_scene(sex, report, texture_size):
 	apply_skin_material(body)
 
 	pieces, covered = add_underwear(sex, body, armature, report)
+	source = load_doll_key(sex) if doll_key else None
+	if not doll_key:
+		report["doll_key"] = {"skipped": "--no-doll-key"}
+	elif source is None:
+		# A sex without a key file is allowed: it exports without the morph target.
+		report["doll_key"] = {"skipped": "no key file %s_%s.npz in %s" % (sex, DOLL_KEY_NAME, os.path.relpath(DOLL_KEY_DIR, ROOT).replace("\\", "/"))}
+		log("%s: %s, exporting without the %s morph target" % (sex, report["doll_key"]["skipped"], DOLL_KEY_NAME))
+	else:
+		report["doll_key"] = {"source": os.path.relpath(source["path"], ROOT).replace("\\", "/"), "name": DOLL_KEY_NAME, "sampled_before_split": {}}
+		for obj in [body] + pieces:
+			stats = add_doll_key(obj, source)
+			bound = DOLL_KEY_MAX_SURFACE_GAP_M if obj is body else DOLL_KEY_MAX_GARMENT_GAP_M
+			stats["surface_gap_bound_m"] = bound
+			if stats["max_surface_gap_m"] > bound:
+				raise RuntimeError("%s/%s: %.3f m from the doll key's surface (bound %.3f m); the npz belongs to another mesh or the fit moved"
+					% (sex, obj.data.name, stats["max_surface_gap_m"], bound))
+			report["doll_key"]["sampled_before_split"][obj.data.name] = stats
 	texture_source, image = build_texture(sex, texture_size)
 	for obj in pieces:
 		apply_cloth_material(obj, image)
@@ -968,6 +1094,11 @@ def build_scene(sex, report, texture_size):
 	finish_underwear(body, pieces, sex)
 	armature.data.pose_position = "POSE"
 	parts = split_body(body, hidden)
+	if "source" in report["doll_key"]:
+		for obj in [body] + list(parts.values()) + pieces:
+			drop_empty_doll_key(obj)
+		report["doll_key"]["meshes_with_key"] = sorted(
+			obj.data.name for obj in [body] + list(parts.values()) + pieces if obj.data.shape_keys is not None)
 	report["body_meshes"] = {obj.data.name: triangle_count(obj.data) for obj in [body] + list(parts.values())}
 	report["hidden_margin"] = "one face ring"
 	render_hidden_preview(list(parts.values()), pieces, sex)
@@ -999,7 +1130,13 @@ def export_glb(objects, path):
 		export_anim_slide_to_zero=True,
 		export_force_sampling=True,
 		export_optimize_animation_size=True,
-		export_morph=False,
+		# The doll_groin shape key as a dense POSITION-only morph target at weight 0. No normal deltas: the frozen custom
+		# normals would put a non-zero normal delta on every vertex; no sparse accessors, to keep the loader simple.
+		export_morph=True,
+		export_morph_normal=False,
+		export_morph_tangent=False,
+		export_morph_animation=False,
+		export_try_sparse_sk=False,
 		export_cameras=False,
 		export_lights=False,
 	)
@@ -1140,6 +1277,19 @@ def check_glb_file(path, compare_path):
 				weight_error = max(weight_error, abs(sum(row) - 1.0))
 		entry["max_influences"] = influences
 		entry["max_weight_sum_error"] = round(weight_error, 5)
+		if any("targets" in p for p in primitives):
+			morph = {"names": mesh.get("extras", {}).get("targetNames"), "default_weights": mesh.get("weights"), "primitives": []}
+			for primitive in primitives:
+				for target in primitive.get("targets", []):
+					rows = read_accessor(document, binary, target["POSITION"])
+					lengths = [sum(v * v for v in row) ** 0.5 for row in rows]
+					morph["primitives"].append({
+						"attributes": sorted(target), "vertex_count": len(rows),
+						"position_vertex_count": document["accessors"][primitive["attributes"]["POSITION"]]["count"],
+						"nonzero": len([n for n in lengths if n >= DOLL_KEY_ZERO_M]), "max_delta_m": round(max(lengths), 4),
+						"sparse": "sparse" in document["accessors"][target["POSITION"]],
+					})
+			entry["morph"] = morph
 		result["meshes"][mesh.get("name")] = entry
 	result["images"] = [
 		{"mime": image.get("mimeType"), "bytes": document["bufferViews"][image["bufferView"]]["byteLength"]}
@@ -1249,6 +1399,23 @@ def find_failures(report, file_check):
 	for name, entry in file_check["meshes"].items():
 		if entry["max_influences"] > MAX_INFLUENCES or entry["has_joints_1"]:
 			failures.append("%s: more than %d influences" % (name, MAX_INFLUENCES))
+	if "source" not in report["doll_key"]:
+		if any("morph" in entry for entry in file_check["meshes"].values()):
+			failures.append("morph targets exported although the doll key was skipped")
+	else:
+		keyed = report["doll_key"]["meshes_with_key"]
+		if BODY_NAME not in keyed:
+			failures.append("the body has no %s key" % DOLL_KEY_NAME)
+		for name, entry in file_check["meshes"].items():
+			morph = entry.get("morph")
+			if (morph is not None) != (name in keyed):
+				failures.append("%s: morph target presence differs from the shape keys" % name)
+			elif morph is not None:
+				if morph["names"] != [DOLL_KEY_NAME] or morph["default_weights"] not in (None, [0.0], [0]):
+					failures.append("%s: morph targets %s weights %s" % (name, morph["names"], morph["default_weights"]))
+				for primitive in morph["primitives"]:
+					if primitive["vertex_count"] != primitive["position_vertex_count"] or primitive["attributes"] != ["POSITION"]:
+						failures.append("%s: morph target layout differs from the mesh" % name)
 	previous = file_check.get("body_vs_previous")
 	if previous is not None and not previous["normals_within_tolerance"]:
 		failures.append("body differs from the previous glb")
@@ -1279,7 +1446,7 @@ def main():
 	glb_path = os.path.join(OUT_DIR, "player_%s.glb" % args.sex)
 	for texture_size in TEXTURE_SIZES:
 		report = {"sex": args.sex}
-		armature, body_parts, pieces = build_scene(args.sex, report, texture_size)
+		armature, body_parts, pieces = build_scene(args.sex, report, texture_size, not args.no_doll_key)
 		export_glb([armature] + body_parts + pieces, glb_path)
 		report["file_bytes"] = os.path.getsize(glb_path)
 		report["under_size_budget"] = report["file_bytes"] <= SIZE_BUDGET_BYTES
