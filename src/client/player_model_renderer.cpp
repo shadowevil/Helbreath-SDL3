@@ -466,22 +466,92 @@ namespace hb::client
 		return cell_for(subject, false) != nullptr;
 	}
 
+	player_model_renderer::cell_place player_model_renderer::place_cell(const game::entity& subject,
+	                                                                    const model_cell& cell, int x, int y) const
+	{
+		// At the body's unrounded place in every pass while it composites in output space (so the composite, the
+		// stamps, the mask and the shadow agree); on whole px otherwise, beside the whole-px hair and gear of the
+		// sprite pass.
+		const body_pose* const body = m_output_composite ? find_body(subject) : nullptr;
+		const float shift_x = body != nullptr ? body->shift_x : 0.0f;
+		const float shift_y = body != nullptr ? body->shift_y : 0.0f;
+		const float per_pixel = cell.texels_per_pixel;
+		return cell_place{static_cast<float>(x) + shift_x - static_cast<float>(cell.anchor_x) / per_pixel,
+		                  static_cast<float>(y) + shift_y - static_cast<float>(cell.anchor_y) / per_pixel, per_pixel};
+	}
+
 	void player_model_renderer::draw_cell(const game::entity& subject, const model_cell& cell, int x, int y,
 	                                      const color& tint, tint_blend blend) const
 	{
 		// world px: the cell's texels at the output's resolution land 1:1 through the composite; anywhere else (the
 		// stamps) the whole cell lands on its world-size box (scale-ok: a GPU render sized to the output, not art).
-		// At the body's unrounded place in every pass while it composites in output space (so the composite, the
-		// stamps and the mask agree); on whole px otherwise, beside the whole-px hair and gear of the sprite pass.
-		const body_pose* const body = m_output_composite ? find_body(subject) : nullptr;
-		const float shift_x = body != nullptr ? body->shift_x : 0.0f;
-		const float shift_y = body != nullptr ? body->shift_y : 0.0f;
-		const float per_pixel = cell.texels_per_pixel;
-		const float left = static_cast<float>(x) + shift_x - static_cast<float>(cell.anchor_x) / per_pixel;
-		const float top = static_cast<float>(y) + shift_y - static_cast<float>(cell.anchor_y) / per_pixel;
-		m_target.draw_tinted_scaled_blend(*m_target.model_atlas(cell.page), cell.source, left, top,
-		                                  static_cast<float>(cell.source.width) / per_pixel,
-		                                  static_cast<float>(cell.source.height) / per_pixel, tint, blend);
+		const cell_place place = place_cell(subject, cell, x, y);
+		m_target.draw_tinted_scaled_blend(*m_target.model_atlas(cell.page), cell.source, place.left, place.top,
+		                                  static_cast<float>(cell.source.width) / place.texels_per_pixel,
+		                                  static_cast<float>(cell.source.height) / place.texels_per_pixel, tint,
+		                                  blend);
+	}
+
+	void player_model_renderer::draw_cell_shadow(const game::entity& subject, const model_cell& cell, int x, int y,
+	                                             shadow_mode mode, const shadow_projection& projection) const
+	{
+		// The sprite band's projection (shadow_caster::draw) on the footprint cell: a texel h world px above the
+		// ground line lands h * per_height along the projection, a texel below it (a foot toward the viewer) stays
+		// where drawn. The ground line is the feet's anchor row. One cell serves every light, a lamp's claim included:
+		// the lean is the quad's, never a render (scale-ok: a GPU render sized to the output, drawn at world size).
+		const cell_place place = place_cell(subject, cell, x, y);
+		const float per_pixel = place.texels_per_pixel;
+		const texture& atlas = *m_target.model_atlas(cell.page);
+		const float strength = std::clamp(projection.strength, 0.0f, 1.0f);
+		const float left = place.left;
+		const float right = left + static_cast<float>(cell.source.width) / per_pixel;
+		const int band_rows = std::clamp(cell.anchor_y, 0, cell.source.height);
+		const float base_y = place.top + static_cast<float>(band_rows) / per_pixel;
+		// the sprite bake's black at shadow_darkness, scaled by the light's strength
+		const float darkness = shadow_darkness * strength;
+		if (band_rows > 0)
+		{
+			const float height = static_cast<float>(band_rows) / per_pixel;
+			const float tip_dx = projection.x_per_height * height;
+			const float tip_dy = projection.y_per_height * height;
+			const rect band{cell.source.x, cell.source.y, cell.source.width, band_rows};
+			draw_shadow_band(atlas, band, quad_corners{left + tip_dx, right + tip_dx, right, left},
+			                 quad_corners{base_y + tip_dy, base_y + tip_dy, base_y, base_y},
+			                 shadow_caster::tip_blur_for(mode), darkness);
+		}
+		if (band_rows < cell.source.height)
+		{
+			// on the ground already: 1:1 at its natural place
+			const rect ground{cell.source.x, cell.source.y + band_rows, cell.source.width,
+			                  cell.source.height - band_rows};
+			m_target.draw_tinted_scaled_blend(atlas, ground, left, base_y, right - left,
+			                                  static_cast<float>(ground.height) / per_pixel,
+			                                  color{0, 0, 0, shadow_alpha(darkness)}, tint_blend::alpha);
+		}
+	}
+
+	void player_model_renderer::draw_shadow_band(const texture& atlas, const rect& band, const quad_corners& corner_xs,
+	                                             const quad_corners& corner_ys, int blur, float darkness) const
+	{
+		// a soft mode spreads the tip over its blur radius in layers that compound to the one darkness
+		// (1 - (1 - a)^n = darkness), so a fully covered texel darkens as a crisp one does
+		const int layers = blur > 0 ? soft_shadow_layers : 1;
+		const float layer_darkness = 1.0f - std::pow(1.0f - darkness, 1.0f / static_cast<float>(layers));
+		const color layer_tint{0, 0, 0, shadow_alpha(layer_darkness)};
+		const int middle = layers / 2;
+		for (int layer = 0; layer < layers; ++layer)
+		{
+			// only the tip (TL, TR) moves: the base stays pinned to the ground line
+			const float spread = middle > 0 ? static_cast<float>(blur * (layer - middle)) / middle : 0.0f;
+			const quad_corners spread_xs{corner_xs[0] + spread, corner_xs[1] + spread, corner_xs[2], corner_xs[3]};
+			m_target.draw_quad(atlas, band, spread_xs, corner_ys, layer_tint);
+		}
+	}
+
+	std::uint8_t player_model_renderer::shadow_alpha(float darkness)
+	{
+		return static_cast<std::uint8_t>(
+			std::lround(std::clamp(darkness, 0.0f, 1.0f) * static_cast<float>(channel_steps)));
 	}
 
 	void player_model_renderer::draw_hair_piece(const game::entity& subject, int x, int y, std::uint8_t alpha,
@@ -608,7 +678,17 @@ namespace hb::client
 	void player_model_renderer::draw_shadow(const game::entity& subject, int x, int y, shadow_mode mode,
 	                                        const shadow_projection& projection)
 	{
-		m_sprites.draw_shadow(subject, x, y, mode, projection);
+		if (mode == shadow_mode::off || projection.strength <= 0.0f)
+		{
+			return;
+		}
+		const model_cell* cell = cell_for(subject, true);
+		if (cell == nullptr)
+		{
+			m_sprites.draw_shadow(subject, x, y, mode, projection);
+			return;
+		}
+		draw_cell_shadow(subject, *cell, x, y, mode, projection);
 	}
 
 	const shadow_caster::contact_shape* player_model_renderer::ground_contact(const game::entity& subject,
