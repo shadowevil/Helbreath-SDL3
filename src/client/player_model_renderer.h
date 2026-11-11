@@ -48,6 +48,9 @@ namespace hb::client
 		void prepare_frame(std::span<const prepared_body> bodies, bool output_composite) override;
 		[[nodiscard]] bool wants_output_composite() const override { return m_enabled && !m_failed; }
 		[[nodiscard]] bool composites_in_output(const hb::shared::game::entity& subject) override;
+		// the feet of the model, where its distance-driven clip's touchdown phases are crossed
+		[[nodiscard]] bool drives_footfalls(const hb::shared::game::entity& subject) override;
+		[[nodiscard]] bool take_footfall(const hb::shared::game::entity& subject) override;
 
 		// --- the body: the atlas cell (body + underwear), then the sprite hair ---
 		void draw(const hb::shared::game::entity& subject, int x, int y) override;
@@ -146,6 +149,9 @@ namespace hb::client
 		static constexpr float max_frame_seconds = 0.25f;
 		// a move this long in one frame is a teleport or a respawn, not a stride: the walk does not spin through it
 		static constexpr double max_stride_px = 96.0;
+		// the crossfade into and out of the herb-gather clip when the transitions table has no row for it: long enough
+		// to hide the pop between the standing pose and the stoop
+		static constexpr float gather_blend_seconds = 0.25f;
 		// below this weight the incoming clip of a crossfade is the lesser part of the pose
 		static constexpr float half_weight = 0.5f;
 		// a pose takes two cells: lit, and its flat white footprint
@@ -216,7 +222,25 @@ namespace hb::client
 			double world_x = 0.0;
 			double world_y = 0.0;
 			std::uint64_t seen = 0; // the prepare_frame serial that last advanced it
+			bool gather_rise = false; // standing up from a gather pick: the pickup clip plays from its low point
+			bool driven = false;    // the last prepare drew this body from a model (else the sprites, and their steps)
+			// the footfall watch: the clip whose loop phase was last read (nullptr: none, or a different clip took over),
+			// that phase, and whether a touchdown was crossed since take_footfall
+			const player_model::clip* contact_clip = nullptr;
+			float contact_phase = 0.0f;
+			bool pending_footfall = false;
+			// the contacts of clip / from_clip, looked up once when that clip changes (empty: none derived)
+			const player_model::clip* contacts_of_clip = nullptr;
+			std::span<const float> clip_contacts;
+			const player_model::clip* contacts_of_from = nullptr;
+			std::span<const float> from_contacts;
 		};
+		// Reads the body's dominant clip's phase and flags a touchdown phase crossed since the last read.
+		void watch_footfalls(body_clock& clock, model_sex sex);
+		// `clip`'s contacts, through the body's cache (`cached_for` / `cached`)
+		[[nodiscard]] std::span<const float> contacts_cached(model_sex sex, const player_model::clip* clip,
+		                                                     const player_model::clip*& cached_for,
+		                                                     std::span<const float>& cached) const;
 
 		// Advances a body's clock by this frame and gives the pose it shows, or false when no model can draw it (the
 		// sprites do): walk and run by the ground covered, idles on their own clock, one-shots over the action.

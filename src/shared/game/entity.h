@@ -190,7 +190,17 @@ namespace hb::shared::game
 		{
 			m_hold_frame = frame;
 			m_hold_extra = extra_periods;
+			m_hold_released = false;
 		}
+
+		// Whether a frame hold is set and not yet released: the herb pick's open hold. A renderer that does not draw
+		// by frames (the 3D body) reads it to loop its own clip for as long as the hold lasts.
+		[[nodiscard]] bool frame_hold_open() const { return m_hold_extra > 0 && !m_hold_released; }
+
+		// After a released frame hold: how far the frames past the held one have played, 0..1 (0 while the held frame
+		// still dwells). The hold-aware progress of the stand-up a herb pick plays out. 0 without a released hold.
+		[[nodiscard]] double hold_release_progress() const;
+		[[nodiscard]] bool frame_hold_released() const { return m_hold_extra > 0 && m_hold_released; }
 
 		// HB-0815: ends an open-ended frame hold now. The held frame finishes its current period, then the rest of the
 		// action plays out at its normal pace. No-op without a hold.
@@ -299,6 +309,7 @@ namespace hb::shared::game
 		// periods. m_hold_extra 0 = no hold. Cleared by start_action.
 		std::uint8_t m_hold_frame = 0;
 		std::uint8_t m_hold_extra = 0;
+		bool m_hold_released = false; // release_frame_hold ran: the hold is only running out its last period
 	};
 
 } // namespace hb::shared::game

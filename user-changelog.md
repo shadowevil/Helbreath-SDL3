@@ -8,6 +8,9 @@
 - 3D characters walk and run at a pace that matches how far they actually move, blend smoothly between actions and turn smoothly instead of snapping.
 - In 3D mode the character sheet shows your 3D character in the classic doll pose, breathing gently, holding your equipped weapon and shield.
 - 3D characters cast their own shadows.
+- 3D characters take steps the size of the classic sprites, stand in a tighter, upright combat stance and swing with a new melee attack.
+- 3D characters bend down to pick items up and kneel to gather herbs for as long as the pick lasts.
+- Footstep sounds and running dust land exactly when a foot touches the ground, with 3D models and sprites alike.
 - 3D characters wear real 3D hair in your hair style and colour.
 - 3D characters match the brightness of the classic sprites by day and night, and nearby lamps and spell lights light them from their side.
 - Crowds of 3D characters cost far less to draw, keeping busy towns smooth.

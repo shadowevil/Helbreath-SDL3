@@ -2257,6 +2257,8 @@ namespace hb::client
 		// Per-step footfalls: watches each visible entity's animation frame and fires on the frames the
 		// original used, since nothing else in the client observes a frame CHANGE.
 		void update_footstep_sounds();
+		// A run's dust (or the wet ground's splash) off the foot that lands at a world-px point, alternating feet.
+		void spawn_run_dust(double world_x, double world_y);
 
 		// --- click-to-move ---
 		// In bounds, not blocked and not water (our deviation: 1999 let water pass).

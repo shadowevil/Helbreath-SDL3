@@ -118,10 +118,26 @@ namespace hb::shared::game
 		{
 			return;
 		}
+		m_hold_released = true;
 		// the hold ends at m_hold_frame + 1 + extra (animation_step): shrink it so it ends after the current period
 		const std::size_t raw_step = static_cast<std::size_t>(animation_phase());
 		const std::size_t dwelt = raw_step > m_hold_frame ? raw_step - m_hold_frame : 0;
 		m_hold_extra = static_cast<std::uint8_t>(std::min<std::size_t>(dwelt, m_hold_extra));
+	}
+
+	double entity::hold_release_progress() const
+	{
+		const action_timing& timing = action_timing_at(m_action);
+		if (!frame_hold_released() || m_hold_frame + 1u >= timing.frames_per_direction)
+		{
+			return 0.0;
+		}
+		// animation_step's hold shift, continuous: the held frame dwells until hold_end, later frames follow shifted back
+		const double hold_end = static_cast<double>(m_hold_frame) + 1.0 + m_hold_extra;
+		const double phase = animation_phase();
+		const double first = static_cast<double>(m_hold_frame) + 1.0;
+		const double position = phase < hold_end ? static_cast<double>(m_hold_frame) : phase - m_hold_extra;
+		return std::clamp((position - first) / (static_cast<double>(timing.frames_per_direction) - first), 0.0, 1.0);
 	}
 
 	double entity::action_seconds_left() const

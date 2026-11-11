@@ -572,19 +572,6 @@ namespace hb::client
 		const bool running = (action_held(input_action::run) || m_context.game.run_toggle) &&
 		                     (!m_networked || m_vitals.sp > 0);
 		m_player.start_move(dir, running); // predict immediately (optimistic)
-		if (running)
-		{
-			// A run kicks dust off the tile being left, alternating feet (1999: Game.cpp:5787); never suppressed by a
-			// status.
-			m_run_dust_left_foot = !m_run_dust_left_foot;
-			const double foot = m_run_dust_left_foot ? -run_dust_foot_offset : run_dust_foot_offset;
-			const std::string_view kicked = m_weather.weather01() > run_wet_ground_threshold
-			                                    ? run_splash_effect  // wet ground splashes instead
-			                                    : run_dust_effect;
-			m_effects.spawn_once(kicked, from_x * tile_pixels + tile_pixels / 2.0 + foot,
-			                     from_y * tile_pixels + tile_pixels / 2.0, m_context.target,
-			                     m_context.archives);
-		}
 		++m_path_index;
 #ifdef DEF_CLAUDE_TESTING
 		// a DELTA, at the tile boundary where the step is decided - not a per-frame position snapshot,
@@ -613,6 +600,16 @@ namespace hb::client
 			m_path_index = 0;
 			m_move_goal = next;
 		}
+	}
+
+	void in_game_screen::spawn_run_dust(double world_x, double world_y)
+	{
+		m_run_dust_left_foot = !m_run_dust_left_foot;
+		const double foot = m_run_dust_left_foot ? -run_dust_foot_offset : run_dust_foot_offset;
+		const std::string_view kicked = m_weather.weather01() > run_wet_ground_threshold
+		                                    ? run_splash_effect  // wet ground splashes instead
+		                                    : run_dust_effect;
+		m_effects.spawn_once(kicked, world_x + foot, world_y, m_context.target, m_context.archives);
 	}
 
 	void in_game_screen::send_move_request(int from_x, int from_y, int to_x, int to_y,

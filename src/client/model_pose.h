@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -65,6 +66,20 @@ namespace hb::client
 		static void corrective_weights(std::span<const model_corrective> correctives, const model_pose& pose,
 		                               model_morph_weights& out);
 
+		// The loop phases (0..1, ascending) at which a foot of `feet` (joint indices) touches down: each foot's height
+		// is sampled across one loop of `clip`, and a touchdown is where it drops into the lowest foot_plant_band of
+		// its own range (linearly interpolated between samples). A touchdown re-arms only after the foot has risen
+		// above foot_rearm_band of its range (a wobble inside a plant is one touchdown), and a foot keeps at most
+		// `touchdowns_per_foot` of them, the longest plants. A foot that never lifts contributes none.
+		[[nodiscard]] std::vector<float> foot_contact_phases(const player_model& model, const player_model::clip& clip,
+		                                                     std::span<const std::uint16_t> feet,
+		                                                     std::size_t touchdowns_per_foot);
+
+		// The loop phase (0..1) at which `joint` sits lowest over one loop of `clip` (the hips at the bottom of a stoop).
+		// nullopt when the joint never moves (flat: nothing to find).
+		[[nodiscard]] std::optional<float> lowest_phase(const player_model& model, const player_model::clip& clip,
+		                                                std::uint16_t joint);
+
 		[[nodiscard]] const std::vector<model_math::mat4>& globals() const
 		{
 			return m_globals;
@@ -87,6 +102,19 @@ namespace hb::client
 		template <typename value_type>
 		[[nodiscard]] static value_type sample_or_rest(const player_model::track<value_type>& track, float time,
 		                                               const value_type& rest);
+
+		// a foot is planted while within this share of its own height range above its lowest; 0.3 catches the heel
+		// strike of a walk and a run (the ankle is still a few cm up) without waiting for the flat of the foot
+		// where a joint's height sits in a global matrix: model space is y up, the translation in the last column
+		static constexpr std::size_t height_row = 1;
+		static constexpr std::size_t translation_col = 3;
+		static constexpr float foot_plant_band = 0.3f;
+		// a foot must rise above this share of its range before it can touch down again
+		static constexpr float foot_rearm_band = 0.6f;
+		// samples per loop: ~4 ms of a 1 s gait, fine for a phase that is only compared against a frame's advance
+		static constexpr std::size_t foot_contact_samples = 240;
+		// a foot whose height range is under this (metres) never lifted
+		static constexpr float foot_min_lift_metres = 0.005f;
 
 		std::vector<model_math::mat4> m_globals;
 	};

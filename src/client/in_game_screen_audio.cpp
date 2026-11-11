@@ -358,11 +358,17 @@ namespace hb::client
 			const int frame = static_cast<int>(subject.animation_step());
 			const bool changed = frame != last;
 			last = frame;
-			if (!changed || !subject.is_moving())
+			// the footfall moment: a 3D body's model feet (its sprite steps stay silent), else the sprite's steps 1 and 5
+			bool footfall = false;
+			if (!creature && m_context.entities.drives_footfalls(subject))
 			{
-				return;
+				footfall = m_context.entities.take_footfall(subject) && subject.is_moving();
 			}
-			if (frame != footstep_step_a && frame != footstep_step_b)
+			else
+			{
+				footfall = changed && subject.is_moving() && (frame == footstep_step_a || frame == footstep_step_b);
+			}
+			if (!footfall)
 			{
 				return;
 			}
@@ -375,6 +381,12 @@ namespace hb::client
 			const auto which = subject.is_running() ? sound_bindings::character_sound::run
 			                                        : sound_bindings::character_sound::walk;
 			play_sound_at(subject, sound_bindings::character(which, subject.look().sex));
+			if (&subject == &m_player && subject.is_running())
+			{
+				// the run's dust (or wet-ground splash) lands with the sound, alternating feet
+				const world_point foot = entity_render_center(subject, 0.0, tile_pixels);
+				spawn_run_dust(foot.x, foot.y);
+			}
 		};
 		step(m_player, m_player_last_animation_step, false, nullptr);
 		for (auto& entry : m_remote_entities)

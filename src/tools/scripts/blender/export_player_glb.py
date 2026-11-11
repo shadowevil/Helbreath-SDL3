@@ -3,7 +3,8 @@
 Body decimated to ~8k tris with a neutral 'skin' material; underwear pieces fitted onto the bind-pose body,
 skinned from it, textured with a desaturated off-white basecolor. Body faces under a garment become their own
 mesh, body_under_<slot>, for the renderer to hide while that slot is worn. Every mesh has <= 4 normalised influences on
-the one 65-bone skin; every clip is a named animation (the FBX file stem) with horizontal root travel removed.
+the one 65-bone skin; every clip is a named animation (the FBX file stem) with horizontal root travel removed. A clip
+only the other sex has is adopted from its folder (adopt_action).
 Re-imports the result, checks it, and writes player_<sex>.json plus small preview PNGs next to the .glb.
 
 usage: blender -b --factory-startup -P src/tools/scripts/blender/export_player_glb.py -- --sex male
@@ -14,6 +15,7 @@ morph target doll_groin, weight 0, on every mesh it moves.
 
 import argparse
 import json
+import math
 import os
 import struct
 import sys
@@ -22,7 +24,7 @@ import tempfile
 import bmesh
 import bpy
 import numpy
-from mathutils import Vector, geometry, kdtree
+from mathutils import Matrix, Quaternion, Vector, geometry, kdtree
 from mathutils.bvhtree import BVHTree
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
@@ -37,7 +39,7 @@ BASE_STEM = "base"
 CLIP_STEMS = [
 	"stand_peace", "stand_combat", "walking_peace", "walking_combat", "running",
 	"attack_melee", "attack_bow", "attack_bowing_peace", "spell_cast_windup", "being_hit", "dying",
-	"doll_pose",
+	"picking_up", "gathering", "doll_pose",
 ]
 # One keyed pose for the character-menu doll (user 2026-11-10: "a static pose, no animation"): it has no travel to
 # strip and fewer than two keys, so it skips strip_root_travel.
@@ -56,15 +58,85 @@ DOLL_KEY_MAX_SURFACE_GAP_M = 0.03
 # weight total is below this, or whose A is near-singular (condition number above the cap), gets no delta (counted).
 DOLL_KEY_MIN_WEIGHT_TOTAL = 0.01
 DOLL_KEY_MAX_CONDITION = 1e6
-# Clip -> replacement FBX stem, used for a sex only when that file exists; the clip keeps its own name in the .glb.
-# Empty: the running2 jog was tried and reverted (user 2026-11-10: "it feels... stiff"); distance-based timing now
-# plays the original run at its stride speed.
-CLIP_FILE_OVERRIDES = {}
+# Clip -> replacement FBX stem, used when either sex has that file; the clip keeps its own name in the .glb.
+# The melee swing is attack_melee2 (user 2026-11-11: "switch the attack to attack_melee2.fbx"). The running2 jog was
+# tried and reverted (user 2026-11-10: "it feels... stiff").
+CLIP_FILE_OVERRIDES = {"attack_melee": "attack_melee2"}
+# A clip FBX only one sex has is adopted by the other (user 2026-11-11: "adoption is fine"): each bone keeps the source
+# clip's rotation relative to its own rest pose in world space and the hips offset scales by the hip-height ratio.
+# Measured: this rebuilds Mixamo's own male attack_melee from the female one within 0.1 mm; copying the local rotations
+# raw misses by up to 10.6 cm (the rigs' rest orientations differ, forearms ~10 deg). True = the raw local copy.
+ADOPT_RAW_LOCAL_COPY = False
+OTHER_SEX = {"male": "female", "female": "male"}
+LEG_SIDES = ("Left", "Right")
+# The combat idle takes the 1999 sprite's space (user 2026-11-11: "The combat stance has a wide stance, we need to
+# match that of the original sprite if possible so it takes up the same amount of space. Maybe adjusting the arms a bit
+# to match the sprite as well"). Per frame the ankles' sideways gap scales by lateral_scale and their fore-aft gap by
+# stagger_scale (both about their midpoint), the hips rise by one constant for the clip until the mean knee bend is
+# knee_flex_deg, leg IK keeps the feet where they were sent, and each whole arm swings out from the body by
+# arm_out_deg (left, right) about the facing axis at the shoulder; the rest of the upper body keeps its own motion.
+# Values fitted 2026-11-11 so the model's silhouette at the game camera (pitch 27, px_per_metre) matches the sprite
+# strips in working/player_renders/<sex>/stand_combat_*.png: height, leg spread south and east, arm reach south.
+STANCE_RESHAPE_STEMS = {"stand_combat"}
+COMBAT_STANCE = {
+	"male": {"lateral_scale": 0.82, "stagger_scale": 0.46, "knee_flex_deg": 34.6, "arm_out_deg": (11.2, 11.2)},
+	# the female sprite stands far narrower than the male one; the knee bend is held at its 15 deg floor (not locked)
+	"female": {"lateral_scale": 0.26, "stagger_scale": 0.29, "knee_flex_deg": 15.0, "arm_out_deg": (4.5, 4.5)},
+}
+# Walk and run take the sprite's step (user 2026-11-11: "If possible, can we fix the stride so it matches that of the
+# sprite version?"): each foot's fore-aft offset from its hip joint scales by the clip's factor (knees re-solved by leg
+# IK, so a planted foot still tracks the ground at the new loop_metres), and the arms' swing scales the same way about
+# the clip's mean arm pose. Fitted 2026-11-11 against the sprites' leg spread in the east strips (male / female fits:
+# walk_peace 0.55 / 0.15, walk_combat 0.37 / 0.21, run 0.84 / 0.70); both sexes take the mean so they move alike (user
+# 2026-11-11: "we want both the male and female to match relatively close"). The combat walk takes a middle stride
+# instead, near the sprite's 3.7 steps/s (user 2026-11-11: "Scale lift + middle"; the 0.29 fit scurried at 5.9).
+# Each foot's treadmill travel scales exactly by the factor, so a clip's loop_metres becomes the shipped value times
+# its factor; walk 0.45 and combat walk 0.55 land near the sprite's 3.7 steps/s at game speed, the run at 0.77 ~3.5.
+STRIDE_SCALE = {
+	"male": {"walking_peace": 0.45, "walking_combat": 0.55, "running": 0.77},
+	"female": {"walking_peace": 0.45, "walking_combat": 0.55, "running": 0.77},
+}
+STRIDE_ARM_BONES = ("Arm", "ForeArm")
+# Source frames kept per clip (inclusive), cut after the other-sex mapping (measured 2026-11-11 on the female source):
+# attack_melee2's weapon hand peaks on frame 26 of 1..69 (0.37); keeping 1..57 puts it at 0.45, the client's impact
+# mark (coordinator 2026-11-11). picking_up keeps only the reach down and back up, 12..48 of 1..66 (wrist 0.78 m ->
+# 0.23 m -> 0.77 m), so it reads at the 0.4 s pickup action (user 2026-11-11: "Trim and deepen").
+CLIP_FRAME_TRIM = {"attack_melee": (1, 57), "picking_up": (12, 48)}
+FRAME_EPSILON = 0.01
+# The melee starts and ends at the combat stance's hips height, faded in over this share of the clip at each end, so
+# the stand_combat <-> attack_melee crossfade has no hip dip (user 2026-11-11, after the stance was raised 11-15 cm).
+HIPS_MEET = {"attack_melee": "stand_combat"}
+HIPS_MEET_FADE = 0.25
+# ...but never past this share of the leg's full length (the melee's wide start stance cannot reach the full height).
+HIPS_RAISE_REACH = 0.98
+# picking_up bends deeper until the reaching hand's knuckles are this high (m) at the lowest point: the hand reaches
+# the ground near the feet (user 2026-11-11: "Trim and deepen").
+DEEPEN_REACH = {"picking_up": 0.03}
+# Spine pitch back (deg) per clip so the torso stands as upright as the sprite's (user 2026-11-11: "The female looks to
+# be leaning forward more, where the original sprite does not"); measured hips-to-neck lean at the game camera's
+# east view, sprite vs model.
+# Measured 2026-11-11 (hips-to-head from vertical, east view, sprite / model before): stand_combat 4.5 / 20.1 male and
+# 3.8 / 19.7 female after the stance reshape, walking_combat 6.6 / 19.0 and 7.3 / 20.0; walk and run do not lean more
+# than their sprites, so they keep their posture. Both sexes lean alike, so both are straightened.
+TORSO_UPRIGHT_DEG = {
+	"male": {"stand_combat": 16.0, "walking_combat": 15.0},
+	"female": {"stand_combat": 16.0, "walking_combat": 15.0},
+}
+# The hip raise is bisected in [0, this] metres for this many steps (well under a millimetre).
+STANCE_RAISE_MAX_M = 0.3
+STANCE_RAISE_STEPS = 30
+# Leg IK keeps the hip-to-ankle distance this far (m) inside the leg's reach either way, so the knee never locks or folds.
+IK_REACH_MARGIN_M = 0.001
+# Below this |thigh x shin| (m^2) the leg counts as straight and the knee hinges about the shin's X axis.
+IK_STRAIGHT_LEG = 1e-5
 # Locomotion: the game moves the entity, so these always lose horizontal travel.
 LOCOMOTION_STEMS = {"walking_peace", "walking_combat", "running"}
 # Coordinator ruling 2026-11-10: the corpse stays on its tile, so these hold the hips' horizontal start
 # position on every frame (vertical drop and rotation kept).
 PINNED_STEMS = {"dying"}
+# The hips end off their start while both feet stay put (measured 2026-11-11: picking_up ends 0.066 m forward, feet
+# still): a lean, not travel, so the offset stays; stripping it slid both planted feet 0.066 m.
+IN_PLACE_STEMS = {"picking_up"}
 # Any other clip whose hips END this far (m) from where they started counts as translating.
 TRAVEL_THRESHOLD_M = 0.05
 ROOT_BONE = "mixamorig:Hips"
@@ -161,7 +233,7 @@ MAX_SUBMESHES = 8
 # Custom normals are stored compressed (measured worst 0.0022 per component, about 0.1 degree), so the seam and
 # body comparisons allow this much per component; well under anything lighting can show.
 NORMAL_TOLERANCE = 0.005
-DEFORM_CHECK_CLIPS = ["stand_peace", "walking_peace", "running", "attack_melee", "dying", "doll_pose"]
+DEFORM_CHECK_CLIPS = ["stand_peace", "walking_peace", "running", "attack_melee", "dying", "picking_up", "gathering", "doll_pose"]
 DEFORM_CHECK_PHASES = (0.0, 0.25, 0.5, 0.75, 1.0)
 # Texture: greyscale with its median at this level, so a runtime tint multiplies a near-white cloth.
 TEXTURE_MEDIAN = 0.88
@@ -482,7 +554,7 @@ def strip_root_travel(action, stem, rest_rotation):
 	for fcurve in list(bag.fcurves):
 		if not fcurve.data_path.startswith("pose.bones"):
 			bag.fcurves.remove(fcurve)
-	if stem in STATIC_STEMS:
+	if stem in STATIC_STEMS or stem in IN_PLACE_STEMS:
 		return 0.0
 	path = 'pose.bones["%s"].location' % ROOT_BONE
 	curves = [bag.fcurves.find(path, index=axis) for axis in range(3)]
@@ -958,6 +1030,427 @@ def deform_check(armature, body, pieces, covered, visible, report):
 	report["deform_check"] = result
 
 
+def adopt_action(source_armature, source_action, armature, stem):
+	"""Rebuild another sex's clip on this rig: per frame, every keyed bone takes the source bone's world rotation
+	relative to its rest, applied to this rig's rest; the hips offset from rest scales by the hip-height ratio. Each
+	foot then follows the source foot's offset from its rest (scaled the same) by two-bone leg IK, so a planted foot
+	stays planted on legs of other proportions. Returns the new action (keys on every frame, rotation plus hips
+	location) and its stats."""
+	source_bag = channelbag(source_action)
+	keyed = {curve.data_path.split('"')[1] for curve in source_bag.fcurves if curve.data_path.startswith("pose.bones")}
+	source_world = source_armature.matrix_world
+	target_world_inverse = armature.matrix_world.inverted()
+	source_bones = source_armature.data.bones
+	target_bones = armature.data.bones
+	source_hips = source_world @ source_bones[ROOT_BONE].head_local
+	target_hips = armature.matrix_world @ target_bones[ROOT_BONE].head_local
+	ratio = target_hips.z / source_hips.z
+	rest_offsets = {}
+	for bone in target_bones:
+		source_rest = (source_world @ source_bones[bone.name].matrix_local).to_quaternion()
+		target_rest = (armature.matrix_world @ bone.matrix_local).to_quaternion()
+		rest_offsets[bone.name] = source_rest.inverted() @ target_rest
+	play_action(source_armature, source_action)
+	start, end = (int(round(value)) for value in source_action.frame_range)
+	frames = list(range(start, end + 1))
+	sampled = []
+	for frame in frames:
+		bpy.context.scene.frame_set(frame)
+		sampled.append({pose.name: source_world @ pose.matrix for pose in source_armature.pose.bones})
+	action = bpy.data.actions.new(stem)
+	play_action(armature, action)
+	order = [bone for bone in target_bones if bone.parent is None]
+	for bone in order:
+		order.extend(bone.children)
+	rest_relative = {bone.name: bone.matrix_local if bone.parent is None else bone.parent.matrix_local.inverted() @ bone.matrix_local
+		for bone in target_bones}
+	previous = {}
+	stats = {"ik_clamped_frames": 0, "ik_max_knee_shift_m": 0.0}
+	for frame, source_pose in zip(frames, sampled):
+		rotations = {name: (target_world_inverse @ source_pose[name]).to_quaternion() @ rest_offsets[name] for name in keyed}
+		hips = target_world_inverse @ (target_hips + (source_pose[ROOT_BONE].translation - source_hips) * ratio)
+		posed = pose_chain(order, rest_relative, rotations, hips)
+		for side in LEG_SIDES:
+			foot = "mixamorig:%sFoot" % side
+			source_offset = source_pose[foot].translation - source_world @ source_bones[foot].head_local
+			goal = target_world_inverse @ (armature.matrix_world @ target_bones[foot].head_local + source_offset * ratio)
+			clamped, knee_shift = plant_leg(posed, rotations, side, goal)
+			stats["ik_clamped_frames"] += int(clamped)
+			stats["ik_max_knee_shift_m"] = max(stats["ik_max_knee_shift_m"], knee_shift)
+		posed = pose_chain(order, rest_relative, rotations, hips)
+		for bone in order:
+			if bone.name not in keyed:
+				continue
+			parent = Matrix.Identity(4) if bone.parent is None else posed[bone.parent.name]
+			basis_location, basis_rotation, _ = (rest_relative[bone.name].inverted() @ parent.inverted() @ posed[bone.name]).decompose()
+			# Neighbouring keys stay on one hemisphere so interpolation never takes the long way round.
+			if bone.name in previous and previous[bone.name].dot(basis_rotation) < 0.0:
+				basis_rotation.negate()
+			previous[bone.name] = basis_rotation
+			pose_bone = armature.pose.bones[bone.name]
+			pose_bone.rotation_mode = "QUATERNION"
+			pose_bone.rotation_quaternion = basis_rotation
+			pose_bone.keyframe_insert("rotation_quaternion", frame=frame)
+			if bone.parent is None:
+				pose_bone.location = basis_location
+				pose_bone.keyframe_insert("location", frame=frame)
+	armature.animation_data.action = None
+	for pose_bone in armature.pose.bones:
+		pose_bone.location = (0.0, 0.0, 0.0)
+		pose_bone.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+	stats["hips_ratio"] = round(ratio, 4)
+	stats["ik_max_knee_shift_m"] = round(stats["ik_max_knee_shift_m"], 4)
+	return action, stats
+
+
+def pose_chain(order, rest_relative, rotations, hips):
+	"""Armature-space pose matrices: keyed bones take their rotation, the rest follow their parent; the hips sit at hips."""
+	posed = {}
+	for bone in order:
+		parent = Matrix.Identity(4) if bone.parent is None else posed[bone.parent.name]
+		chained = parent @ rest_relative[bone.name]
+		location = hips if bone.parent is None else chained.translation
+		rotation = rotations.get(bone.name, chained.to_quaternion())
+		posed[bone.name] = Matrix.Translation(location) @ rotation.to_matrix().to_4x4()
+	return posed
+
+
+def plant_leg(posed, rotations, side, goal):
+	"""Two-bone IK: turn the thigh and shin so the foot reaches goal, keeping the knee on its side of the bend plane;
+	the foot keeps its own rotation. Returns (goal out of reach, knee shift in m)."""
+	thigh, shin = "mixamorig:%sUpLeg" % side, "mixamorig:%sLeg" % side
+	hip = posed[thigh].translation
+	knee = posed[shin].translation
+	ankle = posed["mixamorig:%sFoot" % side].translation
+	upper = (knee - hip).length
+	lower = (ankle - knee).length
+	reach = goal - hip
+	distance = min(max(reach.length, abs(upper - lower) + IK_REACH_MARGIN_M), upper + lower - IK_REACH_MARGIN_M)
+	clamped = distance != reach.length
+	bend = (knee - hip).cross(ankle - knee)
+	if bend.length < IK_STRAIGHT_LEG:
+		# a straight leg names no bend plane: the knee hinges about the shin's own X axis
+		bend = posed[shin].to_3x3().col[0]
+	bend.normalize()
+	cosine = (upper * upper + distance * distance - lower * lower) / (2.0 * upper * distance)
+	angle = math.acos(min(1.0, max(-1.0, cosine)))
+	aim = reach.normalized()
+	options = [hip + (Quaternion(bend, sign * angle) @ aim) * upper for sign in (1.0, -1.0)]
+	new_knee = min(options, key=lambda point: (point - knee).length)
+	turn_thigh = (knee - hip).rotation_difference(new_knee - hip)
+	turn_shin = (turn_thigh @ (ankle - knee)).rotation_difference(hip + aim * distance - new_knee)
+	rotations[thigh] = turn_thigh @ rotations[thigh]
+	rotations[shin] = turn_shin @ turn_thigh @ rotations[shin]
+	return clamped, (new_knee - knee).length
+
+
+def knee_flex_deg(upper, lower, distance):
+	"""The knee's bend from straight for a hip-to-ankle distance on a leg of these segment lengths."""
+	cosine = (upper * upper + lower * lower - distance * distance) / (2.0 * upper * lower)
+	return 180.0 - math.degrees(math.acos(min(1.0, max(-1.0, cosine))))
+
+
+def action_poses(action, armature, names):
+	"""Every frame's armature-space pose of the action on armature (one key per frame), plus the curves of names
+	(rotation, and location for the root) for write_action_poses. Raises when a curve of names lacks a key per frame."""
+	bag = channelbag(action)
+	bones = armature.data.bones
+	order = [bone for bone in bones if bone.parent is None]
+	for bone in order:
+		order.extend(bone.children)
+	rest_relative = {bone.name: bone.matrix_local if bone.parent is None else bone.parent.matrix_local.inverted() @ bone.matrix_local
+		for bone in bones}
+	start, end = (int(round(value)) for value in action.frame_range)
+	frames = list(range(start, end + 1))
+	rotation_curves = {}
+	location_curves = {}
+	for bone in bones:
+		path = 'pose.bones["%s"]' % bone.name
+		rotation_curves[bone.name] = [bag.fcurves.find(path + ".rotation_quaternion", index=axis) for axis in range(4)]
+		location_curves[bone.name] = [bag.fcurves.find(path + ".location", index=axis) for axis in range(3)]
+	for name in names:
+		curves = rotation_curves[name] + (location_curves[name] if name == ROOT_BONE else [])
+		if any(curve is None or len(curve.keyframe_points) != len(frames) for curve in curves):
+			raise RuntimeError("%s: %s needs a key on every frame" % (action.name, name))
+	poses = []
+	for frame in frames:
+		posed = {}
+		for bone in order:
+			rotation = Quaternion([curve.evaluate(frame) for curve in rotation_curves[bone.name]]) \
+				if rotation_curves[bone.name][0] is not None else Quaternion()
+			location = Vector([curve.evaluate(frame) for curve in location_curves[bone.name]]) \
+				if location_curves[bone.name][0] is not None else Vector()
+			parent = Matrix.Identity(4) if bone.parent is None else posed[bone.parent.name]
+			posed[bone.name] = parent @ rest_relative[bone.name] @ Matrix.Translation(location) @ rotation.normalized().to_matrix().to_4x4()
+		poses.append(posed)
+	return {"order": order, "rest_relative": rest_relative, "poses": poses, "names": names,
+		"rotation_curves": rotation_curves, "location_curves": location_curves, "bones": bones}
+
+
+def write_action_poses(chain, finals):
+	"""Rewrite the keys of chain["names"] so each frame shows finals[frame index] (armature-space poses)."""
+	bones = chain["bones"]
+	rest_relative = chain["rest_relative"]
+	for index, final in enumerate(finals):
+		for name in chain["names"]:
+			bone = bones[name]
+			parent = Matrix.Identity(4) if bone.parent is None else final[bone.parent.name]
+			location, rotation, _ = (rest_relative[name].inverted() @ parent.inverted() @ final[name]).decompose()
+			curves = chain["rotation_curves"][name]
+			if Quaternion([curve.keyframe_points[index].co[1] for curve in curves]).dot(rotation) < 0.0:
+				rotation.negate()
+			values = list(zip(curves, rotation))
+			if name == ROOT_BONE:
+				values += list(zip(chain["location_curves"][name], location))
+			for curve, value in values:
+				point = curve.keyframe_points[index]
+				point.co[1] = value
+				# re-derived from the new neighbours on update(), so no handle overshoots between keys
+				point.handle_left_type = "AUTO_CLAMPED"
+				point.handle_right_type = "AUTO_CLAMPED"
+	for name in chain["names"]:
+		for curve in chain["rotation_curves"][name] + (chain["location_curves"][name] if name == ROOT_BONE else []):
+			curve.update()
+
+
+def leg_names():
+	return [("mixamorig:%sUpLeg" % side, "mixamorig:%sLeg" % side, "mixamorig:%sFoot" % side) for side in LEG_SIDES]
+
+
+def swing_arm(rotations, chain, side, degrees):
+	"""Turn one whole arm (upper arm and everything below it) out from the body about the facing axis at the shoulder."""
+	if degrees == 0.0:
+		return
+	# the rig faces -Y: the left arm (+X) swings out about -Y, the right arm about +Y
+	axis = Vector((0.0, -1.0, 0.0)) if side == "Left" else Vector((0.0, 1.0, 0.0))
+	turn = Quaternion(axis, math.radians(degrees))
+	top = chain["bones"]["mixamorig:%sArm" % side]
+	for bone in [top] + list(top.children_recursive):
+		rotations[bone.name] = turn @ rotations[bone.name]
+
+
+def reshape_stance(action, armature, shape):
+	"""Re-stand a standing clip in place to shape (COMBAT_STANCE): rewrites the hips location, both legs' thigh, shin
+	and foot rotations and both upper arms; every other key is untouched. Returns its stats."""
+	legs = leg_names()
+	arms = ["mixamorig:%sArm" % side for side in LEG_SIDES]
+	chain = action_poses(action, armature, [ROOT_BONE] + [name for leg in legs for name in leg] + arms)
+	order, rest_relative = chain["order"], chain["rest_relative"]
+	upright = Vector((0.0, 0.0, 1.0))
+	lateral, forward = 0, 1  # X and Y: the rig is baked to face -Y with Z up
+	targets = []
+	for posed in chain["poses"]:
+		ankles = [posed[foot].translation.copy() for _, _, foot in legs]
+		middle = (ankles[0] + ankles[1]) / 2.0
+		goals = []
+		for ankle in ankles:
+			goal = ankle.copy()
+			goal[lateral] = middle[lateral] + (ankle[lateral] - middle[lateral]) * shape["lateral_scale"]
+			goal[forward] = middle[forward] + (ankle[forward] - middle[forward]) * shape["stagger_scale"]
+			goals.append(goal)
+		targets.append((ankles, goals))
+	first = chain["poses"][0]
+	segment = {thigh: ((first[shin].translation - first[thigh].translation).length, (first[foot].translation - first[shin].translation).length)
+		for thigh, shin, foot in legs}
+
+	def mean_flex(raise_m):
+		total = 0.0
+		for posed, (_, goals) in zip(chain["poses"], targets):
+			for (thigh, _, _), goal in zip(legs, goals):
+				upper, lower = segment[thigh]
+				total += knee_flex_deg(upper, lower, (goal - posed[thigh].translation - upright * raise_m).length)
+		return total / (len(chain["poses"]) * len(legs))
+
+	low, high = 0.0, STANCE_RAISE_MAX_M
+	for _ in range(STANCE_RAISE_STEPS):
+		middle_raise = (low + high) / 2.0
+		if mean_flex(middle_raise) > shape["knee_flex_deg"]:
+			low = middle_raise
+		else:
+			high = middle_raise
+	raise_m = (low + high) / 2.0
+	gap = lambda points, axis: abs(points[0][axis] - points[1][axis])
+	stats = {"hips_raise_m": round(raise_m, 4), "knee_flex_mean_deg_before": round(mean_flex(0.0), 1),
+		"knee_flex_mean_deg_after": round(mean_flex(raise_m), 1),
+		"ankle_gap_sideways_m": [round(gap(targets[0][0], lateral), 4), round(gap(targets[0][1], lateral), 4)],
+		"ankle_gap_fore_aft_m": [round(gap(targets[0][0], forward), 4), round(gap(targets[0][1], forward), 4)],
+		"arm_out_deg": list(shape["arm_out_deg"]), "ik_clamped_frames": 0}
+	finals = []
+	for posed, (_, goals) in zip(chain["poses"], targets):
+		rotations = {name: matrix.to_quaternion() for name, matrix in posed.items()}
+		for side, degrees in zip(LEG_SIDES, shape["arm_out_deg"]):
+			swing_arm(rotations, chain, side, degrees)
+		hips = posed[ROOT_BONE].translation + upright * raise_m
+		raised = pose_chain(order, rest_relative, rotations, hips)
+		for side, goal in zip(LEG_SIDES, goals):
+			clamped, _ = plant_leg(raised, rotations, side, goal)
+			stats["ik_clamped_frames"] += int(clamped)
+		finals.append(pose_chain(order, rest_relative, rotations, hips))
+	write_action_poses(chain, finals)
+	return stats
+
+
+def scale_stride(action, armature, scale):
+	"""Shorten (or lengthen) a walk or run's step in place (STRIDE_SCALE): each ankle's fore-aft offset from its hip joint
+	scales, the knees re-solve by leg IK, and the upper and lower arms' swing scales about their mean pose. Returns stats."""
+	legs = leg_names()
+	arm_bones = ["mixamorig:%s%s" % (side, part) for side in LEG_SIDES for part in STRIDE_ARM_BONES]
+	chain = action_poses(action, armature, [name for leg in legs for name in leg] + arm_bones)
+	order, rest_relative = chain["order"], chain["rest_relative"]
+	forward, up = 1, 2  # Y and Z: the rig is baked to face -Y with Z up
+	stats = {"scale": scale, "ik_clamped_frames": 0}
+	# the foot's lift above its lowest point scales too, so a short step does not lift the knee high (user 2026-11-11:
+	# "Scale lift + middle")
+	# The lift is the foot's lowest point (ankle or ball) above its own floor, so lowering the ankle never pushes a
+	# pitched-down toe through the ground.
+	toes = {foot: foot.replace("Foot", "ToeBase") for _, _, foot in legs}
+	floors = {name: min(posed[name].translation[up] for posed in chain["poses"]) for _, _, foot in legs for name in (foot, toes[foot])}
+	finals = []
+	for posed in chain["poses"]:
+		rotations = {name: matrix.to_quaternion() for name, matrix in posed.items()}
+		hips = posed[ROOT_BONE].translation
+		for side, (thigh, _, foot) in zip(LEG_SIDES, legs):
+			goal = posed[foot].translation.copy()
+			goal[forward] = posed[thigh].translation[forward] + (goal[forward] - posed[thigh].translation[forward]) * scale
+			lift = min(goal[up] - floors[foot], posed[toes[foot]].translation[up] - floors[toes[foot]])
+			goal[up] -= max(0.0, lift) * (1.0 - scale)
+			clamped, _ = plant_leg(posed, rotations, side, goal)
+			stats["ik_clamped_frames"] += int(clamped)
+			posed = pose_chain(order, rest_relative, rotations, hips)
+		finals.append(posed)
+	# arm swing: each arm bone's local rotation eases toward the clip's mean local rotation by the same factor
+	local_poses = []
+	for final in finals:
+		local_poses.append({bone.name: rest_relative[bone.name].inverted() @
+			(final[bone.name] if bone.parent is None else final[bone.parent.name].inverted() @ final[bone.name]) for bone in order})
+	for name in arm_bones:
+		rotations = [local[name].to_quaternion() for local in local_poses]
+		mean = Quaternion((0.0, 0.0, 0.0, 0.0))
+		for rotation in rotations:
+			mean += rotation if rotation.dot(rotations[0]) >= 0.0 else -rotation
+		mean.normalize()
+		for local, rotation in zip(local_poses, rotations):
+			if rotation.dot(mean) < 0.0:
+				rotation.negate()
+			local[name] = Matrix.Translation(local[name].translation) @ mean.slerp(rotation, scale).to_matrix().to_4x4()
+	finals = []
+	for local in local_poses:
+		final = {}
+		for bone in order:
+			parent = Matrix.Identity(4) if bone.parent is None else final[bone.parent.name]
+			final[bone.name] = parent @ rest_relative[bone.name] @ local[bone.name]
+		finals.append(final)
+	write_action_poses(chain, finals)
+	return stats
+
+
+def trim_action(action, first, last):
+	"""Keep source frames first..last (inclusive) of every curve, moved back so the clip still starts on its old first
+	frame. Returns the frames kept."""
+	start = action.frame_range[0]
+	shift = first - start
+	for curve in channelbag(action).fcurves:
+		points = curve.keyframe_points
+		for index in reversed(range(len(points))):
+			if not first - FRAME_EPSILON <= points[index].co[0] <= last + FRAME_EPSILON:
+				points.remove(points[index])
+		for point in points:
+			point.co[0] -= shift
+			point.handle_left[0] -= shift
+			point.handle_right[0] -= shift
+		curve.update()
+	return last - first + 1
+
+
+def smoothstep(value):
+	value = min(1.0, max(0.0, value))
+	return value * value * (3.0 - 2.0 * value)
+
+
+def raise_hips(action, armature, offsets):
+	"""Move the hips up (or down) by offsets[frame index] metres while leg IK keeps both feet where they were."""
+	legs = leg_names()
+	chain = action_poses(action, armature, [ROOT_BONE] + [name for leg in legs for name in leg])
+	order, rest_relative = chain["order"], chain["rest_relative"]
+	clamped_frames = 0
+	capped = 0.0
+	finals = []
+	for posed, offset in zip(chain["poses"], offsets):
+		rotations = {name: matrix.to_quaternion() for name, matrix in posed.items()}
+		# a raise stops where a leg would straighten past HIPS_RAISE_REACH of its length, so the feet never leave the floor
+		for thigh, shin, foot in legs:
+			reach = HIPS_RAISE_REACH * ((posed[shin].translation - posed[thigh].translation).length
+				+ (posed[foot].translation - posed[shin].translation).length)
+			gap = posed[foot].translation - posed[thigh].translation
+			room = gap.z * gap.z - gap.length_squared + reach * reach
+			limit = gap.z + math.sqrt(room) if room > 0.0 else 0.0
+			if offset > limit:
+				capped = max(capped, offset - max(0.0, limit))
+				offset = max(0.0, limit)
+		hips = posed[ROOT_BONE].translation + Vector((0.0, 0.0, offset))
+		moved = pose_chain(order, rest_relative, rotations, hips)
+		for side, (_, _, foot) in zip(LEG_SIDES, legs):
+			clamped, _ = plant_leg(moved, rotations, side, posed[foot].translation)
+			clamped_frames += int(clamped)
+		finals.append(pose_chain(order, rest_relative, rotations, hips))
+	write_action_poses(chain, finals)
+	return clamped_frames, capped
+
+
+def hips_heights(action, armature):
+	chain = action_poses(action, armature, [])
+	return [posed[ROOT_BONE].translation.z for posed in chain["poses"]]
+
+
+def meet_hips(action, armature, target_z):
+	"""Fade the clip's first and last hips height to target_z (the stance it blends from and back to), over
+	HIPS_MEET_FADE of the clip at each end; feet stay planted. Returns stats."""
+	heights = hips_heights(action, armature)
+	count = len(heights)
+	start_gap = target_z - heights[0]
+	end_gap = target_z - heights[-1]
+	offsets = []
+	for index in range(count):
+		phase = index / max(1, count - 1)
+		offsets.append(start_gap * (1.0 - smoothstep(phase / HIPS_MEET_FADE))
+			+ end_gap * smoothstep((phase - (1.0 - HIPS_MEET_FADE)) / HIPS_MEET_FADE))
+	clamped, capped = raise_hips(action, armature, offsets)
+	return {"start_gap_m": round(start_gap, 4), "end_gap_m": round(end_gap, 4), "ik_clamped_frames": clamped,
+		"raise_short_by_m": round(capped, 4)}
+
+
+def deepen_reach(action, armature, knuckle_target_m):
+	"""Lower the hips in proportion to how far the clip already crouches, so the lowest hand's knuckles reach
+	knuckle_target_m above the floor at the deepest frame; feet stay planted. Returns stats."""
+	chain = action_poses(action, armature, [])
+	knuckles = [min(posed["mixamorig:%sHandMiddle1" % side].translation.z for side in LEG_SIDES) for posed in chain["poses"]]
+	heights = [posed[ROOT_BONE].translation.z for posed in chain["poses"]]
+	drop = max(0.0, min(knuckles) - knuckle_target_m)
+	top = max(heights)
+	deepest = max(top - height for height in heights)
+	offsets = [-drop * (top - height) / deepest if deepest > 0.0 else 0.0 for height in heights]
+	clamped, _ = raise_hips(action, armature, offsets)
+	return {"hips_drop_m": round(drop, 4), "knuckle_low_m_before": round(min(knuckles), 4), "ik_clamped_frames": clamped}
+
+
+def straighten_torso(action, armature, degrees):
+	"""Pitch the spine (and everything above it) back by degrees about the rig's sideways axis at the spine's root,
+	every frame, so a forward-leaning clip stands as upright as its sprite; hips and legs are untouched."""
+	spine = "mixamorig:Spine"
+	chain = action_poses(action, armature, [spine])
+	order, rest_relative = chain["order"], chain["rest_relative"]
+	# the rig faces -Y: a turn about +X tips the top forward, so straightening turns about -X
+	turn = Quaternion(Vector((-1.0, 0.0, 0.0)), math.radians(degrees))
+	top = chain["bones"][spine]
+	finals = []
+	for posed in chain["poses"]:
+		rotations = {name: matrix.to_quaternion() for name, matrix in posed.items()}
+		for bone in [top] + list(top.children_recursive):
+			rotations[bone.name] = turn @ rotations[bone.name]
+		finals.append(pose_chain(order, rest_relative, rotations, posed[ROOT_BONE].translation))
+	write_action_poses(chain, finals)
+
+
 def play_action(armature, action):
 	armature.animation_data_create().action = action
 	if hasattr(armature.animation_data, "action_slot") and action.slots:
@@ -1196,15 +1689,37 @@ def render_hidden_preview(body_parts, pieces, sex):
 	armature.data.pose_position = "POSE"
 
 
+def fbx_stems(folder):
+	return {os.path.splitext(name)[0] for name in os.listdir(folder) if name.lower().endswith(".fbx")}
+
+
 def build_scene(sex, report, texture_size, doll_key=True):
 	source_dir = os.path.join(SOURCE_DIR, sex)
-	present = {os.path.splitext(name)[0] for name in os.listdir(source_dir) if name.lower().endswith(".fbx")}
-	report["clips_missing"] = [stem for stem in CLIP_STEMS if stem not in present]
-	clip_files = {stem: CLIP_FILE_OVERRIDES[stem] if CLIP_FILE_OVERRIDES.get(stem) in present else stem for stem in CLIP_STEMS}
-	report["clip_files"] = {stem: clip_files[stem] + ".fbx" for stem in CLIP_STEMS if clip_files[stem] in present}
-	report["files_unused"] = sorted(present - set(clip_files.values()) - {BASE_STEM})
-	clips = [stem for stem in CLIP_STEMS if clip_files[stem] in present]
-	base_stem = BASE_STEM if BASE_STEM in present else clips[0]
+	other_dir = os.path.join(SOURCE_DIR, OTHER_SEX[sex])
+	present = fbx_stems(source_dir)
+	other_present = fbx_stems(other_dir)
+	clip_paths = {}
+	adopted = set()
+	for stem in CLIP_STEMS:
+		for file_stem in [CLIP_FILE_OVERRIDES.get(stem), stem]:
+			if file_stem in present:
+				clip_paths[stem] = os.path.join(source_dir, file_stem + ".fbx")
+			elif file_stem in other_present:
+				clip_paths[stem] = os.path.join(other_dir, file_stem + ".fbx")
+				adopted.add(stem)
+			else:
+				continue
+			break
+	report["clips_missing"] = [stem for stem in CLIP_STEMS if stem not in clip_paths]
+	report["clip_files"] = {stem: os.path.relpath(clip_paths[stem], source_dir).replace("\\", "/") for stem in CLIP_STEMS if stem in clip_paths}
+	used = {os.path.splitext(os.path.basename(path))[0] for stem, path in clip_paths.items() if stem not in adopted}
+	report["files_unused"] = sorted(present - used - {BASE_STEM})
+	report["clips_adopted"] = {}
+	clips = [stem for stem in CLIP_STEMS if stem in clip_paths]
+	own_clips = [os.path.splitext(os.path.basename(clip_paths[stem]))[0] for stem in clips if stem not in adopted]
+	if BASE_STEM not in present and not own_clips:
+		raise RuntimeError("%s: no %s.fbx and no clip of its own to take the mesh from" % (source_dir, BASE_STEM))
+	base_stem = BASE_STEM if BASE_STEM in present else own_clips[0]
 	report["mesh_source"] = base_stem + ".fbx"
 
 	bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -1284,20 +1799,46 @@ def build_scene(sex, report, texture_size, doll_key=True):
 	animation = armature.animation_data_create()
 	report["clips"] = []
 	rest_mismatch = 0.0
+	stance_hips = {}
 	for stem in clips:
-		objects, actions = import_fbx(os.path.join(source_dir, clip_files[stem] + ".fbx"), True)
+		objects, actions = import_fbx(clip_paths[stem], True)
 		clip_armature = next(obj for obj in objects if obj.type == "ARMATURE")
 		clip_heads = bone_world_heads(clip_armature)
 		if set(clip_heads) != set(base_heads):
 			raise RuntimeError("%s/%s: bone names differ from the mesh source" % (sex, stem))
-		rest_mismatch = max(rest_mismatch, max((clip_heads[n] - base_heads[n]).length for n in base_heads))
-		delete_objects(objects)
 		action = actions[0]
 		for extra in actions[1:]:
 			bpy.data.actions.remove(extra)
+		if stem not in adopted:
+			rest_mismatch = max(rest_mismatch, max((clip_heads[n] - base_heads[n]).length for n in base_heads))
+		elif not ADOPT_RAW_LOCAL_COPY:
+			source_action = action
+			action, stats = adopt_action(clip_armature, source_action, armature, stem)
+			bpy.data.actions.remove(source_action)
+			report["clips_adopted"][stem] = {"from": report["clip_files"][stem], "mapping": "rest_relative", **stats}
+		else:
+			report["clips_adopted"][stem] = {"from": report["clip_files"][stem], "mapping": "raw_local_copy"}
+		delete_objects(objects)
 		action.name = stem
 		action.use_fake_user = True
+		if stem in CLIP_FRAME_TRIM:
+			report.setdefault("clips_trimmed", {})[stem] = {"source_frames_kept": list(CLIP_FRAME_TRIM[stem]),
+				"frames": trim_action(action, *CLIP_FRAME_TRIM[stem])}
 		removed = strip_root_travel(action, stem, rest_rotation)
+		if stem in STANCE_RESHAPE_STEMS:
+			report.setdefault("stance_reshaped", {})[stem] = reshape_stance(action, armature, COMBAT_STANCE[sex])
+		if STRIDE_SCALE[sex].get(stem, 1.0) != 1.0:
+			report.setdefault("stride_scaled", {})[stem] = scale_stride(action, armature, STRIDE_SCALE[sex][stem])
+		if stem in DEEPEN_REACH:
+			report.setdefault("reach_deepened", {})[stem] = deepen_reach(action, armature, DEEPEN_REACH[stem])
+		if stem in HIPS_MEET and HIPS_MEET[stem] in stance_hips:
+			report.setdefault("hips_met", {})[stem] = meet_hips(action, armature, stance_hips[HIPS_MEET[stem]])
+		if TORSO_UPRIGHT_DEG[sex].get(stem, 0.0) != 0.0:
+			straighten_torso(action, armature, TORSO_UPRIGHT_DEG[sex][stem])
+			report.setdefault("torso_straightened_deg", {})[stem] = TORSO_UPRIGHT_DEG[sex][stem]
+		if stem in HIPS_MEET.values():
+			heights = hips_heights(action, armature)
+			stance_hips[stem] = sum(heights) / len(heights)
 		start, end = action.frame_range
 		track = animation.nla_tracks.new()
 		track.name = stem

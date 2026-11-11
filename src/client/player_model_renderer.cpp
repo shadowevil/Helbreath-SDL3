@@ -162,6 +162,83 @@ namespace hb::client
 		return loop ? std::fmod(next, clip.duration_seconds) : std::min(next, clip.duration_seconds);
 	}
 
+	void player_model_renderer::watch_footfalls(body_clock& clock, model_sex sex)
+	{
+		// the clip leading the pose: the outgoing one of a crossfade until its weight passes half
+		const bool outgoing_leads = clock.from_clip != nullptr && clock.blend_seconds > 0.0f
+		                            && clock.blend_elapsed / clock.blend_seconds < half_weight;
+		const player_model::clip* const lead = outgoing_leads ? clock.from_clip : clock.clip;
+		const float time = outgoing_leads ? clock.from_time : clock.time;
+		const bool loop = outgoing_leads ? clock.from_loop : clock.loop;
+		// the body's own clip is what makes it footfall-driven; the lead only times a touchdown
+		const std::span<const float> own = contacts_cached(sex, clock.clip, clock.contacts_of_clip, clock.clip_contacts);
+		const std::span<const float> contacts =
+			!loop ? std::span<const float>{}
+			      : outgoing_leads ? contacts_cached(sex, lead, clock.contacts_of_from, clock.from_contacts) : own;
+		if (own.empty() || contacts.empty() || lead->duration_seconds <= 0.0f)
+		{
+			clock.contact_clip = nullptr;
+			clock.pending_footfall = false; // no stale touchdown carried into the next gait
+			return;
+		}
+		const float phase = std::fmod(time / lead->duration_seconds, 1.0f);
+		if (clock.contact_clip == lead)
+		{
+			const float before = clock.contact_phase;
+			// a phase that went round the loop crosses everything past `before` and up to `phase`
+			const bool wrapped = phase < before;
+			for (const float contact : contacts)
+			{
+				const bool crossed = wrapped ? contact > before || contact <= phase : contact > before && contact <= phase;
+				if (crossed)
+				{
+					clock.pending_footfall = true;
+				}
+			}
+		}
+		// a clip taking the lead reads from where it stands, so a crossfade's switch fires nothing by itself
+		clock.contact_clip = lead;
+		clock.contact_phase = phase;
+	}
+
+	bool player_model_renderer::drives_footfalls(const game::entity& subject)
+	{
+		if (!m_enabled || m_failed)
+		{
+			return false;
+		}
+		const auto found = std::ranges::find(m_clocks, subject.id(), &body_clock::id);
+		// a body whose clip has no contacts (an idle, or a clip the derivation found none for) keeps the sprite steps
+		return found != m_clocks.end() && found->driven && found->seen == m_frame_serial
+		       && !found->clip_contacts.empty();
+	}
+
+	bool player_model_renderer::take_footfall(const game::entity& subject)
+	{
+		if (!m_enabled || m_failed)
+		{
+			return false;
+		}
+		const auto found = std::ranges::find(m_clocks, subject.id(), &body_clock::id);
+		if (found == m_clocks.end() || !found->driven || found->seen != m_frame_serial || found->clip_contacts.empty())
+		{
+			return false; // as drives_footfalls
+		}
+		return std::exchange(found->pending_footfall, false);
+	}
+
+	std::span<const float> player_model_renderer::contacts_cached(model_sex sex, const player_model::clip* clip,
+	                                                              const player_model::clip*& cached_for,
+	                                                              std::span<const float>& cached) const
+	{
+		if (cached_for != clip)
+		{
+			cached_for = clip;
+			cached = clip != nullptr ? m_library.foot_contacts(sex, clip->name) : std::span<const float>{};
+		}
+		return cached;
+	}
+
 	float player_model_renderer::turned(float facing, float target, float max_step)
 	{
 		// the shortest way round, at most max_step this frame
@@ -185,7 +262,12 @@ namespace hb::client
 			return false;
 		}
 		const auto action = static_cast<game::entity_action>(subject.action());
-		const std::string_view clip_name = m_library.clip_for(sex, action);
+		// a herb pick's open frame hold loops the gather clip, where one is authored (else the pickup clip, as before)
+		const std::string_view gather_name =
+			action == game::entity_action::pickup && subject.frame_hold_open() ? m_library.gather_clip(sex)
+			                                                                   : std::string_view();
+		const bool gathering = !gather_name.empty();
+		const std::string_view clip_name = gathering ? gather_name : m_library.clip_for(sex, action);
 		const player_model::clip* clip = clip_name.empty() ? nullptr : m_library.model(sex)->find_clip(clip_name);
 		const std::size_t action_index = static_cast<std::size_t>(subject.action());
 		if (clip == nullptr || action_index >= game::entity_action_count)
@@ -193,8 +275,17 @@ namespace hb::client
 			// no clip for the action (pickup): the sprites draw it, and its clock waits (facing and pose resume
 			// from where they were, crossfaded as the table says)
 			const auto kept = std::ranges::find(m_clocks, subject.id(), &body_clock::id);
-			if (kept != m_clocks.end())
+			const std::string_view gather_clip = m_library.gather_clip(sex);
+			if (kept != m_clocks.end() && !gather_clip.empty() && kept->clip != nullptr && kept->clip->name == gather_clip)
 			{
+				// a herb pick ended with no pickup clip to rise in: the sprites stand the body up, and its clock starts
+				// clean (not blending out of the stale stoop when the next action comes)
+				m_clocks.erase(kept);
+			}
+			else if (kept != m_clocks.end())
+			{
+				kept->driven = false; // the sprites draw this action, so their steps time its feet
+				kept->contact_clip = nullptr;
 				kept->seen = m_frame_serial;
 				kept->world_x = body.world_x;
 				kept->world_y = body.world_y;
@@ -209,7 +300,19 @@ namespace hb::client
 		const model_sex_config& config = m_library.config(sex);
 		// a one-shot plays over its action: the action's progress 0..1 laid over the clip, as the sprite frames are
 		const double progress = subject.animation_phase() / static_cast<double>(timing.frames_per_direction);
-		const float one_shot_time = static_cast<float>(std::clamp(progress, 0.0, 1.0)) * clip->duration_seconds;
+		// a herb pick's stand-up (its hold released) plays the pickup clip from its lowest point to the end over the
+		// frames left, as the sprite's later frames rise; any other one-shot lays the action's whole progress over it
+		// (only after the gather clip played: with none, the clip time stays continuous from the held frame)
+		const std::string_view authored_gather = m_library.gather_clip(sex);
+		const auto prior = std::ranges::find(m_clocks, subject.id(), &body_clock::id);
+		const bool rising = subject.frame_hold_released() && prior != m_clocks.end()
+		                    && (prior->gather_rise
+		                        || (!authored_gather.empty() && prior->clip != nullptr && prior->clip->name == authored_gather));
+		const float low_phase = m_library.pickup_low_phase(sex);
+		const float one_shot_share =
+			rising ? low_phase + (1.0f - low_phase) * static_cast<float>(subject.hold_release_progress())
+			       : static_cast<float>(std::clamp(progress, 0.0, 1.0));
+		const float one_shot_time = one_shot_share * clip->duration_seconds;
 		const float target_facing = static_cast<float>(subject.facing() % model_direction_count)
 		                            * model_degrees_per_direction;
 		bool fresh = false;
@@ -226,19 +329,26 @@ namespace hb::client
 		const float metres = std::hypot(moved_x, moved_y) > max_stride_px || config.px_per_metre <= 0.0f
 		                         ? 0.0f
 		                         : static_cast<float>(std::max(0.0, along)) / config.px_per_metre;
+		// the gather clip loops on the body's own clock from the hold's start, whatever the pickup action's timing
+		const bool loops = gathering || timing.loops;
 		if (fresh)
 		{
 			clock.action = subject.action();
 			clock.clip = clip;
-			clock.loop = timing.loops;
-			clock.time = timing.loops ? 0.0f : one_shot_time;
+			clock.loop = loops;
+			clock.time = loops ? 0.0f : one_shot_time;
 			clock.facing_degrees = target_facing;
 		}
 		else if (clock.action != subject.action() || clock.clip != clip)
 		{
 			// a new action: crossfade from the one left behind where the table says so, else a hard cut
 			const auto from_action = static_cast<game::entity_action>(clock.action);
-			const float blend = m_library.blend_seconds(sex, from_action, action);
+			// into or out of the gather clip: the table's row if it has one, else a short blend (pickup -> pickup
+			// rows would otherwise be a hard cut)
+			const bool gather_edge = !authored_gather.empty()
+			                         && (gathering || (clock.clip != nullptr && clock.clip->name == authored_gather));
+			const float table_blend = m_library.blend_seconds(sex, from_action, action);
+			const float blend = gather_edge && table_blend <= 0.0f ? gather_blend_seconds : table_blend;
 			// mid-crossfade the pose is mostly the clip being left when the incoming weight is under half: that one
 			// is the new crossfade's source, so the switch never pops
 			const bool outgoing_leads = clock.from_clip != nullptr && clock.blend_seconds > 0.0f
@@ -260,14 +370,14 @@ namespace hb::client
 			clock.blend_seconds = blend;
 			clock.action = subject.action();
 			clock.clip = clip;
-			clock.loop = timing.loops;
+			clock.loop = loops;
 			// walk <-> run keeps the stride's phase, so the feet do not skip; an idle starts at its top, a one-shot
 			// where its action stands
-			clock.time = !timing.loops ? one_shot_time : both_strides ? share * clip->duration_seconds : 0.0f;
+			clock.time = !loops ? one_shot_time : both_strides ? share * clip->duration_seconds : 0.0f;
 		}
 		else
 		{
-			clock.time = timing.loops ? advanced(sex, *clip, clock.time, true, metres, frame_seconds) : one_shot_time;
+			clock.time = loops ? advanced(sex, *clip, clock.time, true, metres, frame_seconds) : one_shot_time;
 		}
 		if (clock.from_clip != nullptr)
 		{
@@ -283,6 +393,9 @@ namespace hb::client
 		clock.world_x = body.world_x;
 		clock.world_y = body.world_y;
 		clock.seen = m_frame_serial;
+		clock.driven = true;
+		clock.gather_rise = rising;
+		watch_footfalls(clock, sex);
 
 		const auto steps = [](float value, float per_unit)
 		{

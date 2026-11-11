@@ -158,6 +158,9 @@ namespace hb::client
 					config.clips[static_cast<std::size_t>(action)] = found->get<std::string>();
 				}
 			}
+			// not an action: the clip a herb pick's open hold loops (empty / absent = the pickup action's own clip)
+			const auto gather = clips.find(std::string(gather_clip_key));
+			config.gather_clip = gather != clips.end() && gather->is_string() ? gather->get<std::string>() : std::string();
 		}
 		return true;
 	}
@@ -191,6 +194,8 @@ namespace hb::client
 				find_crown(slot);
 			}
 			resolve_correctives(slot, sex_names[sex]);
+			derive_foot_contacts(slot);
+			derive_pickup_low_phase(slot);
 			load_hair(archives, slot);
 			for (const auto& [covered, garment] : model_covered_body)
 			{
@@ -201,6 +206,90 @@ namespace hb::client
 			}
 		}
 		return any;
+	}
+
+	void player_model_library::derive_foot_contacts(sex_slot& slot)
+	{
+		slot.foot_contacts.clear();
+		if (slot.model == nullptr)
+		{
+			return;
+		}
+		const std::span<const player_model::joint> joints = slot.model->joints();
+		std::vector<std::uint16_t> feet;
+		for (const std::string_view wanted : {left_foot_joint_name, right_foot_joint_name})
+		{
+			const auto found = std::ranges::find(joints, wanted, &player_model::joint::name);
+			if (found != joints.end())
+			{
+				feet.push_back(static_cast<std::uint16_t>(found - joints.begin()));
+			}
+		}
+		model_pose_sampler sampler;
+		for (const auto& [clip_name, metres] : slot.config.loop_metres)
+		{
+			const player_model::clip* const clip = slot.model->find_clip(clip_name);
+			if (clip != nullptr && metres > 0.0f)
+			{
+				// a foot lands once per gait cycle, so a loop of n cycles holds n touchdowns per foot
+				const auto strides = std::ranges::find(slot.config.loop_strides, clip_name,
+				                                       [](const auto& entry) { return std::string_view(entry.first); });
+				const float cycles = strides == slot.config.loop_strides.end() ? 1.0f : strides->second;
+				// one foot alone would time half the steps, so a body without both feet derives none
+				std::vector<float> phases;
+				if (feet.size() == expected_feet)
+				{
+					phases = sampler.foot_contact_phases(
+						*slot.model, *clip, feet, static_cast<std::size_t>(std::max(1.0f, std::round(cycles))));
+				}
+				if (phases.empty())
+				{
+					// a capability report: that clip's footsteps stay on the sprite steps
+					log::warning("player models: clip {} yields no foot contacts ({} of {} foot joints found); its "
+					             "footsteps stay on the sprite steps", clip_name, feet.size(), expected_feet);
+				}
+				slot.foot_contacts.emplace_back(clip_name, std::move(phases));
+			}
+		}
+	}
+
+	void player_model_library::derive_pickup_low_phase(sex_slot& slot)
+	{
+		slot.pickup_low_phase = default_pickup_low_phase;
+		if (slot.model == nullptr)
+		{
+			return;
+		}
+		const std::string& name = slot.config.clips[static_cast<std::size_t>(hb::shared::game::entity_action::pickup)];
+		if (name.empty())
+		{
+			return; // no pickup clip authored: the sprites draw the pickup
+		}
+		const player_model::clip* const clip = slot.model->find_clip(name);
+		const std::span<const player_model::joint> joints = slot.model->joints();
+		const auto hips = std::ranges::find(joints, hips_joint_name, &player_model::joint::name);
+		std::optional<float> low;
+		if (clip != nullptr && hips != joints.end())
+		{
+			model_pose_sampler sampler;
+			low = sampler.lowest_phase(*slot.model, *clip, static_cast<std::uint16_t>(hips - joints.begin()));
+		}
+		if (!low)
+		{
+			// a capability report: the stand-up starts from the middle of the pickup clip
+			log::warning("player models: pickup clip {} has no findable low point (clip {}, hips {}, or the hips never "
+			             "move); the stand-up starts at {}", name, clip != nullptr ? "found" : "missing",
+			             hips != joints.end() ? "found" : "missing", default_pickup_low_phase);
+			return;
+		}
+		slot.pickup_low_phase = *low;
+	}
+
+	std::span<const float> player_model_library::foot_contacts(model_sex sex, std::string_view clip) const
+	{
+		const auto& all = m_sexes[static_cast<std::size_t>(sex)].foot_contacts;
+		const auto found = std::ranges::find(all, clip, [](const auto& entry) { return std::string_view(entry.first); });
+		return found == all.end() ? std::span<const float>{} : std::span<const float>(found->second);
 	}
 
 	void player_model_library::resolve_correctives(sex_slot& slot, std::string_view sex_name)
@@ -465,6 +554,14 @@ namespace hb::client
 		}
 		out = found->second;
 		return true;
+	}
+
+	std::string_view player_model_library::gather_clip(model_sex sex) const
+	{
+		const sex_slot& slot = m_sexes[static_cast<std::size_t>(sex)];
+		return slot.model != nullptr && slot.model->find_clip(slot.config.gather_clip) != nullptr
+		           ? std::string_view(slot.config.gather_clip)
+		           : std::string_view();
 	}
 
 	float player_model_library::loop_metres(model_sex sex, std::string_view clip) const

@@ -224,6 +224,22 @@ namespace hb::client
 			return false;
 		}
 
+		// --- footfalls: a 3D body's feet, not the sprite's animation steps, time the footstep sound and dust ---
+		// Whether this body was drawn from a model at the last prepare_frame, so its footfalls come from
+		// take_footfall and the sprite step trigger stays silent. True only while the body's clip has foot contacts
+		// (else the sprite steps time it). The base (sprites) never does.
+		[[nodiscard]] virtual bool drives_footfalls(const hb::shared::game::entity& subject)
+		{
+			static_cast<void>(subject);
+			return false;
+		}
+		// Whether a foot of the body's model touched down since the last call (false for a body the sprites draw).
+		[[nodiscard]] virtual bool take_footfall(const hb::shared::game::entity& subject)
+		{
+			static_cast<void>(subject);
+			return false;
+		}
+
 		// --- the character sheet's paper doll ---
 		// What draw_doll_body drew: nothing (the doll sprites draw it all), the body and underwear (the sprite hair
 		// still goes on top), or the body with its own hair.

@@ -6,7 +6,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iterator>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -219,6 +221,116 @@ namespace hb::client
 				joint.parent < 0 ? joint.root_parent_world : globals[static_cast<std::size_t>(joint.parent)];
 			globals[index] = model_math::multiply(parent, local);
 		}
+	}
+
+	std::vector<float> model_pose_sampler::foot_contact_phases(const player_model& model,
+	                                                           const player_model::clip& clip,
+	                                                           std::span<const std::uint16_t> feet,
+	                                                           std::size_t touchdowns_per_foot)
+	{
+		std::vector<float> phases;
+		if (clip.duration_seconds <= 0.0f || feet.empty())
+		{
+			return phases;
+		}
+		// heights[foot][sample]
+		std::vector<std::vector<float>> heights(feet.size(), std::vector<float>(foot_contact_samples, 0.0f));
+		model_pose pose;
+		for (std::size_t sample = 0; sample < foot_contact_samples; ++sample)
+		{
+			const float time = clip.duration_seconds * static_cast<float>(sample) / static_cast<float>(foot_contact_samples);
+			model_pose_sampler::sample(model, clip, time, true, pose);
+			compute_globals(model, pose);
+			for (std::size_t foot = 0; foot < feet.size(); ++foot)
+			{
+				heights[foot][sample] = m_globals[feet[foot]].at(height_row, translation_col);
+			}
+		}
+		struct touchdown
+		{
+			float phase = 0.0f;
+			std::size_t planted_samples = 0;
+		};
+		for (const std::vector<float>& height : heights)
+		{
+			const auto [low, high] = std::ranges::minmax(height);
+			if (high - low < foot_min_lift_metres)
+			{
+				continue;
+			}
+			const float planted = low + (high - low) * foot_plant_band;
+			const float rearmed = low + (high - low) * foot_rearm_band;
+			// walk the loop from the foot's highest sample, where it is certainly armed
+			const std::size_t start = static_cast<std::size_t>(std::ranges::max_element(height) - height.begin());
+			std::vector<touchdown> found;
+			bool armed = true;
+			for (std::size_t step = 1; step <= foot_contact_samples; ++step)
+			{
+				const std::size_t sample = (start + step) % foot_contact_samples;
+				const std::size_t before = (sample + foot_contact_samples - 1) % foot_contact_samples;
+				if (height[sample] > rearmed)
+				{
+					armed = true;
+				}
+				if (armed && height[sample] <= planted)
+				{
+					// the crossing, between the sample above the band and the one inside it
+					const float gap = height[before] - height[sample];
+					const float across = gap > 0.0f ? (height[before] - planted) / gap : 1.0f;
+					const float at = static_cast<float>(before) + across;
+					found.push_back({std::fmod(at / static_cast<float>(foot_contact_samples), 1.0f), 0});
+					armed = false;
+				}
+				if (!armed && !found.empty() && height[sample] <= planted)
+				{
+					++found.back().planted_samples;
+				}
+			}
+			// more touchdowns than a foot has strides: keep the longest plants
+			std::ranges::stable_sort(found, std::ranges::greater{}, &touchdown::planted_samples);
+			if (found.size() > touchdowns_per_foot)
+			{
+				found.resize(touchdowns_per_foot);
+			}
+			for (const touchdown& kept : found)
+			{
+				phases.push_back(kept.phase);
+			}
+		}
+		std::ranges::sort(phases);
+		return phases;
+	}
+
+	std::optional<float> model_pose_sampler::lowest_phase(const player_model& model, const player_model::clip& clip,
+	                                                      std::uint16_t joint)
+	{
+		if (clip.duration_seconds <= 0.0f)
+		{
+			return std::nullopt;
+		}
+		model_pose pose;
+		float lowest = std::numeric_limits<float>::infinity();
+		float highest = -std::numeric_limits<float>::infinity();
+		std::size_t at = 0;
+		// the last sample included: the clip's end is a candidate too
+		for (std::size_t sample = 0; sample <= foot_contact_samples; ++sample)
+		{
+			const float time = clip.duration_seconds * static_cast<float>(sample) / static_cast<float>(foot_contact_samples);
+			model_pose_sampler::sample(model, clip, time, false, pose);
+			compute_globals(model, pose);
+			const float height = m_globals[joint].at(height_row, translation_col);
+			highest = std::max(highest, height);
+			if (height < lowest)
+			{
+				lowest = height;
+				at = sample;
+			}
+		}
+		if (highest - lowest < foot_min_lift_metres)
+		{
+			return std::nullopt;
+		}
+		return static_cast<float>(at) / static_cast<float>(foot_contact_samples);
 	}
 
 	void model_pose_sampler::compute_palette(const player_model& model, const model_pose& pose,

@@ -122,6 +122,8 @@ namespace hb::client
 		float px_per_metre = 33.25f;
 		std::array<float, model_direction_count> direction_yaw_offsets_degrees{};
 		std::array<std::string, hb::shared::game::entity_action_count> clips; // by entity_action; empty = no clip
+		// "clips"."gather": the clip looped while a herb pick's frame hold is open; empty = none (the pickup clip plays)
+		std::string gather_clip;
 		// "skin_base_color": the bare body's albedo, which the skin palette row multiplies. The sprites carry this tone
 		// in their art (skin id 1 is a white, identity row); the model's skin material is untextured, so it lives here.
 		color skin_base = default_skin_base;
@@ -185,10 +187,20 @@ namespace hb::client
 
 		// The clip an action plays for a sex ("" = none: the sprite draws instead).
 		[[nodiscard]] std::string_view clip_for(model_sex sex, hb::shared::game::entity_action action) const;
+		// The herb-gather clip a sex has ("" = none authored, or the model lacks it: today's pickup behaviour).
+		[[nodiscard]] std::string_view gather_clip(model_sex sex) const;
+		// How far into the pickup clip the body is at its lowest, 0..1 (default_pickup_low_phase when unknown).
+		[[nodiscard]] float pickup_low_phase(model_sex sex) const
+		{
+			return m_sexes[static_cast<std::size_t>(sex)].pickup_low_phase;
+		}
 		// The ground one loop of a clip covers, metres; 0 = the clip plays on its own clock, not by distance.
 		[[nodiscard]] float loop_metres(model_sex sex, std::string_view clip) const;
 		// The gait cycles one loop of a clip holds (loop_strides; 1 when unset).
 		[[nodiscard]] float loop_strides(model_sex sex, std::string_view clip) const;
+		// The loop phases (0..1, ascending) at which a foot touches down in a distance-driven clip, derived from the clip
+		// at load; empty for any other clip (an idle, a one-shot) or one the model has no feet for.
+		[[nodiscard]] std::span<const float> foot_contacts(model_sex sex, std::string_view clip) const;
 		// How long switching actions crossfades (the exact row, then from-any, then to-any); 0 = a hard cut.
 		[[nodiscard]] float blend_seconds(model_sex sex, hb::shared::game::entity_action from,
 		                                  hb::shared::game::entity_action to) const;
@@ -225,6 +237,7 @@ namespace hb::client
 			{"hit", hb::shared::game::entity_action::hit},
 			{"dying", hb::shared::game::entity_action::dying},
 		});
+		static constexpr std::string_view gather_clip_key = "gather"; // the "clips" key of the herb-gather clip
 		static constexpr auto sex_names = std::to_array<std::string_view>({"male", "female"});
 
 		static constexpr std::int32_t no_head_joint = -1;
@@ -244,7 +257,21 @@ namespace hb::client
 			model_mesh_id hair_mesh = no_model_mesh;
 			std::vector<std::int32_t> hair_piece_of_style; // by style: its submesh in hair, or no_hair_piece
 			std::vector<model_corrective> correctives;     // config.correctives resolved against model
+			// where the pickup clip's hips are lowest, 0..1 of the clip: a herb pick's stand-up plays from here to the end
+			float pickup_low_phase = default_pickup_low_phase;
+			// per distance-driven clip (config.loop_metres): its foot touchdown phases (foot_contacts)
+			std::vector<std::pair<std::string, std::vector<float>>> foot_contacts;
 		};
+		// slot.pickup_low_phase from the pickup clip's hips height
+		static void derive_pickup_low_phase(sex_slot& slot);
+		static constexpr std::string_view hips_joint_name = "mixamorig:Hips";
+		// the stoop's low point when it cannot be found: the middle of the clip
+		static constexpr float default_pickup_low_phase = 0.5f;
+		// slot.foot_contacts from the model's clips: each clip that loop_metres names, its feet's touchdowns
+		static void derive_foot_contacts(sex_slot& slot);
+		static constexpr std::size_t expected_feet = 2; // a left and a right foot
+		static constexpr std::string_view left_foot_joint_name = "mixamorig:LeftFoot";
+		static constexpr std::string_view right_foot_joint_name = "mixamorig:RightFoot";
 		// config.correctives into slot.correctives: each row naming a key, a bone and an ancestor of it the model has
 		// (any other row logged and dropped)
 		static void resolve_correctives(sex_slot& slot, std::string_view sex_name);

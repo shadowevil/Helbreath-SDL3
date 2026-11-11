@@ -60,6 +60,8 @@ namespace hb::client
 			"being_hit",
 			"dying",
 			"doll_pose", // the character sheet doll's one pose
+			"picking_up",
+			"gathering", // looped while a herb pick is held
 		});
 		constexpr auto sexes = std::to_array<std::string_view>({"male", "female"});
 		constexpr float duration_tolerance_seconds = 0.001f;
@@ -424,6 +426,61 @@ namespace hb::client
 			expect(ramped, "player model corrective: the weight ramps start..full and clamps to 0..1");
 		}
 
+		// The foot touchdowns derived from each distance-driven clip: two per gait cycle (a left and a right step), evenly
+		// spread, so a footstep fires once per step and never twice for one.
+		void check_foot_contacts(const asset_archives& archives, const std::function<void(bool, std::string_view)>& expect)
+		{
+			// a step lands within this share of an even half-cycle from the last (a gait is not metronome-exact)
+			constexpr float spacing_slack = 0.4f;
+			constexpr float steps_per_cycle = 2.0f;
+			player_model_library library;
+			const bool loaded = library.load(archives);
+			expect(loaded, "player model foot contacts: the library loads");
+			for (std::size_t sex_index = 0; loaded && sex_index < sexes.size(); ++sex_index)
+			{
+				const auto which = static_cast<model_sex>(sex_index);
+				for (const auto& [clip_name, metres] : library.config(which).loop_metres)
+				{
+					const std::span<const float> contacts = library.foot_contacts(which, clip_name);
+					const float want = steps_per_cycle * library.loop_strides(which, clip_name);
+					const float ideal_gap = 1.0f / want;
+					bool spaced = contacts.size() > 1;
+					std::string phases;
+					for (std::size_t index = 0; index < contacts.size(); ++index)
+					{
+						const float next = contacts[(index + 1) % contacts.size()] + (index + 1 == contacts.size() ? 1.0f : 0.0f);
+						const float gap = next - contacts[index];
+						spaced = spaced && std::abs(gap - ideal_gap) <= ideal_gap * spacing_slack;
+						phases += std::format(" {:.3f}", contacts[index]);
+					}
+					expect(static_cast<float>(contacts.size()) == want && spaced,
+					       std::format("player model {}: clip {} lands {} feet (want {}), evenly: phases{}", sexes[sex_index],
+					                   clip_name, contacts.size(), want, phases));
+				}
+			}
+		}
+
+		// The herb-gather clip: where player_models.json names one ("clips"."gather"), it resolves to a clip the model
+		// has that lasts; unnamed, the library reports none and the pickup action's own clip plays.
+		void check_gather_clip(const asset_archives& archives, const std::function<void(bool, std::string_view)>& expect)
+		{
+			player_model_library library;
+			const bool loaded = library.load(archives);
+			expect(loaded, "player model gather clip: the library loads");
+			for (std::size_t sex_index = 0; loaded && sex_index < sexes.size(); ++sex_index)
+			{
+				const auto which = static_cast<model_sex>(sex_index);
+				const std::string& named = library.config(which).gather_clip;
+				const std::string_view resolved = library.gather_clip(which);
+				const player_model* const model = library.model(which);
+				const player_model::clip* const clip = model != nullptr ? model->find_clip(resolved) : nullptr;
+				const bool ok = named.empty() ? resolved.empty() : clip != nullptr && clip->duration_seconds > 0.0f;
+				expect(ok, std::format("player model {}: gather clip '{}' {}", sexes[sex_index], named,
+				                       named.empty() ? "is not authored (the pickup clip plays)"
+				                                     : "resolves to a clip that lasts"));
+			}
+		}
+
 		// A corrective on the real skeleton: bone LeftUpLeg (and LeftLeg, two joints under) relative to Hips, its turn
 		// set by hand; the library's own correctives (data/player_models.json) each fit the model; resolve hands each
 		// draw its pose's weights, never the doll key's.
@@ -513,11 +570,11 @@ namespace hb::client
 				                   "(two joints down {})",
 				                   sex, up_leg, flex_degrees, angle, half, flexed[0], flexed[1]));
 
-				// the asset side's measure of the same driver (2026-11-10): the thigh's flex about the hips' -x (positive =
-				// leg forward) sweeps about -13..77 degrees over the run, so a key authored from those numbers reads alike
+				// the measure of the same driver over the sprite-length run (2026-11-11, stride x0.77): the thigh's flex about
+				// the hips' -x (positive = leg forward) sweeps about 6..70 degrees, so a key authored from it reads alike
 				constexpr std::string_view run_clip = "running";
-				constexpr float run_low_degrees = -13.0f;
-				constexpr float run_high_degrees = 77.0f;
+				constexpr float run_low_degrees = 5.6f;
+				constexpr float run_high_degrees = 70.1f;
 				constexpr float run_tolerance_degrees = 3.0f;
 				constexpr std::size_t run_samples = 120;
 				const player_model::clip* const running = model->find_clip(run_clip);
@@ -618,6 +675,8 @@ namespace hb::client
 		check_hair(archives, expect);
 		check_corrective_maths(expect);
 		check_correctives(archives, expect);
+		check_foot_contacts(archives, expect);
+		check_gather_clip(archives, expect);
 
 		const std::vector<std::uint8_t> config_bytes = archives.read_data(player_models_entry);
 		const nlohmann::json config = nlohmann::json::parse(config_bytes.begin(), config_bytes.end(), nullptr, false);
