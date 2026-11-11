@@ -25,6 +25,7 @@ namespace hb::client
 		constexpr float flat_off = 0.0f;
 		constexpr float max_sampled_lod = 16.0f; // every level a texture has (a 65536 px side): no clamp in practice
 		constexpr std::size_t depth_bias_lane = 3; // skinned_mesh.hlsl cell.w
+		constexpr std::size_t morph_weight_lane = 3; // skinned_mesh.hlsl view_x.w
 		constexpr SDL_GPUTextureFormat atlas_format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 		constexpr SDL_GPUTextureFormat depth_format = SDL_GPU_TEXTUREFORMAT_D16_UNORM; // guaranteed as a depth target
 
@@ -67,7 +68,8 @@ namespace hb::client
 		{
 			release_mesh(mesh);
 		}
-		release_strip();
+		release_strip(m_strip);
+		release_strip(m_doll_strip);
 		for (SDL_GPUTexture* const texture : {m_white}) // never a page: SDL owns those
 		{
 			if (texture != nullptr)
@@ -104,7 +106,7 @@ namespace hb::client
 
 	void sdl_model::release_mesh(gpu_mesh& mesh)
 	{
-		for (SDL_GPUBuffer* const buffer : {mesh.vertices, mesh.indices})
+		for (SDL_GPUBuffer* const buffer : {mesh.vertices, mesh.indices, mesh.morph})
 		{
 			if (buffer != nullptr)
 			{
@@ -240,8 +242,8 @@ namespace hb::client
 		return true;
 	}
 
-	bool sdl_model::straighten_row(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* page, int row_y, int row_width,
-	                               int cell_side, bool page_start)
+	bool sdl_model::straighten_row(SDL_GPUCommandBuffer* commands, const cell_strip& strip, SDL_GPUTexture* page,
+	                               int row_y, int row_width, int cell_side, bool page_start)
 	{
 		constexpr std::uint32_t fullscreen_triangle_vertices = 3;
 		SDL_GPUColorTargetInfo target{};
@@ -262,7 +264,7 @@ namespace hb::client
 		SDL_SetGPUViewport(pass, &viewport);
 		const SDL_Rect scissor{0, row_y, row_width, cell_side};
 		SDL_SetGPUScissor(pass, &scissor);
-		const SDL_GPUTextureSamplerBinding resolved{m_strip_resolve, m_sampler};
+		const SDL_GPUTextureSamplerBinding resolved{strip.resolve, m_sampler};
 		SDL_BindGPUFragmentSamplers(pass, 0, &resolved, 1);
 		const straighten_params params{{0.0f, static_cast<float>(row_y), static_cast<float>(row_width),
 		                                static_cast<float>(cell_side)}};
@@ -403,13 +405,20 @@ namespace hb::client
 		};
 		const std::uint32_t vertex_at = append(std::as_bytes(mesh.vertices));
 		const std::uint32_t index_at = append(std::as_bytes(mesh.indices));
+		// the morph offsets, a storage buffer the vertex stage reads by vertex index (only while a draw weights them)
+		const bool morphed = !mesh.morph_offsets.empty();
+		SDL_GPUBufferCreateInfo morph_info{};
+		morph_info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+		morph_info.size = static_cast<std::uint32_t>(mesh.morph_offsets.size_bytes());
+		made.morph = morphed ? SDL_CreateGPUBuffer(m_device, &morph_info) : nullptr;
+		const std::uint32_t morph_at = morphed ? append(std::as_bytes(mesh.morph_offsets)) : 0;
 		std::vector<std::uint32_t> image_at;
 		for (const model_gpu_image& image : mesh.images)
 		{
 			image_at.push_back(append(std::as_bytes(std::span(image.rgba))));
 			made.textures.push_back(create_sampled_texture(image.width, image.height, true));
 		}
-		const bool made_all = made.vertices != nullptr && made.indices != nullptr &&
+		const bool made_all = made.vertices != nullptr && made.indices != nullptr && (!morphed || made.morph != nullptr) &&
 		                      std::ranges::find(made.textures, nullptr) == made.textures.end();
 		SDL_GPUTransferBuffer* const transfer = made_all ? staged_upload(m_device, bytes) : nullptr;
 		SDL_GPUCommandBuffer* const commands = transfer != nullptr ? SDL_AcquireGPUCommandBuffer(m_device) : nullptr;
@@ -430,6 +439,12 @@ namespace hb::client
 		const SDL_GPUTransferBufferLocation index_source{transfer, index_at};
 		const SDL_GPUBufferRegion index_region{made.indices, 0, index_info.size};
 		SDL_UploadToGPUBuffer(copy, &index_source, &index_region, false);
+		if (morphed)
+		{
+			const SDL_GPUTransferBufferLocation morph_source{transfer, morph_at};
+			const SDL_GPUBufferRegion morph_region{made.morph, 0, morph_info.size};
+			SDL_UploadToGPUBuffer(copy, &morph_source, &morph_region, false);
+		}
 		for (std::size_t index = 0; index < mesh.images.size(); ++index)
 		{
 			SDL_GPUTextureTransferInfo source{};
@@ -508,9 +523,9 @@ namespace hb::client
 		return true;
 	}
 
-	void sdl_model::release_strip()
+	void sdl_model::release_strip(cell_strip& strip)
 	{
-		for (SDL_GPUTexture** const texture : {&m_strip_colour, &m_strip_depth, &m_strip_resolve})
+		for (SDL_GPUTexture** const texture : {&strip.colour, &strip.depth, &strip.resolve})
 		{
 			if (*texture != nullptr)
 			{
@@ -518,20 +533,21 @@ namespace hb::client
 				*texture = nullptr;
 			}
 		}
-		m_strip_cell_side = 0;
+		strip.width = 0;
+		strip.cell_side = 0;
 	}
 
-	bool sdl_model::ensure_strip(int cell_side)
+	bool sdl_model::ensure_strip(cell_strip& strip, int width, int cell_side)
 	{
-		if (m_strip_cell_side == cell_side && m_strip_resolve != nullptr && m_strip_depth != nullptr)
+		if (strip.cell_side == cell_side && strip.width == width && strip.resolve != nullptr && strip.depth != nullptr)
 		{
 			return true;
 		}
-		release_strip();
+		release_strip(strip);
 		const bool multisampled = m_sample_count != static_cast<std::uint32_t>(SDL_GPU_SAMPLECOUNT_1);
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
-		info.width = model_page_side;
+		info.width = static_cast<std::uint32_t>(width);
 		info.height = static_cast<std::uint32_t>(cell_side);
 		info.layer_count_or_depth = 1;
 		info.num_levels = 1;
@@ -539,23 +555,24 @@ namespace hb::client
 		info.format = atlas_format;
 		info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-		m_strip_resolve = SDL_CreateGPUTexture(m_device, &info);
+		strip.resolve = SDL_CreateGPUTexture(m_device, &info);
 		if (multisampled)
 		{
 			info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
 			info.sample_count = static_cast<SDL_GPUSampleCount>(m_sample_count);
-			m_strip_colour = SDL_CreateGPUTexture(m_device, &info);
+			strip.colour = SDL_CreateGPUTexture(m_device, &info);
 		}
 		info.format = depth_format;
 		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
 		info.sample_count = static_cast<SDL_GPUSampleCount>(m_sample_count);
-		m_strip_depth = SDL_CreateGPUTexture(m_device, &info);
-		if (m_strip_resolve == nullptr || m_strip_depth == nullptr || (multisampled && m_strip_colour == nullptr))
+		strip.depth = SDL_CreateGPUTexture(m_device, &info);
+		if (strip.resolve == nullptr || strip.depth == nullptr || (multisampled && strip.colour == nullptr))
 		{
-			release_strip();
+			release_strip(strip);
 			return false;
 		}
-		m_strip_cell_side = cell_side;
+		strip.width = width;
+		strip.cell_side = cell_side;
 		return true;
 	}
 
@@ -565,9 +582,9 @@ namespace hb::client
 		return across * across;
 	}
 
-	model_cell sdl_model::cell_at(std::size_t index, int cell_side)
+	model_cell sdl_model::cell_at(std::size_t index, int cell_side, int page_side)
 	{
-		const std::size_t across = static_cast<std::size_t>(model_page_side / cell_side);
+		const std::size_t across = static_cast<std::size_t>(page_side / cell_side);
 		const std::size_t per_page = across * across;
 		const std::size_t local = index % per_page;
 		const float texels_per_pixel = static_cast<float>(cell_side) / static_cast<float>(model_cell_width);
@@ -600,6 +617,10 @@ namespace hb::client
 		                  static_cast<float>(cell.anchor_y), static_cast<float>(palette_base)};
 		params.cell = {1.0f / static_cast<float>(cell.source.width), 1.0f / static_cast<float>(cell.source.height),
 		               1.0f / model_depth_range_metres, 0.0f};
+		// the morph weight rides view_x.w; a mesh without offsets binds the palette in their slot and never reads it
+		params.view_x[morph_weight_lane] = mesh.morph != nullptr ? draw.morph_weight : 0.0f;
+		SDL_GPUBuffer* const morph = mesh.morph != nullptr ? mesh.morph : m_palette;
+		SDL_BindGPUVertexStorageBuffers(pass, morph_slot, &morph, 1);
 		const SDL_GPUBufferBinding vertices{mesh.vertices, 0};
 		SDL_BindGPUVertexBuffers(pass, 0, &vertices, 1);
 		const SDL_GPUBufferBinding indices{mesh.indices, 0};
@@ -647,17 +668,36 @@ namespace hb::client
 	std::size_t sdl_model::render(std::span<const model_draw> draws, std::span<model_cell> cells,
 	                              std::span<SDL_GPUTexture* const> pages, int cell_side)
 	{
-		if (!ready() || pages.empty() || cell_side <= 0 || cell_side > model_page_side)
+		return render_rows(draws, cells, pages, cell_side, m_strip, model_page_side);
+	}
+
+	bool sdl_model::render_doll(const model_draw& draw, model_cell& cell, SDL_GPUTexture* target, int cell_side)
+	{
+		if (target == nullptr)
+		{
+			return false;
+		}
+		// one cell on a page exactly its size: the strip is one cell wide
+		return render_rows(std::span<const model_draw>(&draw, 1), std::span<model_cell>(&cell, 1),
+		                   std::span<SDL_GPUTexture* const>(&target, 1), cell_side, m_doll_strip, cell_side) == 1;
+	}
+
+	std::size_t sdl_model::render_rows(std::span<const model_draw> draws, std::span<model_cell> cells,
+	                                   std::span<SDL_GPUTexture* const> pages, int cell_side, cell_strip& strip,
+	                                   int strip_width)
+	{
+		if (!ready() || pages.empty() || cell_side <= 0 || cell_side > strip_width || strip_width > model_page_side)
 		{
 			return 0;
 		}
-		if (!ensure_strip(cell_side))
+		if (!ensure_strip(strip, strip_width, cell_side))
 		{
 			report_render_fault("the cell strip failed");
 			return 0;
 		}
 		// which draws get a cell: those with a known mesh and a whole palette, in order, as many as the pages hold
-		const std::size_t per_page = cells_per_page(cell_side);
+		const std::size_t across = static_cast<std::size_t>(strip_width / cell_side);
+		const std::size_t per_page = across * across;
 		const std::size_t limit = std::min({draws.size(), cells.size(), per_page * pages.size()});
 		std::size_t joints = 0;
 		std::size_t drawn = 0;
@@ -714,22 +754,21 @@ namespace hb::client
 		// (4x, resolved), then the resolve straightened into its page row (the resolve is premultiplied on the rim;
 		// every reader of a page takes straight alpha). A page's first row cycles the page, as its old cells may
 		// still be sampled by last frame's draws; every cell this frame lands in a row written now.
-		const bool multisampled = m_strip_colour != nullptr;
-		const std::size_t across = static_cast<std::size_t>(model_page_side / cell_side);
+		const bool multisampled = strip.colour != nullptr;
 		for (std::size_t row_first = 0; row_first < drawn; row_first += across)
 		{
 			const std::size_t row_last = std::min(drawn, row_first + across);
 			const bool page_start = row_first % per_page == 0;
 			SDL_GPUColorTargetInfo colour{};
-			colour.texture = multisampled ? m_strip_colour : m_strip_resolve;
+			colour.texture = multisampled ? strip.colour : strip.resolve;
 			colour.clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 0.0f};
 			colour.load_op = SDL_GPU_LOADOP_CLEAR;
 			colour.store_op = multisampled ? SDL_GPU_STOREOP_RESOLVE : SDL_GPU_STOREOP_STORE;
-			colour.resolve_texture = multisampled ? m_strip_resolve : nullptr;
+			colour.resolve_texture = multisampled ? strip.resolve : nullptr;
 			colour.cycle = true;
 			colour.cycle_resolve_texture = multisampled;
 			SDL_GPUDepthStencilTargetInfo depth{};
-			depth.texture = m_strip_depth;
+			depth.texture = strip.depth;
 			depth.clear_depth = depth_clear;
 			depth.load_op = SDL_GPU_LOADOP_CLEAR;
 			depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
@@ -747,14 +786,14 @@ namespace hb::client
 			SDL_BindGPUVertexStorageBuffers(pass, 0, &m_palette, 1);
 			for (std::size_t index = row_first; index < row_last; ++index)
 			{
-				cells[index] = cell_at(index, cell_side);
+				cells[index] = cell_at(index, cell_side, strip_width);
 				draw_cell(commands, pass, draws[index], m_meshes[draws[index].mesh - 1], m_palette_bases[index],
 				          cells[index], static_cast<int>(index - row_first) * cell_side, 0);
 			}
 			SDL_EndGPURenderPass(pass);
 			// the row's resolve, straight, into its page row (a row starts at the page's left edge)
 			const model_cell& first_cell = cells[row_first];
-			if (!straighten_row(commands, pages[first_cell.page], first_cell.source.y,
+			if (!straighten_row(commands, strip, pages[first_cell.page], first_cell.source.y,
 			                    static_cast<int>(row_last - row_first) * cell_side, cell_side, page_start))
 			{
 				SDL_CancelGPUCommandBuffer(commands); // a row's cells would point at a page row never written

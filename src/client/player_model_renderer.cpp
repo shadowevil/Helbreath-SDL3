@@ -633,4 +633,16 @@ namespace hb::client
 		m_sprites.draw_equipment_under_body_self_composite(look, worn, action, frame, x, y, facing, alpha, modulate);
 	}
 
+	entity_renderer::doll_body player_model_renderer::draw_doll_body(const game::appearance& look, int left, int top)
+	{
+		player_model_library* const models = m_enabled ? library() : nullptr;
+		if (models == nullptr || !m_doll.draw(m_target, m_archives, *models, look, left, top))
+		{
+			return doll_body::sprites;
+		}
+		// THE SEAM for 3D hair, as in the world: a model with its own hair piece draws it in the doll's cell
+		return models->has_hair(static_cast<model_sex>(look.sex % model_sex_count)) ? doll_body::body_and_hair
+		                                                                            : doll_body::body;
+	}
+
 } // namespace hb::client

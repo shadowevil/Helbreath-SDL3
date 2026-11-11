@@ -54,6 +54,7 @@ namespace hb::client
 			"spell_cast_windup",
 			"being_hit",
 			"dying",
+			"doll_pose", // the character sheet doll's one pose
 		});
 		constexpr auto sexes = std::to_array<std::string_view>({"male", "female"});
 		constexpr float duration_tolerance_seconds = 0.001f;
@@ -356,6 +357,16 @@ namespace hb::client
 			expect(body_triangles == expected_body_triangle_count,
 			       std::format("player model {}: the body has {} triangles (got {})", sex, expected_body_triangle_count,
 			                   body_triangles));
+			// the character sheet doll: its block names a clip the model has and a framing, and the shape key made for
+			// that pose moves some vertex, one offset per vertex
+			const nlohmann::json doll = side.value("doll", nlohmann::json::object());
+			const std::string doll_clip = doll.value("clip", std::string());
+			expect(!doll_clip.empty() && model->find_clip(doll_clip) != nullptr
+			           && doll.value("bottom", 0.0) > doll.value("top", 0.0),
+			       std::format("player model {}: the doll block names clip '{}' and a framing", sex, doll_clip));
+			expect(model->morph_offsets().size() == model->vertices().size(),
+			       std::format("player model {}: {} has one offset per vertex (got {} of {})", sex, model_morph_doll,
+			                   model->morph_offsets().size(), model->vertices().size()));
 			expect(model->clips().size() == expected_clips.size(),
 			       std::format("player model {}: {} clips (got {})", sex, expected_clips.size(), model->clips().size()));
 			const bool first_sex = first_durations.empty();

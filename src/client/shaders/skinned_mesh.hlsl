@@ -12,10 +12,12 @@
 
 #ifdef VERTEX_STAGE
 StructuredBuffer<float4> palette : register(t0, space0);
+// the doll's corrective shape key: one rest-space offset per vertex (xyz), read only while view_x.w weights it
+StructuredBuffer<float4> morph : register(t1, space0);
 
 cbuffer model_vertex_params : register(b0, space1)
 {
-	float4 view_x;  // the camera rotation's rows (model metres -> view metres); w unused
+	float4 view_x;  // the camera rotation's rows (model metres -> view metres); view_x.w: the morph weight (0: none)
 	float4 view_y;
 	float4 view_z;
 	float4 project; // px per metre, foot anchor x, foot anchor y (cell px), palette_base (joints)
@@ -81,14 +83,21 @@ float3 apply_joint(uint joint, float3 v, float w)
 	       + palette[first + 3].xyz * w;
 }
 
-vertex_output vs_main(vertex_input input)
+vertex_output vs_main(vertex_input input, uint vertex_id : SV_VertexID)
 {
+	// the shape key moves the rest position before skinning (normals stay); a uniform branch, so a draw that does
+	// not weight it never reads the buffer
+	float3 position = input.position;
+	if (view_x.w != 0.0)
+	{
+		position += morph[vertex_id].xyz * view_x.w;
+	}
 	float3 skinned = float3(0.0, 0.0, 0.0);
 	float3 normal = float3(0.0, 0.0, 0.0);
 	for (uint slot = 0; slot < influences; ++slot)
 	{
 		const float weight = input.weights[slot];
-		skinned += apply_joint(input.joints[slot], input.position, 1.0) * weight;
+		skinned += apply_joint(input.joints[slot], position, 1.0) * weight;
 		normal += apply_joint(input.joints[slot], input.normal, 0.0) * weight;
 	}
 	const float3 view = float3(dot(view_x.xyz, skinned), dot(view_y.xyz, skinned), dot(view_z.xyz, skinned));

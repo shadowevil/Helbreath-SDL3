@@ -246,6 +246,7 @@ namespace hb::client
 		std::array<color, max_model_submeshes> tints{}; // per submesh, multiplied over its texture
 		std::uint32_t visible_submeshes = all_model_submeshes; // bit i draws submesh i (gear hides what it covers)
 		bool flat = false; // plain white: the footprint a silhouette or the depth stamp tints
+		float morph_weight = 0.0f; // the model_morph_doll offsets' weight (0 everywhere but the character sheet doll)
 		std::array<model_light, max_model_lights> lights{}; // wave 7b: the nearby lights shading it (unused: no share)
 	};
 
@@ -580,6 +581,11 @@ namespace hb::client
 		// A page of the atlas the cells live in, drawn like any sprite sheet (straight alpha; the cells are opaque or
 		// empty); nullptr for a page the pre-pass has not made.
 		[[nodiscard]] virtual const texture* model_atlas(std::size_t page) const = 0;
+		// The character sheet's 3D doll: `draw` rendered now into the doll target, one cell `cell_side` texels square
+		// (the model_cell geometry), ahead of the frame's draws that sample it. False when it cannot (no model path,
+		// the target refused); `cell` is filled on true. The target is drawn like an atlas page (straight alpha).
+		[[nodiscard]] virtual bool render_model_doll(const model_draw& draw, int cell_side, model_cell& cell) = 0;
+		[[nodiscard]] virtual const texture* model_doll_target() const = 0;
 
 		// --- the output-space composite (the 3D bodies at the window's resolution) ---
 		// Inside the world layer's sprite pass: every textured draw until end_output_capture is held back and drawn

@@ -56,9 +56,17 @@ namespace hb::client
 		float depth_bias_metres = 0.0f; // toward the camera: model_cloth_depth_bias_metres on every non-skin piece
 	};
 
+	// The doll pose's corrective shape key (a glTF morph target, by its extras.targetNames name): a rest-space POSITION
+	// offset per vertex, added before skinning at the draw's morph_weight; only the character sheet's doll weights it.
+	inline constexpr std::string_view model_morph_doll = "doll_groin";
+	// one vertex's morph offset as skinned_mesh.hlsl reads it (a float4 per vertex, w unused); zero on a piece without
+	using model_morph_offset = std::array<float, 4>;
+
 	// A whole model to upload once: borrowed for the call only.
 	struct model_gpu_mesh
 	{
+		// one per vertex (vertices' order), or empty: the model has no morph target
+		std::span<const model_morph_offset> morph_offsets;
 		std::span<const model_gpu_vertex> vertices;
 		std::span<const std::uint32_t> indices;
 		std::span<const model_gpu_submesh> submeshes;

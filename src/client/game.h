@@ -154,6 +154,20 @@ namespace hb::client
 			return false;
 		}
 
+		// agent_bridge doll_probe: the character sheet's 3D doll held at `time_ms` of its breath and sway (nullopt: the
+		// live clock), its shape key switched by `morph` (nullopt: unchanged), and the last draw's placement and grips
+		[[nodiscard]] virtual bool agent_doll_probe(std::optional<int> time_ms, std::optional<bool> morph,
+		                                            std::optional<bool> underwear, std::string& reply_json,
+		                                            std::string& error)
+		{
+			static_cast<void>(time_ms);
+			static_cast<void>(morph);
+			static_cast<void>(underwear);
+			static_cast<void>(reply_json);
+			error = "no game";
+			return false;
+		}
+
 		// agent_bridge model_bench (wave 9): `count` client-side dummy players around the local one, bodies drawn as
 		// sprites or models, timed over `seconds` of frames after a warm-up; false (with `error`) when it cannot start.
 		// The reply is collected by agent_model_bench_result once the window closes.

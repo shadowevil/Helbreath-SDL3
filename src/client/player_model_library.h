@@ -128,6 +128,12 @@ namespace hb::client
 		[[nodiscard]] const player_model* model(model_sex sex) const;
 		// Whether a sex's model is loaded AND uploaded, so resolve draws it.
 		[[nodiscard]] bool ready(model_sex sex) const;
+		// A sex's uploaded mesh (no_model_mesh until uploaded): a draw built outside resolve (the doll) names it.
+		[[nodiscard]] model_mesh_id mesh(model_sex sex) const { return m_sexes[static_cast<std::size_t>(sex)].mesh; }
+		// Each submesh's tint for an instance: the skin over the base tone, the underwear and hair colours.
+		[[nodiscard]] static std::array<color, max_model_submeshes> tints_for(const player_model& model,
+		                                                                      const model_sex_config& config,
+		                                                                      const model_instance& instance);
 		// The submeshes a body shows with what it always wears (milestone 1: its underwear): every piece but the
 		// body_under_<slot> pieces its garments cover.
 		[[nodiscard]] std::uint32_t worn_visibility(model_sex sex) const;
@@ -227,9 +233,6 @@ namespace hb::client
 		// deep enough to hold the top seen from any facing at the camera's pitch (a 9 cm skull at 27 degrees tops out
 		// ~1 cm under its crown) and through a nod, shallow enough to stay on the skull
 		static constexpr float crown_band_metres = 0.04f;
-		[[nodiscard]] static std::array<color, max_model_submeshes> tints_for(const player_model& model,
-		                                                                      const model_sex_config& config,
-		                                                                      const model_instance& instance);
 
 		std::array<sex_slot, model_sex_count> m_sexes{};
 		model_pose_sampler m_sampler;

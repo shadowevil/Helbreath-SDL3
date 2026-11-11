@@ -224,6 +224,25 @@ namespace hb::client
 			return false;
 		}
 
+		// --- the character sheet's paper doll ---
+		// What draw_doll_body drew: nothing (the doll sprites draw it all), the body and underwear (the sprite hair
+		// still goes on top), or the body with its own hair.
+		enum class doll_body : std::uint8_t
+		{
+			sprites,
+			body,
+			body_and_hair,
+		};
+		// The doll's body for `look`, with the doll art's top-left at (left, top) UI logical px, under the worn
+		// pieces the caller draws after it. The base draws nothing.
+		[[nodiscard]] virtual doll_body draw_doll_body(const hb::shared::game::appearance& look, int left, int top)
+		{
+			static_cast<void>(look);
+			static_cast<void>(left);
+			static_cast<void>(top);
+			return doll_body::sprites;
+		}
+
 		// --- setup ---
 		// Feeds a new streamed entity its art's per-action frame counts (creature_renderer reads the pak).
 		virtual void configure_entity(hb::shared::game::entity& subject)

@@ -56,6 +56,10 @@ namespace hb::client
 		[[nodiscard]] std::size_t render(std::span<const model_draw> draws, std::span<model_cell> cells,
 		                                 std::span<SDL_GPUTexture* const> pages, int cell_side);
 
+		// The character sheet's doll: one draw into `target` (cell_side square, borrowed), through its own strip so the
+		// atlas strip keeps its size. False on any failure; `cell` is filled on true.
+		[[nodiscard]] bool render_doll(const model_draw& draw, model_cell& cell, SDL_GPUTexture* target, int cell_side);
+
 #ifdef DEF_CLAUDE_TESTING
 		// The bridge's showcase: render() into a private page, so the live pages the frame's queued body draws sample
 		// are never touched, then that page read back (waits on the GPU). False on any failure, or nothing drawn.
@@ -64,7 +68,9 @@ namespace hb::client
 #endif
 
 	private:
-		static constexpr std::uint32_t vertex_storage_buffers = 1; // the bone palette
+		// the bone palette, then the mesh's morph offsets (read only while a draw weights them)
+		static constexpr std::uint32_t vertex_storage_buffers = 2;
+		static constexpr std::uint32_t morph_slot = 1;
 		static constexpr std::uint32_t vertex_uniform_buffers = 1;
 		static constexpr std::uint32_t fragment_samplers = 1;      // the submesh's base colour
 		static constexpr std::uint32_t fragment_uniform_buffers = 1;
@@ -110,6 +116,7 @@ namespace hb::client
 		{
 			SDL_GPUBuffer* vertices = nullptr;
 			SDL_GPUBuffer* indices = nullptr;
+			SDL_GPUBuffer* morph = nullptr; // the model_morph_doll offsets; nullptr when the model has none
 			std::vector<SDL_GPUTexture*> textures; // owned: one per image
 			std::vector<gpu_submesh> submeshes;
 			std::uint32_t joint_count = 0;
@@ -127,11 +134,25 @@ namespace hb::client
 		[[nodiscard]] bool create_pipeline();
 		// model_straighten.hlsl: no vertex input, one sampled texture and one uniform line in the fragment stage
 		[[nodiscard]] bool create_straighten_pipeline();
+		// The strip one row of cells is drawn in: `width` x cell_side, multisampled colour and depth and its
+		// single-sample resolve (what straighten_row reads). Remade when the cell size changes.
+		struct cell_strip
+		{
+			SDL_GPUTexture* colour = nullptr; // multisampled (nullptr at 1x: the resolve is drawn directly)
+			SDL_GPUTexture* depth = nullptr;
+			SDL_GPUTexture* resolve = nullptr;
+			int width = 0;
+			int cell_side = 0;
+		};
 		// The row just resolved into the strip, straightened into its page row at `row_y`, `row_width` x cell_side;
 		// a page's first row cycles and clears the page (last frame's draws may still read its old cells). False
 		// when the pass could not begin: the frame is cancelled, as for the cells' own pass.
-		[[nodiscard]] bool straighten_row(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* page, int row_y, int row_width,
-		                    int cell_side, bool page_start);
+		[[nodiscard]] bool straighten_row(SDL_GPUCommandBuffer* commands, const cell_strip& strip, SDL_GPUTexture* page,
+		                                  int row_y, int row_width, int cell_side, bool page_start);
+		// render() over any strip: a page holds (strip width / cell_side) squared cells
+		[[nodiscard]] std::size_t render_rows(std::span<const model_draw> draws, std::span<model_cell> cells,
+		                                      std::span<SDL_GPUTexture* const> pages, int cell_side, cell_strip& strip,
+		                                      int strip_width);
 		[[nodiscard]] bool create_targets();
 		// A page-sized colour target: drawn by the pipeline, then read back (the showcase).
 		[[nodiscard]] SDL_GPUTexture* create_page_texture();
@@ -146,11 +167,10 @@ namespace hb::client
 		void draw_cell(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const model_draw& draw,
 		               const gpu_mesh& mesh, std::uint32_t palette_base, const model_cell& cell, int target_x,
 		               int target_y);
-		// The strip one row of cells is drawn in: model_page_side x cell_side, multisampled colour and depth and its
-		// single-sample resolve (what straighten_row reads). Remade when the cell size changes.
-		[[nodiscard]] bool ensure_strip(int cell_side);
-		void release_strip();
-		[[nodiscard]] static model_cell cell_at(std::size_t index, int cell_side);
+		[[nodiscard]] bool ensure_strip(cell_strip& strip, int width, int cell_side);
+		void release_strip(cell_strip& strip);
+		// cell `index` on pages `page_side` px square
+		[[nodiscard]] static model_cell cell_at(std::size_t index, int cell_side, int page_side);
 
 		SDL_GPUDevice* m_device = nullptr;
 		bool m_failed = false;
@@ -160,10 +180,8 @@ namespace hb::client
 		bool m_render_fault_logged = false;
 		SDL_GPUTexture* m_white = nullptr; // the 1x1 base colour of an untextured submesh
 		std::uint32_t m_sample_count = 0;  // an SDL_GPUSampleCount: 4x where the device takes it, else 1x
-		SDL_GPUTexture* m_strip_colour = nullptr;  // multisampled (nullptr at 1x: the resolve is drawn directly)
-		SDL_GPUTexture* m_strip_depth = nullptr;
-		SDL_GPUTexture* m_strip_resolve = nullptr;
-		int m_strip_cell_side = 0;
+		cell_strip m_strip;      // the atlas pages' rows
+		cell_strip m_doll_strip; // the character sheet doll's one cell
 #ifdef DEF_CLAUDE_TESTING
 		SDL_GPUTexture* m_showcase = nullptr; // owned: the bridge's showcase target, made on its first use
 #endif

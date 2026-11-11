@@ -121,6 +121,8 @@ namespace hb::client
 		[[nodiscard]] std::size_t render_model_cells(std::span<const model_draw> draws,
 		                                             std::span<model_cell> cells) override;
 		[[nodiscard]] const texture* model_atlas(std::size_t page) const override;
+		[[nodiscard]] bool render_model_doll(const model_draw& draw, int cell_side, model_cell& cell) override;
+		[[nodiscard]] const texture* model_doll_target() const override { return m_model_doll.get(); }
 		[[nodiscard]] bool begin_output_capture(std::size_t draw_index, float subject_row, bubble_reveal reveal,
 		                                        bool walk_exempt, float shift_x, float shift_y) override;
 		void nudge_output_capture(float dx, float dy) override;
@@ -679,8 +681,15 @@ namespace hb::client
 		[[nodiscard]] sdl_model* model_gpu();
 		// pages until `count` exist (made on demand, kept: a crowd's pages stay for the next crowd); false = refused
 		[[nodiscard]] bool ensure_model_pages(std::size_t count);
+		// one model target `side` px square (a page, the doll), its GPU texture in `gpu`; nullptr when refused
+		[[nodiscard]] std::unique_ptr<sdl_texture> create_model_target(int side, SDL_GPUTexture*& gpu);
 		std::vector<std::unique_ptr<sdl_texture>> m_model_pages; // each page's one owner
 		std::vector<SDL_GPUTexture*> m_model_page_gpu;           // their GPU textures, borrowed by m_model_gpu
+		// the character sheet doll's target, one cell square (remade when the doll's output size changes); owned
+		// like a page, its GPU texture borrowed per render
+		std::unique_ptr<sdl_texture> m_model_doll;
+		SDL_GPUTexture* m_model_doll_gpu = nullptr;
+		int m_model_doll_side = 0;
 		std::unique_ptr<sdl_model> m_model_gpu;
 		bool m_model_failed = false;
 		// output px per world-target px of the last shown world layer: the next pre-pass renders its cells at it

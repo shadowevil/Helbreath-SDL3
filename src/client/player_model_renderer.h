@@ -2,6 +2,7 @@
 
 #include "entity_renderer.h"
 #include "model_gpu.h"
+#include "player_model_doll.h"
 #include "player_model_library.h"
 #include "player_renderer.h"
 #include "renderer.h"
@@ -92,6 +93,12 @@ namespace hb::client
 		}
 		void draw_worn_glow_light(std::size_t index) override { m_sprites.draw_worn_glow_light(index); }
 		void configure_entity(hb::shared::game::entity& subject) override { m_sprites.configure_entity(subject); }
+
+		// --- the character sheet's doll: the 3D body in its doll pose while models are on ---
+		[[nodiscard]] doll_body draw_doll_body(const hb::shared::game::appearance& look, int left, int top) override;
+#ifdef DEF_CLAUDE_TESTING
+		[[nodiscard]] player_model_doll& doll() { return m_doll; }
+#endif
 
 #ifdef DEF_CLAUDE_TESTING
 		// The last prepare_frame: bodies offered, distinct poses, bodies with a cell, and bodies left to the sprites;
@@ -233,6 +240,7 @@ namespace hb::client
 		const asset_archives& m_archives;
 		player_renderer& m_sprites;
 		player_model_library m_library;
+		player_model_doll m_doll;
 		bool m_enabled = false;
 		bool m_loaded = false; // the library's one load + upload has been tried
 		bool m_failed = false; // ...and could not run here: every body stays a sprite

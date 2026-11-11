@@ -8,6 +8,7 @@
 #include "item_catalog.h"
 #include "item_text.h" // display_name: the name a slot row reports
 #include "doll_layout.h" // the on-doll overlay anchors, shared with the portrait
+#include "entity_renderer.h" // draw_doll_body: the 3D doll body
 #include "item_ui_constants.h" // item_double_click_window / _slop
 #include "lang.h"
 #include "screen.h"
@@ -502,9 +503,18 @@ namespace hb::client
 		const hb::shared::sprite_sheet::sprite_frame body = m_doll[doll_body].get_frame(0);
 		const int hair = m_look.hair_style % game::animations().hair_style_count;
 
-		m_doll[doll_body].draw_tinted(target, 0, anchor_x, anchor_y, tints.skin);
-		m_doll[doll_underwear].draw_tinted(target, 0, anchor_x, anchor_y, tints.underwear);
-		m_doll[doll_hair].draw_tinted(target, static_cast<std::size_t>(hair), anchor_x, anchor_y, tints.hair);
+		// Graphics "Player models" = model: the 3D body in its doll pose, framed on the doll art, under the same pieces
+		const entity_renderer::doll_body drawn =
+			ctx.entities.draw_doll_body(m_look, anchor_x + body.pivot_x, anchor_y + body.pivot_y);
+		if (drawn == entity_renderer::doll_body::sprites)
+		{
+			m_doll[doll_body].draw_tinted(target, 0, anchor_x, anchor_y, tints.skin);
+			m_doll[doll_underwear].draw_tinted(target, 0, anchor_x, anchor_y, tints.underwear);
+		}
+		if (drawn != entity_renderer::doll_body::body_and_hair)
+		{
+			m_doll[doll_hair].draw_tinted(target, static_cast<std::size_t>(hair), anchor_x, anchor_y, tints.hair);
+		}
 
 		// collect the drawable equipped overlays, then draw them in layer order (see equip_layer_order)
 		std::vector<doll_overlay> overlays;

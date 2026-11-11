@@ -704,6 +704,8 @@ namespace hb::client
 		m_model_gpu.reset(); // borrows the pages' GPU textures, so it goes first
 		m_model_page_gpu.clear();
 		m_model_pages.clear(); // each page's one owner: destroying the SDL texture releases its GPU texture
+		m_model_doll_gpu = nullptr;
+		m_model_doll.reset();
 		if (m_column_state != nullptr)
 		{
 			SDL_DestroyGPURenderState(m_column_state);
@@ -2391,39 +2393,73 @@ namespace hb::client
 		}
 		while (m_model_pages.size() < count)
 		{
-			// An SDL target texture, so SDL alone creates and releases its GPU texture (one owner, one release); the
-			// GPU half draws into it borrowed. A body's draw is then an ordinary sprite draw from it: straight alpha
-			// (the pre-pass straightens its multisampled rim), so the composite, the stamps and a corpse fade read it
-			// as any sheet.
-			SDL_Texture* const page = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET,
-			                                            model_page_side, model_page_side);
-			SDL_GPUTexture* const page_gpu =
-				page != nullptr ? static_cast<SDL_GPUTexture*>(SDL_GetPointerProperty(
-					                  SDL_GetTextureProperties(page), SDL_PROP_TEXTURE_GPU_TEXTURE_POINTER, nullptr))
-				                : nullptr;
-			if (page_gpu == nullptr)
+			SDL_GPUTexture* page_gpu = nullptr;
+			std::unique_ptr<sdl_texture> page = create_model_target(model_page_side, page_gpu);
+			if (page == nullptr)
 			{
 				log::warning("player models: atlas page {} refused ({}); later pages wait for a release",
 				             m_model_pages.size(), SDL_GetError());
-				if (page != nullptr)
-				{
-					SDL_DestroyTexture(page);
-				}
 				m_model_page_refused = true;
 				return false;
 			}
-#ifdef DEF_CLAUDE_TESTING
-			frame_timing::get().note_texture(model_page_side, model_page_side);
-#endif
-			SDL_SetTextureBlendMode(page, SDL_BLENDMODE_BLEND);
-			// A cell lands ~1:1 on the output, but at the body's sub-pixel place and, under a stretched presentation,
-			// minified on one axis: LINEAR (scale-ok: a GPU render resampled to its place, not art).
-			SDL_SetTextureScaleMode(page, SDL_SCALEMODE_LINEAR);
-			m_model_pages.push_back(std::make_unique<sdl_texture>(page, ui_smoothing::never));
+			m_model_pages.push_back(std::move(page));
 			m_model_page_gpu.push_back(page_gpu);
 			m_model_page_used.push_back(std::chrono::steady_clock::now());
 		}
 		return true;
+	}
+
+	std::unique_ptr<sdl_renderer::sdl_texture> sdl_renderer::create_model_target(int side, SDL_GPUTexture*& gpu)
+	{
+		// An SDL target texture, so SDL alone creates and releases its GPU texture (one owner, one release); the
+		// GPU half draws into it borrowed. A body's draw is then an ordinary sprite draw from it: straight alpha
+		// (the pre-pass straightens its multisampled rim), so the composite, the stamps and a corpse fade read it
+		// as any sheet.
+		gpu = nullptr;
+		SDL_Texture* const page =
+			SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, side, side);
+		SDL_GPUTexture* const page_gpu =
+			page != nullptr ? static_cast<SDL_GPUTexture*>(SDL_GetPointerProperty(
+				                  SDL_GetTextureProperties(page), SDL_PROP_TEXTURE_GPU_TEXTURE_POINTER, nullptr))
+			                : nullptr;
+		if (page_gpu == nullptr)
+		{
+			if (page != nullptr)
+			{
+				SDL_DestroyTexture(page);
+			}
+			return nullptr;
+		}
+#ifdef DEF_CLAUDE_TESTING
+		frame_timing::get().note_texture(side, side);
+#endif
+		SDL_SetTextureBlendMode(page, SDL_BLENDMODE_BLEND);
+		// A cell lands ~1:1 on the output, but at the body's sub-pixel place and, under a stretched presentation,
+		// minified on one axis: LINEAR (scale-ok: a GPU render resampled to its place, not art).
+		SDL_SetTextureScaleMode(page, SDL_SCALEMODE_LINEAR);
+		gpu = page_gpu;
+		return std::make_unique<sdl_texture>(page, ui_smoothing::never);
+	}
+
+	bool sdl_renderer::render_model_doll(const model_draw& draw, int cell_side, model_cell& cell)
+	{
+		sdl_model* const models = model_gpu();
+		if (models == nullptr || cell_side <= 0 || cell_side > model_page_side)
+		{
+			return false;
+		}
+		if (m_model_doll == nullptr || m_model_doll_side != cell_side)
+		{
+			// a new doll size (UI scale, window): the old target goes once the GPU is past it (SDL defers it)
+			m_model_doll_gpu = nullptr;
+			m_model_doll = create_model_target(cell_side, m_model_doll_gpu);
+			m_model_doll_side = m_model_doll != nullptr ? cell_side : 0;
+			if (m_model_doll == nullptr)
+			{
+				return false;
+			}
+		}
+		return models->render_doll(draw, cell, m_model_doll_gpu, cell_side);
 	}
 
 	std::size_t sdl_renderer::render_model_cells(std::span<const model_draw> draws, std::span<model_cell> cells)

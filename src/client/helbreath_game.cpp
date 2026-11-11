@@ -1113,6 +1113,46 @@ namespace hb::client
 		reply_json = reply.dump();
 		return true;
 	}
+
+	bool helbreath_game::agent_doll_probe(std::optional<int> time_ms, std::optional<bool> morph,
+	                                      std::optional<bool> underwear, std::string& reply_json, std::string& error)
+	{
+		if (!m_model_entities.has_value())
+		{
+			error = "the player compositor is not built yet";
+			return false;
+		}
+		constexpr float milliseconds_per_second = 1000.0f;
+		player_model_doll& doll = m_model_entities->doll();
+		doll.set_fixed_time(time_ms.has_value()
+		                        ? std::optional<float>(static_cast<float>(*time_ms) / milliseconds_per_second)
+		                        : std::nullopt);
+		if (morph.has_value())
+		{
+			doll.set_morph_enabled(*morph);
+		}
+		if (underwear.has_value())
+		{
+			doll.set_underwear_shown(*underwear);
+		}
+		// the last draw's (the hold applies from the next frame)
+		const player_model_doll::probe& probe = doll.last_probe();
+		const auto grip = [](const player_model_doll::grip_probe& g)
+		{ return nlohmann::json{{"x", g.x}, {"y", g.y}, {"degrees", g.degrees}}; };
+		nlohmann::json reply;
+		reply["drawn"] = probe.drawn;
+		reply["sex"] = probe.sex;
+		reply["cell_side"] = probe.cell_side;
+		reply["pixels"] = {probe.pixels.x, probe.pixels.y, probe.pixels.width, probe.pixels.height};
+		reply["art_px_per_metre"] = probe.art_px_per_metre;
+		reply["feet"] = {probe.feet_x, probe.feet_y};
+		reply["time_seconds"] = probe.time_seconds;
+		reply["morph_weight"] = probe.morph_weight;
+		reply["right_grip"] = grip(probe.right);
+		reply["left_grip"] = grip(probe.left);
+		reply_json = reply.dump();
+		return true;
+	}
 #endif
 
 } // namespace hb::client

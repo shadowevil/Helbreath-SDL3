@@ -324,6 +324,7 @@
     </ClCompile>
     <ClCompile Include="grass_field.cpp" />
     <ClCompile Include="sdl_grass.cpp" />
+    <ClCompile Include="player_model_doll.cpp" />
     <ClCompile Include="player_model_library.cpp" />
     <ClCompile Include="sdl_model.cpp" />
     <ClCompile Include="grass_presses.cpp" />
@@ -540,6 +541,7 @@
     <ClInclude Include="grass_gpu.h" />
     <ClInclude Include="sdl_grass.h" />
     <ClInclude Include="model_gpu.h" />
+    <ClInclude Include="player_model_doll.h" />
     <ClInclude Include="player_model_library.h" />
     <ClInclude Include="model_shaders.h" />
     <ClInclude Include="sdl_model.h" />

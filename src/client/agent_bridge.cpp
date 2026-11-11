@@ -714,6 +714,9 @@ namespace hb::client
 		case command::set_player_models:
 			run_set_player_models(args, active_game, target, result, error);
 			break;
+		case command::doll_probe:
+			run_doll_probe(args, active_game, result, error);
+			break;
 		case command::screenshot:
 			run_screenshot(args, target, result, error);
 			break;
@@ -1004,6 +1007,31 @@ namespace hb::client
 			reply["result"] = parsed;
 		}
 		static_cast<void>(send_reply(reply)); // a failed send drops the client itself
+	}
+
+	void agent_bridge::run_doll_probe(const json& args, game& active_game, json& result, std::string& error)
+	{
+		std::optional<int> time_ms;
+		std::optional<bool> morph;
+		std::optional<bool> underwear;
+		if (!read_optional_int(args, "time_ms", time_ms, error) || !read_optional_bool(args, "morph", morph, error)
+		    || !read_optional_bool(args, "underwear", underwear, error))
+		{
+			return;
+		}
+		std::string reply;
+		if (!active_game.agent_doll_probe(time_ms, morph, underwear, reply, error))
+		{
+			return;
+		}
+		try
+		{
+			result = json::parse(reply);
+		}
+		catch (const std::exception&)
+		{
+			error = "doll probe reply serialization failed";
+		}
 	}
 
 	void agent_bridge::run_set_player_models(const json& args, game& active_game, const renderer& target, json& result,

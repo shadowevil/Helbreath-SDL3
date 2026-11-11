@@ -189,6 +189,7 @@ namespace hb::client
 	{
 		m_vertices.clear();
 		m_indices.clear();
+		m_morph_offsets.clear();
 		m_submeshes.clear();
 		m_gpu_submeshes.clear();
 		m_images.clear();
@@ -342,14 +343,30 @@ namespace hb::client
 			{
 				continue;
 			}
+			// the doll's corrective shape key, by name (extras.targetNames): the mesh's targets are shared by its primitives
+			std::int32_t morph_target = -1;
+			for (std::size_t target = 0; target < node.mesh->target_names_count; ++target)
+			{
+				if (node.mesh->target_names[target] != nullptr &&
+				    std::string_view(node.mesh->target_names[target]) == model_morph_doll)
+				{
+					morph_target = static_cast<std::int32_t>(target);
+				}
+			}
 			for (std::size_t primitive = 0; primitive < node.mesh->primitives_count; ++primitive)
 			{
-				if (!read_primitive(data, node.mesh->primitives[primitive], node_name(&node), label))
+				if (!read_primitive(data, node.mesh->primitives[primitive], node_name(&node), morph_target, label))
 				{
 					return false;
 				}
 				m_submeshes.back().mesh = node.mesh->name != nullptr ? std::string(node.mesh->name) : std::string();
 			}
+		}
+		const auto moved = [](const model_morph_offset& offset)
+		{ return offset[0] != 0.0f || offset[1] != 0.0f || offset[2] != 0.0f; };
+		if (std::ranges::none_of(m_morph_offsets, moved))
+		{
+			m_morph_offsets.clear(); // no piece carries the target: nothing to upload or bind
 		}
 		if (m_indices.empty())
 		{
@@ -417,7 +434,7 @@ namespace hb::client
 	}
 
 	bool player_model::read_primitive(const cgltf_data& data, const cgltf_primitive& primitive, std::string_view node,
-	                                  std::string_view label)
+	                                  std::int32_t morph_target, std::string_view label)
 	{
 		const cgltf_accessor* positions = cgltf_find_accessor(&primitive, cgltf_attribute_type_position, 0);
 		const cgltf_accessor* normals = cgltf_find_accessor(&primitive, cgltf_attribute_type_normal, 0);
@@ -473,6 +490,10 @@ namespace hb::client
 				out.joints[slot] = static_cast<std::uint8_t>(ids[slot]);
 			}
 		}
+		if (!read_morph(primitive, morph_target, count, node, label))
+		{
+			return false;
+		}
 		range.first_index = static_cast<std::uint32_t>(m_indices.size());
 		const std::size_t index_count = primitive.indices != nullptr ? primitive.indices->count : count;
 		if (index_count % triangle_corners != 0)
@@ -504,9 +525,51 @@ namespace hb::client
 		return true;
 	}
 
+	bool player_model::read_morph(const cgltf_primitive& primitive, std::int32_t morph_target, std::size_t count,
+	                              std::string_view node, std::string_view label)
+	{
+		// zero offsets first, so a piece without the target leaves its vertices where they are
+		const std::size_t base = m_morph_offsets.size();
+		m_morph_offsets.resize(base + count, model_morph_offset{});
+		if (morph_target < 0 || static_cast<std::size_t>(morph_target) >= primitive.targets_count)
+		{
+			return true;
+		}
+		const cgltf_morph_target& target = primitive.targets[static_cast<std::size_t>(morph_target)];
+		const cgltf_accessor* offsets = nullptr;
+		for (std::size_t index = 0; index < target.attributes_count; ++index)
+		{
+			if (target.attributes[index].type == cgltf_attribute_type_position)
+			{
+				offsets = target.attributes[index].data;
+			}
+		}
+		if (offsets == nullptr)
+		{
+			return true; // the target moves no position here (normals only): nothing to add
+		}
+		if (offsets->count != count)
+		{
+			log::error("player model {}: {}'s {} offsets differ in count from its vertices", label, node,
+			           model_morph_doll);
+			return false;
+		}
+		constexpr std::size_t position_axes = 3;
+		for (std::size_t index = 0; index < count; ++index)
+		{
+			if (!cgltf_accessor_read_float(offsets, index, m_morph_offsets[base + index].data(), position_axes))
+			{
+				log::error("player model {}: {} offset {} of {} is unreadable", label, model_morph_doll, index, node);
+				return false;
+			}
+		}
+		return true;
+	}
+
 	model_gpu_mesh player_model::gpu_mesh() const
 	{
 		model_gpu_mesh mesh{};
+		mesh.morph_offsets = m_morph_offsets;
 		mesh.vertices = m_vertices;
 		mesh.indices = m_indices;
 		mesh.submeshes = m_gpu_submeshes;

@@ -112,6 +112,12 @@ namespace hb::client
 			return m_indices;
 		}
 
+		// The model_morph_doll target's rest-space offset per vertex (vertices() order), or empty: no piece has it.
+		[[nodiscard]] std::span<const model_morph_offset> morph_offsets() const
+		{
+			return m_morph_offsets;
+		}
+
 		[[nodiscard]] std::span<const submesh> submeshes() const
 		{
 			return m_submeshes;
@@ -166,8 +172,12 @@ namespace hb::client
 		                                 std::string_view label);
 		[[nodiscard]] bool build_evaluation_order(std::string_view label);
 		[[nodiscard]] bool read_mesh(const cgltf_data& data, std::string_view label);
+		// The primitive's model_morph_doll offsets appended to m_morph_offsets (zero when it has no such target).
+		[[nodiscard]] bool read_morph(const cgltf_primitive& primitive, std::int32_t morph_target, std::size_t count,
+		                              std::string_view node, std::string_view label);
+		// `morph_target`: the primitive's index of the model_morph_doll target, -1 when its mesh has none
 		[[nodiscard]] bool read_primitive(const cgltf_data& data, const cgltf_primitive& primitive,
-		                                  std::string_view node, std::string_view label);
+		                                  std::string_view node, std::int32_t morph_target, std::string_view label);
 		// The primitive's base-colour image (decoded on its first use), or -1 when it has none; false on a fault.
 		[[nodiscard]] bool read_image(const cgltf_data& data, const cgltf_primitive& primitive, std::int32_t& out,
 		                              std::string_view label);
@@ -179,6 +189,7 @@ namespace hb::client
 
 		std::vector<vertex> m_vertices;
 		std::vector<std::uint32_t> m_indices;
+		std::vector<model_morph_offset> m_morph_offsets;
 		std::vector<submesh> m_submeshes;
 		std::vector<model_gpu_submesh> m_gpu_submeshes;
 		std::vector<model_gpu_image> m_images;
