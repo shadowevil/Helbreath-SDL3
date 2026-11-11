@@ -156,10 +156,13 @@ namespace hb::client
 
 		// agent_bridge model_bench (wave 9): `count` client-side dummy players around the local one, bodies drawn as
 		// sprites or models, timed over `seconds` of frames after a warm-up; false (with `error`) when it cannot start.
-		// The reply is collected by agent_model_bench_result once the window closes.
-		[[nodiscard]] virtual bool agent_model_bench_start(int count, bool models, double seconds, std::string& error)
+		// The reply is collected by agent_model_bench_result once the window closes. `lineup`: every dummy stands, its
+		// look and facing walked in order (in_game_screen::agent_bench_spawn), so a sprite run and a model run compare.
+		[[nodiscard]] virtual bool agent_model_bench_start(int count, bool models, double seconds, bool lineup,
+		                                                   std::string& error)
 		{
 			static_cast<void>(count);
+			static_cast<void>(lineup);
 			static_cast<void>(models);
 			static_cast<void>(seconds);
 			error = "no game";

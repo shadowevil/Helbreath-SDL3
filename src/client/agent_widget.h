@@ -303,8 +303,9 @@ namespace hb::client
 		std::optional<int> press_display_id;
 		int press_repeats = 0;
 		std::string press_live_path;
-		// model_bench_spawn: how many dummy players
+		// model_bench_spawn: how many dummy players, and whether they stand in a lineup
 		int bench_count = 0;
+		bool bench_lineup = false;
 	};
 
 	// Marks a widget NOT visible when its centre (where a click would land) is outside the viewport that clips it.

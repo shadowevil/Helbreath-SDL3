@@ -40,7 +40,7 @@ namespace hb::client
 	inline constexpr std::string_view model_material_skin = "skin";
 	inline constexpr std::string_view model_material_underwear_top = "underwear_top";       // female only
 	inline constexpr std::string_view model_material_underwear_bottom = "underwear_bottom";
-	// the 3D hair piece's material (none ships yet): tinted by the hair colour, and it replaces the sprite hair
+	// the 3D hair's material (models/hair_<sex>.glb, every style's piece): tinted by the hair colour
 	inline constexpr std::string_view model_material_hair = "hair";
 
 	// How far a garment's depth is pulled toward the camera, model metres: skin pokes through the hems by up to

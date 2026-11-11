@@ -600,10 +600,7 @@ namespace hb::client
 		                  static_cast<float>(cell.anchor_y), static_cast<float>(palette_base)};
 		params.cell = {1.0f / static_cast<float>(cell.source.width), 1.0f / static_cast<float>(cell.source.height),
 		               1.0f / model_depth_range_metres, 0.0f};
-		const SDL_GPUBufferBinding vertices{mesh.vertices, 0};
-		SDL_BindGPUVertexBuffers(pass, 0, &vertices, 1);
-		const SDL_GPUBufferBinding indices{mesh.indices, 0};
-		SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+		bind_mesh(pass, mesh);
 		// the body's lights are the same for every piece; only the tint changes
 		fragment_params shade{};
 		for (std::size_t light = 0; light < max_model_lights; ++light)
@@ -618,17 +615,40 @@ namespace hb::client
 			{
 				continue;
 			}
-			const gpu_submesh& part = mesh.submeshes[index];
-			params.cell[depth_bias_lane] = part.depth_bias_metres; // per piece: cloth wins its hems against skin
-			SDL_PushGPUVertexUniformData(commands, 0, &params, sizeof(params));
-			const SDL_GPUTextureSamplerBinding binding{part.texture, m_sampler};
-			SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
-			const color& tint = draw.tints[index];
-			shade.tint = {static_cast<float>(tint.r) / channel_max, static_cast<float>(tint.g) / channel_max,
-			              static_cast<float>(tint.b) / channel_max, draw.flat ? flat_on : flat_off};
-			SDL_PushGPUFragmentUniformData(commands, 0, &shade, sizeof(shade));
-			SDL_DrawGPUIndexedPrimitives(pass, part.index_count, 1, part.first_index, 0, 0);
+			draw_part(commands, pass, mesh.submeshes[index], draw.tints[index], draw.flat, params, shade);
 		}
+		// the overlay (the hair) on the same palette, so only a mesh with the body's joint count may take it
+		const bool overlay = draw.overlay_mesh != no_model_mesh && draw.overlay_mesh <= m_meshes.size()
+		                     && m_meshes[draw.overlay_mesh - 1].joint_count == mesh.joint_count
+		                     && draw.overlay_submesh < m_meshes[draw.overlay_mesh - 1].submeshes.size();
+		if (overlay)
+		{
+			const gpu_mesh& piece = m_meshes[draw.overlay_mesh - 1];
+			bind_mesh(pass, piece);
+			draw_part(commands, pass, piece.submeshes[draw.overlay_submesh], draw.overlay_tint, draw.flat, params,
+			          shade);
+		}
+	}
+
+	void sdl_model::bind_mesh(SDL_GPURenderPass* pass, const gpu_mesh& mesh)
+	{
+		const SDL_GPUBufferBinding vertices{mesh.vertices, 0};
+		SDL_BindGPUVertexBuffers(pass, 0, &vertices, 1);
+		const SDL_GPUBufferBinding indices{mesh.indices, 0};
+		SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+	}
+
+	void sdl_model::draw_part(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const gpu_submesh& part,
+	                          const color& tint, bool flat, vertex_params& params, fragment_params& shade)
+	{
+		params.cell[depth_bias_lane] = part.depth_bias_metres; // per piece: cloth wins its hems against skin
+		SDL_PushGPUVertexUniformData(commands, 0, &params, sizeof(params));
+		const SDL_GPUTextureSamplerBinding binding{part.texture, m_sampler};
+		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+		shade.tint = {static_cast<float>(tint.r) / channel_max, static_cast<float>(tint.g) / channel_max,
+		              static_cast<float>(tint.b) / channel_max, flat ? flat_on : flat_off};
+		SDL_PushGPUFragmentUniformData(commands, 0, &shade, sizeof(shade));
+		SDL_DrawGPUIndexedPrimitives(pass, part.index_count, 1, part.first_index, 0, 0);
 	}
 
 	SDL_GPUTexture* sdl_model::create_page_texture()

@@ -146,6 +146,10 @@ namespace hb::client
 		void draw_cell(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const model_draw& draw,
 		               const gpu_mesh& mesh, std::uint32_t palette_base, const model_cell& cell, int target_x,
 		               int target_y);
+		static void bind_mesh(SDL_GPURenderPass* pass, const gpu_mesh& mesh);
+		// one submesh of the bound mesh, with its depth bias and tint, under the cell's camera and lights
+		void draw_part(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const gpu_submesh& part,
+		               const color& tint, bool flat, vertex_params& params, fragment_params& shade);
 		// The strip one row of cells is drawn in: model_page_side x cell_side, multisampled colour and depth and its
 		// single-sample resolve (what straighten_row reads). Remade when the cell size changes.
 		[[nodiscard]] bool ensure_strip(int cell_side);

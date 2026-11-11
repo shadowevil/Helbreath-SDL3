@@ -107,13 +107,14 @@ vertex_output vs_main(vertex_input input)
 #endif
 
 #ifdef FRAGMENT_STAGE
-float4 ps_main(vertex_output input) : SV_Target0
+float4 ps_main(vertex_output input, bool front_face : SV_IsFrontFace) : SV_Target0
 {
 	if (tint.a > flat_threshold)
 	{
 		return float4(1.0, 1.0, 1.0, 1.0);
 	}
-	const float3 n = normalize(input.normal);
+	// double-sided pieces (the hair cards) show their back faces: those are lit from the side the viewer sees
+	const float3 n = front_face ? normalize(input.normal) : -normalize(input.normal);
 	const float fixed_light = ambient_strength + key_strength * saturate(dot(n, normalize(key_direction)))
 	                          + fill_strength * saturate(dot(n, normalize(fill_direction)));
 	// each nearby light takes its share of the body's light off the fixed rig and shines it from its own side; the

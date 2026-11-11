@@ -501,7 +501,7 @@ namespace hb::client
 
 		// wait_for: true when registered (no reply owed yet); false when rejected (`error` says why).
 		bool register_wait(const json& request, const json& args, std::string& error);
-		// model_bench {count, mode: "sprite" | "model", seconds?}: true when started (answered by settle_bench when its
+		// model_bench {count, mode: "sprite" | "model", seconds?, lineup?}: true when started (answered by settle_bench when its
 		// window closes); false when refused (`error` says why).
 		bool start_model_bench(const json& request, const json& args, game& active_game, std::string& error);
 		// One pass per frame: the started bench's reply, once the game has it.

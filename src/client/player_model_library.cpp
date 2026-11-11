@@ -2,11 +2,13 @@
 
 #include "asset_archives.h"
 
+#include "shared/game/animation_table.h"
 #include "shared/util/log.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -46,6 +48,7 @@ namespace hb::client
 			const nlohmann::json side = document.value(std::string(sex_names[sex]), nlohmann::json::object());
 			model_sex_config& config = m_sexes[sex].config;
 			config.model_entry = side.value("model", std::string());
+			config.hair_entry = side.value("hair_model", std::string());
 			config.camera_pitch_degrees = side.value("camera_pitch_degrees", config.camera_pitch_degrees);
 			config.px_per_metre = side.value("px_per_metre", config.px_per_metre);
 			const nlohmann::json yaws = side.value("direction_yaw_offsets_degrees", nlohmann::json::array());
@@ -143,6 +146,7 @@ namespace hb::client
 				}
 				find_crown(slot);
 			}
+			load_hair(archives, slot);
 			for (const auto& [covered, garment] : model_covered_body)
 			{
 				if (slot.model != nullptr && slot.model->submesh_mask(garment) != 0)
@@ -152,6 +156,67 @@ namespace hb::client
 			}
 		}
 		return any;
+	}
+
+	bool player_model_library::same_skeleton(const player_model& body, const player_model& hair,
+	                                         std::string_view label)
+	{
+		const std::span<const player_model::joint> mine = hair.joints();
+		const std::span<const player_model::joint> wanted = body.joints();
+		if (mine.size() != wanted.size())
+		{
+			log::error("player models: {} has {} joints, the body {}; the sprite hair stays", label, mine.size(),
+			           wanted.size());
+			return false;
+		}
+		for (std::size_t index = 0; index < mine.size(); ++index)
+		{
+			const auto close = [](float a, float b) { return std::abs(a - b) <= inverse_bind_tolerance; };
+			if (mine[index].name != wanted[index].name
+			    || !std::ranges::equal(mine[index].inverse_bind.m, wanted[index].inverse_bind.m, close))
+			{
+				log::error("player models: {} joint {} ({}) is not the body's ({}); the sprite hair stays", label, index,
+				           mine[index].name, wanted[index].name);
+				return false;
+			}
+		}
+		return true;
+	}
+
+	void player_model_library::load_hair(const asset_archives& archives, sex_slot& slot)
+	{
+		slot.hair.reset();
+		slot.hair_piece_of_style.clear();
+		if (slot.model == nullptr || slot.config.hair_entry.empty())
+		{
+			return;
+		}
+		std::unique_ptr<player_model> hair = player_model::load(archives, slot.config.hair_entry);
+		if (hair == nullptr || !same_skeleton(*slot.model, *hair, slot.config.hair_entry))
+		{
+			return;
+		}
+		// each hair_<n> node is style n; a style with no node is bald
+		const std::span<const player_model::submesh> parts = hair->submeshes();
+		for (std::size_t index = 0; index < parts.size(); ++index)
+		{
+			const std::string_view node = parts[index].node;
+			std::uint32_t style = 0;
+			const std::string_view digits = node.substr(std::min(node.size(), model_hair_node_prefix.size()));
+			const auto [end, fault] = std::from_chars(digits.data(), digits.data() + digits.size(), style);
+			if (!node.starts_with(model_hair_node_prefix) || digits.empty() || fault != std::errc()
+			    || end != digits.data() + digits.size() || style > std::numeric_limits<std::uint8_t>::max())
+			{
+				log::warning("player models: {} node {} is not hair_<style> (skipped)", slot.config.hair_entry, node);
+				continue;
+			}
+			if (slot.hair_piece_of_style.size() <= style)
+			{
+				slot.hair_piece_of_style.resize(style + 1, no_hair_piece);
+			}
+			slot.hair_piece_of_style[style] = static_cast<std::int32_t>(index);
+		}
+		slot.hair = std::move(hair);
 	}
 
 	bool player_model_library::upload(renderer& target)
@@ -166,6 +231,10 @@ namespace hb::client
 			if (slot.model != nullptr && slot.mesh == no_model_mesh)
 			{
 				slot.mesh = target.upload_model_mesh(slot.model->gpu_mesh());
+			}
+			if (slot.hair != nullptr && slot.mesh != no_model_mesh && slot.hair_mesh == no_model_mesh)
+			{
+				slot.hair_mesh = target.upload_model_mesh(slot.hair->gpu_mesh()); // none: the sprite hair stays
 			}
 			any = any || slot.mesh != no_model_mesh;
 		}
@@ -252,8 +321,25 @@ namespace hb::client
 
 	bool player_model_library::has_hair(model_sex sex) const
 	{
-		const player_model* const model = m_sexes[static_cast<std::size_t>(sex)].model.get();
-		return model != nullptr && model->find_submesh(model_material_hair) >= 0;
+		const sex_slot& slot = m_sexes[static_cast<std::size_t>(sex)];
+		return slot.hair != nullptr && slot.hair_mesh != no_model_mesh;
+	}
+
+	std::int32_t player_model_library::hair_piece(model_sex sex, std::uint8_t hair_style) const
+	{
+		if (!has_hair(sex))
+		{
+			return no_hair_piece;
+		}
+		const std::vector<std::int32_t>& pieces = m_sexes[static_cast<std::size_t>(sex)].hair_piece_of_style;
+		const std::size_t roster = std::max<std::size_t>(1, hb::shared::game::animations().hair_style_count);
+		const std::size_t style = hair_style % roster;
+		return style < pieces.size() ? pieces[style] : no_hair_piece;
+	}
+
+	const player_model* player_model_library::hair_model(model_sex sex) const
+	{
+		return m_sexes[static_cast<std::size_t>(sex)].hair.get();
 	}
 
 	const model_sex_config& player_model_library::config(model_sex sex) const
@@ -406,6 +492,10 @@ namespace hb::client
 			{
 				slot.mesh = ++next;
 			}
+			if (slot.hair != nullptr)
+			{
+				slot.hair_mesh = ++next;
+			}
 		}
 	}
 #endif
@@ -479,6 +569,12 @@ namespace hb::client
 			draw.camera = camera_for(slot.config, instance.facing_degrees);
 			draw.tints = tints_for(model, slot.config, instance);
 			draw.visible_submeshes = instance.visible_submeshes;
+			if (instance.hair_piece != no_hair_piece && slot.hair_mesh != no_model_mesh)
+			{
+				draw.overlay_mesh = slot.hair_mesh;
+				draw.overlay_submesh = static_cast<std::uint32_t>(instance.hair_piece);
+				draw.overlay_tint = instance.tints.hair;
+			}
 			draws.push_back(draw);
 			sources.push_back(index);
 			m_head_tops.push_back(posed.head.has_value() ? head_top_of(slot, *posed.head, draw.camera)

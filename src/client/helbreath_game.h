@@ -81,7 +81,8 @@ namespace hb::client
 		                                     std::string& reply_json, std::string& error) override;
 		[[nodiscard]] bool agent_set_player_models(bool on, const renderer& target, std::string& reply_json,
 		                                           std::string& error) override;
-		[[nodiscard]] bool agent_model_bench_start(int count, bool models, double seconds, std::string& error) override;
+		[[nodiscard]] bool agent_model_bench_start(int count, bool models, double seconds, bool lineup,
+		                                           std::string& error) override;
 		[[nodiscard]] bool agent_model_bench_result(std::string& reply_json) override;
 		input_modifiers agent_set_modifier_latch(std::optional<bool> shift, std::optional<bool> ctrl,
 		                                         std::optional<bool> alt) override;

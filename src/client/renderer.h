@@ -247,6 +247,11 @@ namespace hb::client
 		std::uint32_t visible_submeshes = all_model_submeshes; // bit i draws submesh i (gear hides what it covers)
 		bool flat = false; // plain white: the footprint a silhouette or the depth stamp tints
 		std::array<model_light, max_model_lights> lights{}; // wave 7b: the nearby lights shading it (unused: no share)
+		// a second mesh on the same skeleton, posed by this palette (the 3D hair): one of its submeshes, drawn after
+		// the body's in the same cell; no_model_mesh = none
+		model_mesh_id overlay_mesh = no_model_mesh;
+		std::uint32_t overlay_submesh = 0;
+		color overlay_tint = untinted_color;
 	};
 
 	// Where a model_draw landed: its page of the model atlas, its rect there and the feet in that rect (texels), and how

@@ -303,6 +303,7 @@ namespace hb::client
 		                  % static_cast<std::uint32_t>(full_turn_degrees * facing_steps_per_degree);
 		out.tints = tint_key(appearance::tints_for(look));
 		out.visible = m_library.worn_visibility(sex);
+		out.hair_piece = m_library.hair_piece(sex, look.hair_style);
 		light_key(body, config, out);
 		return true;
 	}
@@ -373,6 +374,7 @@ namespace hb::client
 				instance.facing_degrees = static_cast<float>(key.facing_step) / facing_steps_per_degree;
 				instance.tints = appearance::tints_for(body.subject->look());
 				instance.visible_submeshes = key.visible;
+				instance.hair_piece = key.hair_piece;
 				m_instances.push_back(instance); // posed once: its flat footprint reuses the palette (below)
 			}
 			const auto below_whole = [](double value)

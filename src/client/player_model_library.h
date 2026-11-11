@@ -48,6 +48,11 @@ namespace hb::client
 		model_mesh_id mesh = no_model_mesh;
 	};
 
+	// No hair piece: a bald style, or a sex with no 3D hair.
+	inline constexpr std::int32_t no_hair_piece = -1;
+	// The hair model's mesh node for style n is "hair_<n>" (pack_hair_glb.py writes them).
+	inline constexpr std::string_view model_hair_node_prefix = "hair_";
+
 	// One clip at one time; an empty clip name is the bind (rest) pose.
 	struct model_clip_sample
 	{
@@ -67,6 +72,8 @@ namespace hb::client
 		float facing_degrees = 0.0f;         // compass: north 0, clockwise (direction * 45)
 		appearance::appearance_tints tints{};
 		std::uint32_t visible_submeshes = all_model_submeshes;
+		// the hair model's submesh this look wears (player_model_library::hair_piece); no_hair_piece = bald or none
+		std::int32_t hair_piece = no_hair_piece;
 		std::span<const model_attachment> attachments; // empty in milestone 1
 	};
 
@@ -96,6 +103,9 @@ namespace hb::client
 	struct model_sex_config
 	{
 		std::string model_entry; // "model": the .glb's entry in models.hba
+		// "hair_model": the hair styles' .glb, one mesh node hair_<n> per style on the body's skeleton; empty = the
+		// sprite hair
+		std::string hair_entry;
 		float camera_pitch_degrees = 27.0f;
 		float px_per_metre = 33.25f;
 		std::array<float, model_direction_count> direction_yaw_offsets_degrees{};
@@ -131,8 +141,14 @@ namespace hb::client
 		// The submeshes a body shows with what it always wears (milestone 1: its underwear): every piece but the
 		// body_under_<slot> pieces its garments cover.
 		[[nodiscard]] std::uint32_t worn_visibility(model_sex sex) const;
-		// Whether a sex's model carries its own hair piece (material "hair"), so the sprite hair is not drawn.
+		// Whether a sex's looks get 3D hair (its hair model loaded on the body's skeleton and uploaded), so the sprite
+		// hair is not drawn: every style draws its hair_<n> mesh, and a style with none (bald) draws no hair.
 		[[nodiscard]] bool has_hair(model_sex sex) const;
+		// The hair model's hair_<n> submesh for a hair style (the roster's count wraps it, as the sprites do), or
+		// no_hair_piece (bald, or no 3D hair for the sex).
+		[[nodiscard]] std::int32_t hair_piece(model_sex sex, std::uint8_t hair_style) const;
+		// The hair model of a sex, or nullptr (absent, or refused: its skeleton is not the body's).
+		[[nodiscard]] const player_model* hair_model(model_sex sex) const;
 		[[nodiscard]] const model_sex_config& config(model_sex sex) const;
 
 		// The clip an action plays for a sex ("" = none: the sprite draws instead).
@@ -191,7 +207,17 @@ namespace hb::client
 			// space: whichever shows highest at this draw's pitch, facing and head tilt is the silhouette's top (the
 			// joint itself sits ~2 world px under it, measured on HeadTop_End)
 			std::vector<model_math::vec3> crown_local;
+			// the hair styles (config.hair_entry), drawn with the body's palette as each draw's overlay
+			std::unique_ptr<player_model> hair;
+			model_mesh_id hair_mesh = no_model_mesh;
+			std::vector<std::int32_t> hair_piece_of_style; // by style: its submesh in hair, or no_hair_piece
 		};
+		// The hair model is posed by the body's palette, so it must hold the body's joints in the body's order with
+		// the same inverse binds (float noise aside); false (logged) otherwise.
+		[[nodiscard]] static bool same_skeleton(const player_model& body, const player_model& hair,
+		                                        std::string_view label);
+		static constexpr float inverse_bind_tolerance = 1.0e-4f;
+		static void load_hair(const asset_archives& archives, sex_slot& slot);
 		// the skull's top end bone, else the head bone itself (the Mixamo rig's names)
 		static constexpr std::string_view head_top_joint_name = "mixamorig:HeadTop_End";
 		static constexpr std::string_view head_joint_name = "mixamorig:Head";

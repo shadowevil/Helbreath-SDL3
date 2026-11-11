@@ -4712,7 +4712,9 @@ namespace hb::client
 		// 0x40000000 in world_runtime.h and map_service.h); a dummy is client_only besides, so its id never leaves
 		static constexpr std::uint32_t bench_body_id_base = 0xFFFF0000u;
 		static constexpr int max_bench_bodies = 256;
-		[[nodiscard]] bool agent_bench_spawn(int count, std::string& reply_json);
+		// lineup: every dummy stands in peace, dummy i is sex i % 2 wearing style (i / 2) % the roster, and each block
+		// of 2 x roster dummies faces one way (south first, then 3 eighths further per block)
+		[[nodiscard]] bool agent_bench_spawn(int count, bool lineup, std::string& reply_json);
 		void agent_bench_clear();
 		// a tile a dummy may stand on: on the map, passable and free of any real body
 		[[nodiscard]] bool bench_tile_free(int tile_x, int tile_y) const;

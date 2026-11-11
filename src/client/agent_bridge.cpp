@@ -948,8 +948,10 @@ namespace hb::client
 		int count = 0;
 		std::string mode;
 		int seconds = default_model_bench_seconds;
+		bool lineup = false;
 		if (!read_arg(args, "count", 0, count, error) || !read_arg(args, "mode", std::string(), mode, error) ||
-		    !read_arg(args, "seconds", default_model_bench_seconds, seconds, error))
+		    !read_arg(args, "seconds", default_model_bench_seconds, seconds, error) ||
+		    !read_arg(args, "lineup", false, lineup, error))
 		{
 			return false;
 		}
@@ -969,7 +971,7 @@ namespace hb::client
 			return false;
 		}
 		if (!active_game.agent_model_bench_start(count, mode == model_bench_mode_model, static_cast<double>(seconds),
-		                                         error))
+		                                         lineup, error))
 		{
 			return false;
 		}
