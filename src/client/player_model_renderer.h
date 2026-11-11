@@ -229,9 +229,15 @@ namespace hb::client
 		                                    int y) const;
 		void draw_cell(const hb::shared::game::entity& subject, const model_cell& cell, int x, int y,
 		               const color& tint, tint_blend blend) const;
-		// wave 7c: the body's own shadow, its footprint cell laid along the projection as a sprite band is (shadow.cpp)
+		// The body's own shadow: its footprint cell laid along the projection as a sprite band is (shadow.cpp).
 		void draw_cell_shadow(const hb::shared::game::entity& subject, const model_cell& cell, int x, int y,
 		                      shadow_mode mode, const shadow_projection& projection) const;
+		// The band above the ground line onto its quad: once, or in soft_shadow_layers layers whose tips spread across
+		// `blur` world px and compound to `darkness`.
+		void draw_shadow_band(const texture& atlas, const rect& band, const quad_corners& corner_xs,
+		                      const quad_corners& corner_ys, int blur, float darkness) const;
+		// A darkness 0..1 as the alpha of a black tint.
+		[[nodiscard]] static std::uint8_t shadow_alpha(float darkness);
 		// The hair over the body. THE SEAM for 3D hair: while the model carries no hair piece this is the sprite hair
 		// (native art, nearest-upscaled by the composite); a model with one draws it in its cell (tinted by the hair
 		// colour in player_model_library::tints_for) and this draws nothing.

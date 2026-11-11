@@ -506,33 +506,16 @@ namespace hb::client
 		const int band_rows = std::clamp(cell.anchor_y, 0, cell.source.height);
 		const float base_y = place.top + static_cast<float>(band_rows) / per_pixel;
 		// the sprite bake's black at shadow_darkness, scaled by the light's strength
-		const auto alpha_of = [](float darkness)
-		{
-			return static_cast<std::uint8_t>(
-				std::lround(std::clamp(darkness, 0.0f, 1.0f) * static_cast<float>(channel_steps)));
-		};
 		const float darkness = shadow_darkness * strength;
 		if (band_rows > 0)
 		{
-			// a soft mode spreads the tip over its blur radius in layers that compound to the one darkness
-			// (1 - (1 - a)^n = darkness), so a fully covered texel darkens as a crisp one does
-			const int blur = shadow_caster::tip_blur_for(mode);
-			const int layers = blur > 0 ? soft_shadow_layers : 1;
-			const float layer_darkness =
-				1.0f - std::pow(1.0f - darkness, 1.0f / static_cast<float>(layers));
-			const color layer_tint{0, 0, 0, alpha_of(layer_darkness)};
 			const float height = static_cast<float>(band_rows) / per_pixel;
 			const float tip_dx = projection.x_per_height * height;
 			const float tip_dy = projection.y_per_height * height;
 			const rect band{cell.source.x, cell.source.y, cell.source.width, band_rows};
-			const int middle = layers / 2;
-			for (int layer = 0; layer < layers; ++layer)
-			{
-				const float spread = middle > 0 ? static_cast<float>(blur * (layer - middle)) / middle : 0.0f;
-				const quad_corners corner_xs{left + tip_dx + spread, right + tip_dx + spread, right, left};
-				const quad_corners corner_ys{base_y + tip_dy, base_y + tip_dy, base_y, base_y};
-				m_target.draw_quad(atlas, band, corner_xs, corner_ys, layer_tint);
-			}
+			draw_shadow_band(atlas, band, quad_corners{left + tip_dx, right + tip_dx, right, left},
+			                 quad_corners{base_y + tip_dy, base_y + tip_dy, base_y, base_y},
+			                 shadow_caster::tip_blur_for(mode), darkness);
 		}
 		if (band_rows < cell.source.height)
 		{
@@ -541,8 +524,32 @@ namespace hb::client
 			                  cell.source.height - band_rows};
 			m_target.draw_tinted_scaled_blend(atlas, ground, left, base_y, right - left,
 			                                  static_cast<float>(ground.height) / per_pixel,
-			                                  color{0, 0, 0, alpha_of(darkness)}, tint_blend::alpha);
+			                                  color{0, 0, 0, shadow_alpha(darkness)}, tint_blend::alpha);
 		}
+	}
+
+	void player_model_renderer::draw_shadow_band(const texture& atlas, const rect& band, const quad_corners& corner_xs,
+	                                             const quad_corners& corner_ys, int blur, float darkness) const
+	{
+		// a soft mode spreads the tip over its blur radius in layers that compound to the one darkness
+		// (1 - (1 - a)^n = darkness), so a fully covered texel darkens as a crisp one does
+		const int layers = blur > 0 ? soft_shadow_layers : 1;
+		const float layer_darkness = 1.0f - std::pow(1.0f - darkness, 1.0f / static_cast<float>(layers));
+		const color layer_tint{0, 0, 0, shadow_alpha(layer_darkness)};
+		const int middle = layers / 2;
+		for (int layer = 0; layer < layers; ++layer)
+		{
+			// only the tip (TL, TR) moves: the base stays pinned to the ground line
+			const float spread = middle > 0 ? static_cast<float>(blur * (layer - middle)) / middle : 0.0f;
+			const quad_corners spread_xs{corner_xs[0] + spread, corner_xs[1] + spread, corner_xs[2], corner_xs[3]};
+			m_target.draw_quad(atlas, band, spread_xs, corner_ys, layer_tint);
+		}
+	}
+
+	std::uint8_t player_model_renderer::shadow_alpha(float darkness)
+	{
+		return static_cast<std::uint8_t>(
+			std::lround(std::clamp(darkness, 0.0f, 1.0f) * static_cast<float>(channel_steps)));
 	}
 
 	void player_model_renderer::draw_hair_piece(const game::entity& subject, int x, int y, std::uint8_t alpha,
