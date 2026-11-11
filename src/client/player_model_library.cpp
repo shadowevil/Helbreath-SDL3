@@ -213,31 +213,38 @@ namespace hb::client
 	}
 
 	std::optional<model_head_top> player_model_library::head_top_of(const sex_slot& slot,
+	                                                               const model_math::mat4& head,
 	                                                               const model_camera& camera) const
 	{
-		const std::vector<model_math::mat4>& globals = m_sampler.globals();
-		if (slot.head_joint < 0 || static_cast<std::size_t>(slot.head_joint) >= globals.size())
-		{
-			return std::nullopt;
-		}
 		if (slot.crown_local.empty())
 		{
 			return std::nullopt;
 		}
 		// each cap point posed with the head, then turned exactly as skinned_mesh.hlsl projects it (view y up); the
 		// highest is the silhouette's top
-		const model_math::mat4& head = globals[static_cast<std::size_t>(slot.head_joint)];
 		const model_math::mat4 view = model_view_rotation(camera);
 		float best_x = 0.0f;
 		float best_y = -std::numeric_limits<float>::infinity();
-		for (const model_math::vec3& local : slot.crown_local)
+		const model_math::vec3 right{view.at(0, 0), view.at(0, 1), view.at(0, 2)};
+		const model_math::vec3 up{view.at(1, 0), view.at(1, 1), view.at(1, 2)};
+		// transform_point written out over raw floats (column-major: column c at m[4c]): the same terms in the same
+		// order, without its per-element calls, which dominated this loop in Debug
+		const float* const m = head.m.data();
+		constexpr std::size_t column_y = model_math::mat4_rows;
+		constexpr std::size_t column_z = 2 * model_math::mat4_rows;
+		constexpr std::size_t column_w = 3 * model_math::mat4_rows;
+		const model_math::vec3* const crown = slot.crown_local.data();
+		for (std::size_t index = 0; index < slot.crown_local.size(); ++index)
 		{
-			const model_math::vec3 point = model_math::transform_point(head, local);
-			const float view_y = view.at(1, 0) * point.x + view.at(1, 1) * point.y + view.at(1, 2) * point.z;
+			const model_math::vec3& p = crown[index];
+			const model_math::vec3 point{m[0] * p.x + m[column_y] * p.y + m[column_z] * p.z + m[column_w],
+			                             m[1] * p.x + m[column_y + 1] * p.y + m[column_z + 1] * p.z + m[column_w + 1],
+			                             m[2] * p.x + m[column_y + 2] * p.y + m[column_z + 2] * p.z + m[column_w + 2]};
+			const float view_y = up.x * point.x + up.y * point.y + up.z * point.z;
 			if (view_y > best_y)
 			{
 				best_y = view_y;
-				best_x = view.at(0, 0) * point.x + view.at(0, 1) * point.y + view.at(0, 2) * point.z;
+				best_x = right.x * point.x + right.y * point.y + right.z * point.z;
 			}
 		}
 		return model_head_top{best_x * camera.px_per_metre, -best_y * camera.px_per_metre};
@@ -389,12 +396,41 @@ namespace hb::client
 		return tints;
 	}
 
+#ifdef DEF_CLAUDE_TESTING
+	void player_model_library::stand_in_meshes()
+	{
+		model_mesh_id next = no_model_mesh;
+		for (sex_slot& slot : m_sexes)
+		{
+			if (slot.model != nullptr)
+			{
+				slot.mesh = ++next;
+			}
+		}
+	}
+#endif
+
+	bool player_model_library::same_pose(const posed_sample& posed, const model_instance& instance)
+	{
+		const auto same_sample = [](const model_clip_sample& a, const model_clip_sample& b)
+		{
+			return a.time_seconds == b.time_seconds && a.loop == b.loop && a.clip == b.clip;
+		};
+		if (posed.sex != instance.sex || posed.blend_weight != instance.blend_weight
+		    || !same_sample(posed.pose, instance.pose))
+		{
+			return false;
+		}
+		return instance.blend_weight >= 1.0f || same_sample(posed.blend_from, instance.blend_from);
+	}
+
 	void player_model_library::resolve(std::span<const model_instance> instances, std::vector<model_draw>& draws,
 	                                   std::vector<std::size_t>& sources)
 	{
 		draws.clear();
 		sources.clear();
 		m_head_tops.clear();
+		m_posed.clear();
 		// every palette lands in m_palettes before any span is taken, so no growth moves one under a draw
 		std::size_t joints = 0;
 		for (const model_instance& instance : instances)
@@ -413,19 +449,40 @@ namespace hb::client
 				continue;
 			}
 			const player_model& model = *slot.model;
-			sample_instance(model, instance);
-			m_sampler.compute_palette(model, m_pose, m_palette_scratch);
-			std::ranges::copy(m_palette_scratch, m_palettes.begin() + static_cast<std::ptrdiff_t>(at));
+			const auto shared = std::ranges::find_if(m_posed, [&instance](const posed_sample& posed)
+			                                         { return same_pose(posed, instance); });
+			std::size_t posed_index = static_cast<std::size_t>(shared - m_posed.begin());
+			if (shared == m_posed.end())
+			{
+				sample_instance(model, instance);
+				m_sampler.compute_palette(model, m_pose, m_palette_scratch);
+				std::ranges::copy(m_palette_scratch, m_palettes.begin() + static_cast<std::ptrdiff_t>(at));
+				posed_sample& posed = m_posed.emplace_back();
+				posed.sex = instance.sex;
+				posed.pose = instance.pose;
+				posed.blend_from = instance.blend_from;
+				posed.blend_weight = instance.blend_weight;
+				posed.palette_at = at;
+				posed.joints = m_palette_scratch.size();
+				const std::vector<model_math::mat4>& globals = m_sampler.globals();
+				if (slot.head_joint >= 0 && static_cast<std::size_t>(slot.head_joint) < globals.size())
+				{
+					posed.head = globals[static_cast<std::size_t>(slot.head_joint)];
+				}
+				at += posed.joints;
+				posed_index = m_posed.size() - 1;
+			}
+			const posed_sample& posed = m_posed[posed_index];
 			model_draw draw{};
 			draw.mesh = slot.mesh;
-			draw.palette = std::span<const model_math::mat4>(m_palettes).subspan(at, m_palette_scratch.size());
+			draw.palette = std::span<const model_math::mat4>(m_palettes).subspan(posed.palette_at, posed.joints);
 			draw.camera = camera_for(slot.config, instance.facing_degrees);
 			draw.tints = tints_for(model, slot.config, instance);
 			draw.visible_submeshes = instance.visible_submeshes;
-			at += m_palette_scratch.size();
 			draws.push_back(draw);
 			sources.push_back(index);
-			m_head_tops.push_back(head_top_of(slot, draw.camera));
+			m_head_tops.push_back(posed.head.has_value() ? head_top_of(slot, *posed.head, draw.camera)
+			                                             : std::nullopt);
 		}
 	}
 

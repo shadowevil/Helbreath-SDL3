@@ -53,6 +53,10 @@ namespace hb::client
 		[[nodiscard]] static value_type sample_track(const player_model::track<value_type>& track, float time);
 
 	private:
+		// The key at or before time, with a later key after it: times[0] < time < times[last] (sample_track checks).
+		template <typename value_type>
+		[[nodiscard]] static std::size_t key_before(const player_model::track<value_type>& track, float time);
+
 		// The track's value at time, or rest when the clip does not animate it.
 		template <typename value_type>
 		[[nodiscard]] static value_type sample_or_rest(const player_model::track<value_type>& track, float time,
