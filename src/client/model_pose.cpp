@@ -1,5 +1,7 @@
 #include "model_pose.h"
 
+#include "angles.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -151,6 +153,50 @@ namespace hb::client
 			mixed.rotation = model_math::lerp(a.rotation, b.rotation, t);
 			mixed.scale = model_math::lerp(a.scale, b.scale, t);
 			out_data[index] = mixed;
+		}
+	}
+
+	float model_pose_sampler::corrective_angle_degrees(const model_corrective& corrective, const model_pose& pose)
+	{
+		constexpr auto degrees_per_radian_f = static_cast<float>(hb::client::degrees_per_radian);
+		// the bone's rotation in the parent's frame: the local turns from the parent's child down to the bone
+		model_math::quat chained{};
+		for (const std::uint16_t joint : corrective.chain)
+		{
+			if (joint >= pose.local.size())
+			{
+				return 0.0f;
+			}
+			chained = model_math::multiply(chained, pose.local[joint].rotation);
+		}
+		// its change from the bind pose, in the parent's frame: chained = delta * rest
+		const model_math::quat delta = model_math::multiply(chained, corrective.rest_inverse);
+		return model_math::twist_radians(delta, corrective.axis) * degrees_per_radian_f;
+	}
+
+	float model_pose_sampler::corrective_weight(float angle_degrees, float start_degrees, float full_degrees)
+	{
+		const float span = full_degrees - start_degrees;
+		if (span == 0.0f || !std::isfinite(angle_degrees))
+		{
+			return 0.0f;
+		}
+		return std::clamp((angle_degrees - start_degrees) / span, 0.0f, 1.0f);
+	}
+
+	void model_pose_sampler::corrective_weights(std::span<const model_corrective> correctives, const model_pose& pose,
+	                                            model_morph_weights& out)
+	{
+		out.fill(0.0f);
+		for (const model_corrective& corrective : correctives)
+		{
+			if (corrective.slot >= out.size())
+			{
+				continue;
+			}
+			const float weight = corrective_weight(corrective_angle_degrees(corrective, pose),
+			                                       corrective.angle_start_degrees, corrective.angle_full_degrees);
+			out[corrective.slot] = std::max(out[corrective.slot], weight);
 		}
 	}
 

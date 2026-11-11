@@ -22,7 +22,7 @@ import tempfile
 import bmesh
 import bpy
 import numpy
-from mathutils import Vector, geometry
+from mathutils import Vector, geometry, kdtree
 from mathutils.bvhtree import BVHTree
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
@@ -44,16 +44,14 @@ CLIP_STEMS = [
 STATIC_STEMS = {"doll_pose"}
 # Corrective shape key for the doll pose's groin (user 2026-11-10): exported as a glTF morph target of this name, weight 0;
 # the client sets it to 1 in the character menu only. Source: rest-space deltas on the full-resolution body, authored
-# with the doll pose and resampled here onto the decimated body and the garments.
+# with the doll pose and resampled here onto the decimated body; each garment's key is solved in the doll pose
+# (solve_cloth_doll_key).
 DOLL_KEY_NAME = "doll_groin"
 DOLL_KEY_DIR = os.path.join(ROOT, "working", "player_renders", "doll_pose")
 # Deltas shorter than this (m) count as zero: a sampled key that is all zero on a mesh is not exported there.
 DOLL_KEY_ZERO_M = 1e-6
 # A decimated vertex further than this (m) from the full-resolution surface means the npz belongs to another mesh.
 DOLL_KEY_MAX_SURFACE_GAP_M = 0.03
-# Garments sit off the skin by WRAP_OFFSET_M plus kept folds (<= FOLD_MAX_M) and folded hem rims (measured 0.018 m
-# worst), so their bound is looser; past it the piece is not where the fit put it.
-DOLL_KEY_MAX_GARMENT_GAP_M = 0.04
 # The rest delta is A^-1 * offset with A = the vertex's weighted doll-pose bone rotations. A vertex whose bone-listed
 # weight total is below this, or whose A is near-singular (condition number above the cap), gets no delta (counted).
 DOLL_KEY_MIN_WEIGHT_TOTAL = 0.01
@@ -105,16 +103,48 @@ BANDEAU_ABOVE_APEX_M = 0.06
 BANDEAU_BELOW_APEX_M = 0.07
 # The box fit lands a touch outside the body so the wrap mostly pulls inward.
 FIT_MARGIN = 1.04
-# Wrap: every garment vertex ends WRAP_OFFSET_M off the skin plus a share of its fitted gap (soft folds).
-WRAP_OFFSET_M = 0.004
-FOLD_KEEP = 0.35
+# Wrap: every garment vertex ends WRAP_OFFSET_M off the skin plus a share of its fitted gap (soft folds). The user wants
+# the underwear to "almost cling to the body only slightly adding thickness" (2026-11-10): a thin offset, and only a
+# small share of the Tripo folds (waistband roll, inner/outer shell) kept so the edges still read. Was 0.004 / 0.35;
+# 0.0015 let cloth chords sag 1.3 mm into the coarse body at convex spots (bind-pose pokes).
+WRAP_OFFSET_M = 0.002
+FOLD_KEEP = 0.12
 FOLD_MAX_M = 0.02
+# Poke-through is removed in the data, not left to the renderer's cloth depth bias (coordinator 2026-11-10):
+# the hem rim stands HEM_LIFT_M further off the skin, fading to nothing HEM_LIFT_FADE_M in from the hem (an elastic
+# edge), and skin under the cloth sinks SKIN_RECESS_M along its normal, fading to nothing at the hem.
+HEM_LIFT_M = 0.003
+HEM_LIFT_FADE_M = 0.01
+SKIN_RECESS_M = 0.006
+SKIN_RECESS_FADE_M = 0.006
+# Hem distance: garment boundary edges sampled this densely.
+HEM_SAMPLE_M = 0.002
+# Face-sampling poke check: barycentric points per skin triangle (corners, edge midpoints, centre, inner points),
+# so a poke between vertices counts.
+POKE_FACE_SAMPLES = (
+	(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (0.5, 0.5, 0.0), (0.0, 0.5, 0.5), (0.5, 0.0, 0.5),
+	(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0), (0.6, 0.2, 0.2), (0.2, 0.6, 0.2), (0.2, 0.2, 0.6),
+)
+# Doll pose: each garment's doll_groin key re-wraps it on the posed, keyed body: the posed cloth is smoothed against
+# its rest shape (corrective smooth), then every vertex sits at its bind-pose gap off the nearest skin.
+DOLL_CLOTH_SMOOTH_FACTOR = 0.5
+DOLL_CLOTH_SMOOTH_REPEAT = 20
+# The push off the skin is itself smoothed over the cloth this many times before a final clearance pass, so pushed
+# areas do not facet against the coarse body.
+DOLL_CLOTH_PUSH_SMOOTH_REPEAT = 8
+# A garment whose solved key moves nothing further than this (m) does not keep it.
+DOLL_CLOTH_MIN_KEY_M = 0.001
+# Skin wholly under a garment goes into body_under_<slot>, which the client never draws while the garment is worn
+# (user 2026-11-10: "we should be hiding the vertices/faces that are covered and not possible to be seen"); a band
+# of skin this wide stays drawn under every hem so no gap opens when the cloth moves.
+HEM_BAND_M = 0.008
 SMOOTH_FACTOR = 0.5
 SMOOTH_REPEAT = 2
 # Coverage and poke checks: a skin vertex is covered when the garment lies within COVER_RAY_M outward; it pokes
 # through when the garment lies within POKE_RAY_M inward of it (the skin is outside the cloth).
 COVER_RAY_M = 0.025
-POKE_RAY_M = 0.015
+# Long enough to report a poke's true depth (the old 0.015 capped every deep poke at 15 mm).
+POKE_RAY_M = 0.04
 # Pokes shallower than this are depth-buffer noise, not visible skin.
 POKE_VISIBLE_M = 0.001
 # Crease test: look for the body's own surface from this far inside the skin (past its own faces) to just
@@ -131,7 +161,7 @@ MAX_SUBMESHES = 8
 # Custom normals are stored compressed (measured worst 0.0022 per component, about 0.1 degree), so the seam and
 # body comparisons allow this much per component; well under anything lighting can show.
 NORMAL_TOLERANCE = 0.005
-DEFORM_CHECK_CLIPS =["walking_peace", "running", "attack_melee", "dying"]
+DEFORM_CHECK_CLIPS = ["stand_peace", "walking_peace", "running", "attack_melee", "dying", "doll_pose"]
 DEFORM_CHECK_PHASES = (0.0, 0.25, 0.5, 0.75, 1.0)
 # Texture: greyscale with its median at this level, so a runtime tint multiplies a near-white cloth.
 TEXTURE_MEDIAN = 0.88
@@ -603,6 +633,51 @@ def push_out(obj, tree):
 	return moved
 
 
+def smooth01(value):
+	"""0 below 0, 1 above 1, smoothstep between."""
+	value = min(max(value, 0.0), 1.0)
+	return value * value * (3.0 - 2.0 * value)
+
+
+def hem_tree(garments):
+	"""(KDTree over points sampled along the garments' boundary edges, point count); the hem is where the cloth ends."""
+	points = []
+	for obj in garments:
+		edit = bmesh.new()
+		edit.from_mesh(obj.data)
+		for edge in edit.edges:
+			if not edge.is_boundary:
+				continue
+			start = obj.matrix_world @ edge.verts[0].co
+			end = obj.matrix_world @ edge.verts[1].co
+			steps = max(1, int((end - start).length / HEM_SAMPLE_M))
+			points.extend(start.lerp(end, step / steps) for step in range(steps + 1))
+		edit.free()
+	if not points:
+		raise RuntimeError("garments have no boundary edges: no hem to measure from")
+	tree = kdtree.KDTree(len(points))
+	for index, point in enumerate(points):
+		tree.insert(point, index)
+	tree.balance()
+	return tree, len(points)
+
+
+def lift_hems(obj, tree):
+	"""Stand the hem rim HEM_LIFT_M further off the skin, fading to nothing HEM_LIFT_FADE_M in from the hem."""
+	hems, count = hem_tree([obj])
+	lifted = 0
+	for vertex in obj.data.vertices:
+		_, _, distance = hems.find(vertex.co)
+		lift = HEM_LIFT_M * (1.0 - smooth01(distance / HEM_LIFT_FADE_M))
+		location, normal, _, _ = tree.find_nearest(vertex.co)
+		if location is None or lift <= 0.0:
+			continue
+		away = vertex.co - location
+		vertex.co += (away.normalized() if away.length > RAY_START_M and away.dot(normal) > 0.0 else normal) * lift
+		lifted += 1
+	return {"hem_points": count, "lifted_vertices": lifted}
+
+
 def fit_piece(obj, piece, body, armature, mask, tree):
 	band = piece_band(piece, body, armature, mask)
 	extents = band_extents(body, mask, band[0], band[1])
@@ -614,10 +689,11 @@ def fit_piece(obj, piece, body, armature, mask, tree):
 	make_active([obj])
 	bpy.ops.object.modifier_apply(modifier=modifier.name)
 	pushed = push_out(obj, tree)
+	hem = lift_hems(obj, tree)
 	make_active([obj])
 	bpy.ops.mesh.customdata_custom_splitnormals_clear()
 	bpy.ops.object.shade_smooth()
-	return {"band_z_m": [round(band[0], 4), round(band[1], 4)], "box_scale": scales, "pushed_out_after_smooth": pushed}
+	return {"band_z_m": [round(band[0], 4), round(band[1], 4)], "box_scale": scales, "pushed_out_after_smooth": pushed, "hem": hem}
 
 
 def skin_piece(obj, body, armature):
@@ -720,55 +796,48 @@ def garment_tree(garments, depsgraph):
 	return BVHTree.FromPolygons(verts, polys)
 
 
-def poke_scan(body, garments, indices):
-	"""({skin vertex: depth} for skin poking through the cloth, {skin vertex: depth} for crease contact), over the
-	given skin vertices at the current frame. Crease contact: the body's own surface lies just past the cloth
-	along the same ray, so this skin is inside another part of the body (a skinning fold such as the thigh
-	pressing into the belly) and the cloth there is pinched between two skin layers, not pierced."""
+def poke_scan(body, garments, faces):
+	"""({skin face: depth} for skin poking through the cloth, {skin face: depth} for crease contact), over the given
+	skin faces at the current frame, sampled at POKE_FACE_SAMPLES (a poke between vertices counts). Crease contact:
+	the body's own surface lies just past the cloth along the same ray, so this skin is inside another part of the
+	body (a skinning fold such as the thigh pressing into the belly) and the cloth there is pinched between two skin
+	layers, not pierced."""
 	depsgraph = bpy.context.evaluated_depsgraph_get()
-	coords, normals = mesh_world_state(body, depsgraph)
+	coords, _ = mesh_world_state(body, depsgraph)
 	tree = garment_tree(garments, depsgraph)
 	body_tree = BVHTree.FromObject(body, depsgraph)
+	polygons = body.data.polygons
 	poked = {}
 	creased = {}
-	for i in indices:
-		hit = tree.ray_cast(coords[i] + normals[i] * RAY_START_M, -normals[i], POKE_RAY_M)
-		if hit[0] is None or hit[3] <= POKE_VISIBLE_M:
-			continue
-		reach = hit[3] + WRAP_OFFSET_M + CREASE_SLACK_M
-		skin = body_tree.ray_cast(coords[i] - normals[i] * CREASE_SKIP_M, -normals[i], reach)
-		if skin[0] is not None:
-			creased[i] = hit[3]
-		else:
-			poked[i] = hit[3]
+	for index in faces:
+		for a, b, c, normal in face_triangles(coords, polygons[index]):
+			for wa, wb, wc in POKE_FACE_SAMPLES:
+				point = a * wa + b * wb + c * wc
+				hit = tree.ray_cast(point + normal * RAY_START_M, -normal, POKE_RAY_M)
+				if hit[0] is None or hit[3] <= POKE_VISIBLE_M:
+					continue
+				# The cloth stands off the skin it covers by the wrap, the hem lift and the recess together.
+				reach = hit[3] + WRAP_OFFSET_M + HEM_LIFT_M + SKIN_RECESS_M + CREASE_SLACK_M
+				skin = body_tree.ray_cast(point - normal * CREASE_SKIP_M, -normal, reach)
+				found = creased if skin[0] is not None else poked
+				found[index] = max(found.get(index, 0.0), hit[3])
 	return poked, creased
 
 
-def dominant_bones(body, indices):
-	"""How many of the given skin vertices each bone dominates: says WHERE pokes happen."""
+def dominant_bones(body, faces):
+	"""How many of the given skin faces each bone dominates (by the face's first vertex): says WHERE pokes happen."""
 	names = {group.index: group.name.split(":")[-1] for group in body.vertex_groups}
 	counts = {}
-	for i in indices:
-		groups = body.data.vertices[i].groups
+	for index in faces:
+		groups = body.data.vertices[body.data.polygons[index].vertices[0]].groups
 		name = names[max(groups, key=lambda g: g.weight).group] if groups else "none"
 		counts[name] = counts.get(name, 0) + 1
 	return counts
 
 
-def covered_skin(body, garments, mask):
-	"""Torso skin vertices with cloth within COVER_RAY_M outward or POKE_RAY_M inward (rest pose)."""
-	depsgraph = bpy.context.evaluated_depsgraph_get()
-	coords, normals = mesh_world_state(body, depsgraph)
-	tree = garment_tree(garments, depsgraph)
-	covered = []
-	for i, keep in enumerate(mask):
-		if not keep:
-			continue
-		outward = tree.ray_cast(coords[i] + normals[i] * RAY_START_M, normals[i], COVER_RAY_M)
-		inward = tree.ray_cast(coords[i] + normals[i] * RAY_START_M, -normals[i], POKE_RAY_M)
-		if outward[0] is not None or inward[0] is not None:
-			covered.append(i)
-	return covered
+def covered_skin(body, mask):
+	"""The skin faces the poke checks scan: every face touching the torso skin."""
+	return [poly.index for poly in body.data.polygons if any(mask[v] for v in poly.vertices)]
 
 
 def render_fit_views(camera, sex):
@@ -782,6 +851,33 @@ def render_fit_views(camera, sex):
 	compose_side_by_side(parts, os.path.join(OUT_DIR, "player_%s_underwear_fit.png" % sex))
 
 
+def recess_skin(body, garments, mask):
+	"""Bind pose: sink torso skin that has cloth straight out along its normal by SKIN_RECESS_M, fading to nothing as
+	the cloth point nears its hem, so the cloth keeps clear of the skin when skinning differences move them apart."""
+	depsgraph = bpy.context.evaluated_depsgraph_get()
+	tree = garment_tree(garments, depsgraph)
+	hems, _ = hem_tree(garments)
+	world = body.matrix_world
+	to_local = world.to_3x3().inverted()
+	moves = []
+	for vertex, keep in zip(body.data.vertices, mask):
+		if not keep:
+			continue
+		position = world @ vertex.co
+		normal = (world.to_3x3() @ vertex.normal).normalized()
+		hit = tree.ray_cast(position + normal * RAY_START_M, normal, COVER_RAY_M)
+		if hit[0] is None:
+			continue
+		_, _, distance = hems.find(hit[0])
+		depth = SKIN_RECESS_M * smooth01(distance / SKIN_RECESS_FADE_M)
+		if depth > 0.0:
+			moves.append((vertex, to_local @ (-normal * depth), depth))
+	for vertex, offset, _ in moves:
+		vertex.co += offset
+	body.data.update()
+	return {"recessed_vertices": len(moves), "max_recess_m": round(max((m[2] for m in moves), default=0.0), 4)}
+
+
 def add_underwear(sex, body, armature, report):
 	"""Fit, skin and texture the underwear pieces in the bind pose; returns the piece objects."""
 	obj_name, pieces = import_underwear(sex)
@@ -790,16 +886,19 @@ def add_underwear(sex, body, armature, report):
 	report["underwear_source"] = obj_name
 	report["underwear"] = {}
 	for obj in pieces:
-		fit = fit_piece(obj, obj.name, body, armature, mask, tree)
+		report["underwear"][obj.name] = fit_piece(obj, obj.name, body, armature, mask, tree)
+	report["skin_recess"] = recess_skin(body, pieces, mask)
+	# Weights come from the final drawn skin (decimated and recessed): what the client skins.
+	for obj in pieces:
+		fit = report["underwear"][obj.name]
 		fit["max_influences"] = skin_piece(obj, body, armature)
 		fit["triangle_count"] = triangle_count(obj.data)
 		fit["vertex_count"] = len(obj.data.vertices)
 		fit["uv_layers"] = [layer.name for layer in obj.data.uv_layers]
-		report["underwear"][obj.name] = fit
-	covered = covered_skin(body, pieces, mask)
+	covered = covered_skin(body, mask)
 	poked, _ = poke_scan(body, pieces, covered)
 	report["rest_coverage"] = {
-		"covered_skin_vertices": len(covered), "pokes": len(poked), "deepest_m": round(max(poked.values(), default=0.0), 4),
+		"checked_skin_faces": len(covered), "pokes": len(poked), "deepest_m": round(max(poked.values(), default=0.0), 4),
 	}
 	return pieces, covered
 
@@ -821,8 +920,9 @@ def finish_underwear(body, pieces, sex):
 
 
 def deform_check(armature, body, pieces, covered, visible, report):
-	"""Pose each check clip on its own and scan the covered skin for pokes at several phases: all covered skin,
-	and only skin that still draws once the body_under_* pieces are hidden."""
+	"""Pose each check clip on its own and scan the torso skin faces for pokes at several phases: all of them, and only
+	faces that still draw once the body_under_* pieces are hidden (visible: face indices). The doll pose is checked
+	the way the character menu shows it, with the doll_groin key on."""
 	animation = armature.animation_data
 	for track in animation.nla_tracks:
 		track.mute = True
@@ -832,6 +932,7 @@ def deform_check(armature, body, pieces, covered, visible, report):
 		if action is None:
 			continue
 		play_action(armature, action)
+		set_doll_key([body] + pieces, 1.0 if stem in STATIC_STEMS else 0.0)
 		start, end = action.frame_range
 		entry = {"max_contacts_whole_body": 0, "max_pokes_with_hidden_removed": 0, "deepest_poke_m": 0.0,
 			"max_crease_contacts_with_hidden_removed": 0, "deepest_crease_m": 0.0, "poke_regions": {}, "crease_regions": {}}
@@ -850,6 +951,7 @@ def deform_check(armature, body, pieces, covered, visible, report):
 				entry["max_crease_contacts_with_hidden_removed"] = len(folded)
 				entry["crease_regions"] = dominant_bones(body, folded)
 		result[stem] = entry
+	set_doll_key([body] + pieces, 0.0)
 	animation.action = None
 	for track in animation.nla_tracks:
 		track.mute = False
@@ -862,6 +964,126 @@ def play_action(armature, action):
 		armature.animation_data.action_slot = action.slots[0]
 
 
+def set_doll_key(objects, value):
+	"""Set the doll_groin key's value on every object that has it (0 is the exported default)."""
+	for obj in objects:
+		keys = obj.data.shape_keys
+		if keys is not None and DOLL_KEY_NAME in keys.key_blocks:
+			keys.key_blocks[DOLL_KEY_NAME].value = value
+
+
+def doll_pose_matrices(armature):
+	"""{bone: world 3x3 deform rotation} of the current pose (the armature modifier's per-bone linear part)."""
+	world = armature.matrix_world
+	inverse = world.inverted()
+	return {
+		bone.name: numpy.array((world @ bone.matrix @ armature.data.bones[bone.name].matrix_local.inverted() @ inverse).to_3x3())
+		for bone in armature.pose.bones if armature.data.bones[bone.name].use_deform
+	}
+
+
+def clear_of_skin(skin_tree, points, gaps):
+	"""Each point, moved straight out from the nearest skin to its bind-pose gap when it is closer than that or inside."""
+	result = []
+	for point, gap in zip(points, gaps):
+		location, normal, _, distance = skin_tree.find_nearest(point)
+		away = point - location
+		outside = away.dot(normal) > 0.0
+		if outside and distance >= gap:
+			result.append(point)
+			continue
+		direction = away.normalized() if outside and distance > RAY_START_M else normal
+		result.append(location + direction * gap)
+	return result
+
+
+def solve_cloth_doll_key(armature, body, pieces):
+	"""Give each garment a doll_groin key that keeps its own shape in the doll pose (user 2026-11-10: the doll-pose
+	underwear must read as clean as the bind pose). In the doll pose with the body's key on: smooth the posed cloth
+	against its rest shape (corrective smooth: even leg openings and waistband), then keep every vertex at least its
+	bind-pose gap off the nearest skin (the push smoothed over the cloth); the key is that target taken back to rest
+	space through the piece's own weights."""
+	action = bpy.data.actions.get(next(iter(STATIC_STEMS)))
+	keys = body.data.shape_keys
+	if action is None or keys is None or DOLL_KEY_NAME not in keys.key_blocks:
+		return {}
+	depsgraph = bpy.context.evaluated_depsgraph_get()
+	basis = [Vector(point.co) for point in keys.key_blocks[0].data]
+	rest_tree = BVHTree.FromPolygons([body.matrix_world @ co for co in basis], [tuple(p.vertices) for p in body.data.polygons])
+	rest_gap = {obj.name: [rest_tree.find_nearest(obj.matrix_world @ v.co)[3] for v in obj.data.vertices] for obj in pieces}
+	animation = armature.animation_data
+	for track in animation.nla_tracks:
+		track.mute = True
+	play_action(armature, action)
+	bpy.context.scene.frame_set(int(action.frame_range[0]))
+	set_doll_key([body], 1.0)
+	depsgraph.update()
+	skin_tree = BVHTree.FromObject(body, depsgraph)
+	deform = doll_pose_matrices(armature)
+	result = {}
+	for obj in pieces:
+		keys = obj.data.shape_keys
+		if keys is not None and DOLL_KEY_NAME in keys.key_blocks:
+			obj.shape_key_remove(keys.key_blocks[DOLL_KEY_NAME])
+		posed, _ = mesh_world_state(obj, depsgraph)
+		smooth = obj.modifiers.new("doll_smooth", "CORRECTIVE_SMOOTH")
+		smooth.factor = DOLL_CLOTH_SMOOTH_FACTOR
+		smooth.iterations = DOLL_CLOTH_SMOOTH_REPEAT
+		smooth.rest_source = "ORCO"
+		depsgraph.update()
+		smoothed, _ = mesh_world_state(obj, depsgraph)
+		obj.modifiers.remove(smooth)
+		groups = {group.index: group.name for group in obj.vertex_groups}
+		to_local = obj.matrix_world.to_3x3().inverted()
+		if obj.data.shape_keys is None:
+			obj.shape_key_add(name="Basis", from_mix=False)
+		key = obj.shape_key_add(name=DOLL_KEY_NAME, from_mix=False)
+		key.value = 0.0
+		largest = 0.0
+		degenerate = 0
+		gaps = rest_gap[obj.name]
+		targets = clear_of_skin(skin_tree, smoothed, gaps)
+		push = [t - s for t, s in zip(targets, smoothed)]
+		neighbours = [[] for _ in obj.data.vertices]
+		for edge in obj.data.edges:
+			a, b = edge.vertices
+			neighbours[a].append(b)
+			neighbours[b].append(a)
+		for _ in range(DOLL_CLOTH_PUSH_SMOOTH_REPEAT):
+			push = [sum((push[j] for j in near), push[i]) / (len(near) + 1) for i, near in enumerate(neighbours)]
+		targets = clear_of_skin(skin_tree, [s + p for s, p in zip(smoothed, push)], gaps)
+		for index, (vertex, point) in enumerate(zip(obj.data.vertices, key.data)):
+			target = targets[index]
+			blend = numpy.zeros((3, 3))
+			total = 0.0
+			for group in vertex.groups:
+				name = groups.get(group.group)
+				if name in deform and group.weight > 0.0:
+					blend += group.weight * deform[name]
+					total += group.weight
+			if total < DOLL_KEY_MIN_WEIGHT_TOTAL or numpy.linalg.cond(blend / total) > DOLL_KEY_MAX_CONDITION:
+				degenerate += 1
+				continue
+			delta = Vector(numpy.linalg.solve(blend / total, numpy.array(target - posed[index])))
+			point.co = vertex.co + to_local @ delta
+			largest = max(largest, delta.length)
+		key.value = 1.0
+		depsgraph.update()
+		keyed, _ = mesh_world_state(obj, depsgraph)
+		residual = max((a - b).length for a, b in zip(keyed, targets))
+		key.value = 0.0
+		obj.active_shape_key_index = 0
+		if largest < DOLL_CLOTH_MIN_KEY_M:
+			obj.shape_key_clear()
+		result[obj.data.name] = {"kept": largest >= DOLL_CLOTH_MIN_KEY_M, "max_delta_m": round(largest, 4),
+			"residual_m": round(residual, 5), "degenerate_vertices": degenerate}
+	set_doll_key([body], 0.0)
+	animation.action = None
+	for track in animation.nla_tracks:
+		track.mute = False
+	return result
+
+
 # ---- body pieces hidden under garments ----
 
 def under_name(piece):
@@ -870,36 +1092,42 @@ def under_name(piece):
 
 
 def hidden_polygons(body, pieces, mask):
-	"""Per garment: body polygons that sit under that cloth with a margin (rest pose). A vertex is under the
-	cloth when the cloth lies within COVER_RAY_M straight out along its normal (Tripo hems are folded rims, so
-	open-edge distance does not find the visible edge; the ray does). A polygon hides only when it and every
-	polygon sharing an edge with it are wholly under the cloth: one face ring of margin, so no gap opens."""
+	"""Per garment: body polygons wholly under that cloth (bind pose). Every face sample (POKE_FACE_SAMPLES) must find
+	the cloth within COVER_RAY_M straight out along the face normal, at a cloth point at least HEM_BAND_M from that
+	garment's hem; the band of skin under each hem stays drawn so no gap opens when the cloth moves."""
 	depsgraph = bpy.context.evaluated_depsgraph_get()
-	coords, normals = mesh_world_state(body, depsgraph)
+	coords, _ = mesh_world_state(body, depsgraph)
 	polygons = body.data.polygons
-	neighbours = {}
-	for faces in face_neighbours(body.data).values():
-		for face in faces:
-			neighbours.setdefault(face, set()).update(faces)
 	result = {}
 	for obj in pieces:
 		tree = garment_tree([obj], depsgraph)
-		covered = set()
-		for i, keep in enumerate(mask):
-			if keep and tree.ray_cast(coords[i] + normals[i] * RAY_START_M, normals[i], COVER_RAY_M)[0] is not None:
-				covered.add(i)
-		inside = {p.index for p in polygons if all(v in covered for v in p.vertices)}
-		result[under_name(obj.name)] = {f for f in inside if neighbours.get(f, set()) <= inside}
+		hems, _ = hem_tree([obj])
+		inside = set()
+		for poly in polygons:
+			if not all(mask[v] for v in poly.vertices):
+				continue
+			if all(hit is not None and hems.find(hit)[2] >= HEM_BAND_M for hit in face_hits(tree, coords, poly, 1.0, COVER_RAY_M)):
+				inside.add(poly.index)
+		result[under_name(obj.name)] = inside
 	return result
 
 
-def face_neighbours(mesh):
-	"""{edge key: [polygon indices]} for the mesh."""
-	faces = {}
-	for poly in mesh.polygons:
-		for key in poly.edge_keys:
-			faces.setdefault(key, []).append(poly.index)
-	return faces
+def face_triangles(coords, poly):
+	"""(a, b, c, unit normal) per fan triangle of a polygon, from world coordinates."""
+	corners = [coords[v] for v in poly.vertices]
+	for k in range(1, len(corners) - 1):
+		a, b, c = corners[0], corners[k], corners[k + 1]
+		normal = (b - a).cross(c - a)
+		if normal.length > 0.0:
+			yield a, b, c, normal.normalized()
+
+
+def face_hits(tree, coords, poly, direction, reach):
+	"""The cloth hit location (or None) for each face sample, casting along +/- the face normal (direction 1 / -1)."""
+	for a, b, c, normal in face_triangles(coords, poly):
+		for wa, wb, wc in POKE_FACE_SAMPLES:
+			point = a * wa + b * wb + c * wc
+			yield tree.ray_cast(point + normal * RAY_START_M, normal * direction, reach)[0]
 
 
 def split_body(body, hidden):
@@ -1038,15 +1266,14 @@ def build_scene(sex, report, texture_size, doll_key=True):
 		report["doll_key"] = {"skipped": "no key file %s_%s.npz in %s" % (sex, DOLL_KEY_NAME, os.path.relpath(DOLL_KEY_DIR, ROOT).replace("\\", "/"))}
 		log("%s: %s, exporting without the %s morph target" % (sex, report["doll_key"]["skipped"], DOLL_KEY_NAME))
 	else:
-		report["doll_key"] = {"source": os.path.relpath(source["path"], ROOT).replace("\\", "/"), "name": DOLL_KEY_NAME, "sampled_before_split": {}}
-		for obj in [body] + pieces:
-			stats = add_doll_key(obj, source)
-			bound = DOLL_KEY_MAX_SURFACE_GAP_M if obj is body else DOLL_KEY_MAX_GARMENT_GAP_M
-			stats["surface_gap_bound_m"] = bound
-			if stats["max_surface_gap_m"] > bound:
-				raise RuntimeError("%s/%s: %.3f m from the doll key's surface (bound %.3f m); the npz belongs to another mesh or the fit moved"
-					% (sex, obj.data.name, stats["max_surface_gap_m"], bound))
-			report["doll_key"]["sampled_before_split"][obj.data.name] = stats
+		# The body samples the authored key; each garment gets its own key solved in the doll pose (solve_cloth_doll_key).
+		report["doll_key"] = {"source": os.path.relpath(source["path"], ROOT).replace("\\", "/"), "name": DOLL_KEY_NAME}
+		stats = add_doll_key(body, source)
+		stats["surface_gap_bound_m"] = DOLL_KEY_MAX_SURFACE_GAP_M
+		if stats["max_surface_gap_m"] > DOLL_KEY_MAX_SURFACE_GAP_M:
+			raise RuntimeError("%s: body is %.3f m from the doll key's surface (bound %.3f m); the npz belongs to another mesh"
+				% (sex, stats["max_surface_gap_m"], DOLL_KEY_MAX_SURFACE_GAP_M))
+		report["doll_key"]["body_sampled"] = stats
 	texture_source, image = build_texture(sex, texture_size)
 	for obj in pieces:
 		apply_cloth_material(obj, image)
@@ -1084,11 +1311,16 @@ def build_scene(sex, report, texture_size, doll_key=True):
 		})
 		log("%s: clip %s frames %d..%d travel removed %.3f m" % (sex, stem, start, end, removed))
 	report["rest_pose_max_mismatch_m"] = round(rest_mismatch, 5)
+	if "source" in report["doll_key"]:
+		report["doll_key"]["garments_solved"] = solve_cloth_doll_key(armature, body, pieces)
 	report["fps"] = bpy.context.scene.render.fps
 	animation.action = None
 	mask = torso_vertex_mask(body)
+	# Bind pose: with the clips on NLA tracks the POSE position shows the top track (doll_pose), which drags the groin.
+	armature.data.pose_position = "REST"
 	hidden = hidden_polygons(body, pieces, mask)
-	visible = {v for p in body.data.polygons if not any(p.index in polys for polys in hidden.values()) for v in p.vertices}
+	armature.data.pose_position = "POSE"
+	visible = {p.index for p in body.data.polygons if not any(p.index in polys for polys in hidden.values())}
 	deform_check(armature, body, pieces, covered, visible, report)
 	armature.data.pose_position = "REST"
 	finish_underwear(body, pieces, sex)
@@ -1100,7 +1332,7 @@ def build_scene(sex, report, texture_size, doll_key=True):
 		report["doll_key"]["meshes_with_key"] = sorted(
 			obj.data.name for obj in [body] + list(parts.values()) + pieces if obj.data.shape_keys is not None)
 	report["body_meshes"] = {obj.data.name: triangle_count(obj.data) for obj in [body] + list(parts.values())}
-	report["hidden_margin"] = "one face ring"
+	report["hidden_margin"] = "hem band %.3f m" % HEM_BAND_M
 	render_hidden_preview(list(parts.values()), pieces, sex)
 	return armature, [body] + list(parts.values()), pieces
 

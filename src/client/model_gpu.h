@@ -56,17 +56,24 @@ namespace hb::client
 		float depth_bias_metres = 0.0f; // toward the camera: model_cloth_depth_bias_metres on every non-skin piece
 	};
 
-	// The doll pose's corrective shape key (a glTF morph target, by its extras.targetNames name): a rest-space POSITION
-	// offset per vertex, added before skinning at the draw's morph_weight; only the character sheet's doll weights it.
+	// A model's shape keys (glTF morph targets, by their extras.targetNames names): each a rest-space POSITION offset per
+	// vertex, added before skinning at the draw's weight for it. The doll pose's key, which only the character sheet's
+	// doll weights; the others are pose correctives (data/player_models.json "correctives"), weighted by the pose.
 	inline constexpr std::string_view model_morph_doll = "doll_groin";
-	// one vertex's morph offset as skinned_mesh.hlsl reads it (a float4 per vertex, w unused); zero on a piece without
+	// the shape keys one model carries, at most: skinned_mesh.hlsl's MAX_MODEL_MORPHS (keep in step), one weight lane each
+	inline constexpr std::size_t max_model_morphs = 4;
+	// a draw's weight per shape key, in the mesh's key order (player_model::morph_targets); all 0 reads no offset
+	using model_morph_weights = std::array<float, max_model_morphs>;
+	// one vertex's offset for one key as skinned_mesh.hlsl reads it (a float4, w unused); zero on a piece without it
 	using model_morph_offset = std::array<float, 4>;
 
 	// A whole model to upload once: borrowed for the call only.
 	struct model_gpu_mesh
 	{
-		// one per vertex (vertices' order), or empty: the model has no morph target
+		// vertex-major: vertex v's offset for key k at [v * morph_count + k] (a vertex's keys side by side, so a draw
+		// weighting several reads them together); empty when the model has no key that moves anything
 		std::span<const model_morph_offset> morph_offsets;
+		std::uint32_t morph_count = 0;
 		std::span<const model_gpu_vertex> vertices;
 		std::span<const std::uint32_t> indices;
 		std::span<const model_gpu_submesh> submeshes;

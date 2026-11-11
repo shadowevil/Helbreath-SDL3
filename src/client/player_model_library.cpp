@@ -12,7 +12,9 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace hb::client
@@ -31,6 +33,47 @@ namespace hb::client
 				return static_cast<std::uint8_t>((static_cast<int>(a) * static_cast<int>(b)) / channel_max);
 			};
 			return color{channel(base.r, tint.r), channel(base.g, tint.g), channel(base.b, tint.b), base.a};
+		}
+
+		constexpr std::size_t axis_components = 3;
+
+		// one sex's "correctives" rows (a malformed one logged and skipped)
+		void read_correctives(const nlohmann::json& side, std::string_view sex_name, model_sex_config& config)
+		{
+			config.correctives.clear();
+			const nlohmann::json rows = side.value("correctives", nlohmann::json::array());
+			for (const nlohmann::json& row : rows)
+			{
+				const nlohmann::json axis = row.is_object() ? row.value("axis", nlohmann::json::array())
+				                                            : nlohmann::json::array();
+				const auto is_string = [&row](const char* key) { return row.value(key, nlohmann::json()).is_string(); };
+				const bool numbers = row.is_object() && row.value("angle_start_deg", nlohmann::json()).is_number()
+				                     && row.value("angle_full_deg", nlohmann::json()).is_number()
+				                     && is_string("target") && is_string("bone") && is_string("parent");
+				const bool axis_ok = axis.is_array() && axis.size() == axis_components
+				                     && std::ranges::all_of(axis, [](const nlohmann::json& v) { return v.is_number(); });
+				model_corrective_config entry{};
+				if (numbers && axis_ok)
+				{
+					entry.target = row.value("target", std::string());
+					entry.bone = row.value("bone", std::string());
+					entry.parent = row.value("parent", std::string());
+					entry.axis = {axis[0].get<float>(), axis[1].get<float>(), axis[2].get<float>()};
+					entry.angle_start_degrees = row["angle_start_deg"].get<float>();
+					entry.angle_full_degrees = row["angle_full_deg"].get<float>();
+				}
+				const float length = std::sqrt(entry.axis.x * entry.axis.x + entry.axis.y * entry.axis.y
+				                               + entry.axis.z * entry.axis.z);
+				if (entry.target.empty() || entry.bone.empty() || entry.parent.empty() || !(length > 0.0f)
+				    || entry.angle_start_degrees == entry.angle_full_degrees)
+				{
+					log::warning("player models: {} {}: a corrective is malformed (skipped): {}", player_models_entry,
+					             sex_name, row.dump());
+					continue;
+				}
+				entry.axis = {entry.axis.x / length, entry.axis.y / length, entry.axis.z / length};
+				config.correctives.push_back(std::move(entry));
+			}
 		}
 	} // namespace
 
@@ -105,6 +148,7 @@ namespace hb::client
 				transition.blend_seconds = std::max(0.0f, row.value("blend_ms", 0.0f)) / milliseconds_per_second;
 				config.transitions.push_back(transition);
 			}
+			read_correctives(side, sex_names[sex], config);
 			const nlohmann::json clips = side.value("clips", nlohmann::json::object());
 			for (const auto& [name, action] : action_names)
 			{
@@ -146,6 +190,7 @@ namespace hb::client
 				}
 				find_crown(slot);
 			}
+			resolve_correctives(slot, sex_names[sex]);
 			load_hair(archives, slot);
 			for (const auto& [covered, garment] : model_covered_body)
 			{
@@ -156,6 +201,64 @@ namespace hb::client
 			}
 		}
 		return any;
+	}
+
+	void player_model_library::resolve_correctives(sex_slot& slot, std::string_view sex_name)
+	{
+		slot.correctives.clear();
+		if (slot.model == nullptr)
+		{
+			return;
+		}
+		const player_model& model = *slot.model;
+		const std::span<const player_model::joint> joints = model.joints();
+		const auto joint_named = [&joints](std::string_view name)
+		{
+			const auto found = std::ranges::find(joints, name, &player_model::joint::name);
+			return found == joints.end() ? -1 : static_cast<std::int32_t>(found - joints.begin());
+		};
+		for (const model_corrective_config& row : slot.config.correctives)
+		{
+			const std::int32_t slot_index = model.morph_slot(row.target);
+			const std::int32_t bone = joint_named(row.bone);
+			const std::int32_t parent = joint_named(row.parent);
+			model_corrective resolved{};
+			// the bone up to (not including) the parent; the parent must be an ancestor
+			bool under_parent = false;
+			for (std::int32_t at = bone; at >= 0 && parent >= 0; at = joints[static_cast<std::size_t>(at)].parent)
+			{
+				if (at == parent)
+				{
+					under_parent = true;
+					break;
+				}
+				resolved.chain.insert(resolved.chain.begin(), static_cast<std::uint16_t>(at));
+			}
+			if (slot_index < 0 || bone < 0 || !under_parent || resolved.chain.empty())
+			{
+				log::warning("player models: {} {}: corrective {} (bone {} under {}) does not fit {} (skipped)",
+				             player_models_entry, sex_name, row.target, row.bone, row.parent, slot.config.model_entry);
+				continue;
+			}
+			model_math::quat rest{};
+			for (const std::uint16_t joint : resolved.chain)
+			{
+				rest = model_math::multiply(rest, joints[joint].rest.rotation);
+			}
+			resolved.slot = static_cast<std::size_t>(slot_index);
+			resolved.rest_inverse = model_math::inverse(model_math::normalize(rest));
+			resolved.axis = row.axis;
+			resolved.angle_start_degrees = row.angle_start_degrees;
+			resolved.angle_full_degrees = row.angle_full_degrees;
+			slot.correctives.push_back(std::move(resolved));
+		}
+	}
+
+	model_morph_weights player_model_library::pose_morphs(model_sex sex, const model_pose& pose) const
+	{
+		model_morph_weights weights{};
+		model_pose_sampler::corrective_weights(correctives(sex), pose, weights);
+		return weights;
 	}
 
 	bool player_model_library::same_skeleton(const player_model& body, const player_model& hair,
@@ -554,6 +657,7 @@ namespace hb::client
 				posed.blend_weight = instance.blend_weight;
 				posed.palette_at = at;
 				posed.joints = m_palette_scratch.size();
+				model_pose_sampler::corrective_weights(slot.correctives, m_pose, posed.morphs);
 				const std::vector<model_math::mat4>& globals = m_sampler.globals();
 				if (slot.head_joint >= 0 && static_cast<std::size_t>(slot.head_joint) < globals.size())
 				{
@@ -569,6 +673,7 @@ namespace hb::client
 			draw.camera = camera_for(slot.config, instance.facing_degrees);
 			draw.tints = tints_for(model, slot.config, instance);
 			draw.visible_submeshes = instance.visible_submeshes;
+			draw.morph_weights = posed.morphs;
 			if (instance.hair_piece != no_hair_piece && slot.hair_mesh != no_model_mesh)
 			{
 				draw.overlay_mesh = slot.hair_mesh;

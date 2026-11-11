@@ -87,8 +87,10 @@ namespace hb::client
 			std::array<float, 4> view_z{};
 			std::array<float, 4> project{};
 			std::array<float, 4> cell{};
+			model_morph_weights morph_weights{}; // one lane per shape key, in the mesh's key order
 		};
-		static_assert(sizeof(vertex_params) == 80, "skinned_mesh.hlsl model_vertex_params is 80 bytes");
+		static_assert(sizeof(vertex_params) == 96, "skinned_mesh.hlsl model_vertex_params is 96 bytes");
+		static_assert(max_model_morphs == 4, "skinned_mesh.hlsl's morph weights are one float4");
 		struct fragment_params
 		{
 			std::array<float, 4> tint{};
@@ -116,7 +118,8 @@ namespace hb::client
 		{
 			SDL_GPUBuffer* vertices = nullptr;
 			SDL_GPUBuffer* indices = nullptr;
-			SDL_GPUBuffer* morph = nullptr; // the model_morph_doll offsets; nullptr when the model has none
+			SDL_GPUBuffer* morph = nullptr; // the shape keys' offsets, vertex-major; nullptr when the model has none
+			std::uint32_t morph_count = 0;  // the keys per vertex in it
 			std::vector<SDL_GPUTexture*> textures; // owned: one per image
 			std::vector<gpu_submesh> submeshes;
 			std::uint32_t joint_count = 0;
@@ -167,8 +170,9 @@ namespace hb::client
 		void draw_cell(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const model_draw& draw,
 		               const gpu_mesh& mesh, std::uint32_t palette_base, const model_cell& cell, int target_x,
 		               int target_y);
-		// the mesh's vertices, indices and morph offsets bound, its morph weight set in params (0 without offsets)
-		void bind_mesh(SDL_GPURenderPass* pass, const gpu_mesh& mesh, float morph_weight, vertex_params& params) const;
+		// the mesh's vertices, indices and morph offsets bound, its key weights set in params (none without offsets)
+		void bind_mesh(SDL_GPURenderPass* pass, const gpu_mesh& mesh, const model_morph_weights& weights,
+		               vertex_params& params) const;
 		// one submesh of the bound mesh, with its depth bias and tint, under the cell's camera and lights
 		void draw_part(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const gpu_submesh& part,
 		               const color& tint, bool flat, vertex_params& params, fragment_params& shade);

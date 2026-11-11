@@ -1,10 +1,13 @@
 // 3D player models, waves 3-4: both .glb load from models.hba, and the pose sampler's bind pose, ends and loops hold;
-// the hair models sit on the body's skeleton and map each style to its piece.
+// the hair models sit on the body's skeleton and map each style to its piece; the shape keys load by name and the pose
+// correctives' driver reads a bone's turn and ramps it.
 
 #include "player_model.h"
 #include "player_model_library.h" // the material names
 
 #include "asset_archives.h"
+
+#include "angles.h"
 #include "model_math.h"
 #include "model_pose.h"
 
@@ -20,6 +23,7 @@
 #include <cstdint>
 #include <format>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -362,6 +366,235 @@ namespace hb::client
 		}
 	}
 
+	namespace
+	{
+		// Pose correctives, the driver's maths: the twist about an axis (swing-twist split) and the ramp's clamp, on
+		// hand-built rotations; then a corrective on the real skeleton read back from a hand-built pose.
+		void check_corrective_maths(const std::function<void(bool, std::string_view)>& expect)
+		{
+			constexpr auto degrees_per_radian_f = static_cast<float>(hb::client::degrees_per_radian);
+			constexpr float angle_tolerance_degrees = 0.01f;
+			constexpr float weight_tolerance = 1e-5f;
+			const math::vec3 axis{1.0f, 0.0f, 0.0f};
+			const math::vec3 across{0.0f, 0.6f, 0.8f}; // unit, perpendicular to axis
+			const auto twist_of = [](const math::quat& q, const math::vec3& about)
+			{ return math::twist_radians(q, about) * degrees_per_radian_f; };
+			bool pure = true;
+			for (const float degrees : {-150.0f, -60.0f, 0.0f, 30.0f, 90.0f, 170.0f})
+			{
+				const math::quat q = math::axis_angle(axis, degrees / degrees_per_radian_f);
+				const math::quat negated{-q.x, -q.y, -q.z, -q.w}; // the same rotation
+				pure = pure && std::abs(twist_of(q, axis) - degrees) <= angle_tolerance_degrees
+				       && std::abs(twist_of(negated, axis) - degrees) <= angle_tolerance_degrees;
+			}
+			expect(pure, "player model corrective: a turn about the axis reads back as its angle (either sign of q)");
+			constexpr float swing_degrees = 70.0f;
+			expect(std::abs(twist_of(math::axis_angle(across, swing_degrees / degrees_per_radian_f), axis))
+			           <= angle_tolerance_degrees,
+			       "player model corrective: a swing about a perpendicular axis has no twist");
+			constexpr float twist_degrees = 40.0f;
+			constexpr float mixed_swing_degrees = 50.0f;
+			const math::quat swung = math::multiply(math::axis_angle(across, mixed_swing_degrees / degrees_per_radian_f),
+			                                        math::axis_angle(axis, twist_degrees / degrees_per_radian_f));
+			expect(std::abs(twist_of(swung, axis) - twist_degrees) <= angle_tolerance_degrees,
+			       "player model corrective: swing after twist reads back the twist alone");
+
+			struct ramp_case
+			{
+				float angle;
+				float start;
+				float full;
+				float weight;
+			};
+			constexpr auto ramps = std::to_array<ramp_case>({
+				{-5.0f, 0.0f, 60.0f, 0.0f},   // before the start
+				{10.0f, 0.0f, 60.0f, 1.0f / 6.0f},
+				{30.0f, 20.0f, 40.0f, 0.5f},
+				{90.0f, 0.0f, 60.0f, 1.0f},   // past full
+				{-30.0f, 0.0f, -60.0f, 0.5f}, // a ramp the other way
+				{-90.0f, 0.0f, -60.0f, 1.0f},
+				{10.0f, 10.0f, 10.0f, 0.0f},  // no span: never weighted
+			});
+			bool ramped = true;
+			for (const ramp_case& ramp : ramps)
+			{
+				ramped = ramped && std::abs(model_pose_sampler::corrective_weight(ramp.angle, ramp.start, ramp.full)
+				                            - ramp.weight) <= weight_tolerance;
+			}
+			expect(ramped, "player model corrective: the weight ramps start..full and clamps to 0..1");
+		}
+
+		// A corrective on the real skeleton: bone LeftUpLeg (and LeftLeg, two joints under) relative to Hips, its turn
+		// set by hand; the library's own correctives (data/player_models.json) each fit the model; resolve hands each
+		// draw its pose's weights, never the doll key's.
+		void check_correctives(const asset_archives& archives, const std::function<void(bool, std::string_view)>& expect)
+		{
+			constexpr std::string_view hips = "mixamorig:Hips";
+			constexpr std::string_view up_leg = "mixamorig:LeftUpLeg";
+			constexpr std::string_view leg = "mixamorig:LeftLeg";
+			constexpr auto degrees_per_radian_f = static_cast<float>(hb::client::degrees_per_radian);
+			constexpr float flex_degrees = 45.0f;
+			constexpr float full_degrees = 90.0f;
+			constexpr float tolerance = 1e-3f;
+			player_model_library library;
+			const bool loaded = library.load(archives);
+			library.stand_in_meshes();
+			for (std::size_t sex_index = 0; sex_index < sexes.size(); ++sex_index)
+			{
+				const std::string_view sex = sexes[sex_index];
+				const auto which = static_cast<model_sex>(sex_index);
+				const player_model* const model = library.model(which);
+				expect(loaded && model != nullptr, std::format("player model {}: loads for the correctives", sex));
+				if (model == nullptr)
+				{
+					continue;
+				}
+				const std::span<const std::string> keys = model->morph_targets();
+				std::string names;
+				for (const std::string& key : keys)
+				{
+					names += (names.empty() ? "" : ", ") + key;
+				}
+				const bool unique = std::ranges::all_of(keys, [&keys](const std::string& key)
+				                                        { return !key.empty() && std::ranges::count(keys, key) == 1; });
+				expect(!keys.empty() && keys.size() <= max_model_morphs && unique && model->morph_slot(model_morph_doll) >= 0,
+				       std::format("player model {}: {} shape keys, {} among them, at most {} ({})", sex, keys.size(),
+				                   model_morph_doll, max_model_morphs, names));
+				expect(model->morph_offsets().size() == model->vertices().size() * keys.size(),
+				       std::format("player model {}: one offset per vertex per key (got {} for {} x {})", sex,
+				                   model->morph_offsets().size(), model->vertices().size(), keys.size()));
+
+				// the hand-built pose: LeftUpLeg turned flex_degrees about the hips' x on top of its bind rotation
+				const std::span<const player_model::joint> joints = model->joints();
+				const auto index_of = [&joints](std::string_view name)
+				{
+					const auto found = std::ranges::find(joints, name, &player_model::joint::name);
+					return found == joints.end() ? -1 : static_cast<std::int32_t>(found - joints.begin());
+				};
+				const std::int32_t hips_at = index_of(hips);
+				const std::int32_t up_leg_at = index_of(up_leg);
+				const std::int32_t leg_at = index_of(leg);
+				const bool rig = hips_at >= 0 && up_leg_at >= 0 && leg_at >= 0
+				                 && joints[static_cast<std::size_t>(up_leg_at)].parent == hips_at
+				                 && joints[static_cast<std::size_t>(leg_at)].parent == up_leg_at;
+				expect(rig, std::format("player model {}: {} -> {} -> {} is a chain", sex, hips, up_leg, leg));
+				if (!rig)
+				{
+					continue;
+				}
+				const auto up_leg_index = static_cast<std::uint16_t>(up_leg_at);
+				const auto leg_index = static_cast<std::uint16_t>(leg_at);
+				const math::vec3 axis{1.0f, 0.0f, 0.0f};
+				model_corrective direct{};
+				direct.chain = {up_leg_index};
+				direct.rest_inverse = math::inverse(math::normalize(joints[up_leg_index].rest.rotation));
+				direct.axis = axis;
+				direct.angle_full_degrees = full_degrees;
+				model_corrective two_down = direct;
+				two_down.slot = 1;
+				two_down.chain = {up_leg_index, leg_index};
+				two_down.rest_inverse = math::inverse(math::normalize(
+					math::multiply(joints[up_leg_index].rest.rotation, joints[leg_index].rest.rotation)));
+				model_pose pose;
+				model_pose_sampler::rest_pose(*model, pose);
+				const std::array<model_corrective, 2> both{direct, two_down};
+				model_morph_weights rested{};
+				model_pose_sampler::corrective_weights(both, pose, rested);
+				math::joint_transform& turned = pose.local[up_leg_index];
+				turned.rotation = math::multiply(math::axis_angle(axis, flex_degrees / degrees_per_radian_f), turned.rotation);
+				model_morph_weights flexed{};
+				model_pose_sampler::corrective_weights(both, pose, flexed);
+				const float angle = model_pose_sampler::corrective_angle_degrees(direct, pose);
+				constexpr float half = 0.5f;
+				expect(rested[0] == 0.0f && rested[1] == 0.0f && std::abs(angle - flex_degrees) <= tolerance
+				           && std::abs(flexed[0] - half) <= tolerance && std::abs(flexed[1] - half) <= tolerance
+				           && flexed[2] == 0.0f && flexed[3] == 0.0f,
+				       std::format("player model {}: {} turned {} deg about the hips' x reads {} deg, weight {} / {} "
+				                   "(two joints down {})",
+				                   sex, up_leg, flex_degrees, angle, half, flexed[0], flexed[1]));
+
+				// the asset side's measure of the same driver (2026-11-10): the thigh's flex about the hips' -x (positive =
+				// leg forward) sweeps about -13..77 degrees over the run, so a key authored from those numbers reads alike
+				constexpr std::string_view run_clip = "running";
+				constexpr float run_low_degrees = -13.0f;
+				constexpr float run_high_degrees = 77.0f;
+				constexpr float run_tolerance_degrees = 3.0f;
+				constexpr std::size_t run_samples = 120;
+				const player_model::clip* const running = model->find_clip(run_clip);
+				// over both thighs (the range is the pair's)
+				constexpr std::string_view right_up_leg = "mixamorig:RightUpLeg";
+				const std::int32_t right_at = index_of(right_up_leg);
+				std::vector<model_corrective> thighs{direct};
+				if (right_at >= 0)
+				{
+					model_corrective right = direct;
+					right.chain = {static_cast<std::uint16_t>(right_at)};
+					right.rest_inverse = math::inverse(math::normalize(joints[static_cast<std::size_t>(right_at)].rest.rotation));
+					thighs.push_back(right);
+				}
+				float run_low = std::numeric_limits<float>::infinity();
+				float run_high = -std::numeric_limits<float>::infinity();
+				for (std::size_t sample = 0; running != nullptr && sample < run_samples; ++sample)
+				{
+					const float time = running->duration_seconds * static_cast<float>(sample) / static_cast<float>(run_samples);
+					model_pose_sampler::sample(*model, *running, time, true, pose);
+					for (model_corrective& thigh : thighs)
+					{
+						thigh.axis = {-1.0f, 0.0f, 0.0f};
+						const float sampled = model_pose_sampler::corrective_angle_degrees(thigh, pose);
+						run_low = std::min(run_low, sampled);
+						run_high = std::max(run_high, sampled);
+					}
+				}
+				expect(running != nullptr && right_at >= 0 && std::abs(run_low - run_low_degrees) <= run_tolerance_degrees
+				           && std::abs(run_high - run_high_degrees) <= run_tolerance_degrees,
+				       std::format("player model {}: the thighs flex {}..{} deg over {} (the asset measure {}..{})", sex,
+				                   run_low, run_high, run_clip, run_low_degrees, run_high_degrees));
+
+				// the authored rows: each one resolves (a named key, a bone under its parent), into a pose key's lane
+				const std::size_t authored = library.config(which).correctives.size();
+				const std::span<const model_corrective> resolved = library.correctives(which);
+				const std::int32_t doll_slot = model->morph_slot(model_morph_doll);
+				const bool lanes = std::ranges::all_of(resolved, [&keys, doll_slot](const model_corrective& c)
+				                                       { return c.slot < keys.size()
+				                                                && static_cast<std::int32_t>(c.slot) != doll_slot
+				                                                && !c.chain.empty(); });
+				expect(resolved.size() == authored && lanes,
+				       std::format("player model {}: {} of {} authored correctives fit the model, each on a pose key",
+				                   sex, resolved.size(), authored));
+
+				// resolve: each draw carries its pose's weights (pose_morphs of the same sample), the doll key at 0
+				std::vector<model_instance> instances;
+				std::vector<model_pose> expected_poses;
+				for (const player_model::clip& clip : model->clips())
+				{
+					constexpr float probe_share = 0.37f;
+					model_instance instance{};
+					instance.sex = which;
+					instance.pose = model_clip_sample{clip.name, clip.duration_seconds * probe_share, true};
+					instances.push_back(instance);
+					model_pose& expected = expected_poses.emplace_back();
+					model_pose_sampler::sample(*model, clip, instance.pose.time_seconds, true, expected);
+				}
+				std::vector<model_draw> draws;
+				std::vector<std::size_t> sources;
+				library.resolve(instances, draws, sources);
+				bool carried = draws.size() == instances.size();
+				std::size_t weighted = 0;
+				for (std::size_t index = 0; carried && index < draws.size(); ++index)
+				{
+					const model_morph_weights want = library.pose_morphs(which, expected_poses[sources[index]]);
+					carried = draws[index].morph_weights == want
+					          && (doll_slot < 0 || draws[index].morph_weights[static_cast<std::size_t>(doll_slot)] == 0.0f);
+					weighted += std::ranges::any_of(want, [](float w) { return w != 0.0f; }) ? 1 : 0;
+				}
+				expect(carried, std::format("player model {}: every resolved draw carries its pose's corrective weights "
+				                            "({} of {} clips weight a key), never the doll key",
+				                            sex, weighted, instances.size()));
+			}
+		}
+	}
+
 	bool player_model_self_test(const asset_archives& archives)
 	{
 		static bool s_ran = false; // once per process, however many screens are built
@@ -383,6 +616,8 @@ namespace hb::client
 		check_sampling_rules(expect);
 		check_palette_sharing(archives, expect);
 		check_hair(archives, expect);
+		check_corrective_maths(expect);
+		check_correctives(archives, expect);
 
 		const std::vector<std::uint8_t> config_bytes = archives.read_data(player_models_entry);
 		const nlohmann::json config = nlohmann::json::parse(config_bytes.begin(), config_bytes.end(), nullptr, false);
@@ -427,16 +662,12 @@ namespace hb::client
 			expect(body_triangles == expected_body_triangle_count,
 			       std::format("player model {}: the body has {} triangles (got {})", sex, expected_body_triangle_count,
 			                   body_triangles));
-			// the character sheet doll: its block names a clip the model has and a framing, and the shape key made for
-			// that pose moves some vertex, one offset per vertex
+			// the character sheet doll: its block names a clip the model has and a framing (its shape key: check_correctives)
 			const nlohmann::json doll = side.value("doll", nlohmann::json::object());
 			const std::string doll_clip = doll.value("clip", std::string());
 			expect(!doll_clip.empty() && model->find_clip(doll_clip) != nullptr
 			           && doll.value("bottom", 0.0) > doll.value("top", 0.0),
 			       std::format("player model {}: the doll block names clip '{}' and a framing", sex, doll_clip));
-			expect(model->morph_offsets().size() == model->vertices().size(),
-			       std::format("player model {}: {} has one offset per vertex (got {} of {})", sex, model_morph_doll,
-			                   model->morph_offsets().size(), model->vertices().size()));
 			expect(model->clips().size() == expected_clips.size(),
 			       std::format("player model {}: {} clips (got {})", sex, expected_clips.size(), model->clips().size()));
 			const bool first_sex = first_durations.empty();

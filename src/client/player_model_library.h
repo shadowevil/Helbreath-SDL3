@@ -96,6 +96,18 @@ namespace hb::client
 		float blend_seconds = 0.0f;
 	};
 
+	// One row of a sex's "correctives" as authored: shape key `target` weighted by bone's turn about axis (in parent's
+	// frame) from angle_start_deg (0) to angle_full_deg (1). Resolved against the model at load (model_corrective).
+	struct model_corrective_config
+	{
+		std::string target;
+		std::string bone;
+		std::string parent;
+		model_math::vec3 axis{};
+		float angle_start_degrees = 0.0f;
+		float angle_full_degrees = 0.0f;
+	};
+
 	// how fast a body turns to a new facing when the config names no rate (two eighths of a turn in 1/8 s)
 	inline constexpr float default_turn_degrees_per_second = 720.0f;
 
@@ -122,6 +134,8 @@ namespace hb::client
 		std::vector<std::pair<std::string, float>> loop_strides;
 		// "transitions": [{from, to, blend_ms}], action names or "*"
 		std::vector<model_transition> transitions;
+		// "correctives": [{target, bone, parent, axis, angle_start_deg, angle_full_deg}], a malformed row skipped
+		std::vector<model_corrective_config> correctives;
 	};
 
 	// Both player models, their data/player_models.json settings and their uploaded meshes, and the step that turns
@@ -161,6 +175,13 @@ namespace hb::client
 		// The hair model of a sex, or nullptr (absent, or refused: its skeleton is not the body's).
 		[[nodiscard]] const player_model* hair_model(model_sex sex) const;
 		[[nodiscard]] const model_sex_config& config(model_sex sex) const;
+		// A sex's correctives that resolved against its model (a shape key it carries, a bone under the parent).
+		[[nodiscard]] std::span<const model_corrective> correctives(model_sex sex) const
+		{
+			return m_sexes[static_cast<std::size_t>(sex)].correctives;
+		}
+		// The shape key weights a pose of a sex's model drives (its correctives; every other lane 0).
+		[[nodiscard]] model_morph_weights pose_morphs(model_sex sex, const model_pose& pose) const;
 
 		// The clip an action plays for a sex ("" = none: the sprite draws instead).
 		[[nodiscard]] std::string_view clip_for(model_sex sex, hb::shared::game::entity_action action) const;
@@ -222,7 +243,11 @@ namespace hb::client
 			std::unique_ptr<player_model> hair;
 			model_mesh_id hair_mesh = no_model_mesh;
 			std::vector<std::int32_t> hair_piece_of_style; // by style: its submesh in hair, or no_hair_piece
+			std::vector<model_corrective> correctives;     // config.correctives resolved against model
 		};
+		// config.correctives into slot.correctives: each row naming a key, a bone and an ancestor of it the model has
+		// (any other row logged and dropped)
+		static void resolve_correctives(sex_slot& slot, std::string_view sex_name);
 		// The hair model is posed by the body's palette, so it must hold the body's joints in the body's order with
 		// the same inverse binds (float noise aside); false (logged) otherwise.
 		[[nodiscard]] static bool same_skeleton(const player_model& body, const player_model& hair,
@@ -253,6 +278,9 @@ namespace hb::client
 			std::size_t palette_at = 0; // in m_palettes
 			std::size_t joints = 0;
 			std::optional<model_math::mat4> head; // the head joint's model-space matrix; none without a head joint
+			// the correctives' weights for this pose: they follow from the pose, so every draw sharing the palette
+			// shares them (and the renderer's pose key, which decides cell reuse, already holds what they follow from)
+			model_morph_weights morphs{};
 		};
 		// Whether an instance poses exactly as an earlier sample did (the crossfade source compared only while used).
 		[[nodiscard]] static bool same_pose(const posed_sample& posed, const model_instance& instance);

@@ -103,6 +103,30 @@ namespace hb::client::model_math
 		return {axis.x * sine, axis.y * sine, axis.z * sine, std::cos(half)};
 	}
 
+	// The Hamilton product: b applied first, then a.
+	[[nodiscard]] inline quat multiply(const quat& a, const quat& b)
+	{
+		return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+		        a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+	}
+
+	// A unit rotation's inverse.
+	[[nodiscard]] inline quat inverse(const quat& q)
+	{
+		return {-q.x, -q.y, -q.z, q.w};
+	}
+
+	// The twist of a unit rotation about the unit axis (its swing-twist split), signed by the right-hand rule, in
+	// radians within (-pi, pi]: the share of the turn about that axis, whatever it swings about any other. A pure swing
+	// (and a half turn about a perpendicular axis) is 0.
+	[[nodiscard]] inline float twist_radians(const quat& rotation, const vec3& axis)
+	{
+		// q and -q are one rotation: take the w >= 0 one, so the half angle lies in [-pi/2, pi/2]
+		const float sign = rotation.w < 0.0f ? -1.0f : 1.0f;
+		const float along = (rotation.x * axis.x + rotation.y * axis.y + rotation.z * axis.z) * sign;
+		return 2.0f * std::atan2(along, rotation.w * sign);
+	}
+
 	[[nodiscard]] inline mat4 multiply(const mat4& a, const mat4& b)
 	{
 		// raw floats, the sum written out: checked indexing was the cost in Debug (same terms, same order)

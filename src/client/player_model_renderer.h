@@ -113,6 +113,7 @@ namespace hb::client
 			std::size_t poses = 0;
 			std::size_t modelled = 0;
 			std::size_t sprite_fallbacks = 0;
+			std::size_t morphed = 0; // poses with a shape key weighted (a pose corrective at work)
 			std::size_t cells = 0;
 			double prepare_ms = 0.0;
 			double atlas_render_ms = 0.0;

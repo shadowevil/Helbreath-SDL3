@@ -112,10 +112,26 @@ namespace hb::client
 			return m_indices;
 		}
 
-		// The model_morph_doll target's rest-space offset per vertex (vertices() order), or empty: no piece has it.
+		// The shape keys that move some vertex, in key order (a draw's model_morph_weights lanes): every skinned mesh's
+		// targets by name, first seen first, at most max_model_morphs.
+		[[nodiscard]] std::span<const std::string> morph_targets() const
+		{
+			return m_morph_targets;
+		}
+
+		// A shape key's place in morph_targets(), or -1 when the model has none of that name.
+		[[nodiscard]] std::int32_t morph_slot(std::string_view name) const;
+
+		// Each key's rest-space offset per vertex, vertex-major (model_gpu_mesh::morph_offsets), or empty: no keys.
 		[[nodiscard]] std::span<const model_morph_offset> morph_offsets() const
 		{
 			return m_morph_offsets;
+		}
+
+		// vertex v's offset for key `slot` (a morph_targets() index)
+		[[nodiscard]] const model_morph_offset& morph_offset(std::size_t vertex, std::size_t slot) const
+		{
+			return m_morph_offsets[vertex * m_morph_targets.size() + slot];
 		}
 
 		[[nodiscard]] std::span<const submesh> submeshes() const
@@ -172,12 +188,19 @@ namespace hb::client
 		                                 std::string_view label);
 		[[nodiscard]] bool build_evaluation_order(std::string_view label);
 		[[nodiscard]] bool read_mesh(const cgltf_data& data, std::string_view label);
-		// The primitive's model_morph_doll offsets appended to m_morph_offsets (zero when it has no such target).
-		[[nodiscard]] bool read_morph(const cgltf_primitive& primitive, std::int32_t morph_target, std::size_t count,
-		                              std::string_view node, std::string_view label);
-		// `morph_target`: the primitive's index of the model_morph_doll target, -1 when its mesh has none
+		// Per model key (m_morph_targets order): the primitive's target index for it, -1 when its mesh has none.
+		using morph_targets_of_mesh = std::vector<std::int32_t>;
+		// m_morph_targets: every skinned mesh's target names, first seen first (capped later, by drop_still_morphs)
+		void read_morph_names(const cgltf_data& data);
+		// The primitive's offsets for every model key appended to m_morph_offsets (zero for a key it lacks).
+		[[nodiscard]] bool read_morph(const cgltf_primitive& primitive, const morph_targets_of_mesh& targets,
+		                              std::size_t count, std::string_view node, std::string_view label);
+		// m_morph_targets and m_morph_offsets without the keys that move nothing (both empty when none moves), then
+		// the first max_model_morphs of those left (any past them logged and dropped)
+		void drop_still_morphs(std::string_view label);
 		[[nodiscard]] bool read_primitive(const cgltf_data& data, const cgltf_primitive& primitive,
-		                                  std::string_view node, std::int32_t morph_target, std::string_view label);
+		                                  std::string_view node, const morph_targets_of_mesh& targets,
+		                                  std::string_view label);
 		// The primitive's base-colour image (decoded on its first use), or -1 when it has none; false on a fault.
 		[[nodiscard]] bool read_image(const cgltf_data& data, const cgltf_primitive& primitive, std::int32_t& out,
 		                              std::string_view label);
@@ -189,6 +212,7 @@ namespace hb::client
 
 		std::vector<vertex> m_vertices;
 		std::vector<std::uint32_t> m_indices;
+		std::vector<std::string> m_morph_targets;
 		std::vector<model_morph_offset> m_morph_offsets;
 		std::vector<submesh> m_submeshes;
 		std::vector<model_gpu_submesh> m_gpu_submeshes;

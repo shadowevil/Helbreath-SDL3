@@ -189,6 +189,7 @@ namespace hb::client
 	{
 		m_vertices.clear();
 		m_indices.clear();
+		m_morph_targets.clear();
 		m_morph_offsets.clear();
 		m_submeshes.clear();
 		m_gpu_submeshes.clear();
@@ -336,6 +337,7 @@ namespace hb::client
 	{
 		// every mesh node bound to the skin, in file order: the body, then what it wears (underwear, later gear)
 		m_image_of_document.assign(data.images_count, -1);
+		read_morph_names(data);
 		for (std::size_t index = 0; index < data.nodes_count; ++index)
 		{
 			const cgltf_node& node = data.nodes[index];
@@ -343,31 +345,27 @@ namespace hb::client
 			{
 				continue;
 			}
-			// the doll's corrective shape key, by name (extras.targetNames): the mesh's targets are shared by its primitives
-			std::int32_t morph_target = -1;
+			// the shape keys by name (extras.targetNames): a mesh's targets are shared by its primitives
+			morph_targets_of_mesh targets(m_morph_targets.size(), -1);
 			for (std::size_t target = 0; target < node.mesh->target_names_count; ++target)
 			{
-				if (node.mesh->target_names[target] != nullptr &&
-				    std::string_view(node.mesh->target_names[target]) == model_morph_doll)
+				const std::int32_t slot =
+					node.mesh->target_names[target] != nullptr ? morph_slot(node.mesh->target_names[target]) : -1;
+				if (slot >= 0)
 				{
-					morph_target = static_cast<std::int32_t>(target);
+					targets[static_cast<std::size_t>(slot)] = static_cast<std::int32_t>(target);
 				}
 			}
 			for (std::size_t primitive = 0; primitive < node.mesh->primitives_count; ++primitive)
 			{
-				if (!read_primitive(data, node.mesh->primitives[primitive], node_name(&node), morph_target, label))
+				if (!read_primitive(data, node.mesh->primitives[primitive], node_name(&node), targets, label))
 				{
 					return false;
 				}
 				m_submeshes.back().mesh = node.mesh->name != nullptr ? std::string(node.mesh->name) : std::string();
 			}
 		}
-		const auto moved = [](const model_morph_offset& offset)
-		{ return offset[0] != 0.0f || offset[1] != 0.0f || offset[2] != 0.0f; };
-		if (std::ranges::none_of(m_morph_offsets, moved))
-		{
-			m_morph_offsets.clear(); // no piece carries the target: nothing to upload or bind
-		}
+		drop_still_morphs(label);
 		if (m_indices.empty())
 		{
 			log::error("player model {}: no mesh uses the skin", label);
@@ -434,7 +432,7 @@ namespace hb::client
 	}
 
 	bool player_model::read_primitive(const cgltf_data& data, const cgltf_primitive& primitive, std::string_view node,
-	                                  std::int32_t morph_target, std::string_view label)
+	                                  const morph_targets_of_mesh& targets, std::string_view label)
 	{
 		const cgltf_accessor* positions = cgltf_find_accessor(&primitive, cgltf_attribute_type_position, 0);
 		const cgltf_accessor* normals = cgltf_find_accessor(&primitive, cgltf_attribute_type_normal, 0);
@@ -490,7 +488,7 @@ namespace hb::client
 				out.joints[slot] = static_cast<std::uint8_t>(ids[slot]);
 			}
 		}
-		if (!read_morph(primitive, morph_target, count, node, label))
+		if (!read_morph(primitive, targets, count, node, label))
 		{
 			return false;
 		}
@@ -525,51 +523,128 @@ namespace hb::client
 		return true;
 	}
 
-	bool player_model::read_morph(const cgltf_primitive& primitive, std::int32_t morph_target, std::size_t count,
-	                              std::string_view node, std::string_view label)
+	void player_model::read_morph_names(const cgltf_data& data)
 	{
-		// zero offsets first, so a piece without the target leaves its vertices where they are
-		const std::size_t base = m_morph_offsets.size();
-		m_morph_offsets.resize(base + count, model_morph_offset{});
-		if (morph_target < 0 || static_cast<std::size_t>(morph_target) >= primitive.targets_count)
+		for (std::size_t index = 0; index < data.nodes_count; ++index)
 		{
-			return true;
-		}
-		const cgltf_morph_target& target = primitive.targets[static_cast<std::size_t>(morph_target)];
-		const cgltf_accessor* offsets = nullptr;
-		for (std::size_t index = 0; index < target.attributes_count; ++index)
-		{
-			if (target.attributes[index].type == cgltf_attribute_type_position)
+			const cgltf_node& node = data.nodes[index];
+			if (node.mesh == nullptr || node.skin != &data.skins[0])
 			{
-				offsets = target.attributes[index].data;
+				continue;
+			}
+			for (std::size_t target = 0; target < node.mesh->target_names_count; ++target)
+			{
+				const char* const name = node.mesh->target_names[target];
+				if (name != nullptr && morph_slot(name) < 0)
+				{
+					m_morph_targets.emplace_back(name);
+				}
 			}
 		}
-		if (offsets == nullptr)
+	}
+
+	std::int32_t player_model::morph_slot(std::string_view name) const
+	{
+		const auto found = std::ranges::find(m_morph_targets, name);
+		return found == m_morph_targets.end() ? -1 : static_cast<std::int32_t>(found - m_morph_targets.begin());
+	}
+
+	bool player_model::read_morph(const cgltf_primitive& primitive, const morph_targets_of_mesh& targets,
+	                              std::size_t count, std::string_view node, std::string_view label)
+	{
+		// zero offsets first, so a piece without a key leaves its vertices where they are
+		const std::size_t keys = m_morph_targets.size();
+		const std::size_t base = m_morph_offsets.size();
+		m_morph_offsets.resize(base + count * keys, model_morph_offset{});
+		for (std::size_t slot = 0; slot < keys; ++slot)
 		{
-			return true; // the target moves no position here (normals only): nothing to add
-		}
-		if (offsets->count != count)
-		{
-			log::error("player model {}: {}'s {} offsets differ in count from its vertices", label, node,
-			           model_morph_doll);
-			return false;
-		}
-		constexpr std::size_t position_axes = 3;
-		for (std::size_t index = 0; index < count; ++index)
-		{
-			if (!cgltf_accessor_read_float(offsets, index, m_morph_offsets[base + index].data(), position_axes))
+			const std::int32_t target_index = targets[slot];
+			if (target_index < 0 || static_cast<std::size_t>(target_index) >= primitive.targets_count)
 			{
-				log::error("player model {}: {} offset {} of {} is unreadable", label, model_morph_doll, index, node);
+				continue;
+			}
+			const cgltf_morph_target& target = primitive.targets[static_cast<std::size_t>(target_index)];
+			const cgltf_accessor* offsets = nullptr;
+			for (std::size_t index = 0; index < target.attributes_count; ++index)
+			{
+				if (target.attributes[index].type == cgltf_attribute_type_position)
+				{
+					offsets = target.attributes[index].data;
+				}
+			}
+			if (offsets == nullptr)
+			{
+				continue; // the key moves no position here (normals only): nothing to add
+			}
+			const std::string& name = m_morph_targets[slot];
+			if (offsets->count != count)
+			{
+				log::error("player model {}: {}'s {} offsets differ in count from its vertices", label, node, name);
 				return false;
+			}
+			constexpr std::size_t position_axes = 3;
+			for (std::size_t index = 0; index < count; ++index)
+			{
+				float* const out = m_morph_offsets[base + index * keys + slot].data();
+				if (!cgltf_accessor_read_float(offsets, index, out, position_axes))
+				{
+					log::error("player model {}: {} offset {} of {} is unreadable", label, name, index, node);
+					return false;
+				}
 			}
 		}
 		return true;
+	}
+
+	void player_model::drop_still_morphs(std::string_view label)
+	{
+		const std::size_t keys = m_morph_targets.size();
+		const std::size_t vertex_count = keys == 0 ? 0 : m_morph_offsets.size() / keys;
+		const auto moved = [](const model_morph_offset& offset)
+		{ return offset[0] != 0.0f || offset[1] != 0.0f || offset[2] != 0.0f; };
+		std::vector<std::size_t> kept;
+		for (std::size_t slot = 0; slot < keys; ++slot)
+		{
+			for (std::size_t vertex = 0; vertex < vertex_count; ++vertex)
+			{
+				if (moved(m_morph_offsets[vertex * keys + slot]))
+				{
+					kept.push_back(slot);
+					break;
+				}
+			}
+		}
+		// the cap counts only keys that move something, so a still one never pushes a real one out
+		for (std::size_t lane = max_model_morphs; lane < kept.size(); ++lane)
+		{
+			log::warning("player model {}: shape key {} is past the {} a model carries (dropped)", label,
+			             m_morph_targets[kept[lane]], max_model_morphs);
+		}
+		kept.resize(std::min(kept.size(), max_model_morphs));
+		if (kept.size() == keys)
+		{
+			return;
+		}
+		// a key no piece moves costs a read per vertex for nothing: repack without it
+		std::vector<std::string> names;
+		std::vector<model_morph_offset> offsets(vertex_count * kept.size());
+		for (std::size_t lane = 0; lane < kept.size(); ++lane)
+		{
+			names.push_back(std::move(m_morph_targets[kept[lane]]));
+			for (std::size_t vertex = 0; vertex < vertex_count; ++vertex)
+			{
+				offsets[vertex * kept.size() + lane] = m_morph_offsets[vertex * keys + kept[lane]];
+			}
+		}
+		m_morph_targets = std::move(names);
+		m_morph_offsets = std::move(offsets);
 	}
 
 	model_gpu_mesh player_model::gpu_mesh() const
 	{
 		model_gpu_mesh mesh{};
 		mesh.morph_offsets = m_morph_offsets;
+		mesh.morph_count = static_cast<std::uint32_t>(m_morph_targets.size());
 		mesh.vertices = m_vertices;
 		mesh.indices = m_indices;
 		mesh.submeshes = m_gpu_submeshes;

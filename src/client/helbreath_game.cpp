@@ -1098,7 +1098,7 @@ namespace hb::client
 		reply["available"] = available;
 		const player_model_renderer::frame_stats& stats = m_model_entities->last_stats();
 		reply["last_frame"] = {{"bodies", stats.bodies}, {"poses", stats.poses}, {"modelled", stats.modelled},
-		                       {"sprite_fallbacks", stats.sprite_fallbacks}};
+		                       {"sprite_fallbacks", stats.sprite_fallbacks}, {"morphed_poses", stats.morphed}};
 		// the atlas pages and the output-space composite: cells at cell_side texels, texels_per_pixel per world px
 		const renderer::model_output_stats output = target.last_model_output_stats();
 		reply["atlas"] = {{"pages", output.pages}, {"cells_per_page", output.cells_per_page},
@@ -1150,6 +1150,7 @@ namespace hb::client
 		reply["feet"] = {probe.feet_x, probe.feet_y};
 		reply["time_seconds"] = probe.time_seconds;
 		reply["morph_weight"] = probe.morph_weight;
+		reply["morph_weights"] = probe.morph_weights;
 		reply["right_grip"] = grip(probe.right);
 		reply["left_grip"] = grip(probe.left);
 		reply_json = reply.dump();

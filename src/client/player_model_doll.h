@@ -62,7 +62,8 @@ namespace hb::client
 			float feet_x = 0.0f;           // the model origin in doll art px
 			float feet_y = 0.0f;
 			float time_seconds = 0.0f;
-			float morph_weight = 0.0f;
+			float morph_weight = 0.0f;       // model_morph_doll's weight (0: the model has no such key)
+			model_morph_weights morph_weights{}; // every key's, in the model's key order
 			grip_probe right{};
 			grip_probe left{};
 		};
@@ -162,7 +163,12 @@ namespace hb::client
 
 		void read_configs(const asset_archives& archives);
 		// the base pose, the layer joints and the framing, once per sex; false: no doll for this sex
-		[[nodiscard]] bool prepare(sex_doll& doll, const player_model& model);
+		[[nodiscard]] bool prepare(sex_doll& doll, const player_model& model, const player_model_library& library,
+		                           model_sex sex);
+		// The doll's shape key weights for a pose: the pose correctives, and model_morph_doll whole.
+		[[nodiscard]] static model_morph_weights doll_morphs(const player_model& model,
+		                                                     const player_model_library& library, model_sex sex,
+		                                                     const model_pose& pose);
 		// the base pose with the breath and sway at `seconds` into m_pose
 		void layered_pose(const sex_doll& doll, float seconds);
 		[[nodiscard]] float clock_seconds();

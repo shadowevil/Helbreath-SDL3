@@ -246,7 +246,9 @@ namespace hb::client
 		std::array<color, max_model_submeshes> tints{}; // per submesh, multiplied over its texture
 		std::uint32_t visible_submeshes = all_model_submeshes; // bit i draws submesh i (gear hides what it covers)
 		bool flat = false; // plain white: the footprint a silhouette or the depth stamp tints
-		float morph_weight = 0.0f; // the model_morph_doll offsets' weight (0 everywhere but the character sheet doll)
+		// the mesh's shape key weights, in its key order (player_model::morph_targets): the pose correctives the pose
+		// drives, and model_morph_doll at 1 on the character sheet doll only; all 0 reads no offset
+		model_morph_weights morph_weights{};
 		std::array<model_light, max_model_lights> lights{}; // wave 7b: the nearby lights shading it (unused: no share)
 		// a second mesh on the same skeleton, posed by this palette (the 3D hair): one of its submeshes, drawn after
 		// the body's in the same cell; no_model_mesh = none

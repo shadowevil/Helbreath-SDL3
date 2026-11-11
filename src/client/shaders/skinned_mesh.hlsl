@@ -11,17 +11,22 @@
 // (-D VERTEX_STAGE / -D FRAGMENT_STAGE), so neither blob declares the other stage's resources.
 
 #ifdef VERTEX_STAGE
+#define MAX_MODEL_MORPHS 4 // model_gpu.h max_model_morphs (keep in step)
 StructuredBuffer<float4> palette : register(t0, space0);
-// the doll's corrective shape key: one rest-space offset per vertex (xyz), read only while view_x.w weights it
+// the mesh's shape keys, vertex-major: vertex v's rest-space offset (xyz) for key k at [v * key count + k]; read only
+// while view_x.w is set
 StructuredBuffer<float4> morph : register(t1, space0);
 
 cbuffer model_vertex_params : register(b0, space1)
 {
-	float4 view_x;  // the camera rotation's rows (model metres -> view metres); view_x.w: the morph weight (0: none)
+	// the camera rotation's rows (model metres -> view metres); view_x.w: the mesh's key count, 0 when no key is
+	// weighted (the buffer is not read)
+	float4 view_x;
 	float4 view_y;
 	float4 view_z;
 	float4 project; // px per metre, foot anchor x, foot anchor y (cell px), palette_base (joints)
 	float4 cell;    // 1 / cell width, 1 / cell height, 1 / the depth range (metres), the piece's depth bias (metres)
+	float4 morph_weights; // per key, in the mesh's key order (the doll's key, the pose correctives)
 };
 #endif
 
@@ -85,12 +90,21 @@ float3 apply_joint(uint joint, float3 v, float w)
 
 vertex_output vs_main(vertex_input input, uint vertex_id : SV_VertexID)
 {
-	// the shape key moves the rest position before skinning (normals stay); a uniform branch, so a draw that does
-	// not weight it never reads the buffer
+	// the weighted shape keys move the rest position before skinning (normals stay); uniform branches, so a draw
+	// weighting none never reads the buffer and a key at 0 is skipped
 	float3 position = input.position;
 	if (view_x.w != 0.0)
 	{
-		position += morph[vertex_id].xyz * view_x.w;
+		const uint keys = uint(view_x.w);
+		const uint first = vertex_id * keys;
+		[unroll]
+		for (uint key = 0; key < MAX_MODEL_MORPHS; ++key)
+		{
+			if (key < keys && morph_weights[key] != 0.0)
+			{
+				position += morph[first + key].xyz * morph_weights[key];
+			}
+		}
 	}
 	float3 skinned = float3(0.0, 0.0, 0.0);
 	float3 normal = float3(0.0, 0.0, 0.0);

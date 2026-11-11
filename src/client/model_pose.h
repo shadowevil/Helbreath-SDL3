@@ -1,8 +1,12 @@
 #pragma once
 
+#include "model_gpu.h"
 #include "model_math.h"
 #include "player_model.h"
 
+#include <cstddef>
+#include <cstdint>
+#include <span>
 #include <vector>
 
 namespace hb::client
@@ -12,6 +16,19 @@ namespace hb::client
 	struct model_pose
 	{
 		std::vector<model_math::joint_transform> local;
+	};
+
+	// One pose corrective, resolved against a model (data/player_models.json "correctives"): a shape key weighted by
+	// how far a bone turns, relative to its bind pose, about an axis in its parent's frame (the twist about that axis,
+	// so a swing about any other leaves it be), ramped from angle_start to angle_full.
+	struct model_corrective
+	{
+		std::size_t slot = 0;              // the shape key's lane (player_model::morph_targets)
+		std::vector<std::uint16_t> chain;  // the joints under the parent down to the bone, top first
+		model_math::quat rest_inverse{};   // the chain's bind rotation, inverted
+		model_math::vec3 axis{1.0f, 0.0f, 0.0f}; // unit, in the parent's frame
+		float angle_start_degrees = 0.0f;  // weight 0 here and before
+		float angle_full_degrees = 0.0f;   // weight 1 here and past (never equal to the start)
 	};
 
 	// Turns poses into the skinning palette. Holds its scratch so a per-frame call does not allocate once warm;
@@ -38,6 +55,15 @@ namespace hb::client
 		// by (column-major 4x4, one per joint).
 		void compute_palette(const player_model& model, const model_pose& pose,
 		                     std::vector<model_math::mat4>& palette);
+
+		// The bone's turn about the corrective's axis in this pose, degrees in (-180, 180], relative to its bind pose.
+		[[nodiscard]] static float corrective_angle_degrees(const model_corrective& corrective, const model_pose& pose);
+		// The weight for an angle: (angle - start) / (full - start), clamped to 0..1 (full below start ramps down).
+		[[nodiscard]] static float corrective_weight(float angle_degrees, float start_degrees, float full_degrees);
+		// Every corrective's weight for the pose into its lane: out is zeroed first, and a lane two correctives drive
+		// takes the larger.
+		static void corrective_weights(std::span<const model_corrective> correctives, const model_pose& pose,
+		                               model_morph_weights& out);
 
 		[[nodiscard]] const std::vector<model_math::mat4>& globals() const
 		{

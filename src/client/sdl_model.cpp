@@ -25,7 +25,7 @@ namespace hb::client
 		constexpr float flat_off = 0.0f;
 		constexpr float max_sampled_lod = 16.0f; // every level a texture has (a 65536 px side): no clamp in practice
 		constexpr std::size_t depth_bias_lane = 3; // skinned_mesh.hlsl cell.w
-		constexpr std::size_t morph_weight_lane = 3; // skinned_mesh.hlsl view_x.w
+		constexpr std::size_t morph_count_lane = 3; // skinned_mesh.hlsl view_x.w
 		constexpr SDL_GPUTextureFormat atlas_format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 		constexpr SDL_GPUTextureFormat depth_format = SDL_GPU_TEXTUREFORMAT_D16_UNORM; // guaranteed as a depth target
 
@@ -406,7 +406,8 @@ namespace hb::client
 		const std::uint32_t vertex_at = append(std::as_bytes(mesh.vertices));
 		const std::uint32_t index_at = append(std::as_bytes(mesh.indices));
 		// the morph offsets, a storage buffer the vertex stage reads by vertex index (only while a draw weights them)
-		const bool morphed = !mesh.morph_offsets.empty();
+		const bool morphed = !mesh.morph_offsets.empty() && mesh.morph_count > 0 && mesh.morph_count <= max_model_morphs;
+		made.morph_count = morphed ? mesh.morph_count : 0;
 		SDL_GPUBufferCreateInfo morph_info{};
 		morph_info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
 		morph_info.size = static_cast<std::uint32_t>(mesh.morph_offsets.size_bytes());
@@ -617,7 +618,7 @@ namespace hb::client
 		                  static_cast<float>(cell.anchor_y), static_cast<float>(palette_base)};
 		params.cell = {1.0f / static_cast<float>(cell.source.width), 1.0f / static_cast<float>(cell.source.height),
 		               1.0f / model_depth_range_metres, 0.0f};
-		bind_mesh(pass, mesh, draw.morph_weight, params);
+		bind_mesh(pass, mesh, draw.morph_weights, params);
 		// the body's lights are the same for every piece; only the tint changes
 		fragment_params shade{};
 		for (std::size_t light = 0; light < max_model_lights; ++light)
@@ -641,17 +642,23 @@ namespace hb::client
 		if (overlay)
 		{
 			const gpu_mesh& piece = m_meshes[draw.overlay_mesh - 1];
-			bind_mesh(pass, piece, draw.morph_weight, params);
+			// the weights follow the body's key order, not the overlay's: the overlay takes none
+			bind_mesh(pass, piece, model_morph_weights{}, params);
 			draw_part(commands, pass, piece.submeshes[draw.overlay_submesh], draw.overlay_tint, draw.flat, params,
 			          shade);
 		}
 	}
 
-	void sdl_model::bind_mesh(SDL_GPURenderPass* pass, const gpu_mesh& mesh, float morph_weight,
+	void sdl_model::bind_mesh(SDL_GPURenderPass* pass, const gpu_mesh& mesh, const model_morph_weights& weights,
 	                          vertex_params& params) const
 	{
-		// the morph weight rides view_x.w; a mesh without offsets binds the palette in their slot and never reads it
-		params.view_x[morph_weight_lane] = mesh.morph != nullptr ? morph_weight : 0.0f;
+		// the key count rides view_x.w, 0 when no key is weighted, so an unweighted draw never reads the buffer; a mesh
+		// without offsets binds the palette in their slot
+		const bool weighted = mesh.morph != nullptr
+		                      && std::ranges::any_of(std::span(weights).first(mesh.morph_count),
+		                                             [](float weight) { return weight != 0.0f; });
+		params.view_x[morph_count_lane] = weighted ? static_cast<float>(mesh.morph_count) : 0.0f;
+		params.morph_weights = weighted ? weights : model_morph_weights{};
 		SDL_GPUBuffer* const morph = mesh.morph != nullptr ? mesh.morph : m_palette;
 		SDL_BindGPUVertexStorageBuffers(pass, morph_slot, &morph, 1);
 		const SDL_GPUBufferBinding vertices{mesh.vertices, 0};

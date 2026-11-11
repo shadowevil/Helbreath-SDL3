@@ -433,6 +433,9 @@ namespace hb::client
 			m_stats.modelled += drawn ? 1 : 0;
 		}
 		m_stats.sprite_fallbacks = m_stats.bodies - m_stats.modelled;
+		m_stats.morphed = static_cast<std::size_t>(std::ranges::count_if(
+			m_pose_draws, [](const model_draw& draw)
+			{ return std::ranges::any_of(draw.morph_weights, [](float weight) { return weight != 0.0f; }); }));
 #endif
 	}
 

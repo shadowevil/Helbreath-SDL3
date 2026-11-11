@@ -29,17 +29,8 @@ namespace hb::client
 		constexpr model_math::vec3 model_right{1.0f, 0.0f, 0.0f};   // the figure's left, screen right
 		constexpr model_math::vec3 model_forward{0.0f, 0.0f, 1.0f}; // toward the viewer
 
-		[[nodiscard]] model_math::quat multiply(const model_math::quat& a, const model_math::quat& b)
-		{
-			return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
-			        a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
-		}
-
-		// a unit rotation's inverse
-		[[nodiscard]] model_math::quat inverse(const model_math::quat& q)
-		{
-			return {-q.x, -q.y, -q.z, q.w};
-		}
+		using model_math::inverse;
+		using model_math::multiply;
 
 		// the rotation of an affine transform (any scale divided out of its columns)
 		[[nodiscard]] model_math::quat rotation_of(const model_math::mat4& m)
@@ -125,7 +116,20 @@ namespace hb::client
 		return camera;
 	}
 
-	bool player_model_doll::prepare(sex_doll& doll, const player_model& model)
+	model_morph_weights player_model_doll::doll_morphs(const player_model& model, const player_model_library& library,
+	                                                   model_sex sex, const model_pose& pose)
+	{
+		model_morph_weights weights = library.pose_morphs(sex, pose);
+		const std::int32_t doll_slot = model.morph_slot(model_morph_doll);
+		if (doll_slot >= 0)
+		{
+			weights[static_cast<std::size_t>(doll_slot)] = doll_morph_weight;
+		}
+		return weights;
+	}
+
+	bool player_model_doll::prepare(sex_doll& doll, const player_model& model, const player_model_library& library,
+	                                model_sex sex)
 	{
 		const player_model::clip* const clip = doll.config.clip.empty() ? nullptr : model.find_clip(doll.config.clip);
 		if (clip == nullptr || doll.config.bottom <= doll.config.top)
@@ -172,17 +176,19 @@ namespace hb::client
 		doll.up_min = std::numeric_limits<float>::infinity();
 		doll.up_max = -std::numeric_limits<float>::infinity();
 		const std::span<const player_model::vertex> vertices = model.vertices();
-		const std::span<const model_morph_offset> offsets = model.morph_offsets();
+		const model_morph_weights morphs = doll_morphs(model, library, sex, doll.base);
+		const std::size_t keys = model.morph_targets().size();
+		const bool keyed = model.morph_offsets().size() == vertices.size() * keys;
 		for (std::size_t vertex = 0; vertex < vertices.size(); ++vertex)
 		{
 			const player_model::vertex& v = vertices[vertex];
-			// the shape key as the draw applies it, before skinning
+			// the shape keys as the draw applies them, before skinning
 			model_math::vec3 rest = v.position;
-			if (vertex < offsets.size())
+			for (std::size_t key = 0; keyed && key < keys; ++key)
 			{
-				const model_morph_offset& offset = offsets[vertex];
-				rest = {rest.x + offset[0] * doll_morph_weight, rest.y + offset[1] * doll_morph_weight,
-				        rest.z + offset[2] * doll_morph_weight};
+				const model_morph_offset& offset = model.morph_offset(vertex, key);
+				rest = {rest.x + offset[0] * morphs[key], rest.y + offset[1] * morphs[key],
+				        rest.z + offset[2] * morphs[key]};
 			}
 			model_math::vec3 skinned{};
 			for (std::size_t slot = 0; slot < player_model::influences_per_vertex; ++slot)
@@ -333,7 +339,7 @@ namespace hb::client
 		if (!doll.tried)
 		{
 			doll.tried = true;
-			doll.ready = prepare(doll, *model);
+			doll.ready = prepare(doll, *model, library, sex);
 		}
 		if (!doll.ready)
 		{
@@ -352,7 +358,7 @@ namespace hb::client
 		draw.camera = camera_of(doll);
 		draw.tints = player_model_library::tints_for(*model, library.config(sex), instance);
 		draw.visible_submeshes = library.worn_visibility(sex);
-		draw.morph_weight = doll_morph_weight;
+		draw.morph_weights = doll_morphs(*model, library, sex, m_pose);
 		// the 3D hair, on the body's palette, where the sex has it (the sheet then skips the sprite hair)
 		const std::int32_t hair_piece = library.hair_piece(sex, look.hair_style);
 		if (hair_piece != no_hair_piece && library.hair_mesh(sex) != no_model_mesh)
@@ -362,7 +368,10 @@ namespace hb::client
 			draw.overlay_tint = instance.tints.hair;
 		}
 #ifdef DEF_CLAUDE_TESTING
-		draw.morph_weight = m_morph_enabled ? doll_morph_weight : 0.0f;
+		if (!m_morph_enabled)
+		{
+			draw.morph_weights = model_morph_weights{};
+		}
 		if (!m_underwear_shown)
 		{
 			draw.visible_submeshes = all_model_submeshes;
@@ -408,7 +417,9 @@ namespace hb::client
 		m_probe.feet_x = doll.config.centre_x;
 		m_probe.feet_y = doll.config.bottom + doll.up_min * doll.art_px_per_metre;
 		m_probe.time_seconds = seconds;
-		m_probe.morph_weight = model->morph_offsets().empty() ? 0.0f : draw.morph_weight;
+		const std::int32_t doll_slot = model->morph_slot(model_morph_doll);
+		m_probe.morph_weight = doll_slot >= 0 ? draw.morph_weights[static_cast<std::size_t>(doll_slot)] : 0.0f;
+		m_probe.morph_weights = draw.morph_weights;
 		m_probe.right = grip_of(doll, doll.grips[0]);
 		m_probe.left = grip_of(doll, doll.grips[1]);
 #endif
