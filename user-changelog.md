@@ -6,6 +6,8 @@
 - 3D characters are drawn at your window's resolution, sharp and smooth, while the rest of the world keeps its classic look.
 - 3D characters use your character's skin colour and underwear colour, and stand as tall as the classic sprites.
 - 3D characters walk and run at a pace that matches how far they actually move, blend smoothly between actions and turn smoothly instead of snapping.
+- In 3D mode the character sheet shows your 3D character in the classic doll pose, breathing gently, holding your equipped weapon and shield.
+- 3D characters cast their own shadows.
 - 3D characters wear real 3D hair in your hair style and colour.
 - 3D characters match the brightness of the classic sprites by day and night, and nearby lamps and spell lights light them from their side.
 - Crowds of 3D characters cost far less to draw, keeping busy towns smooth.

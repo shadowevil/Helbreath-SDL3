@@ -23,7 +23,11 @@ with the sprite path kept as the fallback. No tickets for this effort (user, 202
 8. Hair (user, 2026-11-10): "Go with 3D meshes and runtime sway". One Tripo mesh per style (7 per sex; style 2 is
    bald) from the equip-doll hair art, built multi-image, greyscale texture tinted by hair colour, skinned to head/neck;
    long styles get a short bone chain swayed at runtime (the same mechanism later serves capes and robes). The art
-   need not match 1:1 but must read as hair.
+   need not match 1:1 but must read as hair. Revised 2026-11-10 (user): every style except bald is a FULL head of
+   hair - no bare scalp at the back or crown; realistic, clung to the head "almost bonded", so styles swap easily;
+   relative to the sprite, not 1:1 (male 3: thicker on top, shorter sides; male 4: widow's peak not so far forward).
+   Build: a hair shell conformed to the body's own scalp (full coverage, per-style hairline and thickness), with
+   style extras (ponytails, buns, spikes, fringes) attached on top.
 9. Render resolution (user, 2026-11-10): bodies render at window resolution, composited after the world upscale and
    cut by the existing depth / occluder stamps; the rest of the world stays native 640x480 upscaled. No sprite fallback
    when the atlas fills ("No fallback for now"): capacity grows.
