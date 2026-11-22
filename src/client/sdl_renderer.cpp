@@ -2985,8 +2985,6 @@ namespace hb::client
 		scope.walk_exempt = walk_exempt;
 		scope.shift_x = shift_x;
 		scope.shift_y = shift_y;
-		m_output_nudge_x = 0.0f;
-		m_output_nudge_y = 0.0f;
 		// the live fade always (art the bubble fades lets the body through by it); the walk-behind's hidden part shows
 		// only as begin_stamp_test lets it. At the world layer's render scale.
 		const bool live = bubble_available() && m_bubble.amount > 0.0f;
@@ -2996,12 +2994,6 @@ namespace hb::client
 		m_output_scopes.push_back(scope);
 		m_output_capturing = true;
 		return true;
-	}
-
-	void sdl_renderer::nudge_output_capture(float dx, float dy)
-	{
-		m_output_nudge_x = dx;
-		m_output_nudge_y = dy;
 	}
 
 	void sdl_renderer::end_output_capture()
@@ -3108,8 +3100,8 @@ namespace hb::client
 		const output_scope& scope = m_output_scopes.back();
 		const bool from_page = std::ranges::any_of(m_model_pages, [native](const std::unique_ptr<sdl_texture>& page)
 		                                           { return page->get_native() == native; });
-		const float shift_x = from_page ? 0.0f : scope.shift_x + m_output_nudge_x;
-		const float shift_y = from_page ? 0.0f : scope.shift_y + m_output_nudge_y;
+		const float shift_x = from_page ? 0.0f : scope.shift_x;
+		const float shift_y = from_page ? 0.0f : scope.shift_y;
 		held.texture = native;
 		held.source = {source.x, source.y, source.w, source.h};
 		held.dest = {(dest.x + shift_x) * scale_x, (dest.y + shift_y) * scale_y, dest.w * scale_x, dest.h * scale_y};

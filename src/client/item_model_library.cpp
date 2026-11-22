@@ -33,6 +33,7 @@ namespace hb::client
 		constexpr float bake_report_ms = 25.0f; // the mean-luminance pass reports only past this (a costly bake)
 		constexpr float channel_max = 255.0f;
 		constexpr float white_luma = 1.0f;
+		constexpr std::uint32_t underwear_hidden_flag = 1; // hides_underwear_mask: non-zero = the underwear region is hidden
 		constexpr std::size_t rgba_bytes = 4;
 		constexpr std::size_t alpha_offset = 3;
 		constexpr auto kind_names = std::to_array<std::pair<std::string_view, item_kind>>({
@@ -128,36 +129,110 @@ namespace hb::client
 
 		// "covers" / "covers_doll" per sex: a zone list serves both sexes, an object {"male": [...], "female": [...]}
 		// names each (a sex it leaves out covers none); false (logged by the caller) on a bad shape or zone
-		[[nodiscard]] bool read_sex_zone_masks(const json& row, std::string_view name, std::span<const std::string> zones,
-		                                       std::array<std::uint32_t, model_sex_count>& out)
+		[[nodiscard]] bool read_sex_zone_masks(std::string_view item, const json& row, std::string_view name,
+		                                       std::span<const std::string> zones,
+		                                       std::span<const std::string> group_names,
+		                                       std::array<std::vector<std::uint32_t>, model_sex_count>& out)
 		{
-			out = {};
+			const std::size_t groups = std::max<std::size_t>(group_names.size(), 1);
+			for (std::vector<std::uint32_t>& by_group : out)
+			{
+				by_group.assign(groups, 0);
+			}
 			const auto found = row.find(std::string(name));
 			if (found == row.end())
 			{
 				return true;
 			}
-			if (!found->is_object())
+			// one sex's value: a zone list serves every group; an object names each group's list (one it leaves out
+			// covers none)
+			const auto read_value = [&](const json& value, std::vector<std::uint32_t>& by_group)
 			{
-				std::uint32_t both = 0;
-				if (!read_zone_mask(row, name, zones, both))
+				if (value.is_array())
+				{
+					std::uint32_t every = 0;
+					if (!read_zone_mask(json{{"zones", value}}, "zones", zones, every))
+					{
+						return false;
+					}
+					by_group.assign(groups, every);
+					return true;
+				}
+				if (!value.is_object())
 				{
 					return false;
 				}
-				out.fill(both);
+				// a group key cover_groups does not list would silently cover nothing: say so (once per item and field)
+				for (const auto& [group_name, list] : value.items())
+				{
+					static_cast<void>(list);
+					if (std::ranges::find(group_names, group_name) == group_names.end())
+					{
+						log::warning("item models: {} {} names cover group \"{}\", which {} (its zones are ignored)", item,
+						             name, group_name,
+						             group_names.empty() ? "the file's cover_groups does not define (there is none)"
+						                                 : "cover_groups does not list");
+					}
+				}
+				for (std::size_t group = 0; group < group_names.size(); ++group)
+				{
+					const auto list = value.find(group_names[group]);
+					if (list != value.end()
+					    && !read_zone_mask(json{{"zones", *list}}, "zones", zones, by_group[group]))
+					{
+						return false;
+					}
+				}
+				return true;
+			};
+			const bool per_sex = found->is_object()
+			                     && (found->empty() || found->contains(std::string(model_sex_names[0]))
+			                         || found->contains(std::string(model_sex_names[1])));
+			if (!per_sex)
+			{
+				// a list for every sex (or an object of groups, the same for both sexes)
+				if (!read_value(*found, out[0]))
+				{
+					return false;
+				}
+				out[1] = out[0];
 				return true;
 			}
 			for (std::size_t sex = 0; sex < model_sex_count; ++sex)
 			{
-				const json one = json{{"zones", found->contains(std::string(model_sex_names[sex]))
-				                                    ? (*found)[std::string(model_sex_names[sex])]
-				                                    : json::array()}};
-				if (!read_zone_mask(one, "zones", zones, out[sex]))
+				const auto one = found->find(std::string(model_sex_names[sex]));
+				if (one != found->end() && !read_value(*one, out[sex]))
 				{
 					return false;
 				}
 			}
 			return true;
+		}
+
+		// "cover_groups": name -> a clip list, or "*" for every clip no other group names; none = no groups
+		[[nodiscard]] std::vector<cover_group> read_cover_groups(const json& document)
+		{
+			std::vector<cover_group> groups;
+			const auto found = document.find("cover_groups");
+			if (found == document.end() || !found->is_object())
+			{
+				return groups;
+			}
+			for (const auto& [name, value] : found->items())
+			{
+				cover_group group;
+				group.name = name;
+				if (value.is_string() && value.get<std::string>() == cover_group_rest)
+				{
+					group.rest = true;
+				}
+				else
+				{
+					group.clips = texts_of(json{{"clips", value}}, "clips");
+				}
+				groups.push_back(std::move(group));
+			}
+			return groups;
 		}
 
 		[[nodiscard]] bool read_curl(const json& row, std::string_view hand, std::array<float, item_finger_count>& out)
@@ -251,7 +326,7 @@ namespace hb::client
 
 		// One "items" row; false (logged) when malformed.
 		[[nodiscard]] bool read_item(std::string_view key, const json& row, std::span<const std::string> zones,
-		                             item_model_info& out)
+		                             std::span<const std::string> group_names, item_model_info& out)
 		{
 			if (!row.is_object())
 			{
@@ -297,11 +372,20 @@ namespace hb::client
 				                                           model_sex_names[sex], item_model_entry_suffix)
 				                             : named;
 			}
-			if (!read_sex_zone_masks(row, "covers", zones, out.covers)
-			    || !read_sex_zone_masks(row, "covers_doll", zones, out.covers_doll))
+			if (!read_sex_zone_masks(key, row, "covers", zones, group_names, out.covers)
+			    || !read_sex_zone_masks(key, row, "covers_doll", zones, group_names, out.covers_doll))
 			{
 				log::warning("item models: {} names a cover zone that is not in zones (skipped)", key);
 				return false;
+			}
+			// "hides_underwear": a list serves both sexes, an object names each (a sex it leaves out hides none)
+			if (const auto hides = row.find("hides_underwear"); hides != row.end())
+			{
+				for (std::size_t sex = 0; sex < model_sex_count; ++sex)
+				{
+					out.hides_underwear[sex] = hides->is_array() ? texts_of(row, "hides_underwear")
+					                                             : texts_of(*hides, model_sex_names[sex]);
+				}
 			}
 			out.hold = text_of(row, "hold");
 			if (!read_curl(row, "right", out.curl_right) || !read_curl(row, "left", out.curl_left))
@@ -320,6 +404,56 @@ namespace hb::client
 		}
 	}
 
+	void item_model_library::resolve_underwear(item_model_info& info) const
+	{
+		// the body paints one underwear region, so it is hidden whole or not: any listed piece hides it
+		for (std::size_t sex = 0; sex < model_sex_count; ++sex)
+		{
+			info.hides_underwear_mask[sex] = info.hides_underwear[sex].empty() ? 0U : underwear_hidden_flag;
+		}
+	}
+
+	void item_model_library::build_clip_groups()
+	{
+		// the "*" group takes every clip no other group names
+		for (std::size_t index = 0; index < m_cover_groups.size(); ++index)
+		{
+			if (m_cover_groups[index].rest)
+			{
+				m_rest_group = static_cast<std::uint8_t>(index);
+			}
+		}
+		// each body clip's group, once here, so a draw is a short lookup by name (a clip two groups name goes to the
+		// first, which the self-test flags)
+		for (std::size_t sex = 0; sex < model_sex_count; ++sex)
+		{
+			if (m_bodies[sex] == nullptr)
+			{
+				continue;
+			}
+			for (const player_model::clip& clip : m_bodies[sex]->clips())
+			{
+				std::uint8_t group = m_rest_group;
+				for (std::size_t index = 0; index < m_cover_groups.size(); ++index)
+				{
+					if (std::ranges::find(m_cover_groups[index].clips, clip.name) != m_cover_groups[index].clips.end())
+					{
+						group = static_cast<std::uint8_t>(index);
+						break;
+					}
+				}
+				m_clip_groups[sex].emplace_back(clip.name, group);
+			}
+		}
+	}
+
+	std::uint8_t item_model_library::cover_group_of(model_sex sex, std::string_view clip) const
+	{
+		const auto& table = m_clip_groups[static_cast<std::size_t>(sex)];
+		const auto found = std::ranges::find_if(table, [clip](const auto& entry) { return entry.first == clip; });
+		return found != table.end() ? found->second : m_rest_group; // the bind pose (no clip) is "everything else"
+	}
+
 	void item_model_library::load(const asset_archives& archives,
 	                              const std::array<const player_model*, model_sex_count>& bodies)
 	{
@@ -328,13 +462,16 @@ namespace hb::client
 		m_zones.clear();
 		m_bands.clear();
 		m_hold_classes.clear();
+		m_cover_groups.clear();
+		m_group_names.clear();
+		m_clip_groups = {};
+		m_rest_group = 0;
 		m_items.clear();
 		m_by_display.clear();
 		const std::vector<std::uint8_t> bytes = archives.read_data(item_models_entry);
 		if (bytes.empty())
 		{
-			log::info("item models: {} is absent, no 3D items", item_models_entry);
-			return;
+			return; // no item data: no 3D items, nothing to report
 		}
 		const json document = json::parse(bytes.begin(), bytes.end(), nullptr, false);
 		if (!document.is_object())
@@ -350,6 +487,12 @@ namespace hb::client
 		}
 		m_hold_classes = hold_names_of(document);
 		m_fingers = texts_of(document, "fingers");
+		m_cover_groups = read_cover_groups(document);
+		for (const cover_group& group : m_cover_groups)
+		{
+			m_group_names.push_back(group.name);
+		}
+		build_clip_groups();
 		m_rank_order.clear();
 		for (const std::string& rank : texts_of(document, "rank_order"))
 		{
@@ -379,7 +522,7 @@ namespace hb::client
 		for (const auto& [key, row] : items->items())
 		{
 			item_entry entry;
-			if (!read_item(key, row, m_zones, entry.info))
+			if (!read_item(key, row, m_zones, m_group_names, entry.info))
 			{
 				continue;
 			}
@@ -392,6 +535,7 @@ namespace hb::client
 					             m_items[at->second].info.key, key);
 				}
 			}
+			resolve_underwear(entry.info);
 			entry.info.rank_order = rank_order_of(entry.info.rank, m_rank_order, m_bands);
 			if (entry.info.rank_order < 0)
 			{

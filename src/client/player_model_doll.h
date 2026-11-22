@@ -41,7 +41,7 @@ namespace hb::client
 		void set_fixed_time(std::optional<float> seconds) { m_fixed_time = seconds; }
 		// The bridge's before/after: the corrective shape key off (false) or on (true, as shipped).
 		void set_morph_enabled(bool enabled) { m_morph_enabled = enabled; }
-		// ...and the underwear off, so the shape key's skin shows (the body under each garment drawn instead).
+		// ...and the underwear off: its region takes the skin colour.
 		void set_underwear_shown(bool shown) { m_underwear_shown = shown; }
 		// One hand's grip as the fit measured it, in doll art px: the middle finger's joints' mean, and the grip
 		// line (index knuckle to little-finger knuckle) on screen, degrees from straight up.
@@ -62,7 +62,6 @@ namespace hb::client
 			float feet_x = 0.0f;           // the model origin in doll art px
 			float feet_y = 0.0f;
 			float time_seconds = 0.0f;
-			float morph_weight = 0.0f;       // model_morph_doll's weight (0: the model has no such key)
 			model_morph_weights morph_weights{}; // every key's, in the model's key order
 			grip_probe right{};
 			grip_probe left{};
@@ -74,8 +73,6 @@ namespace hb::client
 		// the cell's units per doll art px: a 1.76 m figure spanning ~137 art px stands ~91 units tall, inside the
 		// cell's 108 units above the feet; the cell then covers 192 art px square
 		static constexpr float art_px_per_cell_unit = 1.5f;
-		// the doll pose's corrective shape key (model_morph_doll) applies whole: it was authored for exactly this pose
-		static constexpr float doll_morph_weight = 1.0f;
 		static_assert(model_cell_width == model_cell_height, "the doll's cell is square");
 
 		// THE LAYERED MOTION, small enough that the hands stay on the sprite grips (measured: doll_probe)
@@ -165,10 +162,6 @@ namespace hb::client
 		// the base pose, the layer joints and the framing, once per sex; false: no doll for this sex
 		[[nodiscard]] bool prepare(sex_doll& doll, const player_model& model, const player_model_library& library,
 		                           model_sex sex);
-		// The doll's shape key weights for a pose: the pose correctives, and model_morph_doll whole.
-		[[nodiscard]] static model_morph_weights doll_morphs(const player_model& model,
-		                                                     const player_model_library& library, model_sex sex,
-		                                                     const model_pose& pose);
 		// the base pose with the breath and sway at `seconds` into m_pose
 		void layered_pose(const sex_doll& doll, float seconds);
 		[[nodiscard]] float clock_seconds();

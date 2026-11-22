@@ -1,6 +1,7 @@
 #pragma once
 
 #include "model_gpu.h"
+#include "model_lab.h"
 #include "model_math.h"
 
 #include "shared/util/claude_testing.h"
@@ -18,6 +19,7 @@
 struct cgltf_data;
 struct cgltf_primitive;
 struct cgltf_animation_channel;
+struct cgltf_image;
 
 namespace hb::client
 {
@@ -43,9 +45,9 @@ namespace hb::client
 		// mesh node bound to the skin, the body first in file order.
 		struct submesh
 		{
-			std::string material; // the glTF material name ("skin", "underwear_bottom"); empty when it has none
-			std::string node;     // the mesh node's name ("body", "underwear_bottom")
-			std::string mesh;     // the glTF mesh's name ("body_under_bottom": the body under a garment)
+			std::string material; // the glTF material name ("skin"); empty when it has none
+			std::string node;     // the mesh node's name ("body")
+			std::string mesh;     // the glTF mesh's name
 		};
 
 		struct joint
@@ -157,9 +159,19 @@ namespace hb::client
 		// The first submesh drawn with material, or -1.
 		[[nodiscard]] std::int32_t find_submesh(std::string_view material) const;
 
-		// The visibility bits of every submesh whose node or mesh is called name (0 when none): what a worn garment
-		// hides (body_under_<slot>) or shows.
-		[[nodiscard]] std::uint32_t submesh_mask(std::string_view name) const;
+		// The painted body's two tint regions, measured at load: the mask-weighted mean colour of each (the origin the
+		// recolour's Lab shift starts from). A region the mask leaves empty, or a body with no mask, has none.
+		struct tint_regions_info
+		{
+			bool has_skin = false;
+			bool has_underwear = false;
+			model_lab::lab skin{};
+			model_lab::lab underwear{};
+		};
+		[[nodiscard]] const tint_regions_info& tint_regions() const
+		{
+			return m_tint_regions;
+		}
 
 		[[nodiscard]] std::span<const joint> joints() const
 		{
@@ -201,9 +213,20 @@ namespace hb::client
 		[[nodiscard]] bool read_primitive(const cgltf_data& data, const cgltf_primitive& primitive,
 		                                  std::string_view node, const morph_targets_of_mesh& targets,
 		                                  std::string_view label);
-		// The primitive's base-colour image (decoded on its first use), or -1 when it has none; false on a fault.
-		[[nodiscard]] bool read_image(const cgltf_data& data, const cgltf_primitive& primitive, std::int32_t& out,
-		                              std::string_view label);
+		// The primitive's base-colour image, or its normal map when normal_map (decoded on its first use), or -1 when it
+		// has none; false on a fault.
+		[[nodiscard]] bool read_image(const cgltf_data& data, const cgltf_primitive& primitive, bool normal_map,
+		                              std::int32_t& out, std::string_view label);
+		// The primitive's tint mask image (material extras "tint_mask_texture": a glTF texture index), or -1 when its
+		// material names none; false on a fault.
+		[[nodiscard]] bool read_tint_mask(const cgltf_data& data, const cgltf_primitive& primitive, std::int32_t& out,
+		                                  std::string_view label);
+		// One document image decoded to RGBA8 on its first use (m_images index in out); what names it is for the log.
+		[[nodiscard]] bool decode_image(const cgltf_data& data, const cgltf_image& image, std::string_view what,
+		                                std::int32_t& out, std::string_view label);
+		// m_tint_regions measured from the body's painted image under its mask (stride-sampled): the fallback for a
+		// material that declares no tint_region_mean_rgb
+		void measure_tint_regions(std::string_view label);
 		[[nodiscard]] bool read_clips(const cgltf_data& data, const std::vector<std::int32_t>& node_to_joint,
 		                              std::string_view label);
 		[[nodiscard]] bool read_channel(const cgltf_data& data, const cgltf_animation_channel& channel,
@@ -221,6 +244,8 @@ namespace hb::client
 		std::vector<joint> m_joints;
 		std::vector<std::uint16_t> m_evaluation_order;
 		std::vector<clip> m_clips;
+		tint_regions_info m_tint_regions;
+		bool m_tint_means_declared = false; // m_tint_regions came from the material's tint_region_mean_rgb
 	};
 
 #ifdef DEF_CLAUDE_TESTING

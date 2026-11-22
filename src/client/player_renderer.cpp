@@ -242,53 +242,6 @@ namespace hb::client
 		}
 	}
 
-	bool player_renderer::sprite_crown(const game::appearance& look, std::uint8_t action_id, std::size_t frame,
-	                                   int& crown_y)
-	{
-		ensure_loaded(look.sex);
-		sex_set& set = m_sets[look.sex % game::appearance_sex_count];
-		const auto action = static_cast<std::size_t>(action_id);
-		sprite* const body = set.body.find(action);
-		if (body == nullptr || frame >= body->get_frame_count())
-		{
-			return false;
-		}
-		crown_y = body->get_frame(frame).pivot_y;
-		// the standing frame relates the two: there the body's top is the skull's
-		constexpr auto standing = static_cast<std::size_t>(game::entity_action::stand_peace);
-		constexpr std::size_t standing_frame = 0;
-		sprite* const stand_body = set.body.find(standing);
-		const sprite& hair = set.hair[hair_slot(set, look, action)];
-		const sprite& stand_hair = set.hair[hair_slot(set, look, standing)];
-		const auto drawn = [](const sprite& sheet, std::size_t index)
-		{
-			return index < sheet.get_frame_count() && sheet.get_frame(index).height > 0;
-		};
-		if (stand_body != nullptr && drawn(*stand_body, standing_frame) && drawn(hair, frame)
-		    && drawn(stand_hair, standing_frame))
-		{
-			const int hair_rise =
-				stand_body->get_frame(standing_frame).pivot_y - stand_hair.get_frame(standing_frame).pivot_y;
-			crown_y = hair.get_frame(frame).pivot_y + hair_rise;
-		}
-		return true;
-	}
-
-	void player_renderer::draw_hair(const game::appearance& look, std::uint8_t action_id, std::size_t frame, int x,
-	                                int y, std::uint8_t alpha, const color* modulate)
-	{
-		ensure_loaded(look.sex);
-		sex_set& set = m_sets[look.sex % game::appearance_sex_count];
-		const auto action = static_cast<std::size_t>(action_id);
-		const color tint = appearance::tints_for(look).hair;
-		sprite& hair = set.hair[hair_slot(set, look, action)];
-		hair.draw_tinted(m_target, frame, x, y, color{tint.r, tint.g, tint.b, alpha});
-		if (modulate != nullptr)
-		{
-			hair.draw_tinted_additive(m_target, frame, x, y, modulated(tint, *modulate));
-		}
-	}
-
 	template <typename blit_fn>
 	void player_renderer::draw_character_layers(sex_set& set, std::size_t action, const game::appearance& look,
 	                                            const blit_fn& blit)

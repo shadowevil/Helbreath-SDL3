@@ -5,9 +5,11 @@
 #include "shared/util/log.h"
 
 #include <cgltf/cgltf.h>
+#include <nlohmann/json.hpp>
 #include <stb/stb_image.h>
 
 #include <algorithm>
+#include <chrono>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -33,6 +35,15 @@ namespace hb::client
 		constexpr std::size_t cubic_values_per_key = 3;
 		constexpr std::size_t cubic_value_slot = 1;
 		constexpr int rgba_channels = 4; // every embedded image decodes to RGBA8
+		constexpr std::size_t byte_values = 256;
+		constexpr float byte_max = 255.0f;
+		constexpr std::size_t mask_channels = 2; // the tint mask's R (skin) and G (underwear)
+		constexpr std::size_t rgb_components = 3;
+		// the region means read every Nth texel each way: a mean over ~a quarter million texels is the same to a
+		// tenth of a Lab unit, and a Debug load stays quick
+		constexpr std::size_t tint_measure_stride = 4;
+		constexpr double min_region_weight = 1.0; // a region lighter than this in total is empty (region_colour.py)
+		constexpr float tint_measure_report_ms = 250.0f; // a load-time bake reports only past this
 
 		using document = std::unique_ptr<cgltf_data, decltype(&cgltf_free)>;
 
@@ -158,6 +169,33 @@ namespace hb::client
 			return nullptr;
 		}
 
+		// The material's {"skin": [r, g, b], "underwear": [r, g, b]} (sRGB bytes, 0..255 floats, over the painted island
+		// texels only) into regions as Lab means; false when absent or malformed (both regions are needed).
+		[[nodiscard]] bool read_declared_means(const nlohmann::json& extras, player_model::tint_regions_info& regions)
+		{
+			const auto declared = extras.find(model_tint_means_extra);
+			if (declared == extras.end() || !declared->is_object())
+			{
+				return false;
+			}
+			const auto read = [&declared](std::string_view region, model_lab::lab& out)
+			{
+				const auto found = declared->find(region);
+				if (found == declared->end() || !found->is_array() || found->size() != rgb_components
+				    || !std::ranges::all_of(*found, [](const nlohmann::json& v) { return v.is_number(); }))
+				{
+					return false;
+				}
+				const model_lab::rgb encoded{(*found)[0].get<float>() / byte_max, (*found)[1].get<float>() / byte_max,
+				                             (*found)[2].get<float>() / byte_max};
+				out = model_lab::from_srgb(encoded);
+				return true;
+			};
+			regions.has_skin = read(model_tint_region_skin, regions.skin);
+			regions.has_underwear = read(model_tint_region_underwear, regions.underwear);
+			return regions.has_skin && regions.has_underwear;
+		}
+
 		// Skin joint index per document node (-1 for a node outside the skeleton).
 		[[nodiscard]] std::vector<std::int32_t> map_nodes_to_joints(const cgltf_data& data, const cgltf_skin& skin)
 		{
@@ -225,6 +263,8 @@ namespace hb::client
 		m_joints.clear();
 		m_evaluation_order.clear();
 		m_clips.clear();
+		m_tint_regions = {};
+		m_tint_means_declared = false;
 	}
 
 	bool player_model::parse(std::span<const std::uint8_t> glb, std::string_view label)
@@ -362,7 +402,7 @@ namespace hb::client
 
 	bool player_model::read_mesh(const cgltf_data& data, std::string_view label)
 	{
-		// every mesh node bound to the skin, in file order: the body, then what it wears (underwear, later gear)
+		// every mesh node bound to the skin, in file order: the body, then what it wears (later gear)
 		m_image_of_document.assign(data.images_count, -1);
 		read_morph_names(data);
 		for (std::size_t index = 0; index < data.nodes_count; ++index)
@@ -400,28 +440,69 @@ namespace hb::client
 		}
 		if (m_gpu_submeshes.size() > max_model_submeshes)
 		{
-			log::error("player model {}: {} submeshes, more than the {} an instance tints", label, m_gpu_submeshes.size(),
+			log::error("player model {}: {} submeshes, more than the {} a model draws", label, m_gpu_submeshes.size(),
 			           max_model_submeshes);
 			return false;
 		}
+		measure_tint_regions(label);
 		return true;
 	}
 
-	bool player_model::read_image(const cgltf_data& data, const cgltf_primitive& primitive, std::int32_t& out,
-	                              std::string_view label)
+	bool player_model::read_image(const cgltf_data& data, const cgltf_primitive& primitive, bool normal_map,
+	                              std::int32_t& out, std::string_view label)
 	{
 		out = -1;
 		const cgltf_material* material = primitive.material;
-		if (material == nullptr || !material->has_pbr_metallic_roughness)
+		if (material == nullptr || (!normal_map && !material->has_pbr_metallic_roughness))
 		{
 			return true;
 		}
-		const cgltf_texture_view& view = material->pbr_metallic_roughness.base_color_texture;
+		const cgltf_texture_view& view =
+			normal_map ? material->normal_texture : material->pbr_metallic_roughness.base_color_texture;
 		if (view.texture == nullptr || view.texture->image == nullptr)
 		{
 			return true;
 		}
-		const cgltf_image* image = view.texture->image;
+		if (view.texcoord != 0)
+		{
+			log::error("player model {}: material {} has an image that is not on TEXCOORD_0", label,
+			           material->name != nullptr ? std::string_view(material->name) : std::string_view());
+			return false;
+		}
+		return decode_image(data, *view.texture->image, material->name != nullptr ? material->name : "", out, label);
+	}
+
+	bool player_model::read_tint_mask(const cgltf_data& data, const cgltf_primitive& primitive, std::int32_t& out,
+	                                  std::string_view label)
+	{
+		out = -1;
+		const cgltf_material* const material = primitive.material;
+		if (material == nullptr || material->extras.data == nullptr)
+		{
+			return true; // no mask authored: the body draws as painted
+		}
+		const nlohmann::json extras = nlohmann::json::parse(material->extras.data, nullptr, false);
+		const auto named = extras.is_object() ? extras.find(model_tint_mask_extra) : extras.end();
+		if (!extras.is_object() || named == extras.end())
+		{
+			return true;
+		}
+		const std::int64_t index = named->is_number_integer() ? named->get<std::int64_t>() : -1;
+		const std::size_t texture = static_cast<std::size_t>(index);
+		if (index < 0 || texture >= data.textures_count || data.textures[texture].image == nullptr)
+		{
+			log::error("player model {}: material {} names tint mask texture {}, which does not exist", label,
+			           material->name != nullptr ? material->name : "", named->dump());
+			return false;
+		}
+		m_tint_means_declared = read_declared_means(extras, m_tint_regions);
+		return decode_image(data, *data.textures[texture].image, model_tint_mask_extra, out, label);
+	}
+
+	bool player_model::decode_image(const cgltf_data& data, const cgltf_image& source, std::string_view what,
+	                                std::int32_t& out, std::string_view label)
+	{
+		const cgltf_image* const image = &source;
 		const std::size_t document_index = cgltf_image_index(&data, image);
 		if (m_image_of_document[document_index] >= 0)
 		{
@@ -429,10 +510,9 @@ namespace hb::client
 			return true;
 		}
 		const std::uint8_t* bytes = image->buffer_view != nullptr ? cgltf_buffer_view_data(image->buffer_view) : nullptr;
-		if (view.texcoord != 0 || bytes == nullptr)
+		if (bytes == nullptr)
 		{
-			log::error("player model {}: material {} has an image that is not embedded or not on TEXCOORD_0", label,
-			           material->name != nullptr ? std::string_view(material->name) : std::string_view());
+			log::error("player model {}: {} has an image that is not embedded", label, what);
 			return false;
 		}
 		int width = 0;
@@ -466,6 +546,7 @@ namespace hb::client
 		const cgltf_accessor* joint_ids = cgltf_find_accessor(&primitive, cgltf_attribute_type_joints, 0);
 		const cgltf_accessor* weights = cgltf_find_accessor(&primitive, cgltf_attribute_type_weights, 0);
 		const cgltf_accessor* uvs = cgltf_find_accessor(&primitive, cgltf_attribute_type_texcoord, 0);
+		const cgltf_accessor* tangents = cgltf_find_accessor(&primitive, cgltf_attribute_type_tangent, 0);
 		if (primitive.type != cgltf_primitive_type_triangles || positions == nullptr || normals == nullptr ||
 		    joint_ids == nullptr || weights == nullptr)
 		{
@@ -475,7 +556,7 @@ namespace hb::client
 		}
 		const std::size_t count = positions->count;
 		if (normals->count != count || joint_ids->count != count || weights->count != count ||
-		    (uvs != nullptr && uvs->count != count))
+		    (uvs != nullptr && uvs->count != count) || (tangents != nullptr && tangents->count != count))
 		{
 			log::error("player model {}: a primitive of {} has vertex attributes that differ in count", label, node);
 			return false;
@@ -486,7 +567,9 @@ namespace hb::client
 			return false;
 		}
 		model_gpu_submesh range{};
-		if (!read_image(data, primitive, range.image, label))
+		if (!read_image(data, primitive, false, range.image, label) ||
+		    !read_image(data, primitive, true, range.normal_image, label) ||
+		    !read_tint_mask(data, primitive, range.mask_image, label))
 		{
 			return false;
 		}
@@ -501,7 +584,9 @@ namespace hb::client
 			if (!read_value(positions, index, out.position) || !read_value(normals, index, out.normal) ||
 			    !cgltf_accessor_read_uint(joint_ids, index, ids.data(), ids.size()) ||
 			    !cgltf_accessor_read_float(weights, index, out.weights.data(), out.weights.size()) ||
-			    (uvs != nullptr && !cgltf_accessor_read_float(uvs, index, out.uv.data(), out.uv.size())))
+			    (uvs != nullptr && !cgltf_accessor_read_float(uvs, index, out.uv.data(), out.uv.size())) ||
+			    (tangents != nullptr &&
+			     !cgltf_accessor_read_float(tangents, index, out.tangent.data(), out.tangent.size())))
 			{
 				log::error("player model {}: vertex {} is unreadable", label, base + index);
 				return false;
@@ -565,7 +650,7 @@ namespace hb::client
 		named.material = primitive.material != nullptr && primitive.material->name != nullptr
 		                     ? std::string(primitive.material->name)
 		                     : std::string();
-		// every piece over the skin is cloth (the underwear, later the armour)
+		// every piece over the skin is cloth (later the armour)
 		range.depth_bias_metres = named.material == model_material_skin ? 0.0f : model_cloth_depth_bias_metres;
 		m_gpu_submeshes.push_back(range);
 		named.node = std::string(node);
@@ -703,17 +788,89 @@ namespace hb::client
 		return mesh;
 	}
 
-	std::uint32_t player_model::submesh_mask(std::string_view name) const
+	void player_model::measure_tint_regions(std::string_view label)
 	{
-		std::uint32_t mask = 0;
-		for (std::size_t index = 0; index < m_submeshes.size() && index < max_model_submeshes; ++index)
+		if (m_tint_means_declared)
 		{
-			if (m_submeshes[index].node == name || m_submeshes[index].mesh == name)
-			{
-				mask |= 1U << index;
-			}
+			return;
 		}
-		return mask;
+		m_tint_regions = {};
+		const auto started = std::chrono::steady_clock::now();
+		// encoded byte -> linear light, once
+		static const std::array<float, byte_values> linear_of_byte = []
+		{
+			std::array<float, byte_values> table{};
+			for (std::size_t value = 0; value < table.size(); ++value)
+			{
+				table[value] = model_lab::linear_of(static_cast<float>(value) / byte_max);
+			}
+			return table;
+		}();
+		for (const model_gpu_submesh& part : m_gpu_submeshes)
+		{
+			if (part.image < 0 || part.mask_image < 0)
+			{
+				continue;
+			}
+			const model_gpu_image& base = m_images[static_cast<std::size_t>(part.image)];
+			const model_gpu_image& mask = m_images[static_cast<std::size_t>(part.mask_image)];
+			log::warning("player model {}: the material declares no {}; the region means are measured over the mask",
+			             label, model_tint_means_extra);
+			if (base.width != mask.width || base.height != mask.height)
+			{
+				log::error("player model {}: the tint mask is {}x{}, the painted texture {}x{}; no recolour", label,
+				           mask.width, mask.height, base.width, base.height);
+				return;
+			}
+			// the mask-weighted mean Lab of each region, as region_colour.py's weighted_mean_lab
+			std::array<std::array<double, 3>, mask_channels> sums{};
+			std::array<double, mask_channels> weights{};
+			const std::size_t width = static_cast<std::size_t>(base.width);
+			for (std::size_t y = 0; y < static_cast<std::size_t>(base.height); y += tint_measure_stride)
+			{
+				for (std::size_t x = 0; x < width; x += tint_measure_stride)
+				{
+					const std::size_t at = (y * width + x) * static_cast<std::size_t>(rgba_channels);
+					const std::array<float, mask_channels> strength{static_cast<float>(mask.rgba[at]) / byte_max,
+					                                                 static_cast<float>(mask.rgba[at + 1]) / byte_max};
+					if (strength[0] <= 0.0f && strength[1] <= 0.0f)
+					{
+						continue;
+					}
+					const model_lab::lab colour = model_lab::from_linear(
+						{linear_of_byte[base.rgba[at]], linear_of_byte[base.rgba[at + 1]], linear_of_byte[base.rgba[at + 2]]});
+					for (std::size_t region = 0; region < mask_channels; ++region)
+					{
+						weights[region] += strength[region];
+						for (std::size_t axis = 0; axis < colour.size(); ++axis)
+						{
+							sums[region][axis] += static_cast<double>(strength[region]) * colour[axis];
+						}
+					}
+				}
+			}
+			const auto mean_of = [&sums, &weights](std::size_t region, model_lab::lab& out)
+			{
+				if (weights[region] < min_region_weight)
+				{
+					return false;
+				}
+				for (std::size_t axis = 0; axis < out.size(); ++axis)
+				{
+					out[axis] = static_cast<float>(sums[region][axis] / weights[region]);
+				}
+				return true;
+			};
+			m_tint_regions.has_skin = mean_of(0, m_tint_regions.skin);
+			m_tint_regions.has_underwear = mean_of(1, m_tint_regions.underwear);
+			break; // the body's own image; a later piece has its own, never a second region set
+		}
+		const float elapsed_ms =
+			std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - started).count();
+		if (elapsed_ms > tint_measure_report_ms)
+		{
+			log::info("player model {}: tint regions measured in {:.0f} ms", label, elapsed_ms);
+		}
 	}
 
 	std::int32_t player_model::find_submesh(std::string_view material) const

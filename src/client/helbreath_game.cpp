@@ -10,6 +10,9 @@
 #include "emoji_store.h"
 #include "exit_screen.h"
 #include "in_game_screen.h"
+#include "content_cache.h"
+#include "item_text.h"
+#include "player_model.h"
 #include "item_catalog.h"
 #include "lang.h"
 #include "dev_directory.h"
@@ -32,6 +35,7 @@
 
 #include "shared/util/claude_testing.h"
 #include "shared/util/log.h"
+#include "shared/util/self_test.h"
 
 #ifdef DEF_CLAUDE_TESTING
 #include <nlohmann/json.hpp>
@@ -1038,10 +1042,10 @@ namespace hb::client
 		const std::array<model_instance, 6> instances{
 			showcase(model_sex::male, std::string_view(), 0.0f, south),
 			showcase(model_sex::male, "stand_combat", stand_time_seconds, south_east),
-			showcase(model_sex::male, "attack_melee", attack_time_seconds, east),
+			showcase(model_sex::male, "attack_combat", attack_time_seconds, east),
 			showcase(model_sex::female, std::string_view(), 0.0f, south),
-			showcase(model_sex::female, "walking_peace", walk_time_seconds, south_west),
-			showcase(model_sex::female, "spell_cast_windup", cast_time_seconds, west),
+			showcase(model_sex::female, "walk_peace", walk_time_seconds, south_west),
+			showcase(model_sex::female, "spell_charge", cast_time_seconds, west),
 		};
 		std::vector<model_draw> draws;
 		std::vector<std::size_t> sources;
@@ -1104,14 +1108,39 @@ namespace hb::client
 		reply["atlas"] = {{"pages", output.pages}, {"cells_per_page", output.cells_per_page},
 		                  {"cell_side", output.cell_side}, {"texels_per_pixel", output.texels_per_pixel}};
 		reply["composite"] = {{"draws", output.composited_draws}, {"scopes", output.capture_scopes}};
-		// the sprite hair over each 3D body last frame (world px, y down from the feet)
-		nlohmann::json hair = nlohmann::json::array();
-		for (const player_model_renderer::hair_probe& probe : m_model_entities->last_hair_probes())
+		reply_json = reply.dump();
+		return true;
+	}
+
+	bool helbreath_game::agent_self_tests(std::string& reply_json, std::string& error)
+	{
+		if (!m_assets.has_value() || !m_content_cache.has_value())
 		{
-			hair.push_back({{"id", probe.id}, {"applied", probe.applied}, {"head_top_world_px", probe.head_top_y},
-			                {"sprite_crown_world_px", probe.sprite_top_y}, {"applied_offset", probe.offset_y}});
+			error = "the archives and the content cache are not loaded yet";
+			return false;
 		}
-		reply["hair"] = hair;
+		using checks = hb::shared::util::self_test_checks;
+		static_cast<void>(checks::take_failures()); // drop the failures an earlier caller left
+		nlohmann::json suites = nlohmann::json::array();
+		bool all_ok = true;
+		const auto run_suite = [&](std::string_view name, const auto& suite)
+		{
+			const std::uint32_t passed_before = checks::passed();
+			const std::uint32_t total_before = checks::total();
+			const bool ok = suite();
+			const std::uint32_t total = checks::total() - total_before;
+			const std::uint32_t passed = checks::passed() - passed_before;
+			const bool suite_ok = ok && passed == total;
+			all_ok = all_ok && suite_ok;
+			suites.push_back({{"name", name}, {"passed", passed}, {"total", total}, {"ok", suite_ok},
+			                  {"fails", checks::take_failures()}});
+		};
+		run_suite("content_cache", [&]() { return content_cache::self_test(m_content_cache->directory()); });
+		run_suite("item_affix", []() { return item_text::affix_self_test(); });
+		run_suite("player_model", [&]() { return player_model_self_test(*m_assets); });
+		nlohmann::json reply;
+		reply["suites"] = suites;
+		reply["ok"] = all_ok;
 		reply_json = reply.dump();
 		return true;
 	}
@@ -1132,7 +1161,10 @@ namespace hb::client
 				meshes.push_back({{"key", piece.key}, {"display_id", piece.display_id}});
 			}
 			bodies.push_back({{"id", probe.id}, {"meshes", meshes}, {"fallback", probe.fallback},
-			                  {"hidden_zones", probe.hidden_zones}, {"overlays", probe.overlays}});
+			                  {"hidden_zones", probe.hidden_zones}, {"overlays", probe.overlays},
+			                  {"action", probe.action}, {"clip", probe.clip}, {"from_clip", probe.from_clip},
+			                  {"blend_weight", probe.blend_weight}, {"cover_group", probe.group},
+			                  {"from_cover_group", probe.from_group}});
 		}
 		nlohmann::json reply;
 		reply["bodies"] = bodies;
@@ -1173,7 +1205,6 @@ namespace hb::client
 		reply["art_px_per_metre"] = probe.art_px_per_metre;
 		reply["feet"] = {probe.feet_x, probe.feet_y};
 		reply["time_seconds"] = probe.time_seconds;
-		reply["morph_weight"] = probe.morph_weight;
 		reply["morph_weights"] = probe.morph_weights;
 		reply["right_grip"] = grip(probe.right);
 		reply["left_grip"] = grip(probe.left);

@@ -1,5 +1,5 @@
-// 3D player models, waves 3-4: both .glb load from models.hba, and the pose sampler's bind pose, ends and loops hold;
-// the hair models sit on the body's skeleton and map each style to its piece; the shape keys load by name and the pose
+// 3D player models: both .glb load from models.hba (one textured body, a tint mask, 53 joints, 12 clips), and the
+// pose sampler's bind pose, ends and loops hold; the body recolour's maths and the mask's regions; the pose
 // correctives' driver reads a bone's turn and ramps it.
 
 #include "player_model.h"
@@ -41,28 +41,26 @@ namespace hb::client
 	{
 		namespace math = model_math;
 
-		// The export's report (working/player_renders/glb/player_<sex>.json): the same for both sexes.
-		constexpr std::size_t expected_joint_count = 65;
-		constexpr std::size_t expected_body_triangle_count = 8000;
+		// The export's report (working/new_models/exported/reports/player_<sex>.report.json)
+		constexpr std::size_t expected_joint_count = 53;
+		// the body's triangles, per sex (male, female)
+		constexpr std::array<std::size_t, 2> expected_body_triangle_counts{8772, 8961};
 		constexpr std::size_t expected_direction_count = 8; // the 1999 game's eight facings
-		constexpr std::size_t expected_rgb_channels = 3;    // skin_base_color: red, green, blue
 		// the clips every export carries; their lengths are the source animations' own (a re-export may change one), so
 		// the check is that each has a length and both sexes agree on it, not a number written here
 		constexpr auto expected_clips = std::to_array<std::string_view>({
 			"stand_peace",
 			"stand_combat",
-			"walking_peace",
-			"walking_combat",
-			"running",
-			"attack_melee",
-			"attack_bow",
-			"attack_bowing_peace",
-			"spell_cast_windup",
-			"being_hit",
+			"walk_peace",
+			"walk_combat",
+			"run",
+			"attack_peace",
+			"attack_combat",
+			"bow_attack",
+			"spell_charge",
+			"pickup",
+			"hit",
 			"dying",
-			"doll_pose", // the character sheet doll's one pose
-			"picking_up",
-			"gathering", // looped while a herb pick is held
 		});
 		constexpr auto sexes = std::to_array<std::string_view>({"male", "female"});
 		constexpr float duration_tolerance_seconds = 0.001f;
@@ -275,11 +273,10 @@ namespace hb::client
 				apart = apart && !shares(index, blended_at); // weight, crossfade time, crossfade clip
 			}
 			expect(apart, "player model: a different clip, time, weight, crossfade source or sex is posed apart");
-			// a shared draw against the same instance resolved alone: the same palette, the same head top
+			// a shared draw against the same instance resolved alone: the same palette
 			const auto alone_matches = [&](std::size_t index)
 			{
 				const std::vector<math::mat4> shared(draws[index].palette.begin(), draws[index].palette.end());
-				const std::optional<model_head_top> shared_head = library.head_tops()[index];
 				std::vector<model_draw> single;
 				std::vector<std::size_t> single_sources;
 				library.resolve(std::span<const model_instance>(&instances[index], 1), single, single_sources);
@@ -287,24 +284,14 @@ namespace hb::client
 				{
 					return false;
 				}
-				const std::optional<model_head_top> head = library.head_tops()[0];
-				const bool same_head =
-					head.has_value() == shared_head.has_value()
-					&& (!head.has_value() || (head->x == shared_head->x && head->y == shared_head->y));
 				const auto same_matrix = [](const math::mat4& a, const math::mat4& b) { return a.m == b.m; };
-				return same_head && std::ranges::equal(single[0].palette, shared, same_matrix);
+				return std::ranges::equal(single[0].palette, shared, same_matrix);
 			};
 			const bool twin_alone = alone_matches(twin_at);
 			library.resolve(instances, draws, sources); // the batch again: alone_matches replaced it
 			expect(twin_alone && alone_matches(blended_twin_at),
-			       "player model: a shared palette and its head top match the instance posed alone");
+			       "player model: a shared palette matches the instance posed alone");
 		}
-
-		// The 3D hair (models/hair_<sex>.glb, pack_hair_glb.py): one hair_<n> mesh per style but the bald one, all
-		// drawn in material "hair", on the body's skeleton (same joints, same order); the library maps each style to
-		// its piece and draws it as the body draw's overlay in the hair colour.
-		constexpr auto expected_hair_styles = std::to_array<std::uint8_t>({0, 1, 3, 4, 5, 6, 7});
-		constexpr std::uint8_t bald_style = 2;
 
 		// The item meshes (models/items/<key>_<sex>.glb, data/item_models.json): absent = an empty library; present =
 		// every entry loads for both sexes on the body's skeleton, zones fit a 32-bit mask, display ids are unique and
@@ -338,6 +325,40 @@ namespace hb::client
 				return;
 			}
 			expect(!items.empty(), std::format("item models: {} holds {} items", item_models_entry, items.item_count()));
+			// the cover groups: each names real clips of both bodies, no clip sits in two groups, at most one group is
+			// "*", and every clip of a body resolves to exactly one group
+			const std::span<const cover_group> groups = items.cover_groups();
+			const std::size_t rest_groups = static_cast<std::size_t>(
+				std::ranges::count_if(groups, [](const cover_group& group) { return group.rest; }));
+			expect(rest_groups <= 1, std::format("item models: at most one cover group is \"*\" (got {})", rest_groups));
+			for (std::size_t sex_index = 0; sex_index < sexes.size() && !groups.empty(); ++sex_index)
+			{
+				const auto which = static_cast<model_sex>(sex_index);
+				const player_model* body = library.model(which);
+				if (body == nullptr)
+				{
+					continue;
+				}
+				bool real = true;
+				for (const cover_group& group : groups)
+				{
+					real = real && std::ranges::all_of(group.clips, [body](const std::string& clip)
+					                                   { return body->find_clip(clip) != nullptr; });
+				}
+				expect(real, std::format("item models: every clip a cover group names is a {} clip", sexes[sex_index]));
+				bool single = true;
+				for (const player_model::clip& clip : body->clips())
+				{
+					const auto named = static_cast<std::size_t>(std::ranges::count_if(
+						groups, [&clip](const cover_group& group)
+						{ return std::ranges::find(group.clips, clip.name) != group.clips.end(); }));
+					// exactly one group: the one naming it, or (none naming it) the "*" group
+					const cover_group& chosen = groups[items.cover_group_of(which, clip.name)];
+					const bool names_it = std::ranges::find(chosen.clips, clip.name) != chosen.clips.end();
+					single = single && ((named == 1 && names_it) || (named == 0 && rest_groups == 1 && chosen.rest));
+				}
+				expect(single, std::format("item models: every {} clip resolves to exactly one cover group", sexes[sex_index]));
+			}
 			std::vector<std::uint32_t> seen_ids;
 			for (std::size_t index = 0; index < items.item_count(); ++index)
 			{
@@ -372,8 +393,19 @@ namespace hb::client
 					                   sexes[sex_index]));
 					// this sex's covers (a list serves both, an object names each) name only listed zones
 					const std::uint32_t listed = zone_count >= 32 ? ~0U : (1U << zone_count) - 1;
-					expect((info.covers[sex_index] & ~listed) == 0 && (info.covers_doll[sex_index] & ~listed) == 0,
-					       std::format("item models: {} {} covers name only listed zones", info.key, sexes[sex_index]));
+					const auto within = [listed](const std::vector<std::uint32_t>& masks)
+					{ return std::ranges::all_of(masks, [listed](std::uint32_t mask) { return (mask & ~listed) == 0; }); };
+					expect(within(info.covers[sex_index]) && within(info.covers_doll[sex_index]),
+					       std::format("item models: {} {} covers (every group) name only listed zones", info.key,
+					                   sexes[sex_index]));
+					// the body's one underwear region: hidden exactly when the item lists a piece to hide
+					expect(info.hides_underwear[sex_index].empty() == (info.hides_underwear_mask[sex_index] == 0),
+					       std::format("item models: {} {} hides the underwear region only when it lists a piece", info.key,
+					                   sexes[sex_index]));
+					const std::size_t group_total = std::max<std::size_t>(items.cover_groups().size(), 1);
+					expect(info.covers[sex_index].size() == group_total && info.covers_doll[sex_index].size() == group_total,
+					       std::format("item models: {} {} holds a covers mask per cover group ({})", info.key,
+					                   sexes[sex_index], group_total));
 					const bool real = std::ranges::all_of(info.tint_materials, [model](const std::string& material)
 					                                      { return model->find_submesh(material) >= 0; });
 					expect(real, std::format("item models: {} {} tint materials are materials of the mesh", info.key,
@@ -463,69 +495,6 @@ namespace hb::client
 			       "item draw: a layer hides the zones of every piece of a higher rank, never zone 0, never its own rank");
 		}
 
-		void check_hair(const asset_archives& archives, const std::function<void(bool, std::string_view)>& expect)
-		{
-			player_model_library library;
-			const bool loaded = library.load(archives);
-			library.stand_in_meshes();
-			for (std::size_t sex_index = 0; sex_index < sexes.size(); ++sex_index)
-			{
-				const std::string_view sex = sexes[sex_index];
-				const auto which = static_cast<model_sex>(sex_index);
-				const std::string& entry = library.config(which).hair_entry;
-				expect(loaded && !entry.empty(), std::format("player model {}: {} names its hair model", sex,
-				                                             player_models_entry));
-				const std::unique_ptr<player_model> hair = entry.empty() ? nullptr : player_model::load(archives, entry);
-				const player_model* const body = library.model(which);
-				expect(hair != nullptr && body != nullptr, std::format("player model {}: {} loads", sex, entry));
-				if (hair == nullptr || body == nullptr)
-				{
-					continue;
-				}
-				const bool same_joints =
-					std::ranges::equal(hair->joints(), body->joints(), {}, &player_model::joint::name,
-					                   &player_model::joint::name);
-				expect(same_joints, std::format("player model {}: the hair's {} joints are the body's, in its order (got {})",
-				                                sex, body->joints().size(), hair->joints().size()));
-				expect(hair->submeshes().size() == expected_hair_styles.size(),
-				       std::format("player model {}: the hair holds {} meshes (got {})", sex, expected_hair_styles.size(),
-				                   hair->submeshes().size()));
-				expect(std::ranges::all_of(hair->submeshes(), [](const player_model::submesh& part)
-				                           { return part.material == model_material_hair; }),
-				       std::format("player model {}: every hair mesh is drawn in material {}", sex, model_material_hair));
-				expect(hair->clips().empty(), std::format("player model {}: the hair carries no clips", sex));
-				expect(library.has_hair(which) && library.hair_model(which) != nullptr,
-				       std::format("player model {}: the library takes the hair (the sprite hair is not drawn)", sex));
-				bool mapped = library.hair_piece(which, bald_style) == no_hair_piece;
-				for (const std::uint8_t style : expected_hair_styles)
-				{
-					const std::int32_t piece = library.hair_piece(which, style);
-					mapped = mapped && piece >= 0 && static_cast<std::size_t>(piece) < hair->submeshes().size()
-					         && hair->submeshes()[static_cast<std::size_t>(piece)].node
-					                == std::format("{}{}", model_hair_node_prefix, style);
-				}
-				expect(mapped, std::format("player model {}: each style maps to its hair_<n> mesh, bald to none", sex));
-				// one draw with hair, one bald: the first carries the overlay in the hair colour, the second none
-				constexpr color hair_colour{200, 40, 20, 255};
-				model_instance with_hair{};
-				with_hair.sex = which;
-				with_hair.tints.hair = hair_colour;
-				with_hair.hair_piece = library.hair_piece(which, expected_hair_styles.back());
-				model_instance bald = with_hair;
-				bald.hair_piece = library.hair_piece(which, bald_style);
-				const std::array<model_instance, 2> instances{with_hair, bald};
-				std::vector<model_draw> draws;
-				std::vector<std::size_t> sources;
-				library.resolve(instances, draws, sources);
-				const bool overlays = draws.size() == instances.size() && draws[0].overlay_count == 1
-				                      && draws[0].overlays[0].mesh != no_model_mesh
-				                      && draws[0].overlays[0].submesh_mask
-				                             == (1U << static_cast<std::uint32_t>(with_hair.hair_piece))
-				                      && draws[0].overlays[0].tint == hair_colour && draws[1].overlay_count == 0;
-				expect(overlays, std::format("player model {}: a hair style draws its piece in the hair colour, bald none",
-				                             sex));
-			}
-		}
 	}
 
 	namespace
@@ -586,6 +555,148 @@ namespace hb::client
 			expect(ramped, "player model corrective: the weight ramps start..full and clamps to 0..1");
 		}
 
+		// The tint mask and the regions measured under it: each body carries a mask whose skin and underwear strengths never
+		// sum past 1, both regions have a mean, and the recolour an instance builds is the identity for the identity row.
+		void check_tint_mask(const asset_archives& archives, const std::function<void(bool, std::string_view)>& expect)
+		{
+			constexpr int byte_max = 255;
+			constexpr int rounding_slack = 2; // the mask's 8-bit rounding of two soft regions
+			constexpr std::size_t sample_stride = 8 * 4; // every 8th texel of the RGBA bytes
+			constexpr color tanned{219, 191, 161, 255};  // a skin row (appearance_colors skin id 2)
+			constexpr color dyed{130, 14, 14, 255};      // an underwear row (underwear id 1)
+			const model_recolor none{};
+			player_model_library library;
+			const bool loaded = library.load(archives);
+			for (std::size_t sex_index = 0; sex_index < sexes.size(); ++sex_index)
+			{
+				const std::string_view sex = sexes[sex_index];
+				const auto which = static_cast<model_sex>(sex_index);
+				const player_model* const model = library.model(which);
+				expect(loaded && model != nullptr, std::format("player model {}: loads for the tint mask", sex));
+				if (model == nullptr || model->gpu_submeshes().empty())
+				{
+					continue;
+				}
+				const model_gpu_submesh& body = model->gpu_submeshes()[0];
+				const std::span<const model_gpu_image> images = model->images();
+				const bool masked = body.mask_image >= 0 && body.image >= 0
+				                    && static_cast<std::size_t>(body.mask_image) < images.size()
+				                    && static_cast<std::size_t>(body.image) < images.size();
+				expect(masked, std::format("player model {}: the body names a tint mask beside its painted texture", sex));
+				if (!masked)
+				{
+					continue;
+				}
+				const model_gpu_image& mask = images[static_cast<std::size_t>(body.mask_image)];
+				const model_gpu_image& painted = images[static_cast<std::size_t>(body.image)];
+				bool disjoint = true;
+				std::size_t skin_texels = 0;
+				std::size_t underwear_texels = 0;
+				for (std::size_t at = 0; at + 1 < mask.rgba.size(); at += sample_stride)
+				{
+					disjoint = disjoint && mask.rgba[at] + mask.rgba[at + 1] <= byte_max + rounding_slack;
+					skin_texels += mask.rgba[at] > 0 ? 1 : 0;
+					underwear_texels += mask.rgba[at + 1] > 0 ? 1 : 0;
+				}
+				expect(mask.width == painted.width && mask.height == painted.height && disjoint && skin_texels > 0
+				           && underwear_texels > 0,
+				       std::format("player model {}: the mask is the texture's size, skin + underwear <= 1, both regions "
+				                   "present (sampled {} / {} texels)", sex, skin_texels, underwear_texels));
+
+				model_instance plain{};
+				plain.sex = which;
+				plain.tints = {untinted_color, untinted_color, untinted_color};
+				expect(player_model_library::recolor_for(*model, plain) == none,
+				       std::format("player model {}: skin id 1 and an unset underwear colour show the painted texture", sex));
+				model_instance dressed = plain;
+				dressed.tints.skin = tanned;
+				dressed.tints.underwear = dyed;
+				const model_recolor shifted = player_model_library::recolor_for(*model, dressed);
+				expect(shifted.skin != none.skin && shifted.underwear != none.underwear,
+				       std::format("player model {}: a skin row and an underwear row each shift their own region", sex));
+				model_instance bare = dressed;
+				bare.underwear_hidden = true;
+				const model_recolor hidden = player_model_library::recolor_for(*model, bare);
+				model_instance bare_plain = plain;
+				bare_plain.underwear_hidden = true;
+				const model_recolor hidden_plain = player_model_library::recolor_for(*model, bare_plain);
+				const player_model::tint_regions_info& regions = model->tint_regions();
+				const std::array<float, 3> to_painted_skin = model_recolor_math::shift_between(regions.skin, regions.underwear);
+				expect(hidden.skin == shifted.skin && hidden.underwear != shifted.underwear
+				           && hidden_plain.skin == none.skin && hidden_plain.underwear[0] == to_painted_skin[0]
+				           && hidden_plain.underwear[1] == to_painted_skin[1] && hidden_plain.underwear[2] == to_painted_skin[2],
+				       std::format("player model {}: with the underwear hidden its region takes the skin colour", sex));
+			}
+		}
+
+		// The recolour's maths: the Lab conversion matches the texture tool's (OpenCV RGB2Lab values), a round trip returns the
+		// colour, no shift is the texel untouched, a shift moves L at the mask's strength only, and L clamps.
+		void check_recolor_maths(const std::function<void(bool, std::string_view)>& expect)
+		{
+			constexpr float lab_tolerance = 0.2f;   // measured against cv2: within 0.07 on these colours
+			constexpr float trip_tolerance = 2e-3f;
+			constexpr float shift_tolerance = 0.01f;
+			const model_lab::lab known = model_lab::from_srgb({0.8f, 0.6f, 0.5f}); // cv2: 67.352, 15.625, 20.766
+			expect(std::abs(known[0] - 67.352f) <= lab_tolerance && std::abs(known[1] - 15.625f) <= lab_tolerance
+			           && std::abs(known[2] - 20.766f) <= lab_tolerance,
+			       std::format("recolour: Lab of (0.8, 0.6, 0.5) is {:.3f} {:.3f} {:.3f}", known[0], known[1], known[2]));
+			bool round_trip = true;
+			for (const std::array<float, 3>& texel : {std::array<float, 3>{0.8f, 0.6f, 0.5f}, {0.1f, 0.2f, 0.9f},
+			                                           {0.02f, 0.01f, 0.03f}, {1.0f, 1.0f, 1.0f}, {0.5f, 0.5f, 0.5f}})
+			{
+				const model_lab::rgb back = model_lab::to_srgb(model_lab::from_srgb(texel));
+				for (std::size_t channel = 0; channel < back.size(); ++channel)
+				{
+					round_trip = round_trip && std::abs(back[channel] - texel[channel]) <= trip_tolerance;
+				}
+			}
+			expect(round_trip, "recolour: sRGB -> Lab -> sRGB returns the colour");
+			const std::array<float, 3> texel{0.8f, 0.6f, 0.5f};
+			model_recolor lighter{};
+			lighter.skin = {10.0f, 0.0f, 0.0f, 0.0f};
+			const std::array<float, 3> same = model_recolor_math::apply(model_recolor{}, 1.0f, 1.0f, texel);
+			const model_lab::lab off_mask = model_lab::from_srgb(model_recolor_math::apply(lighter, 0.0f, 0.0f, texel));
+			const model_lab::lab half = model_lab::from_srgb(model_recolor_math::apply(lighter, 0.5f, 0.0f, texel));
+			const model_lab::lab full = model_lab::from_srgb(model_recolor_math::apply(lighter, 1.0f, 0.0f, texel));
+			const model_lab::lab other = model_lab::from_srgb(model_recolor_math::apply(lighter, 0.0f, 1.0f, texel));
+			expect(same == texel && std::abs(off_mask[0] - known[0]) <= shift_tolerance
+			           && std::abs(half[0] - known[0] - 5.0f) <= shift_tolerance
+			           && std::abs(full[0] - known[0] - 10.0f) <= shift_tolerance
+			           && std::abs(other[0] - known[0]) <= shift_tolerance,
+			       "recolour: no shift is the texel, a shift lands at the mask's strength on its own region only");
+			model_recolor blown{};
+			blown.skin = {200.0f, 0.0f, 0.0f, 0.0f};
+			const std::array<float, 3> white = model_recolor_math::apply(blown, 1.0f, 0.0f, texel);
+			expect(white[0] > 0.99f && white[1] > 0.99f && white[2] > 0.99f, "recolour: L clamps at 100 (white)");
+		}
+		// The transition lookup order: the exact row, then "* -> to", then "from -> *", else a hard cut; so an attack
+		// interrupted by hit or dying blends by the target's own row, and an attack into a walk by the attack's.
+		void check_transition_order(const std::function<void(bool, std::string_view)>& expect)
+		{
+			using hb::shared::game::entity_action;
+			constexpr float exact_blend = 0.05f;
+			constexpr float hit_blend = 0.08f;
+			constexpr float dying_blend = 0.12f;
+			constexpr float attack_exit_blend = 0.2f;
+			const std::vector<model_transition> rows{
+				{entity_action::stand_combat, entity_action::attack_combat, exact_blend},
+				{std::nullopt, entity_action::hit, hit_blend},
+				{std::nullopt, entity_action::dying, dying_blend},
+				{entity_action::attack_combat, std::nullopt, attack_exit_blend},
+			};
+			const auto blend = [&rows](entity_action from, entity_action to)
+			{ return player_model_library::blend_from_rows(rows, from, to); };
+			expect(blend(entity_action::attack_combat, entity_action::hit) == hit_blend
+			           && blend(entity_action::attack_combat, entity_action::dying) == dying_blend,
+			       "transitions: attack_combat -> hit / dying blend by the target's own row, not the attack's wildcard");
+			expect(blend(entity_action::attack_combat, entity_action::walk_combat) == attack_exit_blend
+			           && blend(entity_action::attack_combat, entity_action::run) == attack_exit_blend,
+			       "transitions: attack_combat -> walk / run blend by the attack's from-any row");
+			expect(blend(entity_action::stand_combat, entity_action::attack_combat) == exact_blend
+			           && blend(entity_action::stand_peace, entity_action::walk_peace) == 0.0f,
+			       "transitions: an exact row wins, and no row at all is a hard cut");
+		}
+
 		// The foot touchdowns derived from each distance-driven clip: two per gait cycle (a left and a right step), evenly
 		// spread, so a footstep fires once per step and never twice for one.
 		void check_foot_contacts(const asset_archives& archives, const std::function<void(bool, std::string_view)>& expect)
@@ -643,7 +754,7 @@ namespace hb::client
 
 		// A corrective on the real skeleton: bone LeftUpLeg (and LeftLeg, two joints under) relative to Hips, its turn
 		// set by hand; the library's own correctives (data/player_models.json) each fit the model; resolve hands each
-		// draw its pose's weights, never the doll key's.
+		// draw its pose's weights.
 		void check_correctives(const asset_archives& archives, const std::function<void(bool, std::string_view)>& expect)
 		{
 			constexpr std::string_view hips = "mixamorig:Hips";
@@ -674,9 +785,8 @@ namespace hb::client
 				}
 				const bool unique = std::ranges::all_of(keys, [&keys](const std::string& key)
 				                                        { return !key.empty() && std::ranges::count(keys, key) == 1; });
-				expect(!keys.empty() && keys.size() <= max_model_morphs && unique && model->morph_slot(model_morph_doll) >= 0,
-				       std::format("player model {}: {} shape keys, {} among them, at most {} ({})", sex, keys.size(),
-				                   model_morph_doll, max_model_morphs, names));
+				expect(keys.size() <= max_model_morphs && unique,
+				       std::format("player model {}: {} shape keys, at most {} ({})", sex, keys.size(), max_model_morphs, names));
 				expect(model->morph_offsets().size() == model->vertices().size() * keys.size(),
 				       std::format("player model {}: one offset per vertex per key (got {} for {} x {})", sex,
 				                   model->morph_offsets().size(), model->vertices().size(), keys.size()));
@@ -730,57 +840,16 @@ namespace hb::client
 				                   "(two joints down {})",
 				                   sex, up_leg, flex_degrees, angle, half, flexed[0], flexed[1]));
 
-				// the measure of the same driver over the sprite-length run (2026-11-11, stride x0.77): the thigh's flex about
-				// the hips' -x (positive = leg forward) sweeps about 6..70 degrees, so a key authored from it reads alike
-				constexpr std::string_view run_clip = "running";
-				constexpr float run_low_degrees = 5.6f;
-				constexpr float run_high_degrees = 70.1f;
-				constexpr float run_tolerance_degrees = 3.0f;
-				constexpr std::size_t run_samples = 120;
-				const player_model::clip* const running = model->find_clip(run_clip);
-				// over both thighs (the range is the pair's)
-				constexpr std::string_view right_up_leg = "mixamorig:RightUpLeg";
-				const std::int32_t right_at = index_of(right_up_leg);
-				std::vector<model_corrective> thighs{direct};
-				if (right_at >= 0)
-				{
-					model_corrective right = direct;
-					right.chain = {static_cast<std::uint16_t>(right_at)};
-					right.rest_inverse = math::inverse(math::normalize(joints[static_cast<std::size_t>(right_at)].rest.rotation));
-					thighs.push_back(right);
-				}
-				float run_low = std::numeric_limits<float>::infinity();
-				float run_high = -std::numeric_limits<float>::infinity();
-				for (std::size_t sample = 0; running != nullptr && sample < run_samples; ++sample)
-				{
-					const float time = running->duration_seconds * static_cast<float>(sample) / static_cast<float>(run_samples);
-					model_pose_sampler::sample(*model, *running, time, true, pose);
-					for (model_corrective& thigh : thighs)
-					{
-						thigh.axis = {-1.0f, 0.0f, 0.0f};
-						const float sampled = model_pose_sampler::corrective_angle_degrees(thigh, pose);
-						run_low = std::min(run_low, sampled);
-						run_high = std::max(run_high, sampled);
-					}
-				}
-				expect(running != nullptr && right_at >= 0 && std::abs(run_low - run_low_degrees) <= run_tolerance_degrees
-				           && std::abs(run_high - run_high_degrees) <= run_tolerance_degrees,
-				       std::format("player model {}: the thighs flex {}..{} deg over {} (the asset measure {}..{})", sex,
-				                   run_low, run_high, run_clip, run_low_degrees, run_high_degrees));
-
 				// the authored rows: each one resolves (a named key, a bone under its parent), into a pose key's lane
 				const std::size_t authored = library.config(which).correctives.size();
 				const std::span<const model_corrective> resolved = library.correctives(which);
-				const std::int32_t doll_slot = model->morph_slot(model_morph_doll);
-				const bool lanes = std::ranges::all_of(resolved, [&keys, doll_slot](const model_corrective& c)
-				                                       { return c.slot < keys.size()
-				                                                && static_cast<std::int32_t>(c.slot) != doll_slot
-				                                                && !c.chain.empty(); });
+				const bool lanes = std::ranges::all_of(resolved, [&keys](const model_corrective& c)
+				                                       { return c.slot < keys.size() && !c.chain.empty(); });
 				expect(resolved.size() == authored && lanes,
 				       std::format("player model {}: {} of {} authored correctives fit the model, each on a pose key",
 				                   sex, resolved.size(), authored));
 
-				// resolve: each draw carries its pose's weights (pose_morphs of the same sample), the doll key at 0
+				// resolve: each draw carries its pose's weights (pose_morphs of the same sample)
 				std::vector<model_instance> instances;
 				std::vector<model_pose> expected_poses;
 				for (const player_model::clip& clip : model->clips())
@@ -801,12 +870,11 @@ namespace hb::client
 				for (std::size_t index = 0; carried && index < draws.size(); ++index)
 				{
 					const model_morph_weights want = library.pose_morphs(which, expected_poses[sources[index]]);
-					carried = draws[index].morph_weights == want
-					          && (doll_slot < 0 || draws[index].morph_weights[static_cast<std::size_t>(doll_slot)] == 0.0f);
+					carried = draws[index].morph_weights == want;
 					weighted += std::ranges::any_of(want, [](float w) { return w != 0.0f; }) ? 1 : 0;
 				}
 				expect(carried, std::format("player model {}: every resolved draw carries its pose's corrective weights "
-				                            "({} of {} clips weight a key), never the doll key",
+				                            "({} of {} clips weight a key)",
 				                            sex, weighted, instances.size()));
 			}
 		}
@@ -814,12 +882,6 @@ namespace hb::client
 
 	bool player_model_self_test(const asset_archives& archives)
 	{
-		static bool s_ran = false; // once per process, however many screens are built
-		if (s_ran)
-		{
-			return true;
-		}
-		s_ran = true;
 		hb::shared::util::self_test_checks check;
 		std::uint32_t passed = 0;
 		std::uint32_t total = 0;
@@ -832,12 +894,14 @@ namespace hb::client
 
 		check_sampling_rules(expect);
 		check_palette_sharing(archives, expect);
-		check_hair(archives, expect);
+		check_tint_mask(archives, expect);
+		check_recolor_maths(expect);
 		check_items(archives, expect);
 		check_item_draw_maths(expect);
 		check_corrective_maths(expect);
 		check_correctives(archives, expect);
 		check_foot_contacts(archives, expect);
+		check_transition_order(expect);
 		check_gather_clip(archives, expect);
 
 		const std::vector<std::uint8_t> config_bytes = archives.read_data(player_models_entry);
@@ -847,8 +911,9 @@ namespace hb::client
 		std::vector<std::string> loaded;
 		// the first loaded sex's clip lengths, which the other must match (the same animations retargeted)
 		std::vector<std::pair<std::string_view, float>> first_durations;
-		for (const std::string_view sex : sexes)
+		for (std::size_t sex_at = 0; sex_at < sexes.size(); ++sex_at)
 		{
+			const std::string_view sex = sexes[sex_at];
 			const nlohmann::json side = config.is_object() ? config.value(std::string(sex), nlohmann::json::object())
 			                                               : nlohmann::json::object();
 			const std::string path = side.value("model", std::string());
@@ -858,9 +923,8 @@ namespace hb::client
 			       std::format("player model {}: {} direction yaw offsets", sex, expected_direction_count));
 			expect(side.value("px_per_metre", 0.0) > 0.0 && side.contains("camera_pitch_degrees"),
 			       std::format("player model {}: camera pitch and px_per_metre set", sex));
-			const nlohmann::json skin_base = side.value("skin_base_color", nlohmann::json::array());
-			expect(skin_base.is_array() && skin_base.size() == expected_rgb_channels,
-			       std::format("player model {}: skin_base_color is an rgb triple", sex));
+			expect(!side.contains("hair_model") && !side.contains("skin_base_color"),
+			       std::format("player model {}: no hair model and no skin base colour (both are painted into the texture)", sex));
 
 			const std::unique_ptr<player_model> model = player_model::load(archives, path);
 			expect(model != nullptr, std::format("player model {}: {} loads", sex, path));
@@ -870,8 +934,7 @@ namespace hb::client
 			}
 			expect(model->joints().size() == expected_joint_count,
 			       std::format("player model {}: {} joints (got {})", sex, expected_joint_count, model->joints().size()));
-			// the body alone, however it is split (body, body_under_<slot>): every submesh drawn in skin; what it
-			// wears (underwear, later gear) adds submeshes of its own
+			// the body alone: every submesh drawn in skin; what it wears (later gear) adds submeshes of its own
 			std::size_t body_triangles = 0;
 			for (std::size_t part = 0; part < model->submeshes().size(); ++part)
 			{
@@ -880,10 +943,12 @@ namespace hb::client
 					body_triangles += model->gpu_submeshes()[part].index_count / triangle_corners;
 				}
 			}
-			expect(body_triangles == expected_body_triangle_count,
-			       std::format("player model {}: the body has {} triangles (got {})", sex, expected_body_triangle_count,
-			                   body_triangles));
-			// the character sheet doll: its block names a clip the model has and a framing (its shape key: check_correctives)
+			const std::size_t want_triangles = expected_body_triangle_counts[sex_at];
+			expect(body_triangles == want_triangles,
+			       std::format("player model {}: the body has {} triangles (got {})", sex, want_triangles, body_triangles));
+			expect(model->submeshes().size() == 1 && model->tint_regions().has_skin && model->tint_regions().has_underwear,
+			       std::format("player model {}: one body mesh, its tint mask read with a skin and an underwear region", sex));
+			// the character sheet doll: its block names a clip the model has and a framing
 			const nlohmann::json doll = side.value("doll", nlohmann::json::object());
 			const std::string doll_clip = doll.value("clip", std::string());
 			expect(!doll_clip.empty() && model->find_clip(doll_clip) != nullptr

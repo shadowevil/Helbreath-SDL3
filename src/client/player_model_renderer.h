@@ -25,13 +25,12 @@ namespace hb::client
 
 	class asset_archives;
 
-	// The 3D player body (wave 6): wraps the sprite player_renderer and draws each prepared player's body and
-	// underwear from its cell of the model atlas, a sprite of model_cell_width world px at the foot anchor whose cell
+	// The 3D player body (wave 6): wraps the sprite player_renderer and draws each prepared player's body (skin,
+	// underwear and hair painted in its texture) from its cell of the model atlas, a sprite of model_cell_width world px at the foot anchor whose cell
 	// is rendered at the output resolution. In the world's sprite pass the screen holds the body and the layers over it
 	// for the output-space composite (renderer begin_output_capture), which cuts and lights them as the sprite pass
-	// would; anywhere else (the depth stamp, the player mask, the shadow) the cell draws at world size. The hair is 3D
-	// too where the sex has a hair model (else the sprite hair); the worn gear, the ground contact and the hitmask
-	// stay on the sprite data. Any call it cannot serve goes to the
+	// would; anywhere else (the depth stamp, the player mask, the shadow) the cell draws at world size. The worn gear,
+	// the ground contact and the hitmask stay on the sprite data. Any call it cannot serve goes to the
 	// sprites: models off, the model or the action's clip missing (pickup), no Vulkan model path, a page the GPU
 	// refused, or a body the frame did not prepare (a doll on another screen).
 	class player_model_renderer final : public entity_renderer
@@ -53,7 +52,7 @@ namespace hb::client
 		[[nodiscard]] bool drives_footfalls(const hb::shared::game::entity& subject) override;
 		[[nodiscard]] bool take_footfall(const hb::shared::game::entity& subject) override;
 
-		// --- the body: the atlas cell (body + underwear), then the sprite hair ---
+		// --- the body: the atlas cell ---
 		void draw(const hb::shared::game::entity& subject, int x, int y) override;
 		void draw_with_alpha(const hb::shared::game::entity& subject, int x, int y, std::uint8_t alpha) override;
 		void draw_self_composite(const hb::shared::game::entity& subject, int x, int y, std::uint8_t alpha,
@@ -126,18 +125,6 @@ namespace hb::client
 			double atlas_render_ms = 0.0;
 		};
 		[[nodiscard]] const frame_stats& last_stats() const { return m_stats; }
-		// The sprite hair's placement over each 3D body this frame (world px, y down from the feet): the model's
-		// crown, the sprite art's crown (player_renderer::sprite_crown), and the offset the hair moved by (applied
-		// false: no model crown known).
-		struct hair_probe
-		{
-			std::uint32_t id = 0;
-			bool applied = false;
-			float head_top_y = 0.0f;
-			int sprite_top_y = 0;
-			float offset_y = 0.0f; // world px, unrounded (the composite draws the hair there)
-		};
-		[[nodiscard]] std::span<const hair_probe> last_hair_probes() const { return m_hair_probes; }
 		// Per body drawn from a model last frame (bridge model_items_probe): the worn pieces drawn as meshes (the
 		// item's key and display id) and those left to the sprites, the body's hidden cover zones and its overlay count
 		struct item_piece_probe
@@ -149,6 +136,14 @@ namespace hb::client
 		{
 			std::uint32_t id = 0;
 			std::size_t pose = 0; // its pose's draw, which the hidden zones and overlay count are read from
+			// what chose the cover group: the entity's action, the clip it drives and (mid-crossfade) the one fading
+			// out with its weight, and each clip's cover group
+			std::uint32_t action = 0;
+			std::string clip;
+			std::string from_clip; // empty = no crossfade
+			float blend_weight = 1.0f;
+			std::uint32_t group = 0;
+			std::uint32_t from_group = 0;
 			std::vector<item_piece_probe> meshes;
 			std::vector<std::uint32_t> fallback; // display ids
 			std::uint32_t hidden_zones = 0;
@@ -180,7 +175,7 @@ namespace hb::client
 		// a soft shadow mode's tip: the band laid this many times, its tip spread across the mode's blur radius
 		static constexpr int soft_shadow_layers = 3;
 		static constexpr std::uint32_t channel_bits = 8;
-		static constexpr std::size_t tint_key_colors = 3; // skin, underwear, hair
+		static constexpr std::size_t tint_key_colors = 2; // skin, underwear
 		static constexpr std::size_t no_sprite_worn = static_cast<std::size_t>(-1);
 		// a light's view direction, per axis: 10 bits (three fill a key word) are finer than a cell's shading shows
 		static constexpr std::uint32_t light_direction_bits = 10;
@@ -222,9 +217,8 @@ namespace hb::client
 			bool from_loop = true;
 			std::uint32_t weight_step = 0; // the incoming clip's weight, in blend_weight_steps
 			std::uint32_t facing_step = 0; // the turned facing, in facing_steps_per_degree
-			std::array<std::uint32_t, tint_key_colors> tints{}; // skin, underwear and hair, each packed rgb
-			std::uint32_t visible = all_model_submeshes;
-			std::int32_t hair_piece = no_hair_piece; // the hair model's submesh the look wears
+			std::array<std::uint32_t, tint_key_colors> tints{}; // skin and underwear, each packed rgb
+			bool underwear_hidden = false; // a worn mesh replaces the underwear: its region takes the skin colour
 			// the worn pieces drawn as meshes, by equip slot; a piece with no ready mesh stays a sprite and is not here,
 			// so it never splits a cell. The tint is packed (pack_tint); different tints or items are different cells.
 			std::array<worn_key, model_worn_slot_count> worn{};
@@ -317,10 +311,6 @@ namespace hb::client
 		                      const quad_corners& corner_ys, int blur, float darkness) const;
 		// A darkness 0..1 as the alpha of a black tint.
 		[[nodiscard]] static std::uint8_t shadow_alpha(float darkness);
-		// The hair over the body: nothing when the sex has 3D hair (the cell carries it, tinted by the hair colour);
-		// otherwise the sprite hair (native art, nearest-upscaled by the composite), moved onto the 3D head.
-		void draw_hair_piece(const hb::shared::game::entity& subject, int x, int y, std::uint8_t alpha,
-		                     const color* modulate);
 		[[nodiscard]] static std::array<std::uint32_t, tint_key_colors> tint_key(
 			const appearance::appearance_tints& tints);
 		// The body's lights into its key: each direction turned into the camera's view (pitch only: the body's own
@@ -383,8 +373,6 @@ namespace hb::client
 		std::size_t m_sprite_worn_used = 0;
 		std::vector<model_draw> m_pose_draws;    // one per pose, as resolved
 		std::vector<model_draw> m_draws;         // two per pose: lit, then flat (sharing the lit draw's palette)
-		// per pose: where the head tops out, world px from the feet (the sprite hair sits on it); nullopt = unknown
-		std::vector<std::optional<model_head_top>> m_head_tops;
 		std::vector<std::size_t> m_sources;
 		std::vector<model_cell> m_cells;
 		std::size_t m_drawn_cells = 0;
@@ -402,7 +390,6 @@ namespace hb::client
 		bool m_output_composite = false;
 #ifdef DEF_CLAUDE_TESTING
 		frame_stats m_stats{};
-		std::vector<hair_probe> m_hair_probes; // one per body, the latest draw's
 		std::vector<items_probe> m_items_probes; // one per body drawn from a model, this frame's
 #endif
 	};

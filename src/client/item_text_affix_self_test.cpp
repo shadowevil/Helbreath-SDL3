@@ -663,12 +663,6 @@ namespace hb::client::item_text
 
 	bool affix_self_test()
 	{
-		static bool s_ran = false; // once per process, however many screens are built
-		if (s_ran)
-		{
-			return true;
-		}
-		s_ran = true;
 		hb::shared::util::self_test_checks check;
 		const std::unique_ptr<content_cache> cache = fixture_cache();
 		check_names(check, *cache);

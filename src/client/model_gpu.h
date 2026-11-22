@@ -1,5 +1,6 @@
 #pragma once
 
+#include "model_lab.h"
 #include "model_math.h"
 
 #include <algorithm>
@@ -29,8 +30,10 @@ namespace hb::client
 		std::array<float, model_influences> weights{};
 		// the body zone this vertex belongs to (glTF _COVER_ZONE, 0..max_cover_zone; 0 = none); wave 3 hides by it
 		std::uint32_t cover_zone = 0;
+		// glTF TANGENT (xyz + handedness w) for the normal map; (1,0,0,1) where the mesh has none
+		std::array<float, 4> tangent{1.0f, 0.0f, 0.0f, 1.0f};
 	};
-	static_assert(sizeof(model_gpu_vertex) == 56, "skinned_mesh.hlsl vertex_input is 56 bytes");
+	static_assert(sizeof(model_gpu_vertex) == 72, "skinned_mesh.hlsl vertex_input is 72 bytes");
 	// zone ids are 0 (none) and 1..31, so a zone set fits one u32 mask
 	inline constexpr std::uint32_t max_cover_zone = 31;
 
@@ -42,24 +45,37 @@ namespace hb::client
 		int height = 0;
 	};
 
-	// The material names the glb authors (the export's contract): the body, and the underwear pieces it wears.
+	// The material name the glb authors (the export's contract): the body, one material with its tint mask.
 	inline constexpr std::string_view model_material_skin = "skin";
-	inline constexpr std::string_view model_material_underwear_top = "underwear_top";       // female only
-	inline constexpr std::string_view model_material_underwear_bottom = "underwear_bottom";
-	// the 3D hair's material (models/hair_<sex>.glb, every style's piece): tinted by the hair colour
-	inline constexpr std::string_view model_material_hair = "hair";
+	// materials[0].extras key naming the glTF texture of the tint mask (R = skin region, G = underwear region)
+	inline constexpr std::string_view model_tint_mask_extra = "tint_mask_texture";
+	// materials[0].extras key holding each region's mean sRGB byte colour over the painted island texels
+	inline constexpr std::string_view model_tint_means_extra = "tint_region_mean_rgb";
+	inline constexpr std::string_view model_tint_region_skin = "skin";
+	inline constexpr std::string_view model_tint_region_underwear = "underwear";
+
+	// THE BODY RECOLOUR: the painted texture carries skin and underwear colours; two masks pick those regions out and a
+	// Lab shift per region moves each toward its target, keeping every texel's shading (region_colour.py's look). Both
+	// zero = the texture as painted. skinned_mesh.hlsl model_fragment_params recolor_* (keep in step).
+	struct model_recolor
+	{
+		std::array<float, 4> skin{};      // L, a, b shift of the skin region; w unused
+		std::array<float, 4> underwear{}; // the same for the underwear region
+
+		[[nodiscard]] bool operator==(const model_recolor&) const = default;
+	};
 
 	// How far a garment's depth is pulled toward the camera, model metres: skin pokes through the hems by up to
 	// 13 mm in deep hip bends (measured on the export), so cloth always wins there. Depth only: the outline holds.
 	inline constexpr float model_cloth_depth_bias_metres = 0.015f;
 
-	// THE WORN ITEM MESHES (3D items, wave 3): a draw carries the hair and one piece per equip slot as overlays on the
-	// body's palette. The equip positions run 0..15 (shared/game/item.h equip_position), so a worn list has this many
-	// slots; the overlay list holds the hair and one piece for each.
+	// THE WORN ITEM MESHES (3D items, dormant until items return): a draw carries one piece per equip slot as overlays on
+	// the body's palette. The equip positions run 0..15 (shared/game/item.h equip_position), so a worn list has this
+	// many slots.
 	inline constexpr std::size_t model_worn_slot_count = 16;
-	inline constexpr std::size_t max_model_overlays = 1 + model_worn_slot_count;
+	inline constexpr std::size_t max_model_overlays = model_worn_slot_count;
 	// Each rank of an item draws this much nearer the camera (model metres) on top of the cloth bias, so a residual
-	// poke of an inner layer through an outer one draws behind it (rank 0: the body, underwear and the hair).
+	// poke of an inner layer through an outer one draws behind it (rank 0: the body).
 	inline constexpr float model_rank_depth_bias_metres = 0.004f;
 	// zone bit 0 is "no zone": never hidden, whatever a covers mask says
 	inline constexpr std::uint32_t model_hideable_zones = ~1U;
@@ -142,19 +158,46 @@ namespace hb::client
 		}
 	}
 
+	// The CPU mirror of skinned_mesh.hlsl's apply_body_recolor (the self-test holds the two shifts and the passthrough to
+	// it): the texel's Lab moved by each region's shift at its mask strength, L clamped to 0..100.
+	namespace model_recolor_math
+	{
+		[[nodiscard]] inline std::array<float, 3> shift_between(const model_lab::lab& target, const model_lab::lab& mean)
+		{
+			return {target[0] - mean[0], target[1] - mean[1], target[2] - mean[2]};
+		}
+
+		[[nodiscard]] inline std::array<float, 3> apply(const model_recolor& recolor, float skin_mask, float underwear_mask,
+		                                                const std::array<float, 3>& texel)
+		{
+			if (recolor == model_recolor{})
+			{
+				return texel; // the identity row: the texture as painted, bit for bit
+			}
+			model_lab::lab colour = model_lab::from_srgb(texel);
+			for (std::size_t axis = 0; axis < colour.size(); ++axis)
+			{
+				colour[axis] += skin_mask * recolor.skin[axis] + underwear_mask * recolor.underwear[axis];
+			}
+			colour[0] = std::clamp(colour[0], 0.0f, model_lab::lightness_max);
+			return model_lab::to_srgb(colour);
+		}
+	}
+
 	// One run of the index list drawn with one material; image indexes the mesh's images, -1 = untextured.
 	struct model_gpu_submesh
 	{
 		std::uint32_t first_index = 0;
 		std::uint32_t index_count = 0;
 		std::int32_t image = -1;
+		std::int32_t normal_image = -1; // the tangent-space normal map; -1 = flat (the body alone carries one)
+		std::int32_t mask_image = -1;   // the tint mask (R skin, G underwear); -1 = none (the body alone carries one)
 		float depth_bias_metres = 0.0f; // toward the camera: model_cloth_depth_bias_metres on every non-skin piece
 	};
 
 	// A model's shape keys (glTF morph targets, by their extras.targetNames names): each a rest-space POSITION offset per
-	// vertex, added before skinning at the draw's weight for it. The doll pose's key, which only the character sheet's
-	// doll weights; the others are pose correctives (data/player_models.json "correctives"), weighted by the pose.
-	inline constexpr std::string_view model_morph_doll = "doll_groin";
+	// vertex, added before skinning at the draw's weight for it: pose correctives (data/player_models.json
+	// "correctives"), weighted by the pose.
 	// the shape keys one model carries, at most: skinned_mesh.hlsl's MAX_MODEL_MORPHS (keep in step), one weight lane each
 	inline constexpr std::size_t max_model_morphs = 4;
 	// a draw's weight per shape key, in the mesh's key order (player_model::morph_targets); all 0 reads no offset
@@ -180,9 +223,8 @@ namespace hb::client
 	using model_mesh_id = std::uint32_t;
 	inline constexpr model_mesh_id no_model_mesh = 0;
 
-	// A model draws at most this many submeshes: the per-instance tints and the visibility mask's bits.
+	// A model draws at most this many submeshes.
 	inline constexpr std::size_t max_model_submeshes = 8;
-	inline constexpr std::uint32_t all_model_submeshes = (1U << max_model_submeshes) - 1;
 
 	// THE POINT LIGHTS (wave 7b): a body is shaded from at most this many nearby lights (lamps, spell light), the
 	// strongest; skinned_mesh.hlsl model_fragment_params holds this many (keep in step).
@@ -198,6 +240,15 @@ namespace hb::client
 	};
 	// where a light is aimed at on the body: the model origin is the feet, so about the waist of a 1.76 m figure
 	inline constexpr float model_light_aim_metres = 1.0f;
+
+	// THE FIXED RIG (lighting study 2026-11-16): the 1999 bake's ONE key fixed to the camera (the lit side stays
+	// screen right while the figure turns) over a flat floor; Lambert in display space, no fill, no specular.
+	// skinned_mesh.hlsl rig_key / rig_ambient (keep in step)
+	// toward the key in view space (x right, y up, z toward the viewer), unit: 42 deg right of the view axis, 38 up
+	inline constexpr std::array<float, 3> model_key_direction{0.5273f, 0.6157f, 0.5856f};
+	inline constexpr float model_key_strength = 1.0f;
+	// the floor every surface keeps (fitted 0.213)
+	inline constexpr float model_ambient_strength = 0.21f;
 
 	// THE CELL: one posed model's box, in WORLD px. 1.76 m at 33.25 px/m is ~59 px tall; the cell leaves room for a
 	// raised arm, a lunge, a body lying down. It is rendered at the window's resolution (the world layer's upscale

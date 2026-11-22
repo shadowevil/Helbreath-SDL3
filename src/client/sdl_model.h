@@ -73,9 +73,9 @@ namespace hb::client
 		static constexpr std::uint32_t vertex_storage_buffers = 2;
 		static constexpr std::uint32_t morph_slot = 1;
 		static constexpr std::uint32_t vertex_uniform_buffers = 1;
-		static constexpr std::uint32_t fragment_samplers = 1;      // the submesh's base colour
+		static constexpr std::uint32_t fragment_samplers = 3;      // the submesh's base colour, normal map, tint mask
 		static constexpr std::uint32_t fragment_uniform_buffers = 1;
-		static constexpr std::uint32_t vertex_attributes = 6;      // position, normal, uv, joints, weights, cover zone
+		static constexpr std::uint32_t vertex_attributes = 7;      // position, normal, uv, joints, weights, zone, tangent
 		static constexpr float depth_clear = 1.0f;                 // the far plane: every model fragment is nearer
 		// a buffer made bigger takes half again what it needs, so a growing crowd does not remake it every frame
 		static constexpr std::size_t headroom_divisor = 2;
@@ -101,15 +101,20 @@ namespace hb::client
 			std::array<float, 4> tint_curve{};  // x: the luminance mode's exponent
 			std::array<std::array<float, 4>, max_model_lights> light_direction{}; // xyz; w unused
 			std::array<std::array<float, 4>, max_model_lights> light_share{};     // rgb; a unused
+			std::array<float, 4> rig_key{};     // xyz: toward the key (view space, unit); w: its strength
+			std::array<float, 4> rig_ambient{}; // x: the ambient floor; yzw unused
+			std::array<float, 4> recolor_skin{};      // the body recolour's Lab shifts (model_recolor)
+			std::array<float, 4> recolor_underwear{};
 		};
-		static_assert(sizeof(fragment_params) == 16 * (3 + 2 * max_model_lights),
+		static_assert(sizeof(fragment_params) == 16 * (3 + 2 * max_model_lights + 2 + 2),
 		              "skinned_mesh.hlsl model_fragment_params is a tint, an item colour and a curve line, then a "
-		              "direction and a share per light");
-		// how one submesh is coloured: the multiply tint, the item colour (mode none when it has none) with its
-		// luminance exponent, and the extra depth bias of its piece's rank
+		              "direction and a share per light, the rig's key and ambient lines, then the two recolour lines");
+		// how one submesh is coloured: the multiply tint, the body recolour, the item colour (mode none when it has
+		// none) with its luminance exponent, and the extra depth bias of its piece's rank
 		struct part_look
 		{
 			color tint = untinted_color;
+			model_recolor recolor{};
 			model_tint item_tint{};
 			float exponent = 1.0f;
 			float rank_bias_metres = 0.0f;
@@ -127,6 +132,8 @@ namespace hb::client
 			std::uint32_t first_index = 0;
 			std::uint32_t index_count = 0;
 			SDL_GPUTexture* texture = nullptr;
+			SDL_GPUTexture* normal = nullptr; // the tangent-space normal map (the flat stand-in when it has none)
+			SDL_GPUTexture* mask = nullptr;   // the tint mask (the empty stand-in when it has none)
 			float depth_bias_metres = 0.0f;
 		};
 		struct gpu_mesh
@@ -217,6 +224,8 @@ namespace hb::client
 		SDL_GPUSampler* m_sampler = nullptr;
 		bool m_render_fault_logged = false;
 		SDL_GPUTexture* m_white = nullptr; // the 1x1 base colour of an untextured submesh
+		SDL_GPUTexture* m_flat_normal = nullptr; // the 1x1 flat normal (128,128,255) of a submesh without a normal map
+		SDL_GPUTexture* m_no_mask = nullptr;     // the 1x1 black mask of a submesh without a tint mask
 		std::uint32_t m_sample_count = 0;  // an SDL_GPUSampleCount: 4x where the device takes it, else 1x
 		cell_strip m_strip;      // the atlas pages' rows
 		cell_strip m_doll_strip; // the character sheet doll's one cell

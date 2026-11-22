@@ -19,7 +19,14 @@ namespace hb::client
 	namespace
 	{
 		constexpr std::uint32_t white_side = 1;          // the untextured stand-in is one texel
-		constexpr std::array<std::uint8_t, 4> white_texel{255, 255, 255, 255};
+		constexpr std::size_t texel_bytes = 4;           // RGBA8
+		constexpr std::size_t stand_in_texels = 3;       // the white, flat-normal and empty-mask defaults, uploaded together
+		constexpr std::array<std::uint8_t, texel_bytes> white_texel{255, 255, 255, 255};
+		// the tint mask of a mesh without one: black, so no region recolours
+		constexpr std::array<std::uint8_t, texel_bytes> empty_mask_texel{0, 0, 0, 255};
+		constexpr std::size_t empty_mask_offset = texel_bytes * 2; // the third texel of the stand-in upload
+		// the normal map of a mesh without one: tangent-space (0, 0, 1) as 128,128,255 (the shader reads * 2 - 1)
+		constexpr std::array<std::uint8_t, texel_bytes> flat_normal_texel{128, 128, 255, 255};
 		constexpr float channel_max = 255.0f;
 		constexpr float flat_on = 1.0f; // skinned_mesh.hlsl tint.a: the flat white footprint
 		constexpr float flat_off = 0.0f;
@@ -71,7 +78,7 @@ namespace hb::client
 		}
 		release_strip(m_strip);
 		release_strip(m_doll_strip);
-		for (SDL_GPUTexture* const texture : {m_white}) // never a page: SDL owns those
+		for (SDL_GPUTexture* const texture : {m_white, m_flat_normal, m_no_mask}) // never a page: SDL owns those
 		{
 			if (texture != nullptr)
 			{
@@ -167,6 +174,7 @@ namespace hb::client
 			{3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, static_cast<std::uint32_t>(offsetof(model_gpu_vertex, joints))},
 			{4, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, static_cast<std::uint32_t>(offsetof(model_gpu_vertex, weights))},
 			{5, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, static_cast<std::uint32_t>(offsetof(model_gpu_vertex, cover_zone))},
+			{6, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, static_cast<std::uint32_t>(offsetof(model_gpu_vertex, tangent))},
 		}};
 		SDL_GPUColorTargetDescription colour{};
 		colour.format = atlas_format; // no blend: each fragment replaces the cleared cell, opaque
@@ -314,6 +322,8 @@ namespace hb::client
 	{
 		// the depth (and colour) the cells are drawn over live in the strip, made at the first pre-pass's cell size
 		m_white = create_sampled_texture(white_side, white_side, false);
+		m_flat_normal = create_sampled_texture(white_side, white_side, false);
+		m_no_mask = create_sampled_texture(white_side, white_side, false);
 		SDL_GPUSamplerCreateInfo sampler{};
 		// LINEAR: the base colour is minified onto a ~60 px figure; the atlas itself is drawn 1:1 (scale-ok: texture
 		// filtering inside a 3D draw, not art scaling)
@@ -326,13 +336,17 @@ namespace hb::client
 		sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
 		sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
 		m_sampler = SDL_CreateGPUSampler(m_device, &sampler);
-		if (m_white == nullptr || m_sampler == nullptr)
+		if (m_white == nullptr || m_flat_normal == nullptr || m_no_mask == nullptr || m_sampler == nullptr)
 		{
 			log::warning("player models: atlas targets failed: {}", SDL_GetError());
 			return false;
 		}
-		// the white texel, uploaded once
-		SDL_GPUTransferBuffer* const transfer = staged_upload(m_device, std::as_bytes(std::span(white_texel)));
+		// the white, flat-normal and empty-mask texels, uploaded once (one buffer, a texel apart)
+		constexpr std::array<std::uint8_t, stand_in_texels * texel_bytes> stand_ins{
+			white_texel[0], white_texel[1], white_texel[2], white_texel[3],
+			flat_normal_texel[0], flat_normal_texel[1], flat_normal_texel[2], flat_normal_texel[3],
+			empty_mask_texel[0], empty_mask_texel[1], empty_mask_texel[2], empty_mask_texel[3]};
+		SDL_GPUTransferBuffer* const transfer = staged_upload(m_device, std::as_bytes(std::span(stand_ins)));
 		SDL_GPUCommandBuffer* const commands = transfer != nullptr ? SDL_AcquireGPUCommandBuffer(m_device) : nullptr;
 		if (commands == nullptr)
 		{
@@ -351,6 +365,18 @@ namespace hb::client
 		region.h = white_side;
 		region.d = 1;
 		SDL_UploadToGPUTexture(copy, &source, &region, false);
+		SDL_GPUTextureTransferInfo flat_source{};
+		flat_source.transfer_buffer = transfer;
+		flat_source.offset = texel_bytes;
+		SDL_GPUTextureRegion flat_region = region;
+		flat_region.texture = m_flat_normal;
+		SDL_UploadToGPUTexture(copy, &flat_source, &flat_region, false);
+		SDL_GPUTextureTransferInfo mask_source{};
+		mask_source.transfer_buffer = transfer;
+		mask_source.offset = empty_mask_offset;
+		SDL_GPUTextureRegion mask_region = region;
+		mask_region.texture = m_no_mask;
+		SDL_UploadToGPUTexture(copy, &mask_source, &mask_region, false);
 		SDL_EndGPUCopyPass(copy);
 		const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
 		SDL_ReleaseGPUTransferBuffer(m_device, transfer);
@@ -480,9 +506,14 @@ namespace hb::client
 		for (const model_gpu_submesh& part : mesh.submeshes)
 		{
 			const bool textured = part.image >= 0 && static_cast<std::size_t>(part.image) < made.textures.size();
+			const bool bumped =
+				part.normal_image >= 0 && static_cast<std::size_t>(part.normal_image) < made.textures.size();
+			const bool masked = part.mask_image >= 0 && static_cast<std::size_t>(part.mask_image) < made.textures.size();
 			made.submeshes.push_back(
 				gpu_submesh{part.first_index, part.index_count,
 			                textured ? made.textures[static_cast<std::size_t>(part.image)] : m_white,
+			                bumped ? made.textures[static_cast<std::size_t>(part.normal_image)] : m_flat_normal,
+			                masked ? made.textures[static_cast<std::size_t>(part.mask_image)] : m_no_mask,
 			                part.depth_bias_metres});
 		}
 		m_meshes.push_back(std::move(made));
@@ -631,17 +662,15 @@ namespace hb::client
 			shade.light_direction[light] = {source.direction[0], source.direction[1], source.direction[2], 0.0f};
 			shade.light_share[light] = {source.share[0], source.share[1], source.share[2], 0.0f};
 		}
+		shade.rig_key = {model_key_direction[0], model_key_direction[1], model_key_direction[2], model_key_strength};
+		shade.rig_ambient = {model_ambient_strength, 0.0f, 0.0f, 0.0f};
 		for (std::size_t index = 0; index < mesh.submeshes.size() && index < max_model_submeshes; ++index)
 		{
-			if ((draw.visible_submeshes & (1U << index)) == 0)
-			{
-				continue;
-			}
 			part_look look{};
-			look.tint = draw.tints[index];
+			look.recolor = draw.recolor;
 			draw_part(commands, pass, mesh.submeshes[index], look, draw.flat, params, shade);
 		}
-		// the overlays (the hair, the worn items) on the same palette
+		// the overlays (the worn items) on the same palette
 		for (const model_overlay& overlay : draw.overlay_span())
 		{
 			static_cast<void>(draw_overlay(commands, pass, draw, overlay, mesh, params, shade));
@@ -692,7 +721,7 @@ namespace hb::client
 		// the weights follow the body's key order, not the overlay's: the overlay takes none
 		bind_mesh(pass, piece, model_morph_weights{}, params);
 		const float rank_bias = static_cast<float>(overlay.rank) * model_rank_depth_bias_metres;
-		// a hair model holds a submesh per style, so the mask runs the width of its type, not max_model_submeshes
+		// a piece may hold many submeshes, so the mask runs the width of its type, not max_model_submeshes
 		for (std::size_t index = 0; index < piece.submeshes.size() && index < overlay_mask_bits; ++index)
 		{
 			if ((overlay.submesh_mask & (1U << index)) == 0)
@@ -736,14 +765,17 @@ namespace hb::client
 		// per piece: cloth wins its hems against skin, and a higher rank wins against a lower one
 		params.cell[depth_bias_lane] = part.depth_bias_metres + look.rank_bias_metres;
 		SDL_PushGPUVertexUniformData(commands, 0, &params, sizeof(params));
-		const SDL_GPUTextureSamplerBinding binding{part.texture, m_sampler};
-		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+		const std::array<SDL_GPUTextureSamplerBinding, fragment_samplers> bindings{
+			{{part.texture, m_sampler}, {part.normal, m_sampler}, {part.mask, m_sampler}}};
+		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), fragment_samplers);
 		const color& tint = look.tint;
 		shade.tint = {static_cast<float>(tint.r) / channel_max, static_cast<float>(tint.g) / channel_max,
 		              static_cast<float>(tint.b) / channel_max, flat ? flat_on : flat_off};
 		shade.tint_offset = {look.item_tint.rgb[0], look.item_tint.rgb[1], look.item_tint.rgb[2],
 		                     static_cast<float>(look.item_tint.mode)};
 		shade.tint_curve = {look.exponent, 0.0f, 0.0f, 0.0f};
+		shade.recolor_skin = look.recolor.skin;
+		shade.recolor_underwear = look.recolor.underwear;
 		SDL_PushGPUFragmentUniformData(commands, 0, &shade, sizeof(shade));
 		SDL_DrawGPUIndexedPrimitives(pass, part.index_count, 1, part.first_index, 0, 0);
 	}

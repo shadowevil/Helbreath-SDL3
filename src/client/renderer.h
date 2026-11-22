@@ -237,14 +237,13 @@ namespace hb::client
 		virtual ~texture() = default;
 	};
 
-	// One extra mesh on a body's skeleton, drawn after the body's own submeshes in the same cell: the 3D hair, or a worn
-	// item. It is posed by the draw's palette: the body's joints first (the mesh's own joint count), then each
+	// One extra mesh on a body's skeleton, drawn after the body's own submeshes in the same cell: a worn item. It is posed by the draw's palette: the body's joints first (the mesh's own joint count), then each
 	// item's tail joints, this piece's starting at tail_base (a joint index into the palette).
 	struct model_overlay
 	{
 		model_mesh_id mesh = no_model_mesh;
 		std::uint32_t submesh_mask = 0; // bit i draws submesh i of the mesh
-		color tint = untinted_color;    // multiplied over the texture (the hair colour)
+		color tint = untinted_color;    // multiplied over the texture
 		model_tint item_tint{};         // the item colour, over the submeshes in tint_mask
 		std::uint32_t tint_mask = 0;    // the submeshes item_tint reaches (item_models.json tint_materials)
 		// per submesh: tint_recolor::luma_exponent of its texture, for a luminance tint
@@ -253,7 +252,7 @@ namespace hb::client
 		std::uint32_t tail_count = 0;   // joints the mesh holds past the body's
 		std::uint32_t hidden_zones = 0; // cover zones whose vertices this piece drops (a worn item above it hides them)
 		std::uint32_t rank = 0;         // item_models.json rank: higher draws nearer, 0 = body layer
-		std::uint32_t item_display_id = 0; // the worn piece's display id + 1 (0: not an item, the hair)
+		std::uint32_t item_display_id = 0; // the worn piece's display id + 1 (0: not an item)
 	};
 
 	// One posed model to draw into an atlas cell this frame (player_model_library::resolve builds them).
@@ -262,16 +261,15 @@ namespace hb::client
 		model_mesh_id mesh = no_model_mesh;
 		std::span<const model_math::mat4> palette; // one skinning matrix per joint; borrowed for the call
 		model_camera camera{};
-		std::array<color, max_model_submeshes> tints{}; // per submesh, multiplied over its texture
-		std::uint32_t visible_submeshes = all_model_submeshes; // bit i draws submesh i (gear hides what it covers)
+		model_recolor recolor{}; // the body's skin and underwear Lab shifts through its tint mask (zero = as painted)
 		bool flat = false; // plain white: the footprint a silhouette or the depth stamp tints
 		// the mesh's shape key weights, in its key order (player_model::morph_targets): the pose correctives the pose
-		// drives, and model_morph_doll at 1 on the character sheet doll only; all 0 reads no offset
+		// drives; all 0 reads no offset
 		model_morph_weights morph_weights{};
 		std::array<model_light, max_model_lights> lights{}; // wave 7b: the nearby lights shading it (unused: no share)
 		// cover zones whose body vertices are dropped (OR of `covers` of every worn item of a higher rank than the body)
 		std::uint32_t hidden_zones = 0;
-		// the hair, then the worn item meshes (3D items), each posed by this palette; the first overlay_count count
+		// the worn item meshes (3D items), each posed by this palette; the first overlay_count count
 		std::array<model_overlay, max_model_overlays> overlays{};
 		std::size_t overlay_count = 0;
 
@@ -635,15 +633,12 @@ namespace hb::client
 		// below; `draw_index` is the drawer's place in the sorted list), and where a large object's nearer column
 		// covers it (the walk-behind test at `subject_row`, depth_row_biased; `reveal` how that part shows in the
 		// bubble). `walk_exempt` (a corpse, drawn before every object) skips the walk-behind test. `shift_x/y` (world
-		// px, under one) move every held sprite draw (hair, gear) to the body's unrounded position, so at the output
+		// px, under one) move every held sprite draw (gear) to the body's unrounded position, so at the output
 		// resolution it glides rather than stepping a whole world px at a time; an atlas cell is drawn there already
 		// and is not moved again. False (draw as before) when unavailable: no world layer, or the shader cannot run.
 		// Must balance; not nestable.
 		[[nodiscard]] virtual bool begin_output_capture(std::size_t draw_index, float subject_row, bubble_reveal reveal,
 		                                                bool walk_exempt, float shift_x, float shift_y) = 0;
-		// Inside a capture: the next held sprite draws move a further (dx, dy) world px, under one (the sprite hair
-		// riding the 3D head's unrounded height); 0, 0 ends it. Reset by begin_output_capture; ignored outside one.
-		virtual void nudge_output_capture(float dx, float dy) = 0;
 		virtual void end_output_capture() = 0;
 		// False once the output-space composite has failed here (latched): the bodies then draw in the sprite pass.
 		[[nodiscard]] virtual bool output_composite_available() const = 0;

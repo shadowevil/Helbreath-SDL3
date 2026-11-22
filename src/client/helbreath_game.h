@@ -85,6 +85,7 @@ namespace hb::client
 		                                    std::optional<bool> underwear, std::string& reply_json,
 		                                    std::string& error) override;
 		[[nodiscard]] bool agent_model_items_probe(std::string& reply_json, std::string& error) override;
+		[[nodiscard]] bool agent_self_tests(std::string& reply_json, std::string& error) override;
 		[[nodiscard]] bool agent_model_bench_start(int count, bool models, double seconds, bool lineup,
 		                                           std::string& error) override;
 		[[nodiscard]] bool agent_model_bench_result(std::string& reply_json) override;

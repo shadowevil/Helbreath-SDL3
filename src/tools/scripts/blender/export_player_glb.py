@@ -9,11 +9,17 @@ Re-imports the result, checks it, and writes player_<sex>.json plus small previe
 
 usage: blender -b --factory-startup -P src/tools/scripts/blender/export_player_glb.py -- --sex male
        [--compare-body <previous player_<sex>.glb>] [--out-dir <dir>] [--no-doll-key]
+       [--zones-from <player_<sex>.glb>]
 The doll pose's corrective shape key (working/player_renders/doll_pose/<sex>_doll_groin.npz) rides along as the
 morph target doll_groin, weight 0, on every mesh it moves.
+Every mesh carries cover zones (item_fit/zones.py: the _COVER_ZONE vertex attribute, faces split at zone borders).
+--zones-from adds them to an already exported .glb instead of rebuilding it, and checks that its joints, inverse
+binds, clips, morphs and triangles are unchanged.
 """
 
 import argparse
+import copy
+import hashlib
 import json
 import math
 import os
@@ -26,6 +32,10 @@ import bpy
 import numpy
 from mathutils import Matrix, Quaternion, Vector, geometry, kdtree
 from mathutils.bvhtree import BVHTree
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from item_fit import glb as glb_io  # noqa: E402 (the package sits beside this script)
+from item_fit import zones as cover_zones  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
 SOURCE_DIR = os.path.join(ROOT, "working", "player_renders", "maximo_models")
@@ -156,6 +166,14 @@ SKIN_COLOR = (0.8, 0.8, 0.8, 1.0)
 SKIN_ROUGHNESS = 0.8
 SKIN_MATERIAL = "skin"
 BODY_NAME = "body"
+# The body's tangent-space normal map (src/tools/scripts/blender/body_normal/, the "clean B" bake) is drawn on this
+# unwrap of the decimated body. The unwrap is re-run here and its UVs must hash to the map's json (re-run run_bake.py
+# when the FBX, TARGET_TRIS or Blender changes). Settings as step1_bake.py.
+BODY_NORMAL_MAP = "%s_normal_512"
+BODY_UV_NAME = "UVMap"
+BODY_UNWRAP_ANGLE_DEG = 66.0
+BODY_UNWRAP_MARGIN = 4 / 512
+BODY_UV_HASH_DECIMALS = 5
 
 # Underwear. Pieces per sex, top to bottom; a female mesh splits into these by loose part, highest first.
 UNDERWEAR_PIECES = {"male": ["underwear_bottom"], "female": ["underwear_top", "underwear_bottom"]}
@@ -287,6 +305,8 @@ def parse_args():
 	parser.add_argument("--out-dir", default=OUT_DIR)
 	# Baseline export without the doll_groin morph target (comparison runs).
 	parser.add_argument("--no-doll-key", action="store_true")
+	# Add cover zones to this exported glb (written to --out-dir) instead of rebuilding from the FBX sources.
+	parser.add_argument("--zones-from", default=None)
 	return parser.parse_args(argv)
 
 
@@ -535,12 +555,53 @@ def drop_empty_doll_key(obj):
 	return True
 
 
-def apply_skin_material(body):
+def body_map_paths(sex):
+	stem = os.path.join(SOURCE_DIR, sex, BODY_NORMAL_MAP % sex)
+	return stem + ".png", stem + ".json"
+
+
+def unwrap_body(body, sex):
+	"""UV-unwrap the decimated body as the normal-map bake did, and refuse a body whose UVs the map does not fit."""
+	image_path, json_path = body_map_paths(sex)
+	for path in (image_path, json_path):
+		if not os.path.isfile(path):
+			raise RuntimeError("%s: missing %s (run body_normal/run_bake.py)" % (sex, path))
+	with open(json_path, "r", encoding="utf-8") as stream:
+		expected = json.load(stream)["uv_sha256"]
+	body.data.uv_layers.new(name=BODY_UV_NAME)
+	make_active([body])
+	bpy.ops.object.mode_set(mode="EDIT")
+	bpy.ops.mesh.select_all(action="SELECT")
+	bpy.ops.uv.smart_project(angle_limit=math.radians(BODY_UNWRAP_ANGLE_DEG), island_margin=BODY_UNWRAP_MARGIN,
+	                         margin_method="FRACTION")
+	bpy.ops.object.mode_set(mode="OBJECT")
+	uv = numpy.empty(len(body.data.loops) * 2, numpy.float64)
+	body.data.uv_layers[BODY_UV_NAME].data.foreach_get("uv", uv)
+	actual = hashlib.sha256(numpy.round(uv.reshape(-1, 2), BODY_UV_HASH_DECIMALS).astype(numpy.float32).tobytes()).hexdigest()
+	if actual != expected:
+		raise RuntimeError("%s: the body's UVs hash %s, the normal map expects %s (re-run body_normal/run_bake.py)" % (
+			sex, actual, expected))
+	return image_path
+
+
+def apply_skin_material(body, normal_map_path):
 	material = bpy.data.materials.new(SKIN_MATERIAL)
 	bsdf = material.node_tree.nodes.get("Principled BSDF")
 	bsdf.inputs["Base Color"].default_value = SKIN_COLOR
 	bsdf.inputs["Roughness"].default_value = SKIN_ROUGHNESS
 	material.diffuse_color = SKIN_COLOR
+	# Image Texture (Non-Color) -> Normal Map (tangent space, the body's UVs) -> BSDF Normal: the glTF exporter writes it
+	# as the material's normalTexture
+	nodes = material.node_tree.nodes
+	image = bpy.data.images.load(normal_map_path)
+	image.colorspace_settings.name = "Non-Color"
+	texture = nodes.new("ShaderNodeTexImage")
+	texture.image = image
+	normal_node = nodes.new("ShaderNodeNormalMap")
+	normal_node.space = "TANGENT"
+	normal_node.uv_map = BODY_UV_NAME
+	material.node_tree.links.new(texture.outputs["Color"], normal_node.inputs["Color"])
+	material.node_tree.links.new(normal_node.outputs["Normal"], bsdf.inputs["Normal"])
 	body.data.materials.clear()
 	body.data.materials.append(material)
 	for poly in body.data.polygons:
@@ -1757,6 +1818,8 @@ def build_scene(sex, report, texture_size, doll_key=True):
 	original, source_tris = decimate_body(body)
 	make_active([body])
 	bpy.ops.object.shade_smooth()
+	# before split_body, so the body and every body_under_* piece share the one atlas
+	normal_map_path = unwrap_body(body, sex)
 	render_png(stem_png % "after")
 	compose_side_by_side([stem_png % "before", stem_png % "after"], os.path.join(OUT_DIR, "player_%s_decimate.png" % sex))
 	bpy.data.objects.remove(camera, do_unlink=True)
@@ -1770,7 +1833,7 @@ def build_scene(sex, report, texture_size, doll_key=True):
 	report["decimate_error_mean_m"] = round(mean_error, 5)
 	bpy.data.meshes.remove(original)
 	report["max_influences"] = clean_weights(body)
-	apply_skin_material(body)
+	apply_skin_material(body, normal_map_path)
 
 	pieces, covered = add_underwear(sex, body, armature, report)
 	source = load_doll_key(sex) if doll_key else None
@@ -1888,7 +1951,7 @@ def export_glb(objects, path):
 		export_apply=False,
 		export_texcoords=True,
 		export_normals=True,
-		export_tangents=False,
+		export_tangents=True, # MikkTSpace, for the body's normal map
 		export_materials="EXPORT",
 		export_image_format="JPEG",
 		export_jpeg_quality=TEXTURE_JPEG_QUALITY,
@@ -2149,6 +2212,212 @@ def render_dying(armature, sex):
 	return {name: round(value, 4) for name, value in travel.items()}
 
 
+# ---- cover zones ----
+
+# glTF primitive mode 4 = triangle list (the exporter writes nothing else)
+GLTF_TRIANGLES = 4
+# index component type by vertex count: u16 holds up to this many vertices
+U16_VERTEX_LIMIT = 65535
+
+
+def triangle_primitives(document):
+	"""(mesh index, primitive) for every triangle-list primitive."""
+	for mesh_index, mesh in enumerate(document["meshes"]):
+		for primitive in mesh["primitives"]:
+			if primitive.get("mode", GLTF_TRIANGLES) != GLTF_TRIANGLES or "indices" not in primitive:
+				raise RuntimeError("mesh %s: only indexed triangle lists are zoned" % mesh.get("name"))
+			yield mesh_index, primitive
+
+
+def primitive_triangles(document, binary, primitive):
+	return glb_io.accessor_array(document, binary, primitive["indices"]).reshape(-1, 3).astype(numpy.int64)
+
+
+def zone_faces(document, binary):
+	"""Per primitive (keyed by id()): its face zone ids. Skin meshes by bone and height band, the rest by the
+	nearest body face. Returns (zones by primitive, landmarks)."""
+	names = glb_io.skin_joint_names(document)
+	node_matrices = glb_io.node_globals(document)
+	joints = cover_zones.joint_positions(names, [node_matrices[j] for j in document["skins"][0]["joints"]])
+	skin_ids = {id(mesh) for mesh in skin_meshes(document)}
+	body = next(mesh for mesh in document["meshes"] if mesh.get("name") == BODY_NAME)
+	body_positions = glb_io.accessor_array(document, binary, body["primitives"][0]["attributes"]["POSITION"])
+	marks = cover_zones.body_landmarks(joints, body_positions.astype(numpy.float64))
+	result = {}
+	centroids = []
+	body_zones = []
+	others = []
+	for mesh_index, primitive in triangle_primitives(document):
+		triangles = primitive_triangles(document, binary, primitive)
+		positions = glb_io.accessor_array(document, binary, primitive["attributes"]["POSITION"]).astype(numpy.float64)
+		if id(document["meshes"][mesh_index]) not in skin_ids:
+			others.append((primitive, positions[triangles].mean(1)))
+			continue
+		attributes = primitive["attributes"]
+		zones = cover_zones.body_face_zones(
+			positions,
+			glb_io.accessor_array(document, binary, attributes["JOINTS_0"]).astype(numpy.int64),
+			glb_io.accessor_array(document, binary, attributes["WEIGHTS_0"]).astype(numpy.float64),
+			triangles, names, joints, marks)
+		result[id(primitive)] = zones
+		centroids.append(positions[triangles].mean(1))
+		body_zones.append(zones)
+	centroids = numpy.concatenate(centroids)
+	body_zones = numpy.concatenate(body_zones)
+	for primitive, face_centroids in others:
+		result[id(primitive)] = cover_zones.nearest_face_zones(face_centroids, centroids, body_zones)
+	return result, marks
+
+
+def write_cover_zones(source_path, out_path):
+	"""Rewrite a player glb with _COVER_ZONE on every vertex: each triangle primitive's vertices are split where
+	its faces' zones differ; every other accessor (inverse binds, clips, images) is copied byte for byte."""
+	document, binary = glb_io.read_glb(source_path)
+	for _mesh, primitive in triangle_primitives(document):
+		if cover_zones.ATTRIBUTE in primitive["attributes"]:
+			raise RuntimeError("%s already carries %s" % (source_path, cover_zones.ATTRIBUTE))
+	face_zones, marks = zone_faces(document, binary)
+	out = copy.deepcopy(document)
+	out["bufferViews"] = []
+	out["accessors"] = []
+	writer = glb_io.builder(out)
+	split_accessors = set()
+	for _mesh, primitive in triangle_primitives(document):
+		split_accessors.update(primitive["attributes"].values())
+		split_accessors.add(primitive["indices"])
+		for target in primitive.get("targets", []):
+			split_accessors.update(target.values())
+	remap = {}
+	for index in range(len(document["accessors"])):
+		if index not in split_accessors:
+			remap[index] = writer.copy_accessor(document, binary, index)
+	report = {"zones": list(cover_zones.ZONES), "landmarks_m": {k: round(v, 4) for k, v in marks.items() if isinstance(v, float)},
+		"meshes": {}}
+	for (mesh_index, primitive), (_m, new_primitive) in zip(triangle_primitives(document), triangle_primitives(out)):
+		triangles = primitive_triangles(document, binary, primitive)
+		vertex_count = document["accessors"][primitive["attributes"]["POSITION"]]["count"]
+		rows, new_triangles, vertex_zones = cover_zones.split_by_face_zone(triangles, face_zones[id(primitive)], vertex_count)
+		new_primitive["attributes"] = {name: writer.copy_accessor(document, binary, accessor, rows)
+			for name, accessor in primitive["attributes"].items()}
+		new_primitive["attributes"][cover_zones.ATTRIBUTE] = writer.add_accessor(
+			vertex_zones, glb_io.UNSIGNED_BYTE, "SCALAR", stride=cover_zones.ATTRIBUTE_STRIDE)
+		if "targets" in primitive:
+			new_primitive["targets"] = [{name: writer.copy_accessor(document, binary, accessor, rows)
+				for name, accessor in target.items()} for target in primitive["targets"]]
+		component = glb_io.UNSIGNED_SHORT if len(rows) <= U16_VERTEX_LIMIT else glb_io.UNSIGNED_INT
+		new_primitive["indices"] = writer.add_accessor(new_triangles.reshape(-1), component, "SCALAR",
+			target=glb_io.TARGET_INDICES)
+		counts = numpy.bincount(face_zones[id(primitive)], minlength=len(cover_zones.ZONES))
+		report["meshes"][document["meshes"][mesh_index].get("name")] = {
+			"vertices": vertex_count, "vertices_split": int(len(rows)), "faces": int(len(triangles)),
+			"faces_by_zone": {cover_zones.ZONES[z]: int(n) for z, n in enumerate(counts) if n},
+		}
+	for animation in out.get("animations", []):
+		for sampler in animation["samplers"]:
+			sampler["input"] = remap[sampler["input"]]
+			sampler["output"] = remap[sampler["output"]]
+	for skin in out.get("skins", []):
+		skin["inverseBindMatrices"] = remap[skin["inverseBindMatrices"]]
+	for image in out.get("images", []):
+		view = document["bufferViews"][image["bufferView"]]
+		start = view.get("byteOffset", 0)
+		image["bufferView"] = writer.add_view(binary[start:start + view["byteLength"]])
+	out["asset"]["generator"] = document["asset"].get("generator", "") + " + export_player_glb cover zones"
+	glb_io.write_glb(out_path, out, writer.finish())
+	return report
+
+
+def corner_keys(document, binary, primitive, skip):
+	"""Per triangle: its corners' stored bytes (every attribute and morph target but skip), rotated so the
+	smallest corner leads (winding kept)."""
+	columns = [glb_io.accessor_array(document, binary, accessor).view(numpy.uint8).reshape(
+		document["accessors"][accessor]["count"], -1) for name, accessor in sorted(primitive["attributes"].items()) if name != skip]
+	for target in primitive.get("targets", []):
+		columns += [glb_io.accessor_array(document, binary, a).view(numpy.uint8).reshape(document["accessors"][a]["count"], -1)
+			for _n, a in sorted(target.items())]
+	rows = numpy.concatenate(columns, 1)
+	keys = [row.tobytes() for row in rows]
+	out = []
+	for corners in primitive_triangles(document, binary, primitive):
+		key = [keys[c] for c in corners]
+		lead = min(range(3), key=lambda k: key[k])
+		out.append(tuple(key[lead:] + key[:lead]))
+	return sorted(out)
+
+
+def compare_zoned(source_path, out_path):
+	"""The zoned glb against its source: joints, inverse binds, nodes, clips, materials and images byte-equal, every
+	triangle's corners byte-equal in every attribute and morph target, and the source vertices first, in order."""
+	old, old_binary = glb_io.read_glb(source_path)
+	new, new_binary = glb_io.read_glb(out_path)
+	result = {}
+	old_primitives = list(triangle_primitives(old))
+	new_primitives = list(triangle_primitives(new))
+	# every zip below pairs equal-length lists (a shorter side would pass silently)
+	result["counts_equal"] = len(old["skins"]) == len(new["skins"]) \
+		and len(old.get("animations", [])) == len(new.get("animations", [])) \
+		and all(len(a["samplers"]) == len(b["samplers"]) for a, b in zip(old.get("animations", []), new.get("animations", []))) \
+		and len(old.get("images", [])) == len(new.get("images", [])) \
+		and len(old["meshes"]) == len(new["meshes"]) and len(old_primitives) == len(new_primitives) \
+		and all(set(pa["attributes"]) <= set(pb["attributes"]) for (_a, pa), (_b, pb) in zip(old_primitives, new_primitives))
+	result["joints_equal"] = glb_io.skin_joint_names(old) == glb_io.skin_joint_names(new)
+	result["inverse_binds_byte_equal"] = all(
+		glb_io.accessor_bytes(old, old_binary, a["inverseBindMatrices"]) == glb_io.accessor_bytes(new, new_binary, b["inverseBindMatrices"])
+		for a, b in zip(old["skins"], new["skins"]))
+	result["nodes_equal"] = old["nodes"] == new["nodes"]
+	clips_equal = True
+	for a, b in zip(old.get("animations", []), new.get("animations", [])):
+		clips_equal = clips_equal and a["name"] == b["name"] and a["channels"] == b["channels"]
+		for sa, sb in zip(a["samplers"], b["samplers"]):
+			clips_equal = clips_equal and sa.get("interpolation") == sb.get("interpolation") \
+				and glb_io.accessor_bytes(old, old_binary, sa["input"]) == glb_io.accessor_bytes(new, new_binary, sb["input"]) \
+				and glb_io.accessor_bytes(old, old_binary, sa["output"]) == glb_io.accessor_bytes(new, new_binary, sb["output"])
+	result["clips_byte_equal"] = clips_equal
+	result["materials_equal"] = old.get("materials") == new.get("materials") and old.get("textures") == new.get("textures")
+	result["images_byte_equal"] = all(
+		old_binary[old["bufferViews"][a["bufferView"]].get("byteOffset", 0):][:old["bufferViews"][a["bufferView"]]["byteLength"]]
+		== new_binary[new["bufferViews"][b["bufferView"]].get("byteOffset", 0):][:new["bufferViews"][b["bufferView"]]["byteLength"]]
+		for a, b in zip(old.get("images", []), new.get("images", [])))
+	triangles_equal = True
+	prefix_equal = True
+	morph_names_equal = True
+	for (_ma, pa), (_mb, pb) in zip(old_primitives, new_primitives):
+		triangles_equal = triangles_equal and corner_keys(old, old_binary, pa, None) == corner_keys(new, new_binary, pb, cover_zones.ATTRIBUTE)
+		for name, accessor in pa["attributes"].items():
+			before = glb_io.accessor_bytes(old, old_binary, accessor)
+			prefix_equal = prefix_equal and glb_io.accessor_bytes(new, new_binary, pb["attributes"][name])[:len(before)] == before
+	for a, b in zip(old["meshes"], new["meshes"]):
+		morph_names_equal = morph_names_equal and a.get("extras") == b.get("extras") and a.get("weights") == b.get("weights")
+	result["triangles_byte_equal"] = triangles_equal
+	result["source_vertices_first"] = prefix_equal
+	result["morph_names_equal"] = morph_names_equal
+	result["identical"] = all(result.values())
+	return result
+
+
+def zone_existing(args):
+	"""--zones-from: zone an exported glb into --out-dir and check it against the source."""
+	source = os.path.abspath(args.zones_from)
+	out_path = os.path.join(OUT_DIR, "player_%s.glb" % args.sex)
+	if os.path.normcase(source) == os.path.normcase(out_path):
+		raise RuntimeError("--zones-from must not be the output file")
+	report = {"sex": args.sex, "source": os.path.relpath(source, ROOT)}
+	report.update(write_cover_zones(source, out_path))
+	report["source_check"] = compare_zoned(source, out_path)
+	report["file_bytes"] = os.path.getsize(out_path)
+	report["under_size_budget"] = report["file_bytes"] <= SIZE_BUDGET_BYTES
+	with open(os.path.join(OUT_DIR, "player_%s_zones.json" % args.sex), "w", encoding="utf-8", newline="\n") as stream:
+		json.dump(report, stream, indent="\t")
+		stream.write("\n")
+	log("%s: zoned %s -> %s, identical to the source apart from the zones: %s" % (
+		args.sex, report["source"], os.path.relpath(out_path, ROOT), report["source_check"]["identical"]))
+	if not report["source_check"]["identical"]:
+		sys.exit(1)
+	if not report["under_size_budget"]:
+		log("%s: %d bytes after zoning, over the %d byte budget" % (args.sex, report["file_bytes"], SIZE_BUDGET_BYTES))
+		sys.exit(1)
+
+
 def find_failures(report, file_check):
 	expected = [clip["name"] for clip in report["clips"]]
 	pieces = UNDERWEAR_PIECES[report["sex"]]
@@ -2214,6 +2483,9 @@ def main():
 	OUT_DIR = os.path.abspath(args.out_dir)
 	FITTED_DIR = os.path.join(OUT_DIR, "fitted")
 	os.makedirs(OUT_DIR, exist_ok=True)
+	if args.zones_from:
+		zone_existing(args)
+		return
 	os.makedirs(FITTED_DIR, exist_ok=True)
 	os.makedirs(SCRATCH_DIR, exist_ok=True)
 	glb_path = os.path.join(OUT_DIR, "player_%s.glb" % args.sex)
@@ -2226,6 +2498,11 @@ def main():
 		if report["under_size_budget"]:
 			break
 		log("%s: %d bytes with a %d px texture, retrying smaller" % (args.sex, report["file_bytes"], texture_size))
+	# in place on purpose: the fresh glb is read whole into memory before the rewrite, and it carries no zones yet
+	report["cover_zones"] = write_cover_zones(glb_path, glb_path)
+	# the zone attribute and the border splits add bytes: the budget holds for the file as written
+	report["file_bytes"] = os.path.getsize(glb_path)
+	report["under_size_budget"] = report["file_bytes"] <= SIZE_BUDGET_BYTES
 	file_check = check_glb_file(glb_path, args.compare_body)
 	for clip in report["clips"]:
 		clip["duration_s"] = file_check["animations"].get(clip["name"])

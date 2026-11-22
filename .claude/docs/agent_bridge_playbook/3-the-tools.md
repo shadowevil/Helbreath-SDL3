@@ -1,8 +1,9 @@
-# agent bridge playbook sect. 3 - the tools (46)
+# agent bridge playbook sect. 3 - the tools (47)
 
 *Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before calling a bridge tool you have not used this session, or when a tool's reply looks wrong. Section numbers cited inside are the playbook's (the index maps each to its file).*
 
-`hb_ping`, `hb_get_state {verbose?,raw?}`, `hb_probe {x,y,space?,full?,frame_times?}`, `hb_widgets`,
+`hb_ping`, `hb_self_tests` (runs the client self-tests on demand, once in the world, after every client build;
+they no longer run at world entry - user decision 2026-11-22), `hb_get_state {verbose?,raw?}`, `hb_probe {x,y,space?,full?,frame_times?}`, `hb_widgets`,
 `hb_screenshot {name?,path?,region?,scale?,format?,quality?,inline?}`, `hb_mouse_move {x,y,space?}`,
 `hb_click {x,y,space?,button?,right?,shift?,ctrl?}`, `hb_click_widget {id,button?,right?,shift?,ctrl?}`,
 `hb_mouse_down` / `hb_mouse_up` (same arguments as `hb_click`; `button` is `left` (default), `right` or `middle`,

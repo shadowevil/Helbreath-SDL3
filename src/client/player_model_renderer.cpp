@@ -62,7 +62,7 @@ namespace hb::client
 			return (static_cast<std::uint32_t>(value.r) << (channel_bits * 2)) |
 			       (static_cast<std::uint32_t>(value.g) << channel_bits) | static_cast<std::uint32_t>(value.b);
 		};
-		return {pack(tints.skin), pack(tints.underwear), pack(tints.hair)};
+		return {pack(tints.skin), pack(tints.underwear)};
 	}
 
 	std::uint64_t player_model_renderer::pack_tint(const std::optional<tint_recolor::tint_spec>& tint)
@@ -116,10 +116,13 @@ namespace hb::client
 			const auto display_id = static_cast<std::uint32_t>(piece.display_id);
 			// asked once here (library resolve asks again per pose): a piece that does not load, fit or upload
 			// is not a mesh, and so stays a sprite
-			if (m_library.items().view(display_id, sex) == nullptr)
+			const item_view* const view = m_library.items().view(display_id, sex);
+			if (view == nullptr)
 			{
 				continue;
 			}
+			// the underwear this mesh replaces takes the skin colour (so it is part of the pose key)
+			out.underwear_hidden = out.underwear_hidden || view->info->hides_underwear_mask[static_cast<std::size_t>(sex)] != 0;
 			entry = worn_key{true, display_id, pack_tint(item_art::tint_for(piece.display_id, piece.color))};
 			drawn |= 1U << at; // this very piece, not any piece of the same slot and display
 		}
@@ -444,15 +447,19 @@ namespace hb::client
 		                            * model_degrees_per_direction;
 		bool fresh = false;
 		body_clock& clock = clock_for(subject.id(), fresh);
-		// the ground covered since last frame along the facing, in the model's own metres: a teleport-sized jump,
-		// and a correction back against the facing, cover none
+		// the ground covered since last frame along the facing, in the model's own metres, counted per tile step and
+		// not per pixel, so diagonals keep the straight cadence: a teleport-sized jump, and a correction back against
+		// the facing, cover none
 		const double moved_x = fresh ? 0.0 : body.world_x - clock.world_x;
 		const double moved_y = fresh ? 0.0 : body.world_y - clock.world_y;
 		const game::tile_delta ahead =
 			game::direction_delta(static_cast<game::direction>(subject.facing() % model_direction_count));
 		const double ahead_length = std::hypot(static_cast<double>(ahead.dx), static_cast<double>(ahead.dy));
-		const double along = ahead_length > 0.0 ? (moved_x * ahead.dx + moved_y * ahead.dy) / ahead_length
-		                                        : std::hypot(moved_x, moved_y);
+		// the move along the facing's unit vector, over the facing's tile length (1 straight, sqrt 2 diagonal): one
+		// diagonal tile step counts the same as one straight step
+		const double along = ahead_length > 0.0
+		                         ? (moved_x * ahead.dx + moved_y * ahead.dy) / (ahead_length * ahead_length)
+		                         : std::hypot(moved_x, moved_y);
 		const float metres = std::hypot(moved_x, moved_y) > max_stride_px || config.px_per_metre <= 0.0f
 		                         ? 0.0f
 		                         : static_cast<float>(std::max(0.0, along)) / config.px_per_metre;
@@ -542,8 +549,6 @@ namespace hb::client
 		out.facing_step = steps(clock.facing_degrees, facing_steps_per_degree)
 		                  % static_cast<std::uint32_t>(full_turn_degrees * facing_steps_per_degree);
 		out.tints = tint_key(appearance::tints_for(look));
-		out.visible = m_library.worn_visibility(sex);
-		out.hair_piece = m_library.hair_piece(sex, look.hair_style);
 		drawn_mask = worn_key_of(body, sex, out);
 		light_key(body, config, out);
 		return true;
@@ -576,7 +581,6 @@ namespace hb::client
 		m_drawn_cells = 0;
 #ifdef DEF_CLAUDE_TESTING
 		m_stats = frame_stats{};
-		m_hair_probes.clear();
 		m_items_probes.clear();
 		m_stats.bodies = bodies.size();
 #endif
@@ -620,8 +624,7 @@ namespace hb::client
 				}
 				instance.facing_degrees = static_cast<float>(key.facing_step) / facing_steps_per_degree;
 				instance.tints = appearance::tints_for(body.subject->look());
-				instance.visible_submeshes = key.visible;
-				instance.hair_piece = key.hair_piece;
+				instance.underwear_hidden = key.underwear_hidden;
 				m_instances.push_back(instance); // posed once: its flat footprint reuses the palette (below)
 				worn_list& list = m_instance_worn.emplace_back();
 				for (std::size_t slot = 0; slot < key.worn.size(); ++slot)
@@ -644,6 +647,15 @@ namespace hb::client
 			items_probe& probe = m_items_probes.emplace_back();
 			probe.id = body.subject->id();
 			probe.pose = pose;
+			probe.action = body.subject->action();
+			probe.clip = key.clip->name;
+			probe.group = m_library.items().cover_group_of(key.sex, probe.clip);
+			if (key.from_clip != nullptr)
+			{
+				probe.from_clip = key.from_clip->name;
+				probe.from_group = m_library.items().cover_group_of(key.sex, probe.from_clip);
+				probe.blend_weight = static_cast<float>(key.weight_step) / blend_weight_steps;
+			}
 			for (const worn_key& piece : key.worn)
 			{
 				if (piece.present)
@@ -723,8 +735,6 @@ namespace hb::client
 			flat.flat = true;
 			m_draws.push_back(flat);
 		}
-		const std::span<const std::optional<model_head_top>> heads = m_library.head_tops();
-		m_head_tops.assign(heads.begin(), heads.end());
 		m_cells.resize(m_draws.size());
 #ifdef DEF_CLAUDE_TESTING
 		const auto render_started = std::chrono::steady_clock::now();
@@ -872,54 +882,6 @@ namespace hb::client
 			std::lround(std::clamp(darkness, 0.0f, 1.0f) * static_cast<float>(channel_steps)));
 	}
 
-	void player_model_renderer::draw_hair_piece(const game::entity& subject, int x, int y, std::uint8_t alpha,
-	                                            const color* modulate)
-	{
-		if (m_library.has_hair(static_cast<model_sex>(subject.look().sex % model_sex_count)))
-		{
-			return; // the model's own hair piece is in the cell
-		}
-		// The sprite hair is drawn against the SPRITE body's head; the 3D head tops out elsewhere (its own scale and
-		// pose), so the hair moves by the difference, every frame, to sit on the 3D head (vertically: the sprite's
-		// head x is not known per frame).
-		int hair_y = y;
-		float offset = 0.0f;
-		float below_whole = 0.0f;
-		const body_pose* const body = find_body(subject);
-		int sprite_top = 0;
-		const bool applied = body != nullptr && body->pose < m_head_tops.size() && m_head_tops[body->pose].has_value()
-		                     && m_sprites.sprite_crown(subject.look(), subject.action(), subject.animation_frame(),
-		                                               sprite_top);
-		if (applied)
-		{
-			offset = m_head_tops[body->pose]->y - static_cast<float>(sprite_top);
-			const int whole = static_cast<int>(std::lround(offset));
-			hair_y += whole;
-			below_whole = offset - static_cast<float>(whole);
-		}
-#ifdef DEF_CLAUDE_TESTING
-		hair_probe probe{};
-		probe.id = subject.id();
-		probe.applied = applied;
-		probe.head_top_y = applied ? m_head_tops[body->pose]->y : 0.0f;
-		probe.sprite_top_y = sprite_top;
-		probe.offset_y = offset;
-		const auto known = std::ranges::find(m_hair_probes, probe.id, &hair_probe::id);
-		if (known != m_hair_probes.end())
-		{
-			*known = probe; // a ripple draws the body per band: the latest stands
-		}
-		else
-		{
-			m_hair_probes.push_back(probe);
-		}
-#endif
-		// the head's height below a whole px, as the composite draws it (a stamp draws the hair whole)
-		m_target.nudge_output_capture(0.0f, below_whole);
-		m_sprites.draw_hair(subject.look(), subject.action(), subject.animation_frame(), x, hair_y, alpha, modulate);
-		m_target.nudge_output_capture(0.0f, 0.0f);
-	}
-
 	void player_model_renderer::draw(const game::entity& subject, int x, int y)
 	{
 		draw_with_alpha(subject, x, y, entity_opaque_alpha);
@@ -935,7 +897,6 @@ namespace hb::client
 		}
 		draw_cell(subject, *cell, x, y, untinted_fade(alpha), tint_blend::alpha);
 		queue_mesh_glow_lights(subject, x, y, alpha);
-		draw_hair_piece(subject, x, y, alpha, nullptr);
 	}
 
 	void player_model_renderer::draw_self_composite(const game::entity& subject, int x, int y, std::uint8_t alpha,
@@ -951,7 +912,6 @@ namespace hb::client
 		draw_cell(subject, *cell, x, y, untinted_fade(alpha), tint_blend::alpha);
 		draw_cell(subject, *cell, x, y, modulate, tint_blend::additive);
 		queue_mesh_glow_lights(subject, x, y, alpha);
-		draw_hair_piece(subject, x, y, alpha, &modulate);
 	}
 
 	void player_model_renderer::draw_silhouette(const game::entity& subject, std::span<const equipped_visual> worn,
@@ -1044,9 +1004,8 @@ namespace hb::client
 		{
 			return doll_body::sprites;
 		}
-		// THE SEAM for 3D hair, as in the world: a model with its own hair piece draws it in the doll's cell
-		return models->has_hair(static_cast<model_sex>(look.sex % model_sex_count)) ? doll_body::body_and_hair
-		                                                                            : doll_body::body;
+		// the hair is painted into the body's texture: the sheet draws no sprite hair over it
+		return doll_body::body_and_hair;
 	}
 
 } // namespace hb::client

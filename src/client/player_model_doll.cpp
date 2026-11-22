@@ -116,18 +116,6 @@ namespace hb::client
 		return camera;
 	}
 
-	model_morph_weights player_model_doll::doll_morphs(const player_model& model, const player_model_library& library,
-	                                                   model_sex sex, const model_pose& pose)
-	{
-		model_morph_weights weights = library.pose_morphs(sex, pose);
-		const std::int32_t doll_slot = model.morph_slot(model_morph_doll);
-		if (doll_slot >= 0)
-		{
-			weights[static_cast<std::size_t>(doll_slot)] = doll_morph_weight;
-		}
-		return weights;
-	}
-
 	bool player_model_doll::prepare(sex_doll& doll, const player_model& model, const player_model_library& library,
 	                                model_sex sex)
 	{
@@ -176,7 +164,7 @@ namespace hb::client
 		doll.up_min = std::numeric_limits<float>::infinity();
 		doll.up_max = -std::numeric_limits<float>::infinity();
 		const std::span<const player_model::vertex> vertices = model.vertices();
-		const model_morph_weights morphs = doll_morphs(model, library, sex, doll.base);
+		const model_morph_weights morphs = library.pose_morphs(sex, doll.base);
 		const std::size_t keys = model.morph_targets().size();
 		const bool keyed = model.morph_offsets().size() == vertices.size() * keys;
 		for (std::size_t vertex = 0; vertex < vertices.size(); ++vertex)
@@ -356,33 +344,15 @@ namespace hb::client
 		draw.mesh = library.mesh(sex);
 		draw.palette = m_palette;
 		draw.camera = camera_of(doll);
-		draw.tints = player_model_library::tints_for(*model, library.config(sex), instance);
-		draw.visible_submeshes = library.worn_visibility(sex);
-		draw.morph_weights = doll_morphs(*model, library, sex, m_pose);
-		// the 3D hair, on the body's palette, where the sex has it (the sheet then skips the sprite hair)
-		const std::int32_t hair_piece = library.hair_piece(sex, look.hair_style);
-		if (hair_piece != no_hair_piece && library.hair_mesh(sex) != no_model_mesh)
-		{
-			model_overlay hair;
-			hair.mesh = library.hair_mesh(sex);
-			hair.submesh_mask = 1U << static_cast<std::uint32_t>(hair_piece);
-			hair.tint = instance.tints.hair;
-			static_cast<void>(draw.add_overlay(hair));
-		}
+		draw.morph_weights = library.pose_morphs(sex, m_pose);
 #ifdef DEF_CLAUDE_TESTING
 		if (!m_morph_enabled)
 		{
 			draw.morph_weights = model_morph_weights{};
 		}
-		if (!m_underwear_shown)
-		{
-			draw.visible_submeshes = all_model_submeshes;
-			for (const auto& [covered, garment] : model_covered_body)
-			{
-				draw.visible_submeshes &= ~model->submesh_mask(garment);
-			}
-		}
+		instance.underwear_hidden = !m_underwear_shown;
 #endif
+		draw.recolor = player_model_library::recolor_for(*model, instance);
 
 		// the cell, square, with the model origin at its anchor: the origin sits at the art's centre_x and where the
 		// figure's lowest point lands on the art's bottom row
@@ -419,8 +389,6 @@ namespace hb::client
 		m_probe.feet_x = doll.config.centre_x;
 		m_probe.feet_y = doll.config.bottom + doll.up_min * doll.art_px_per_metre;
 		m_probe.time_seconds = seconds;
-		const std::int32_t doll_slot = model->morph_slot(model_morph_doll);
-		m_probe.morph_weight = doll_slot >= 0 ? draw.morph_weights[static_cast<std::size_t>(doll_slot)] : 0.0f;
 		m_probe.morph_weights = draw.morph_weights;
 		m_probe.right = grip_of(doll, doll.grips[0]);
 		m_probe.left = grip_of(doll, doll.grips[1]);

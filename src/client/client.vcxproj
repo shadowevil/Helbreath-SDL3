@@ -428,6 +428,7 @@
     <ClInclude Include="tint_recolor.h" />
     <ClInclude Include="item_hitmask.h" />
     <ClInclude Include="item_text.h" />
+    <ClInclude Include="model_lab.h" />
     <ClInclude Include="model_math.h" />
     <ClInclude Include="model_pose.h" />
     <ClInclude Include="player_model.h" />

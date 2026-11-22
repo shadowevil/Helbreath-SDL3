@@ -1,0 +1,39 @@
+{
+	"version": 1,
+	"items": {
+		"long_sword": {
+			"item_id": 4,
+			"mesh": "working/item_renders/fixed_meshes/0004_one_hand_long_sword.obj",
+			"kind": "rigid",
+			"fit": "hand_right",
+			"slot": "one_hand",
+			"rank": "held",
+			"hold": "one_hand",
+			"idle_blade": {
+				"clip": "stand_peace",
+				"down_deg": 50,
+				"out_deg": 80
+			},
+			"width_scale": 1.3,
+			"roughness": 0.6
+		},
+		"knights_hauberk": {
+			"item_id": 54,
+			"mesh": "working/item_renders/fixed_meshes/0054_under_armor_knights_hauberk.obj",
+			"kind": "soft",
+			"fit": "wrap",
+			"sleeves": "long",
+			"slot": "under_armor",
+			"rank": "under_armor",
+			"tile_texture": {
+				"patch_px": [
+					1200,
+					445,
+					185
+				],
+				"tile_m": 0.25
+			},
+			"roughness": 0.9
+		}
+	}
+}

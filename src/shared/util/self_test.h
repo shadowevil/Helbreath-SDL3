@@ -7,7 +7,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
+#include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #ifdef DEF_CLAUDE_TESTING
 
@@ -33,6 +37,8 @@ namespace hb::shared::util
 			{
 				hb::log::error("self-test FAIL: {}", what);
 				m_ok = false;
+				const std::scoped_lock lock(s_failures_mutex);
+				s_failures.emplace_back(what);
 			}
 		}
 
@@ -51,7 +57,16 @@ namespace hb::shared::util
 			return s_total;
 		}
 
+		// Every FAIL line since the last call, then cleared: the bridge's self_tests command reports them per suite.
+		[[nodiscard]] static std::vector<std::string> take_failures()
+		{
+			const std::scoped_lock lock(s_failures_mutex);
+			return std::exchange(s_failures, {});
+		}
+
 	private:
+		inline static std::mutex s_failures_mutex;
+		inline static std::vector<std::string> s_failures;
 		// Process-wide, atomic because a check may run on a worker thread.
 		inline static std::atomic<std::uint32_t> s_passed = 0;
 		inline static std::atomic<std::uint32_t> s_total = 0;

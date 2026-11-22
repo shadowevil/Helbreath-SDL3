@@ -19,7 +19,6 @@
 #include "lang.h"
 #include "main_menu_screen.h"
 #include "object_art.h"
-#include "player_model.h" // player_model_self_test (DEF_CLAUDE_TESTING)
 #include "portrait.h"
 #include "renderer.h"
 #include "screen_manager.h"
@@ -262,10 +261,7 @@ namespace hb::client
 			hb::log::debug("self-test ok: rich_text");
 		}
 		static_cast<void>(game::path_planner_self_test()); // HB-0765: each check logs its own ok / FAIL line
-		// HB-0796: the cache ledger check, once per process, in its own folder beside the real cache
-		static_cast<void>(content_cache::self_test(m_context.content.directory()));
-		static_cast<void>(item_text::affix_self_test()); // HB-0840: each check logs its own ok / FAIL line
-		static_cast<void>(player_model_self_test(m_context.archives)); // 3D player models: load, bind pose, sampling
+		// the content, affix and player-model suites run on demand: the bridge's self_tests command
 #endif
 		// say never enters the log - it goes over the speaker's head instead, anchored to their entity
 		m_chat.m_on_say = [this](const hb::shared::net::chat_message& line) { m_say.speak(line); };

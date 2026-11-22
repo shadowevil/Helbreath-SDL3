@@ -70,6 +70,9 @@ PATH_BENCH_MAX_REPEATS = 20
 # (agent_bridge: max_press_bench_repeats).
 PRESS_BENCH_TIMEOUT_SECONDS = 120.0
 PRESS_BENCH_MAX_REPEATS = 20
+# self_tests holds the client's frame while all three suites run; the player model suite decodes both models,
+# about 5 s in Debug, so the default deadline would cut the reply off.
+SELF_TESTS_TIMEOUT_SECONDS = 60.0
 PRESS_LIVE_PATHS = ("old", "new")
 # The buttons a click-shaped tool can press (the client's agent_bridge::button_names).
 MOUSE_BUTTONS = ("left", "right", "middle")
@@ -983,6 +986,13 @@ TOOLS = [
 	{
 		"name": "hb_ping",
 		"description": "Check the debug client is up and reachable through the bridge. Returns the build string.",
+		"inputSchema": {"type": "object", "properties": {}},
+	},
+	{
+		"name": "hb_self_tests",
+		"description": "Run the client self-tests (content cache, item affixes, player models) once and return per "
+		               "suite the passed / total count and every FAIL line. They no longer run at world entry; call "
+		               "this after a client build, once the client is in the world (archives and cache loaded).",
 		"inputSchema": {"type": "object", "properties": {}},
 	},
 	{
@@ -3109,7 +3119,7 @@ BATCH_MAX_TOTAL_SECONDS = 180.0
 # bound above meaningless) and the streaming/subscription tools, which are session state rather than
 # actions and have no business inside a sequence.
 BATCH_ALLOWED = {
-	"hb_ping", "hb_get_state", "hb_probe", "hb_screenshot", "hb_mouse_move", "hb_click",
+	"hb_ping", "hb_self_tests", "hb_get_state", "hb_probe", "hb_screenshot", "hb_mouse_move", "hb_click",
 	"hb_mouse_down", "hb_mouse_up",
 	"hb_key", "hb_text", "hb_set_text", "hb_wheel", "hb_wait", "hb_wait_for",
 	"hb_journal_drain", "hb_journal_config", "hb_kill_player",
@@ -5024,6 +5034,17 @@ def dispatch_tool(name, arguments, target=None):
 			return tool_error(error)
 		return {"content": text_content("{}ok - build: {}".format(
 			label(target), result.get("build", "unknown")))}
+
+	if name == "hb_self_tests":
+		result, error = require_bridge(target, "self_tests", timeout=SELF_TESTS_TIMEOUT_SECONDS)
+		if error:
+			return tool_error(error)
+		lines = ["self-tests: {}".format("ok" if result.get("ok") else "FAIL")]
+		for suite in result.get("suites", []):
+			lines.append("  {}: {}/{} {}".format(suite.get("name"), suite.get("passed", 0), suite.get("total", 0),
+			                                     "ok" if suite.get("ok") else "FAIL"))
+			lines.extend("    " + fail for fail in suite.get("fails", []))
+		return {"content": text_content(headed(target, "\n".join(lines)))}
 
 	if name == "hb_get_state":
 		result, error = require_bridge(target, "get_state")

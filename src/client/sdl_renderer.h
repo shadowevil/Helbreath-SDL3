@@ -125,7 +125,6 @@ namespace hb::client
 		[[nodiscard]] const texture* model_doll_target() const override { return m_model_doll.get(); }
 		[[nodiscard]] bool begin_output_capture(std::size_t draw_index, float subject_row, bubble_reveal reveal,
 		                                        bool walk_exempt, float shift_x, float shift_y) override;
-		void nudge_output_capture(float dx, float dy) override;
 		[[nodiscard]] bool output_composite_available() const override { return !m_model_composite_failed; }
 		[[nodiscard]] bool begin_order_stamp() override;
 		void set_order_subject(bool walk_tested, float subject_row) override;
@@ -760,8 +759,6 @@ namespace hb::client
 		std::vector<output_scope> m_output_scopes;
 		std::vector<output_draw> m_output_draws;
 		bool m_output_capturing = false;
-		float m_output_nudge_x = 0.0f; // nudge_output_capture, world px
-		float m_output_nudge_y = 0.0f;
 		SDL_GPUShader* m_model_composite_shader = nullptr;
 		SDL_GPURenderState* m_model_composite_state = nullptr;
 		std::array<SDL_GPUTexture*, model_composite_bindings> m_model_composite_bound{};

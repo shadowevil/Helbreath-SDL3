@@ -30,24 +30,12 @@ namespace hb::client
 	inline constexpr std::size_t model_direction_count = 8; // the game's eight facings, north first, clockwise
 	inline constexpr float model_degrees_per_direction = 45.0f;
 
-	// The body's faces under each garment, split off so a worn garment hides them (user decision, 2026-11-10); the
-	// pairs are (the body piece, the garment that covers it), mesh names as the export writes them.
-	inline constexpr auto model_covered_body = std::to_array<std::pair<std::string_view, std::string_view>>({
-		{"body_under_top", "underwear_top"},
-		{"body_under_bottom", "underwear_bottom"},
-	});
-
 	// A rigid piece of gear on a socket bone (equipment design; always empty in milestone 1).
 	struct model_attachment
 	{
 		std::uint32_t socket_joint = 0;
 		model_mesh_id mesh = no_model_mesh;
 	};
-
-	// No hair piece: a bald style, or a sex with no 3D hair.
-	inline constexpr std::int32_t no_hair_piece = -1;
-	// The hair model's mesh node for style n is "hair_<n>" (pack_hair_glb.py writes them).
-	inline constexpr std::string_view model_hair_node_prefix = "hair_";
 
 	// One worn piece to draw as a mesh on a body (3D items, wave 3): the renderer offers only pieces whose item has a
 	// ready mesh; resolve takes the mesh, rank and covers from item_model_library by display id.
@@ -84,23 +72,12 @@ namespace hb::client
 		float blend_weight = 1.0f;           // 0 = all blend_from, 1 = all pose
 		float facing_degrees = 0.0f;         // compass: north 0, clockwise (direction * 45)
 		appearance::appearance_tints tints{};
-		std::uint32_t visible_submeshes = all_model_submeshes;
-		// the hair model's submesh this look wears (player_model_library::hair_piece); no_hair_piece = bald or none
-		std::int32_t hair_piece = no_hair_piece;
+		// the underwear region takes the skin colour (the character sheet's "underwear off", a worn piece hiding it)
+		bool underwear_hidden = false;
 		std::span<const model_attachment> attachments; // empty in milestone 1
 		// the worn items drawn as meshes, in slot order (the renderer's pose key holds the same list); borrowed
 		std::span<const model_worn_piece> worn;
 	};
-
-	// The head's top, projected like the cell: world px from the feet (x right, y down).
-	struct model_head_top
-	{
-		float x = 0.0f;
-		float y = 0.0f;
-	};
-
-	// a mid tan, so a config without "skin_base_color" still shows skin rather than a white body
-	inline constexpr color default_skin_base{224, 182, 150, 255};
 
 	// One row of a sex's transition table: switching from one action to another crossfades over blend_seconds; an
 	// empty end is "*" (any action). No row for a switch = a hard cut.
@@ -130,18 +107,12 @@ namespace hb::client
 	struct model_sex_config
 	{
 		std::string model_entry; // "model": the .glb's entry in models.hba
-		// "hair_model": the hair styles' .glb, one mesh node hair_<n> per style on the body's skeleton; empty = the
-		// sprite hair
-		std::string hair_entry;
 		float camera_pitch_degrees = 27.0f;
 		float px_per_metre = 33.25f;
 		std::array<float, model_direction_count> direction_yaw_offsets_degrees{};
 		std::array<std::string, hb::shared::game::entity_action_count> clips; // by entity_action; empty = no clip
 		// "clips"."gather": the clip looped while a herb pick's frame hold is open; empty = none (the pickup clip plays)
 		std::string gather_clip;
-		// "skin_base_color": the bare body's albedo, which the skin palette row multiplies. The sprites carry this tone
-		// in their art (skin id 1 is a white, identity row); the model's skin material is untextured, so it lives here.
-		color skin_base = default_skin_base;
 		// "turn_degrees_per_second": a new facing is turned to at this rate, never snapped (0 snaps)
 		float turn_degrees_per_second = default_turn_degrees_per_second;
 		// "loop_metres": clip name -> the ground one loop covers; such a clip advances by the distance its body moves
@@ -149,6 +120,9 @@ namespace hb::client
 		// "loop_strides": clip name -> whole gait cycles (left and right step) one loop holds; 1 when absent. A
 		// walk <-> run crossfade carries the gait's phase, not the loop's share, so the feet stay on the same step.
 		std::vector<std::pair<std::string, float>> loop_strides;
+		// "footfall_phases": clip name -> the loop phases (0..1, ascending) at which a foot lands, set by hand where the
+		// clip's own feet cannot time them (the sprite stride's steps); such a clip derives none
+		std::vector<std::pair<std::string, std::vector<float>>> footfall_phases;
 		// "transitions": [{from, to, blend_ms}], action names or "*"
 		std::vector<model_transition> transitions;
 		// "correctives": [{target, bone, parent, axis, angle_start_deg, angle_full_deg}], a malformed row skipped
@@ -171,31 +145,15 @@ namespace hb::client
 		[[nodiscard]] bool ready(model_sex sex) const;
 		// A sex's uploaded mesh (no_model_mesh until uploaded): a draw built outside resolve (the doll) names it.
 		[[nodiscard]] model_mesh_id mesh(model_sex sex) const { return m_sexes[static_cast<std::size_t>(sex)].mesh; }
-		// A sex's uploaded hair mesh (no_model_mesh without 3D hair), the overlay such a draw names.
-		[[nodiscard]] model_mesh_id hair_mesh(model_sex sex) const
-		{
-			return m_sexes[static_cast<std::size_t>(sex)].hair_mesh;
-		}
-		// Each submesh's tint for an instance: the skin over the base tone, the underwear and hair colours.
-		[[nodiscard]] static std::array<color, max_model_submeshes> tints_for(const player_model& model,
-		                                                                      const model_sex_config& config,
-		                                                                      const model_instance& instance);
-		// The submeshes a body shows with what it always wears (milestone 1: its underwear): every piece but the
-		// body_under_<slot> pieces its garments cover.
-		[[nodiscard]] std::uint32_t worn_visibility(model_sex sex) const;
-		// Whether a sex's looks get 3D hair (its hair model loaded on the body's skeleton and uploaded), so the sprite
-		// hair is not drawn: every style draws its hair_<n> mesh, and a style with none (bald) draws no hair.
-		[[nodiscard]] bool has_hair(model_sex sex) const;
-		// The hair model's hair_<n> submesh for a hair style (the roster's count wraps it, as the sprites do), or
-		// no_hair_piece (bald, or no 3D hair for the sex).
-		[[nodiscard]] std::int32_t hair_piece(model_sex sex, std::uint8_t hair_style) const;
-		// The hair model of a sex, or nullptr (absent, or refused: its skeleton is not the body's).
-		[[nodiscard]] const player_model* hair_model(model_sex sex) const;
+		// The body's recolour for an instance (skin id 1, the identity row, shows the painted texture: no shift): the skin
+		// region toward its mean times the skin tint, the underwear region toward its own colour, or toward the skin's
+		// when underwear_hidden; a region the model's mask lacks never shifts.
+		[[nodiscard]] static model_recolor recolor_for(const player_model& model, const model_instance& instance);
 		[[nodiscard]] const model_sex_config& config(model_sex sex) const;
-		// The hair or an item is posed by the body's palette, so it must hold the body's joints in the body's order
+		// An item is posed by the body's palette, so it must hold the body's joints in the body's order
 		// with the same inverse binds (float noise aside); false (logged) otherwise. tail == nullptr: the joint count
 		// must be equal. Otherwise joints appended past the body's are allowed and counted into *tail.
-		[[nodiscard]] static bool same_skeleton(const player_model& body, const player_model& hair,
+		[[nodiscard]] static bool same_skeleton(const player_model& body, const player_model& piece,
 		                                        std::string_view label, std::size_t* tail = nullptr);
 		// The 3D item meshes (loaded after the bodies; empty when data/item_models.json is absent).
 		[[nodiscard]] item_model_library& items()
@@ -235,7 +193,11 @@ namespace hb::client
 		// The loop phases (0..1, ascending) at which a foot touches down in a distance-driven clip, derived from the clip
 		// at load; empty for any other clip (an idle, a one-shot) or one the model has no feet for.
 		[[nodiscard]] std::span<const float> foot_contacts(model_sex sex, std::string_view clip) const;
-		// How long switching actions crossfades (the exact row, then from-any, then to-any); 0 = a hard cut.
+		// How long switching actions crossfades; 0 = a hard cut. Precedence: the exact from -> to row, then "* -> to"
+		// (an interrupt target such as hit or dying keeps its own blend), then "from -> *", then none.
+		[[nodiscard]] static float blend_from_rows(std::span<const model_transition> rows,
+		                                           hb::shared::game::entity_action from,
+		                                           hb::shared::game::entity_action to);
 		[[nodiscard]] float blend_seconds(model_sex sex, hb::shared::game::entity_action from,
 		                                  hb::shared::game::entity_action to) const;
 
@@ -247,10 +209,6 @@ namespace hb::client
 		// Self-test only: every loaded model takes a stand-in mesh id, so resolve runs with no renderer.
 		void stand_in_meshes();
 #endif
-		// Per draw of the last resolve: the top of the head in world px from the feet (x right, y down, negative is
-		// up), where the sprite hair sits; nullopt when the model has no head joint.
-		[[nodiscard]] std::span<const std::optional<model_head_top>> head_tops() const { return m_head_tops; }
-
 		// The camera for a facing: the per-direction yaw offsets blended between the two nearest directions.
 		[[nodiscard]] static model_camera camera_for(const model_sex_config& config, float facing_degrees);
 
@@ -274,22 +232,11 @@ namespace hb::client
 		static constexpr std::string_view gather_clip_key = "gather"; // the "clips" key of the herb-gather clip
 		static constexpr auto sex_names = std::to_array<std::string_view>({"male", "female"});
 
-		static constexpr std::int32_t no_head_joint = -1;
 		struct sex_slot
 		{
 			std::unique_ptr<player_model> model;
 			model_sex_config config{};
 			model_mesh_id mesh = no_model_mesh;
-			std::uint32_t worn_visibility = all_model_submeshes;
-			std::int32_t head_joint = no_head_joint; // the joint the sprite hair sits on
-			// the crown's cap (every bind-pose vertex within crown_band_metres of the top), in head_joint's bind
-			// space: whichever shows highest at this draw's pitch, facing and head tilt is the silhouette's top (the
-			// joint itself sits ~2 world px under it, measured on HeadTop_End)
-			std::vector<model_math::vec3> crown_local;
-			// the hair styles (config.hair_entry), drawn with the body's palette as each draw's overlay
-			std::unique_ptr<player_model> hair;
-			model_mesh_id hair_mesh = no_model_mesh;
-			std::vector<std::int32_t> hair_piece_of_style; // by style: its submesh in hair, or no_hair_piece
 			std::vector<model_corrective> correctives;     // config.correctives resolved against model
 			// where the pickup clip's hips are lowest, 0..1 of the clip: a herb pick's stand-up plays from here to the end
 			float pickup_low_phase = default_pickup_low_phase;
@@ -310,10 +257,6 @@ namespace hb::client
 		// (any other row logged and dropped)
 		static void resolve_correctives(sex_slot& slot, std::string_view sex_name);
 		static constexpr float inverse_bind_tolerance = 1.0e-4f;
-		static void load_hair(const asset_archives& archives, sex_slot& slot);
-		// the skull's top end bone, else the head bone itself (the Mixamo rig's names)
-		static constexpr std::string_view head_top_joint_name = "mixamorig:HeadTop_End";
-		static constexpr std::string_view head_joint_name = "mixamorig:Head";
 
 		[[nodiscard]] bool read_config(const asset_archives& archives);
 		// An action name as the "clips" keys spell it, or "*" (nullopt); false for anything else.
@@ -335,7 +278,6 @@ namespace hb::client
 			std::size_t palette_at = 0; // in m_palettes
 			std::size_t joints = 0; // the body's, then its worn pieces' tail joints
 			std::vector<std::uint32_t> tail_ids; // display ids of the pieces whose tail joints follow the body's
-			std::optional<model_math::mat4> head; // the head joint's model-space matrix; none without a head joint
 			// the correctives' weights for this pose: they follow from the pose, so every draw sharing the palette
 			// shares them (and the renderer's pose key, which decides cell reuse, already holds what they follow from)
 			model_morph_weights morphs{};
@@ -363,16 +305,9 @@ namespace hb::client
 		};
 		// An instance's drawable pieces appended to m_pieces, tail offsets assigned in order
 		[[nodiscard]] instance_pieces resolve_pieces(const model_instance& instance);
-		// The hair's overlay is added by resolve; this adds the worn pieces' after it and sets the body's hidden zones
-		void add_item_overlays(const instance_pieces& pieces, model_sex sex, std::size_t body_joints, model_draw& draw);
-		// The head top of a pose whose head joint sits at `head` (model space), for a draw with `camera`.
-		[[nodiscard]] std::optional<model_head_top> head_top_of(const sex_slot& slot, const model_math::mat4& head,
-		                                                        const model_camera& camera) const;
-		// slot.crown_local from the model's bind-pose vertices
-		static void find_crown(sex_slot& slot);
-		// deep enough to hold the top seen from any facing at the camera's pitch (a 9 cm skull at 27 degrees tops out
-		// ~1 cm under its crown) and through a nod, shallow enough to stay on the skull
-		static constexpr float crown_band_metres = 0.04f;
+		// The worn pieces' overlays, and the body's hidden zones
+		void add_item_overlays(const instance_pieces& pieces, const model_instance& instance, std::size_t body_joints,
+		                       model_draw& draw);
 
 		std::array<sex_slot, model_sex_count> m_sexes{};
 		item_model_library m_items;
@@ -386,7 +321,6 @@ namespace hb::client
 		std::vector<std::uint32_t> m_tail_pool;    // the tail pieces' display ids, instance after instance
 		std::vector<instance_pieces> m_instance_pieces; // per instance of this resolve
 		std::vector<model_cover> m_covers;         // scratch: the pieces' ranks and covers for one draw
-		std::vector<std::optional<model_head_top>> m_head_tops; // per draw of the last resolve
 	};
 
 } // namespace hb::client

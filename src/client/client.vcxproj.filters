@@ -1195,6 +1195,9 @@
     <ClInclude Include="critical_static.h">
       <Filter>helbreath\spells\lightning</Filter>
     </ClInclude>
+    <ClInclude Include="model_lab.h">
+      <Filter>helbreath\entities\models</Filter>
+    </ClInclude>
     <ClInclude Include="model_math.h">
       <Filter>helbreath\entities\models</Filter>
     </ClInclude>

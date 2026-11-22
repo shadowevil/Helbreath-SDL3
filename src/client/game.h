@@ -177,6 +177,15 @@ namespace hb::client
 			return false;
 		}
 
+		// agent_bridge self_tests: the content-cache, item-affix and player-model suites, run once each; the reply is
+		// {suites:[{name, passed, total, ok, fails:[...]}], ok}
+		[[nodiscard]] virtual bool agent_self_tests(std::string& reply_json, std::string& error)
+		{
+			static_cast<void>(reply_json);
+			error = "no game";
+			return false;
+		}
+
 		// agent_bridge model_bench (wave 9): `count` client-side dummy players around the local one, bodies drawn as
 		// sprites or models, timed over `seconds` of frames after a warm-up; false (with `error`) when it cannot start.
 		// The reply is collected by agent_model_bench_result once the window closes. `lineup`: every dummy stands, its

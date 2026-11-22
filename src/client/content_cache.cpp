@@ -1222,12 +1222,10 @@ namespace hb::client
 	bool content_cache::self_test(const std::filesystem::path& scratch_base)
 	{
 		using phase = content_cache::ledger_phase;
-		static bool s_ran = false; // once per process, however many screens are built
-		if (s_ran || s_memory_only)
+		if (s_memory_only)
 		{
 			return true;
 		}
-		s_ran = true;
 		hb::shared::util::self_test_checks check;
 		std::error_code ec;
 		// a random per-process folder: bot clients sharing one bin/client never meet in the same files
