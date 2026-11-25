@@ -104,5 +104,10 @@
 **Changed**
 
 - Client release set to 1.0.0-alpha for this branch.
+- Vendored hba-lib refreshed to `bc2d251` (`external/hba`: both configs' `hba.lib`, `zstd.lib` and PDBs; `archive.h`, `format.h` and the new `mount_stack.h`). The library adds whiteout entries (`entry_type::whiteout` = 4, `whiteout_meta`, `archive::add_whiteout`), `hb::hba::mount_stack` layered mounting, and exclusive per-save temp files.
+  - The layout break needed no source change: nothing in `src/` matches every entry type, and our archives hold no whiteouts, so they stay at format minor 0.
+  - `client`, `map_timing` and `grass_timing` were fully rebuilt in Debug and Release with 0 errors and 0 LNK4099.
+  - `hbacli verify` passes on all 8 archives in `bin/` and `stage/` (3942 entries each), and the Debug client mounts all 8 and reaches `assets_ready`.
+  - `map_timing` before/after shows no speed change (ratios 0.99-1.03, ranges overlapping). Record and figures: `external/hba/refresh.md`.
 
 Summary: New 3D player-model pipeline - glTF loader, GPU skinning, MSAA atlas, window-resolution composite ordered against the sprite pass, tile-step animation timing and crossfades - now driven by the new textured player models with mask-based skin and underwear colour, exported by a Python tool; sprite mode unchanged and the default. (2026-11-22)
