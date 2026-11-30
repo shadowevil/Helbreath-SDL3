@@ -1,7 +1,7 @@
 {
   "id": "HB-0825",
   "summary": "Bald grass patches get a sparse sprinkle of small tufts instead of bare ground",
-  "status": "open",
+  "status": "wont_do",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-11-01T14:58:26Z",
-  "updated": "2026-11-09T04:56:40Z",
+  "updated": "2026-11-30T13:24:50Z",
   "links": {
     "commits": [],
     "files": [],
@@ -26,6 +26,11 @@
       "author": "pm",
       "at": "2026-11-09T04:56:40Z",
       "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"Painter sliders\": density/size sliders in the grass painter; the user judges the look there before the port."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-30T13:24:50Z",
+      "body": "User decision, 2026-11-30: \"There shouldn't be anything to port from the grass painter. Grass looks good today.\" Closed as wont_do; no sliders, no port."
     }
   ]
 }

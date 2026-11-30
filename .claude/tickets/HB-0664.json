@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-10-19T21:15:58Z",
-  "updated": "2026-10-21T02:25:37Z",
+  "updated": "2026-11-30T13:25:11Z",
   "links": {
     "commits": [],
     "files": [],
@@ -20,5 +20,12 @@
       "HB-0647"
     ]
   },
-  "body": "User 2026-10-19: live with these for now, keep an eye on them.\nObserved after the 15:22 boot: three 'tick hitch' warnings, all sim time, outside the boot window: 15:23:40 (60 ms), 16:02:44 (52 ms), 16:05:45 (56 ms). The threshold is 50 ms.\nWatch: on each server restart, count 'tick hitch' lines in bin/server/worldserver.log. Escalate if they become frequent (more than about 1 per 10 min), exceed about 100 ms, or line up with player-visible lag. Then add a DEF_CLAUDE_TESTING per-subsystem sim timing breakdown, console only, to find the cause.\n"
+  "body": "User 2026-10-19: live with these for now, keep an eye on them.\nObserved after the 15:22 boot: three 'tick hitch' warnings, all sim time, outside the boot window: 15:23:40 (60 ms), 16:02:44 (52 ms), 16:05:45 (56 ms). The threshold is 50 ms.\nWatch: on each server restart, count 'tick hitch' lines in bin/server/worldserver.log. Escalate if they become frequent (more than about 1 per 10 min), exceed about 100 ms, or line up with player-visible lag. Then add a DEF_CLAUDE_TESTING per-subsystem sim timing breakdown, console only, to find the cause.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-30T13:25:11Z",
+      "body": "Measured 2026-11-30 from `bin/server/worldserver.log` (Debug world server, dev-60-hba-lib-refresh, 2026-11-29 19:21 to 2026-11-30 07:24): 1365 \"tick hitch\" warnings, 1337 of them mostly sim time; 53 exceed 100 ms, max 221 ms. Per hour: 19h 501 (from 19:21), 23h 459, 00h 119, 04h 120, 02h 66, 03h 49, 22h 31, the rest under 10.\n\nBoth numeric escalation triggers in the body are passed (more than about 1 per 10 min, and over about 100 ms). Player-visible lag: not reported. Cause: unknown. The next step the body names is the DEF_CLAUDE_TESTING per-subsystem sim timing breakdown."
+    }
+  ]
 }

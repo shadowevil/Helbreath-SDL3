@@ -1,7 +1,7 @@
 {
   "id": "HB-0722",
   "summary": "Dynamic objects in their own sheets (trees, rocks with masks, animated objects) via a display-id art table",
-  "status": "user_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "backlog",
@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-10-22T20:53:52Z",
-  "updated": "2026-11-10T04:17:37Z",
+  "updated": "2026-11-30T13:24:49Z",
   "links": {
     "commits": [
       "b72eb83f"
@@ -38,6 +38,11 @@
       "author": "pm",
       "at": "2026-11-10T04:17:37Z",
       "body": "Campfire 1038 lights retuned 2026-11-09 (5c4a4b0a, user choice \"tone down its lights\"): at midnight the stone ring and embers read with a warm pool instead of a white disc; noon unchanged. Not a regression of this ticket (art identical before/after). Still waits on the user in-game look (done-when)."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-30T13:24:49Z",
+      "body": "User approved, 2026-11-30: \"Already done, it's good.\" The in-game approval was the last open item in the done-when. Closed on the user's word; wind sway and a felled stump were never verified by a test run."
     }
   ]
 }
