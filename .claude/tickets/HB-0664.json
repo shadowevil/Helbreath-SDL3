@@ -1,7 +1,7 @@
 {
   "id": "HB-0664",
   "summary": "Watch: occasional 50-60 ms world sim tick spikes",
-  "status": "open",
+  "status": "blocked",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-10-19T21:15:58Z",
-  "updated": "2026-11-30T13:25:11Z",
+  "updated": "2026-11-30T13:28:36Z",
   "links": {
     "commits": [],
     "files": [],
@@ -26,6 +26,11 @@
       "author": "pm",
       "at": "2026-11-30T13:25:11Z",
       "body": "Measured 2026-11-30 from `bin/server/worldserver.log` (Debug world server, dev-60-hba-lib-refresh, 2026-11-29 19:21 to 2026-11-30 07:24): 1365 \"tick hitch\" warnings, 1337 of them mostly sim time; 53 exceed 100 ms, max 221 ms. Per hour: 19h 501 (from 19:21), 23h 459, 00h 119, 04h 120, 02h 66, 03h 49, 22h 31, the rest under 10.\n\nBoth numeric escalation triggers in the body are passed (more than about 1 per 10 min, and over about 100 ms). Player-visible lag: not reported. Cause: unknown. The next step the body names is the DEF_CLAUDE_TESTING per-subsystem sim timing breakdown."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-30T13:28:36Z",
+      "body": "Deferred 2026-11-30: the user says there will be no quiet window on this machine (\"There won't be so we can defer it\"). Blocked on a quiet machine; no source was changed (the agent adding the sim timing was stopped before it edited anything).\n\nMachine load is a live suspect, not a proven cause: one snapshot at about 07:25 read 60-86% CPU (MsMpEng about 4 cores, vmmemWSL about 3, an unidentified dllhost about 1.3), with worldserver at about 0.15 of a core. It was taken hours after the big bursts.\n\nTo resume: per-phase sim timing under DEF_CLAUDE_TESTING plus thread CPU time against wall time per tick, which separates preemption from sim work even on a busy machine. Evidence log: `.claude/scratch/pm/hb0664/worldserver-20261129.log` (untracked)."
     }
   ]
 }

@@ -1,7 +1,7 @@
 {
   "id": "HB-0744",
   "summary": "Graphics settings: measure each setting's frame cost and show an impact rating",
-  "status": "open",
+  "status": "blocked",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-10-24T14:53:14Z",
-  "updated": "2026-11-09T04:56:39Z",
+  "updated": "2026-11-30T13:28:37Z",
   "links": {
     "commits": [],
     "files": [],
@@ -25,6 +25,11 @@
       "author": "pm",
       "at": "2026-11-09T04:56:39Z",
       "body": "User decision 2026-11-08 (ticket sweep, multiple choice): \"I measure, you approve\": measure ms per frame per setting in Debug and Release on the user's machine; the PM proposes thresholds for the user's OK."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-30T13:28:36Z",
+      "body": "Deferred 2026-11-30 with HB-0664: the user says there will be no quiet window on this machine, and background load (60-86% CPU in one snapshot) would skew per-setting frame costs. Still wanted (user, same day: \"This still needs done\"). Blocked on a quiet machine."
     }
   ]
 }
