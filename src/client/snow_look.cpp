@@ -54,6 +54,10 @@ namespace hb::client
 			{"edge_wave", 0.0, 1.0, &snow_look::edge_wave},
 			{"edge_shade", 0.0, 1.0, &snow_look::edge_shade},
 			{"edge_contact", 0.0, 1.0, &snow_look::edge_contact},
+			{"bank_width", 0.0, 1.5, &snow_look::bank_width},
+			{"bank_height", 0.0, 2.0, &snow_look::bank_height},
+			{"wrap_height", 0.0, 1.0, &snow_look::wrap_height},
+			{"unevenness", 0.0, 1.0, &snow_look::unevenness},
 		});
 
 		constexpr std::string_view key_format = "format";

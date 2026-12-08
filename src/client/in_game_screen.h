@@ -2677,9 +2677,18 @@ namespace hb::client
 		snow_caps m_snow_caps;
 		// the caps' params for this frame (level 0: none) and their finished composites uploaded; from draw_snow
 		void prepare_snow_caps(renderer& target, double level, const snow_look& look);
-		// the cap over an object drawn at (anchor_x, anchor_y) with frame of art, at the object's alpha
-		void draw_snow_cap(renderer& target, const map_object& object, sprite& art, std::size_t frame, int anchor_x,
-		                   int anchor_y, std::uint8_t alpha);
+		// the snow on an object drawn at (anchor_x, anchor_y) with frame of art, at the object's alpha, straight after it in
+		// its depth slot: its cap (not over a tinted copy, which the painter never saw) and the drift mound at its base
+		void draw_object_snow(renderer& target, const map_object& object, sprite& art, std::size_t frame, int anchor_x,
+		                      int anchor_y, std::uint8_t alpha, bool tinted);
+		// the placement the snow on an object reads: its art as drawn (frame of art) and the footprint it stands on
+		[[nodiscard]] static snow_caps::placement snow_placement(const map_object& object,
+		                                                         const hb::shared::sprite_sheet::sprite_frame& shown);
+		// every object's base columns handed to the ground bank, when the objects changed (or art was still loading)
+		void update_snow_banks();
+		bool m_snow_banks_dirty = true;     // an object appeared, left or changed its footprint since the last hand-over
+		int m_snow_banks_retry_frames = 0;  // frames until a hand-over that met unloaded art is tried again
+		static constexpr int snow_banks_retry_interval = 60;
 		double m_snow_theta = snow_default_theta;
 		static constexpr double snow_default_theta = 225.0; // the painter's default: light from the upper left
 		// the snow painter's peak hold level (server peak_depth): the thin blanket reaches its full depth there. A server

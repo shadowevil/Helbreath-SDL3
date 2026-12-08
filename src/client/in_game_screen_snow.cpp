@@ -87,6 +87,11 @@ namespace hb::client
 			m_context.world.ensure_grass_table(m_context.archives);
 			m_context.world.ensure_water_table(m_context.archives);
 			m_snow.reset(m_map, m_map_name, m_context.world.grass_table, m_context.world.water_table, &m_water, m_grass);
+			m_snow_banks_dirty = true; // the new field holds no banks yet
+		}
+		if (level > 0.0)
+		{
+			update_snow_banks();
 		}
 		snow_field::params chosen{};
 		chosen.level = level;
@@ -111,6 +116,11 @@ namespace hb::client
 			{
 				m_snow_caps.load(m_context.archives.read_data(snow_caps::data_entry));
 			}
+			if (!m_snow_caps.bases_loaded())
+			{
+				m_snow_caps.load_bases(m_context.archives.read_data(snow_bases::data_entry));
+				m_snow_banks_dirty = true;
+			}
 			chosen.level = level;
 			snow_light(chosen.theta, chosen.sun);
 			// the same light steps as the ground snow, so a slow sun re-shades the caps every few minutes, not every frame
@@ -124,9 +134,23 @@ namespace hb::client
 		m_snow_caps.prepare(target);
 	}
 
-	void in_game_screen::draw_snow_cap(renderer& target, const map_object& object, sprite& art, std::size_t frame,
-	                                   int anchor_x, int anchor_y, std::uint8_t alpha)
+	snow_caps::placement in_game_screen::snow_placement(const map_object& object,
+	                                                    const hb::shared::sprite_sheet::sprite_frame& shown)
 	{
+		snow_caps::placement where{};
+		where.display_id = object.display_id;
+		where.art_width = shown.width;
+		where.art_height = shown.height;
+		where.pivot_x = shown.pivot_x - object_anchor_offset;
+		where.pivot_y = shown.pivot_y - object_anchor_offset;
+		where.footprint = object.footprint;
+		return where;
+	}
+
+	void in_game_screen::draw_object_snow(renderer& target, const map_object& object, sprite& art, std::size_t frame,
+	                                      int anchor_x, int anchor_y, std::uint8_t alpha, bool tinted)
+	{
+		// a stump wears its tree's snow nowhere: its art is not the tree's
 		if (object.is_stump() || frame >= art.get_frame_count())
 		{
 			return;
@@ -136,23 +160,96 @@ namespace hb::client
 		{
 			return; // HD-baked art: not the px the painter painted
 		}
-		const snow_caps::drawable cap = m_snow_caps.cap_of(object.display_id, shown.width, shown.height);
-		if (cap.pixels == nullptr)
+		// sprite::draw puts the frame's top-left at anchor + pivot; each layer's rect sits against that
+		const auto draw_layer = [&](const snow_caps::drawable& layer)
+		{
+			if (layer.pixels == nullptr)
+			{
+				return;
+			}
+			const rect source{0, 0, layer.width, layer.height};
+			const int x = anchor_x + shown.pivot_x + layer.left;
+			const int y = anchor_y + shown.pivot_y + layer.top;
+			if (alpha >= opaque_alpha)
+			{
+				target.draw(*layer.pixels, source, x, y);
+			}
+			else
+			{
+				target.draw_tinted(*layer.pixels, source, x, y,
+				                   color{untinted_color.r, untinted_color.g, untinted_color.b, alpha});
+			}
+		};
+		if (!tinted)
+		{
+			draw_layer(m_snow_caps.cap_of(object.display_id, shown.width, shown.height));
+		}
+		// the mound stands in front of the object's foot, so it draws over the cap's lowest edge too
+		draw_layer(m_snow_caps.lip_of(snow_placement(object, shown)));
+	}
+
+	void in_game_screen::update_snow_banks()
+	{
+		if (m_snow_banks_retry_frames > 0)
+		{
+			--m_snow_banks_retry_frames;
+			if (m_snow_banks_retry_frames == 0)
+			{
+				m_snow_banks_dirty = true;
+			}
+		}
+		if (!m_snow_banks_dirty || !m_snow.is_loaded() || !m_snow_caps.bases_loaded())
 		{
 			return;
 		}
-		// sprite::draw puts the frame's top-left at anchor + pivot; the cap's rect sits against that
-		const rect source{0, 0, cap.width, cap.height};
-		const int x = anchor_x + shown.pivot_x + cap.left;
-		const int y = anchor_y + shown.pivot_y + cap.top;
-		if (alpha >= opaque_alpha)
+		m_snow_banks_dirty = false;
+		bool unmeasured = false;
+		std::vector<snow_field::bank_column> columns;
+		for (const auto& [object_id, object] : m_map_objects)
 		{
-			target.draw(*cap.pixels, source, x, y);
+			if (object.is_stump())
+			{
+				continue;
+			}
+			const object_art_ref ref = object_art_of(object.display_id);
+			const hb::shared::sprite_sheet::sprite_frame shown = ref.art->get_frame(ref.frame);
+			if (shown.width == 0 || shown.height == 0)
+			{
+				unmeasured = true; // its art is not loaded yet
+				continue;
+			}
+			if (shown.logical_width() != shown.width || shown.logical_height() != shown.height)
+			{
+				continue;
+			}
+			const snow_caps::placement where = snow_placement(object, shown);
+			const snow_bases::object_base* base = m_snow_caps.base_of(where);
+			if (base == nullptr)
+			{
+				continue;
+			}
+			// the art's top-left in world px, as draw_world_sprites places it
+			const int art_x = object.tile_x * tile_pixels + where.pivot_x;
+			const int art_y = object.tile_y * tile_pixels + where.pivot_y;
+			const auto shade = static_cast<float>(base->art->bank_shade);
+			for (std::size_t c = 0; c < base->bottom.size(); ++c)
+			{
+				if (base->bottom[c] >= 0)
+				{
+					columns.push_back({art_x + base->left + static_cast<int>(c), art_y + base->bottom[c], shade});
+				}
+			}
 		}
-		else
+		if (unmeasured)
 		{
-			target.draw_tinted(*cap.pixels, source, x, y, color{untinted_color.r, untinted_color.g, untinted_color.b, alpha});
+			m_snow_banks_retry_frames = snow_banks_retry_interval;
 		}
+		// the objects come in hash order: sorted, an unchanged map hands over an equal list and re-bakes nothing
+		std::ranges::sort(columns, [](const snow_field::bank_column& a, const snow_field::bank_column& b)
+		{
+			return a.x != b.x ? a.x < b.x : a.y != b.y ? a.y < b.y : a.shade < b.shade;
+		});
+		m_snow.set_banks(columns);
 	}
 
 #ifdef DEF_CLAUDE_TESTING

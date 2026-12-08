@@ -6,10 +6,16 @@ relief, capHeight), and writes one binary entry, data/snow_caps.bin, for general
 those fields against the snow depth and composites (src/client/snow_caps.*). Format: the README's "client export"
 section and snow_caps.h.
 
-usage:
-	python src/tools/snow_painter/export_caps.py [--out build/snow_painter/export/snow_caps.bin] [--check-face <id>]
+It also bakes the art half of the drifts against objects (snow_layer.js baseOf and baseLip, snow.md sect. 4 "drifts
+against objects") for every object display id that is not only a decal: per art column its lowest opaque px and a strip
+of the wall's light round it, into data/snow_bases.bin (src/client/snow_bases.h). The footprint test stays in the
+client, which owns the footprints.
 
-Needs numpy and Pillow (as the painter does). Prints each cap's bake cost (ms, bytes).
+usage:
+	python src/tools/snow_painter/export_caps.py [--out build/snow_painter/export/snow_caps.bin]
+		[--bases-out build/snow_painter/export/snow_bases.bin] [--check-face <id>]
+
+Needs numpy and Pillow (as the painter does). Prints each cap's bake cost (ms, bytes) and the bases' total.
 """
 
 import argparse
@@ -53,6 +59,22 @@ SLOPE_SCALE = 127 / 0.25                        # the height field's slopes (px 
 EAVE_SLOPE_SCALE = 127 / 1.0                    # the eave roll's vertical slope (+-1.0) as int8
 UNIT_BYTE = 255
 BANK_SHADE_DEFAULT = 0.2                        # snow_layer.js: a cap entry without its own bank shade
+
+# ---- the bases format (snow_bases.h reads it; bump BASES_VERSION on any change) ----
+DEFAULT_BASES_OUT = os.path.join(EXPORT_DIR, "snow_bases.bin")
+BASES_MAGIC = b"HBSB"
+BASES_VERSION = 1
+BASES_HEADER = struct.Struct("<4sHHBB")         # magic, version, entry count, strip rows above and below a base px
+BASES_ENTRY = struct.Struct("<HHHBBH")          # display id, art w, art h, bank shade x255, flags (0), base columns
+BASES_COLUMN = struct.Struct("<Hh")             # art column, its lowest opaque row
+DECAL_CATEGORY = 4                              # snow_layer.js: flat ground decals stand in nothing
+BASE_ALPHA = 128                                # snow_layer.js: an opaque px
+# the strip reaches the tallest mound the look allows (MOUND_MAX_PX x the edge_height top 2 x MOUND_OVER_CAP 1.3, 37 px)
+# plus its contact line (EDGE_CONTACT_PX x 2) above a base px, and the mound's feathered foot (MOUND_FOOT_PX) below it
+STRIP_UP = 41
+STRIP_DOWN = 2
+CAP_REF_PERCENTILE, CAP_REF_MIN = 0.9, 0.08     # snow_layer.js globalRef
+TONE_LEVELS = 254                               # a strip byte: 0 = no art, else 1 + wall light (mean / ref, at most 1) x 254
 
 # ---- snow_layer.js constants (keep in step; the names are its own) ----
 CAP_PAD = 8
@@ -436,17 +458,77 @@ def load_frames(ids):
 	return out
 
 
+def encode_base(display_id, art, bank_shade):
+	"""One display id's base table entry (baseOf's art half, baseLip's wall light), or None when no column is opaque."""
+	h, w = art.shape[:2]
+	alpha = art[..., 3]
+	rgba = art.astype(numpy.float64)
+	lum = ((LUM_R * rgba[..., 0] + LUM_G * rgba[..., 1] + LUM_B * rgba[..., 2]) / 255).astype(F32)
+	mean = box_blur(lum, CAP_RELIEF_RADIUS).astype(numpy.float64)
+	shown = numpy.sort(lum[alpha > 0].astype(F32))
+	ref = max(CAP_REF_MIN, float(shown[int(math.floor(shown.size * CAP_REF_PERCENTILE))])) if shown.size else 1.0
+	opaque = alpha >= BASE_ALPHA
+	columns = numpy.nonzero(opaque.any(axis=0))[0]
+	if not columns.size:
+		return None
+	# per column the lowest opaque row: the last True scanning down
+	bottoms = h - 1 - numpy.argmax(opaque[::-1, columns], axis=0)
+	tone = numpy.where(alpha > 0, 1 + numpy.rint(numpy.minimum(1.0, mean / ref) * TONE_LEVELS), 0).astype(numpy.uint8)
+	rows = STRIP_UP + 1 + STRIP_DOWN
+	strips = numpy.zeros((columns.size, rows), numpy.uint8)
+	for k, (x, yb) in enumerate(zip(columns, bottoms)):
+		y0 = int(yb) - STRIP_UP
+		lo, hi = max(0, y0), min(h, y0 + rows)
+		strips[k, lo - y0:hi - y0] = tone[lo:hi, x]
+	shade = int(round(min(1.0, max(0.0, bank_shade)) * UNIT_BYTE))
+	head = BASES_ENTRY.pack(display_id, w, h, shade, 0, columns.size)
+	body = b"".join(BASES_COLUMN.pack(int(x), int(yb)) for x, yb in zip(columns, bottoms))
+	return head + body + strips.tobytes()
+
+
+def base_ids():
+	"""Every object display id that is not only a decal (the painter skips decal objects)."""
+	world = sd.fd.load_world("auto")
+	kinds = {}
+	for row in world.catalog.values():
+		kinds.setdefault(row["display_id"], set()).add(row["category"])
+	return sorted(d for d, k in kinds.items() if d > 0 and k != {DECAL_CATEGORY})
+
+
+def write_bases(path, ids, frames, shades):
+	begin = time.perf_counter()
+	blobs = []
+	for d in ids:
+		art = frames.get(d)
+		if art is None:
+			continue
+		blob = encode_base(d, art, shades.get(d, BANK_SHADE_DEFAULT))
+		if blob is not None:
+			blobs.append(blob)
+	payload = BASES_HEADER.pack(BASES_MAGIC, BASES_VERSION, len(blobs), STRIP_UP, STRIP_DOWN) + b"".join(blobs)
+	os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+	with open(path, "wb") as handle:
+		handle.write(payload)
+	print("export_caps: wrote {} ({} bytes, {} base(s) of {} id(s)) in {:.0f} ms".format(path, len(payload), len(blobs),
+		len(ids), (time.perf_counter() - begin) * 1000))
+
+
 def main():
 	parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 	parser.add_argument("--out", default=DEFAULT_OUT)
+	parser.add_argument("--bases-out", default=DEFAULT_BASES_OUT)
 	parser.add_argument("--check-face", type=int, default=0, help="also write that id's face plane (float32 raw) beside --out")
 	args = parser.parse_args()
 	with open(sd.CAPS_PATH, encoding="utf-8") as handle:
-		caps = [c for c in json.load(handle).get("caps", []) if c.get("rle")]
+		every_cap = json.load(handle).get("caps", [])
+	# a cap entry may carry only a bank shade (no painted mask): the drifts still read it
+	shades = {int(c["display_id"]): float(c["bank_shade"]) for c in every_cap if c.get("bank_shade") is not None}
+	caps = [c for c in every_cap if c.get("rle")]
 	os.makedirs(EXPORT_DIR, exist_ok=True)
 	start = time.perf_counter()
-	frames = load_frames(sorted({int(c["display_id"]) for c in caps}))
-	print("export_caps: art for {} cap(s) in {:.0f} ms".format(len(frames), (time.perf_counter() - start) * 1000))
+	bases = base_ids()
+	frames = load_frames(sorted({int(c["display_id"]) for c in caps} | set(bases)))
+	print("export_caps: art for {} object(s) in {:.0f} ms".format(len(frames), (time.perf_counter() - start) * 1000))
 	blobs = []
 	for cap in sorted(caps, key=lambda c: int(c["display_id"])):
 		d, w, h = int(cap["display_id"]), int(cap["w"]), int(cap["h"])
@@ -474,6 +556,7 @@ def main():
 		handle.write(payload)
 	print("export_caps: wrote {} ({} bytes, {} cap(s)) in {:.0f} ms".format(args.out, len(payload), len(blobs),
 		(time.perf_counter() - start) * 1000))
+	write_bases(args.bases_out, bases, frames, shades)
 
 
 if __name__ == "__main__":

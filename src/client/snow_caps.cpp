@@ -1,7 +1,9 @@
 #include "snow_caps.h"
 
 #include "angles.h"
+#include "snow_byte_reader.h"
 #include "snow_core.h"
+#include "snow_edge.h"
 
 #include "shared/util/log.h"
 
@@ -32,9 +34,6 @@ namespace hb::client
 		constexpr std::int64_t seed_width_factor = 131; // overhangs: seed = art w x 131 + art h
 
 		constexpr int cap_pad = 8;
-		constexpr double cap_shade_tone = 0.76;
-		constexpr double cap_shade_blue = 0.75;
-		constexpr double cap_tone_max = 1.04;
 		constexpr double cap_tint_share = 0.45;
 		constexpr double cap_opaque_span = 0.15;
 		constexpr double cap_dust_alpha = 0.55;
@@ -58,74 +57,12 @@ namespace hb::client
 		constexpr double overhang_edge_cov = 0.5;
 		constexpr double overhang_min_px = 0.6;
 		constexpr double overhang_thick_share = 0.5;
-		constexpr double edge_min_span = 0.5;
-		constexpr double edge_top_share = 0.35;
-		constexpr double edge_top_tone = 1.02;
-		constexpr double edge_face_drop = 0.14;
-		constexpr double edge_contact_px = 2.0;
-		constexpr double edge_contact_tone = 0.45;
-		constexpr double edge_contact_alpha = 0.6;
 		constexpr double half = 0.5;
-		constexpr double channel_max = 255.0;
 		constexpr std::size_t rgba_bytes = 4;
-		constexpr std::size_t alpha_channel = 3;
-
-		// a bounds-checked little-endian reader over the entry
-		class byte_reader
-		{
-		public:
-			explicit byte_reader(std::span<const std::uint8_t> bytes) : m_bytes(bytes) {}
-
-			[[nodiscard]] std::span<const std::uint8_t> take(std::size_t count)
-			{
-				if (count > m_bytes.size() - m_at)
-				{
-					throw std::runtime_error("truncated");
-				}
-				const std::span<const std::uint8_t> out = m_bytes.subspan(m_at, count);
-				m_at += count;
-				return out;
-			}
-
-			[[nodiscard]] std::uint8_t u8() { return take(1)[0]; }
-
-			[[nodiscard]] std::uint16_t u16()
-			{
-				const std::span<const std::uint8_t> b = take(sizeof(std::uint16_t));
-				return static_cast<std::uint16_t>(b[0] | (b[1] << 8));
-			}
-
-			[[nodiscard]] std::int16_t i16() { return static_cast<std::int16_t>(u16()); }
-
-			[[nodiscard]] std::uint32_t u32()
-			{
-				const std::uint32_t low = u16();
-				const std::uint32_t high = u16();
-				return low | (high << 16);
-			}
-
-		private:
-			std::span<const std::uint8_t> m_bytes;
-			std::size_t m_at = 0;
-		};
-
-		template <typename T>
-		[[nodiscard]] std::vector<T> plane(byte_reader& reader, std::size_t count)
-		{
-			const std::span<const std::uint8_t> bytes = reader.take(count);
-			std::vector<T> out(count);
-			std::transform(bytes.begin(), bytes.end(), out.begin(), [](std::uint8_t b) { return static_cast<T>(b); });
-			return out;
-		}
 
 		[[nodiscard]] double shade_of(double lit, double floor, double shade)
 		{
 			return std::max(floor, std::min(shade_max, 1.0 + shade * shade_gain * (lit > 0.0 ? lit * bright_share : lit)));
-		}
-
-		[[nodiscard]] std::uint8_t to_channel(double value)
-		{
-			return static_cast<std::uint8_t>(std::clamp(std::lround(value), 0L, static_cast<long>(channel_max)));
 		}
 	}
 
@@ -144,7 +81,7 @@ namespace hb::client
 		}
 		try
 		{
-			byte_reader reader(bytes);
+			snow_byte_reader reader(bytes);
 			const std::span<const std::uint8_t> head = reader.take(magic.size());
 			if (!std::equal(magic.begin(), magic.end(), head.begin()) || reader.u16() != format_version)
 			{
@@ -167,20 +104,20 @@ namespace hb::client
 				static_cast<void>(reader.u8()); // flags
 				const std::size_t capped = reader.u32();
 				const std::size_t area = static_cast<std::size_t>(cap.width) * static_cast<std::size_t>(cap.height);
-				cap.alpha = plane<std::uint8_t>(reader, area);
-				cap.threshold = plane<std::uint8_t>(reader, area);
+				cap.alpha = reader.plane<std::uint8_t>(area);
+				cap.threshold = reader.plane<std::uint8_t>(area);
 				const auto marked = static_cast<std::size_t>(
 					std::count_if(cap.threshold.begin(), cap.threshold.end(), [](std::uint8_t t) { return t != 0; }));
 				if (marked != capped)
 				{
 					throw std::runtime_error("cap " + std::to_string(cap.display_id) + " counts its capped px wrong");
 				}
-				cap.rim = plane<std::uint8_t>(reader, capped);
-				cap.face = plane<std::uint8_t>(reader, capped);
-				cap.relief = plane<std::int8_t>(reader, capped);
-				cap.slope_x = plane<std::int8_t>(reader, capped);
-				cap.slope_y = plane<std::int8_t>(reader, capped);
-				cap.eave = plane<std::int8_t>(reader, capped);
+				cap.rim = reader.plane<std::uint8_t>(capped);
+				cap.face = reader.plane<std::uint8_t>(capped);
+				cap.relief = reader.plane<std::int8_t>(capped);
+				cap.slope_x = reader.plane<std::int8_t>(capped);
+				cap.slope_y = reader.plane<std::int8_t>(capped);
+				cap.eave = reader.plane<std::int8_t>(capped);
 				caps.push_back(std::move(cap));
 			}
 			m_caps = std::move(caps);
@@ -199,7 +136,6 @@ namespace hb::client
 
 	void snow_caps::set_params(const params& chosen)
 	{
-		m_live = chosen.level > 0.0 && !m_caps.empty();
 		compose_key key{};
 		key.depth = static_cast<int>(std::lround(chosen.level / depth_step));
 		key.theta = static_cast<int>(std::lround(chosen.theta));
@@ -207,7 +143,39 @@ namespace hb::client
 		key.flat = chosen.flat;
 		key.look = chosen.look;
 		m_key = key;
-		m_live = m_live && key.depth > 0;
+		m_lip_key = key;
+		m_lip_key.theta = 0; // a mound reads no light angle: a slow sun never re-makes one
+		m_live = chosen.level > 0.0 && key.depth > 0;
+	}
+
+	void snow_caps::upload(renderer& target, finished_compose& finished)
+	{
+		const bool lip = finished.kind == compose_kind::lip;
+		cap_state& state = lip ? m_lips[finished.index]->state : m_states[finished.index];
+		const std::uint16_t display_id = lip ? m_lips[finished.index]->display_id : m_caps[finished.index].display_id;
+		const int width = lip ? m_lips[finished.index]->base.width : m_caps[finished.index].width;
+		const int height = lip ? m_lips[finished.index]->base.height : m_caps[finished.index].height;
+		const char* what = lip ? "mound" : "cap";
+		state.in_flight = false;
+#ifdef DEF_CLAUDE_TESTING
+		(lip ? m_lip_ms_last : m_compose_ms_last) = finished.milliseconds;
+#endif
+		if (finished.milliseconds >= compose_report_ms)
+		{
+			hb::log::info("snow caps: {} {} took {:.1f} ms to composite on its worker", what, display_id,
+			              finished.milliseconds);
+		}
+		// create_texture throws on failure; the texture then stays as it was rather than taking the frame down
+		try
+		{
+			state.pixels = target.create_texture(finished.rgba.data(), width, height);
+			state.drawn = finished.key;
+			state.has_pixels = state.pixels != nullptr;
+		}
+		catch (const std::exception& error)
+		{
+			hb::log::warning("snow caps: {} {} unavailable: {}", what, display_id, error.what());
+		}
 	}
 
 	void snow_caps::prepare(renderer& target)
@@ -222,36 +190,23 @@ namespace hb::client
 		}
 		for (finished_compose& finished : done)
 		{
-			cap_state& state = m_states[finished.index];
-			const cap_entry& cap = m_caps[finished.index];
-			state.in_flight = false;
-#ifdef DEF_CLAUDE_TESTING
-			m_compose_ms_last = finished.milliseconds;
-#endif
-			if (finished.milliseconds >= compose_report_ms)
-			{
-				hb::log::info("snow caps: cap {} took {:.1f} ms to composite on its worker", cap.display_id,
-				              finished.milliseconds);
-			}
-			// create_texture throws on failure; the cap then stays as it was rather than taking the frame down
-			try
-			{
-				state.pixels = target.create_texture(finished.rgba.data(), cap.width, cap.height);
-				state.drawn = finished.key;
-				state.has_pixels = state.pixels != nullptr;
-			}
-			catch (const std::exception& error)
-			{
-				hb::log::warning("snow caps: cap {} unavailable: {}", cap.display_id, error.what());
-			}
+			upload(target, finished);
 		}
-		for (cap_state& state : m_states)
+		const auto evict = [this](cap_state& state)
 		{
 			if (state.has_pixels && m_frame - state.last_used > evict_after_frames)
 			{
 				state.pixels = nullptr;
 				state.has_pixels = false;
 			}
+		};
+		for (cap_state& state : m_states)
+		{
+			evict(state);
+		}
+		for (const std::unique_ptr<lip_entry>& entry : m_lips)
+		{
+			evict(entry->state);
 		}
 	}
 
@@ -281,7 +236,7 @@ namespace hb::client
 		state.last_used = m_frame;
 		if ((!state.has_pixels || !(state.drawn == m_key)) && !state.in_flight)
 		{
-			queue(found->second, m_key);
+			queue(compose_kind::cap, found->second, m_key);
 		}
 		if (!state.has_pixels)
 		{
@@ -290,22 +245,111 @@ namespace hb::client
 		return drawable{state.pixels.get(), cap.left, cap.top, cap.width, cap.height};
 	}
 
-	void snow_caps::queue(std::size_t index, const compose_key& key)
+	snow_caps::lip_entry& snow_caps::lip_entry_of(const placement& where)
 	{
-		cap_state& state = m_states[index];
+		// FNV-1a over what decides a base: the art as drawn and its footprint
+		constexpr std::uint64_t fnv_offset = 1469598103934665603ULL;
+		constexpr std::uint64_t fnv_prime = 1099511628211ULL;
+		std::uint64_t hash = fnv_offset;
+		const auto mix = [&hash](std::int64_t value)
+		{
+			hash ^= static_cast<std::uint64_t>(value);
+			hash *= fnv_prime;
+		};
+		mix(where.display_id);
+		mix(where.art_width);
+		mix(where.art_height);
+		mix(where.pivot_x);
+		mix(where.pivot_y);
+		for (const hb::shared::game::footprint_offset& tile : where.footprint)
+		{
+			mix(tile.dx);
+			mix(tile.dy);
+		}
+		std::vector<std::size_t>& slots = m_lips_by_key[hash];
+		for (const std::size_t slot : slots)
+		{
+			lip_entry& entry = *m_lips[slot];
+			if (entry.display_id == where.display_id && entry.art_width == where.art_width
+			    && entry.art_height == where.art_height && entry.pivot_x == where.pivot_x && entry.pivot_y == where.pivot_y
+			    && std::ranges::equal(entry.footprint, where.footprint))
+			{
+				return entry;
+			}
+		}
+		auto made = std::make_unique<lip_entry>();
+		made->display_id = where.display_id;
+		made->art_width = where.art_width;
+		made->art_height = where.art_height;
+		made->pivot_x = where.pivot_x;
+		made->pivot_y = where.pivot_y;
+		made->footprint.assign(where.footprint.begin(), where.footprint.end());
+		if (const snow_bases::base_art* art = m_bases.find(where.display_id, where.art_width, where.art_height))
+		{
+			made->base = m_bases.gate(*art, where.pivot_x, where.pivot_y, where.footprint);
+		}
+		made->slot = m_lips.size();
+		slots.push_back(made->slot);
+		m_lips.push_back(std::move(made));
+		return *m_lips.back();
+	}
+
+	const snow_bases::object_base* snow_caps::base_of(const placement& where)
+	{
+		const lip_entry& entry = lip_entry_of(where);
+		return entry.base.empty() ? nullptr : &entry.base;
+	}
+
+	snow_caps::drawable snow_caps::lip_of(const placement& where)
+	{
+		if (!m_live || m_key.flat || m_key.look.wrap_height <= 0.0)
+		{
+			return {};
+		}
+		lip_entry& entry = lip_entry_of(where);
+		if (entry.base.empty())
+		{
+			return {};
+		}
+		cap_state& state = entry.state;
+		state.last_used = m_frame;
+		if ((!state.has_pixels || !(state.drawn == m_lip_key)) && !state.in_flight)
+		{
+			queue(compose_kind::lip, entry.slot, m_lip_key);
+		}
+		if (!state.has_pixels)
+		{
+			return {};
+		}
+		return drawable{state.pixels.get(), entry.base.left, entry.base.top, entry.base.width, entry.base.height};
+	}
+
+	void snow_caps::queue(compose_kind kind, std::size_t index, const compose_key& key)
+	{
+		cap_state& state = kind == compose_kind::lip ? m_lips[index]->state : m_states[index];
 		state.in_flight = true;
 		state.queued = key;
 		if (m_workers == nullptr)
 		{
 			m_workers = std::make_unique<worker_pool>(worker_pool::default_worker_count());
 		}
-		m_workers->submit([this, index, key]()
+		// a mound's worker reads its entry's base (fixed once made; entries never move or go) and the bases table
+		const snow_bases::object_base* base = kind == compose_kind::lip ? &m_lips[index]->base : nullptr;
+		m_workers->submit([this, kind, index, key, base]()
 		{
 			const auto start = clock::now();
 			finished_compose done{};
+			done.kind = kind;
 			done.index = index;
 			done.key = key;
-			done.rgba = compose(m_caps[index], key);
+			if (base != nullptr)
+			{
+				done.rgba = m_bases.compose_lip(*base, snow_bases::lip_params{key.depth * depth_step, key.sun, key.look});
+			}
+			else
+			{
+				done.rgba = compose(m_caps[index], key);
+			}
 			done.milliseconds = std::chrono::duration<double, std::milli>(clock::now() - start).count();
 			const std::scoped_lock lock(m_finished_mutex);
 			m_finished.push_back(std::move(done));
@@ -323,7 +367,37 @@ namespace hb::client
 			out.textures += state.has_pixels ? 1 : 0;
 			out.pending += state.in_flight ? 1 : 0;
 		}
+		out.bases = m_bases.count();
+		out.lips = m_lips.size();
+		out.lip_ms_last = m_lip_ms_last;
+		for (const std::unique_ptr<lip_entry>& entry : m_lips)
+		{
+			out.lip_textures += entry->state.has_pixels ? 1 : 0;
+			out.pending += entry->state.in_flight ? 1 : 0;
+		}
 		return out;
+	}
+
+	std::vector<snow_caps::lip_row> snow_caps::lip_rows() const
+	{
+		std::vector<lip_row> rows;
+		rows.reserve(m_lips.size());
+		for (const std::unique_ptr<lip_entry>& entry : m_lips)
+		{
+			lip_row row{};
+			row.display_id = entry->display_id;
+			row.art_width = entry->art_width;
+			row.art_height = entry->art_height;
+			row.baked = m_bases.find(entry->display_id, entry->art_width, entry->art_height) != nullptr;
+			row.columns = static_cast<std::size_t>(std::ranges::count_if(entry->base.bottom,
+				[](auto bottom)
+				{
+					return bottom >= 0;
+				}));
+			row.has_pixels = entry->state.has_pixels;
+			rows.push_back(row);
+		}
+		return rows;
 	}
 #endif
 
@@ -340,26 +414,10 @@ namespace hb::client
 		}
 		const snow_look& look = key.look;
 		const bool hard = key.flat;
-		const snow_tint tint = snow_tint_of(look, !key.sun);
-		// putSnow's lit and shade colours at the caps' share of the tint
-		std::array<double, 3> lit_rgb{};
-		std::array<double, 3> shade_rgb{};
-		for (std::size_t c = 0; c < lit_rgb.size(); ++c)
-		{
-			lit_rgb[c] = snow_white_rgb[c] + (tint.snow[c] - snow_white_rgb[c]) * cap_tint_share;
-			shade_rgb[c] = snow_grey_rgb[c] + (tint.shadow[c] - snow_grey_rgb[c]) * cap_tint_share;
-		}
+		// putSnow's colours at the caps' share of the tint
+		const snow_edge::palette colours = snow_edge::palette_of(snow_tint_of(look, !key.sun), cap_tint_share);
 		const auto put_snow = [&](std::size_t p, double k, double alpha)
-		{
-			const double blue = snow_core::clamp01((1.0 - k) / (1.0 - cap_shade_tone)) * cap_shade_blue;
-			const double kk = std::min(cap_tone_max, k);
-			std::uint8_t* px = out.data() + p * rgba_bytes;
-			for (std::size_t c = 0; c < lit_rgb.size(); ++c)
-			{
-				px[c] = to_channel((lit_rgb[c] + (shade_rgb[c] - lit_rgb[c]) * blue) * kk);
-			}
-			px[alpha_channel] = to_channel(alpha * channel_max);
-		};
+		{ snow_edge::put_snow(out.data() + p * snow_edge::rgba_bytes, colours, k, alpha); };
 		const double theta = key.theta * std::numbers::pi / half_circle_degrees;
 		const double light_x = std::cos(theta);
 		const double light_y = std::sin(theta);
@@ -382,7 +440,7 @@ namespace hb::client
 			const double cov = hard ? (past >= 0.0 ? 1.0 : 0.0) : snow_core::clamp01(past / look.cap_edge + half);
 			// a dusting lets the art through; past cap_opaque_span of cover the snow is opaque (only its shade shows)
 			const double opaque = hard ? 1.0 : snow_core::ease(past / cap_opaque_span);
-			const double face_tone = cap_shade_tone + (1.0 - cap_shade_tone) * (cap.face[c] / unit_byte);
+			const double face_tone = snow_edge::shade_tone + (1.0 - snow_edge::shade_tone) * (cap.face[c] / unit_byte);
 			cover[p] = static_cast<float>(cov);
 			thick[p] = static_cast<float>(max_thick * snow_core::ease(past / cap_thick_ramp));
 			tone[p] = static_cast<float>(face_tone);
@@ -415,66 +473,37 @@ namespace hb::client
 		}
 
 		// ---- overhangs + edgeStrip: the raised top and the lip rolled over the lower edges (rect columns never mix) ----
-		const double edge_face = 1.0 - look.edge_shade * edge_face_drop;
-		const auto contact_count = static_cast<int>(std::floor(edge_contact_px * look.edge_height + half));
+		const snow_edge::style edge = snow_edge::style_of(look);
 		const std::int64_t seed = cap.art_width * seed_width_factor + cap.art_height;
-		// art px -> rect index, or -1 past the rect
+		// art px -> rect index, or no_px past the rect
 		const auto at = [&](int x, int y) -> std::ptrdiff_t
 		{
 			const int rx = x - cap.left;
 			const int ry = y - cap.top;
-			return rx < 0 || ry < 0 || rx >= w || ry >= h ? -1 : static_cast<std::ptrdiff_t>(ry) * w + rx;
+			return rx < 0 || ry < 0 || rx >= w || ry >= h ? snow_edge::no_px : static_cast<std::ptrdiff_t>(ry) * w + rx;
 		};
 		// a strip of column x from ylo to yhi (art px, fractional); down: an overhang with a contact line below it
 		const auto edge_strip = [&](int x, double ylo, double yhi, bool down, double base, bool lit, double strength)
 		{
-			const double span = std::max(edge_min_span, yhi - ylo);
-			const auto y0 = static_cast<int>(std::floor(ylo));
-			const int y1 = static_cast<int>(std::ceil(yhi)) - 1;
-			for (int yy = y0; yy <= y1; ++yy)
+			snow_edge::strip s{};
+			s.x = x;
+			s.ylo = ylo;
+			s.yhi = yhi;
+			s.way = down ? snow_edge::direction::down : snow_edge::direction::up;
+			s.lit = lit;
+			s.strength = strength;
+			// the contact falls on art px below the strip that are not capped; the raised top has none
+			const auto contact_at = [&](int yy) -> std::ptrdiff_t
 			{
 				const std::ptrdiff_t q = at(x, yy);
-				if (q < 0)
-				{
-					continue;
-				}
-				const double alpha = std::min(snow_core::clamp01(yy + 1 - ylo), snow_core::clamp01(yhi - yy));
-				if (alpha <= 0.0)
-				{
-					continue;
-				}
-				const double s = snow_core::clamp01((yy + half - ylo) / span);
-				const double strip_tone = lit || s < edge_top_share
-					? edge_top_tone
-					: edge_top_tone + (edge_face - edge_top_tone) * snow_core::ease((s - edge_top_share) / (1.0 - edge_top_share));
-				put_snow(static_cast<std::size_t>(q), strip_tone * base, alpha);
-			}
-			if (!down)
-			{
-				return; // the raised top has no contact line
-			}
-			for (int j = 0; j < contact_count; ++j)
-			{
-				// the contact falls on art px below the strip that are not capped
-				const int yy = y1 + 1 + j;
-				const std::ptrdiff_t q = at(x, yy);
-				if (yy >= cap.art_height || q < 0 || cap.alpha[static_cast<std::size_t>(q)] == 0
+				if (!down || yy >= cap.art_height || q < 0 || cap.alpha[static_cast<std::size_t>(q)] == 0
 				    || cover[static_cast<std::size_t>(q)] > 0.0f)
 				{
-					break;
+					return snow_edge::no_px;
 				}
-				std::uint8_t* px = out.data() + static_cast<std::size_t>(q) * rgba_bytes;
-				if (px[alpha_channel] != 0)
-				{
-					continue;
-				}
-				for (std::size_t c = 0; c < tint.shadow.size(); ++c)
-				{
-					px[c] = to_channel(tint.shadow[c] * edge_contact_tone);
-				}
-				px[alpha_channel] = to_channel(channel_max * look.edge_contact * edge_contact_alpha * strength
-				                               * (1.0 - static_cast<double>(j) / contact_count));
-			}
+				return q;
+			};
+			snow_edge::draw(out, colours, edge, s, at, [base](int) { return base; }, contact_at);
 		};
 		for (int ry = 0; ry < h; ++ry)
 		{

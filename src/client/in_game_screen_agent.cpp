@@ -945,14 +945,28 @@ namespace hb::client
 			                 {"cached", snow.cached},
 			                 {"pending", snow.pending},
 			                 {"glints", snow.glints},
-			                 {"bake_ms_last", snow.bake_ms_last}};
+			                 {"bake_ms_last", snow.bake_ms_last},
+			                 {"banks", snow.banks}};
 			// HB-0905 phase 5: the caps - the table, the composited textures held, the queue and the last composite's cost
 			const snow_caps::frame_stats caps = m_snow_caps.stats();
 			state["snow"]["caps"] = {{"loaded", m_snow_caps.is_loaded()},
 			                           {"caps", caps.caps},
 			                           {"textures", caps.textures},
 			                           {"pending", caps.pending},
-			                           {"compose_ms_last", caps.compose_ms_last}};
+			                           {"compose_ms_last", caps.compose_ms_last},
+			                           {"bases", caps.bases},
+			                           {"lips", caps.lips},
+			                           {"lip_textures", caps.lip_textures},
+			                           {"lip_ms_last", caps.lip_ms_last}};
+			// "id wxh baked columns drawn" per placement's base, one short string each
+			nlohmann::json lip_rows = nlohmann::json::array();
+			for (const snow_caps::lip_row& row : m_snow_caps.lip_rows())
+			{
+				lip_rows.push_back(std::to_string(row.display_id) + " " + std::to_string(row.art_width) + "x"
+				                   + std::to_string(row.art_height) + (row.baked ? " baked " : " unbaked ")
+				                   + std::to_string(row.columns) + (row.has_pixels ? " drawn" : ""));
+			}
+			state["snow"]["caps"]["lip_rows"] = std::move(lip_rows);
 			// the look the snow draws with: the painter file's active preset once read, else the compiled one
 			const snow_look& look = m_snow_look.is_loaded() ? m_snow_look.look() : snow_look{};
 			state["snow"]["look"] = {{"from_file", m_snow_look.is_loaded()},

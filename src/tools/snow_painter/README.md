@@ -162,6 +162,14 @@ plus 16 px, clipped to `CAP_PAD` past the art), u8 bank shade x255, u8 flags (0)
 planes, the art's alpha and the threshold (0 uncapped, else the smoothed value), and six per-capped-px planes in raster
 order: rim x255, face light x255, relief (int8, +-0.06), slope x and y (int8, +-0.25) and the eave slope (int8, +-1).
 It prints each cap's bake cost (1028: about 5.3 s and 4.2 MB raw, about 0.8 MB once the archive compresses it).
+
+The same run writes the drifts' bases (`--bases-out`, default `build/snow_painter/export/snow_bases.bin`), added to
+`general.hba` as `data/snow_bases.bin` the same way. It holds `baseOf`'s art half and `baseLip`'s wall light for every
+object display id that is not only a decal; the footprint gate stays in the client (`src/client/snow_bases.*`), which
+owns the footprints. The format (little endian): `HBSB`, u16 version 1, u16 count, u8 strip rows up (41) and down (2);
+per entry u16 display id, u16 art w and h, u8 bank shade x255, u8 flags (0), u16 column count; per column u16 art x and
+i16 its lowest px with alpha >= 128; then per column a strip of up + 1 + down bytes, top down from `up` rows above that px, each 0 (no art) or
+1 + the wall light min(1, mean / ref) x 254. The whole table bakes in about 2.1 s (666 entries, 3.1 MB raw).
 Re-run it and re-add the entry after any cap is saved.
 
 **How a cap looks** (snow.md sect. 4, `capImage`): under full cover the snow is opaque. Its light comes from the

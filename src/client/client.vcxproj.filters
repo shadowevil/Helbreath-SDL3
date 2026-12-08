@@ -541,6 +541,9 @@
     <ClCompile Include="snow_caps.cpp">
       <Filter>helbreath\world\snow</Filter>
     </ClCompile>
+    <ClCompile Include="snow_bases.cpp">
+      <Filter>helbreath\world\snow</Filter>
+    </ClCompile>
     <ClCompile Include="in_game_screen_grass_look.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
@@ -1470,6 +1473,15 @@
       <Filter>engine\rendering</Filter>
     </ClInclude>
     <ClInclude Include="snow_caps.h">
+      <Filter>helbreath\world\snow</Filter>
+    </ClInclude>
+    <ClInclude Include="snow_bases.h">
+      <Filter>helbreath\world\snow</Filter>
+    </ClInclude>
+    <ClInclude Include="snow_byte_reader.h">
+      <Filter>helbreath\world\snow</Filter>
+    </ClInclude>
+    <ClInclude Include="snow_edge.h">
       <Filter>helbreath\world\snow</Filter>
     </ClInclude>
     <ClInclude Include="snow_core.h">

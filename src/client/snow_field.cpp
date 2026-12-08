@@ -18,8 +18,8 @@
 #include <numbers>
 #include <utility>
 
-// snow_layer.js, number for number (its constant names in the comments where they differ). What it does past the
-// ground (the disturbance field, object caps, drift banks against objects) is a later phase and is left out here.
+// snow_layer.js, number for number (its constant names in the comments where they differ), the drift banks against
+// objects included. The disturbance field is a later phase; the caps and the front mounds are snow_caps'.
 
 namespace hb::client
 {
@@ -77,6 +77,19 @@ namespace hb::client
 		constexpr std::int64_t grain_salt = 401;
 		constexpr std::int64_t tone_salt = 402;
 		constexpr double dust_full_px = 1.6;  // off grass, snow this deep reaches the blanket's full opacity
+		// the drift bank against objects (snow.md sect. 4): deepest at the base, falling as (1 - d / width)^2 so its face
+		// stays attached to the wall; deeper snow widens it
+		constexpr double bank_w_base = 0.7;   // BANK_W_BASE: bank width x (0.7 + 0.6 x depth)
+		constexpr double bank_w_grow = 0.6;   // BANK_W_GROW
+		constexpr double bank_noise_px = 22.0; // BANK_NOISE_PX: its wander scale
+		constexpr double bank_road_share = 0.5; // BANK_ROAD_SHARE: off grass a bank holds half plus half the share
+		constexpr double bank_uneven_share = 0.5; // the wander moves the bank +-50 % of unevenness
+		constexpr std::int64_t bank_salt = 5227;  // BANK_SALT
+		constexpr int bank_blur_radius = 3;   // BANK_BLUR_RADIUS: the bank's own light smoothing (the ground's is 6)
+		// a chunk's region reaches this far round it on each side (snow_layer.js: the grid margin plus the widest reach)
+		constexpr int region_reach_px = grid_margin + max_reach_px;
+		constexpr std::uint64_t fnv_offset = 1469598103934665603ULL;
+		constexpr std::uint64_t fnv_prime = 1099511628211ULL;
 		constexpr double channel_max = 255.0;
 		constexpr double half = 0.5;
 		// intensity cut-offs (snow.md sect. 6 "Snow intensity")
@@ -189,6 +202,73 @@ namespace hb::client
 						}
 					}
 					d[i] = static_cast<std::uint16_t>(v);
+				}
+			}
+		}
+
+		// the same distance plus which seed it came from: own[i] = the owner (non-zero) of the nearest seed
+		// (snow_layer.js chamferOwned)
+		void chamfer_owned(const std::vector<std::int32_t>& seed, std::vector<std::uint16_t>& d, std::vector<std::int32_t>& own)
+		{
+			const int w = region_side;
+			d.resize(region_cells);
+			own = seed;
+			for (std::size_t i = 0; i < region_cells; ++i)
+			{
+				d[i] = seed[i] != 0 ? 0 : static_cast<std::uint16_t>(chamfer_infinity);
+			}
+			const auto relax = [&d, &own](std::size_t i, std::size_t j, int step)
+			{
+				if (d[j] + step < d[i])
+				{
+					d[i] = static_cast<std::uint16_t>(d[j] + step);
+					own[i] = own[j];
+				}
+			};
+			for (int y = 0; y < w; ++y)
+			{
+				for (int x = 0; x < w; ++x)
+				{
+					const std::size_t i = static_cast<std::size_t>(y) * w + x;
+					if (x > 0)
+					{
+						relax(i, i - 1, chamfer_straight);
+					}
+					if (y > 0)
+					{
+						relax(i, i - w, chamfer_straight);
+						if (x > 0)
+						{
+							relax(i, i - w - 1, chamfer_diagonal);
+						}
+						if (x < w - 1)
+						{
+							relax(i, i - w + 1, chamfer_diagonal);
+						}
+					}
+				}
+			}
+			for (int y = w - 1; y >= 0; --y)
+			{
+				for (int x = w - 1; x >= 0; --x)
+				{
+					const std::size_t i = static_cast<std::size_t>(y) * w + x;
+					if (x < w - 1)
+					{
+						relax(i, i + 1, chamfer_straight);
+					}
+					if (y < w - 1)
+					{
+						relax(i, i + w, chamfer_straight);
+						if (x < w - 1)
+						{
+							relax(i, i + w + 1, chamfer_diagonal);
+						}
+						if (x > 0)
+						{
+							relax(i, i + w - 1, chamfer_diagonal);
+						}
+					}
 				}
 			}
 		}
@@ -316,6 +396,9 @@ namespace hb::client
 		}
 		m_tile_id.clear();
 		m_water_flag.clear();
+		m_banks.clear();
+		m_bank_buckets.clear();
+		m_bank_signatures.clear();
 		m_grass = nullptr;
 		m_holds = nullptr;
 		m_water = nullptr;
@@ -353,6 +436,51 @@ namespace hb::client
 		m_requests.clear();
 	}
 
+	void snow_field::set_banks(const std::vector<bank_column>& columns)
+	{
+		if (columns == m_banks)
+		{
+			return;
+		}
+		m_banks = columns;
+		m_bank_buckets.clear();
+		m_bank_signatures.clear();
+		if (m_chunks_x <= 0 || m_chunks_y <= 0)
+		{
+			return;
+		}
+		// each column into every chunk whose region (the chunk plus region_reach_px round it) holds one of its seed px
+		for (const bank_column& column : m_banks)
+		{
+			const int first_x = std::max(0, floor_div(column.x - region_reach_px - chunk_px, chunk_px) + 1);
+			const int last_x = std::min(m_chunks_x - 1, floor_div(column.x + region_reach_px, chunk_px));
+			const int top = column.y - (bank_seed_rows - 1);
+			const int first_y = std::max(0, floor_div(top - region_reach_px - chunk_px, chunk_px) + 1);
+			const int last_y = std::min(m_chunks_y - 1, floor_div(column.y + region_reach_px, chunk_px));
+			for (int cy = first_y; cy <= last_y; ++cy)
+			{
+				for (int cx = first_x; cx <= last_x; ++cx)
+				{
+					m_bank_buckets[cy * m_chunks_x + cx].push_back(column);
+				}
+			}
+		}
+		for (const auto& [key, bucket] : m_bank_buckets)
+		{
+			std::uint64_t hash = fnv_offset;
+			for (const bank_column& column : bucket)
+			{
+				for (const std::int64_t value : {static_cast<std::int64_t>(column.x), static_cast<std::int64_t>(column.y),
+				                                 static_cast<std::int64_t>(std::lround(column.shade * channel_max))})
+				{
+					hash ^= static_cast<std::uint64_t>(value);
+					hash *= fnv_prime;
+				}
+			}
+			m_bank_signatures[key] = hash;
+		}
+	}
+
 	void snow_field::request_bake(int chunk_x, int chunk_y, const grass_field::snow_hold_view& hold)
 	{
 		const int key = chunk_y * m_chunks_x + chunk_x;
@@ -372,6 +500,11 @@ namespace hb::client
 		{
 			request.hold = *hold.hold; // copied: the grass may evict or re-bake its chunk while a worker reads this
 			request.hold_serial = hold.serial;
+		}
+		if (const auto bucket = m_bank_buckets.find(key); bucket != m_bank_buckets.end())
+		{
+			request.banks = bucket->second;
+			request.bank_signature = m_bank_signatures[key];
 		}
 		const int region_x = chunk_x * chunk_px - grid_margin - max_reach_px;
 		const int region_y = chunk_y * chunk_px - grid_margin - max_reach_px;
@@ -511,6 +644,7 @@ namespace hb::client
 			done.generation = taken.generation;
 			done.version = taken.version;
 			done.hold_serial = taken.hold_serial;
+			done.bank_signature = taken.bank_signature;
 #ifdef DEF_CLAUDE_TESTING
 			m_last_bake_ms.store(done.milliseconds);
 #endif
@@ -638,8 +772,47 @@ namespace hb::client
 			}
 		}
 
+		// drifts against objects: the distance to the nearest object base px (its bottom bank_seed_rows rows) and whose
+		std::vector<float> to_base;
+		std::vector<std::int32_t> base_owner;
+		if (!request.banks.empty())
+		{
+			std::vector<std::int32_t> seed(region_cells, 0);
+			for (std::size_t c = 0; c < request.banks.size(); ++c)
+			{
+				const bank_column& column = request.banks[c];
+				const int rx = column.x - region_x;
+				for (int r = 0; r < bank_seed_rows; ++r)
+				{
+					const int ry = column.y - r - region_y;
+					if (rx >= 0 && ry >= 0 && rx < region_side && ry < region_side)
+					{
+						seed[static_cast<std::size_t>(ry) * region_side + rx] = static_cast<std::int32_t>(c + 1);
+					}
+				}
+			}
+			std::vector<std::uint16_t> distance;
+			std::vector<std::int32_t> owner;
+			chamfer_owned(seed, distance, owner);
+			to_base.assign(grid_cells, static_cast<float>(dist_cap));
+			base_owner.assign(grid_cells, 0);
+			for (int y = 0; y < grid_side; ++y)
+			{
+				for (int x = 0; x < grid_side; ++x)
+				{
+					const std::size_t r = static_cast<std::size_t>(y + max_reach_px) * region_side + x + max_reach_px;
+					const std::size_t o = static_cast<std::size_t>(y) * grid_side + x;
+					to_base[o] = static_cast<float>(std::min(dist_cap, distance[r] / static_cast<double>(chamfer_straight)));
+					base_owner[o] = owner[r];
+				}
+			}
+		}
+
 		// ---- depthGrid: the cover share, blurred, times the level and the drift; the shading surface blurred wide ----
 		const double level_px = key.level * look.depth_px;
+		// deeper snow widens the bank; its crest stays capped
+		const double bank_w = look.bank_width * tile_px * (bank_w_base + bank_w_grow * key.level);
+		std::vector<float> bank_shading(to_base.empty() ? 0 : grid_cells, 0.0f);
 		const double b = key.level > 0.0 ? std::min(1.0, key.blanket / key.level) : 0.0;
 		std::vector<float> share(grid_cells, 0.0f);
 		std::vector<float> scratch(grid_cells, 0.0f);
@@ -692,9 +865,37 @@ namespace hb::client
 				}
 				surface[o] = static_cast<float>(level_px * here * hold * drift);
 				depth[o] = surface[o];
+				if (to_base.empty() || to_base[o] >= bank_w)
+				{
+					continue;
+				}
+				// a drift banked against an object's base: deepest at it, easing out over the bank width, a little uneven
+				const int wx = shape.grid_x + x;
+				const int wy = shape.grid_y + y;
+				const double uneven = key.flat ? 0.0
+				                               : look.unevenness * (snow_core::value_noise(wx / bank_noise_px, wy / bank_noise_px,
+				                                                                           request.seed + bank_salt) - half) * 2.0;
+				const double fall = 1.0 - to_base[o] / bank_w;
+				const double bank = level_px * look.bank_height * fall * fall * (1.0 + uneven * bank_uneven_share)
+				                    * (bank_road_share + (1.0 - bank_road_share) * std::min(1.0, here));
+				// the depth counts in full; the shading takes the object's own share
+				const std::int32_t owner = base_owner[o];
+				const double shade_share = owner > 0 ? request.banks[static_cast<std::size_t>(owner - 1)].shade : 0.0;
+				bank_shading[o] = static_cast<float>(bank * shade_share);
+				depth[o] += static_cast<float>(bank);
 			}
 		}
 		blur_grid(surface, scratch, surface_blur_radius, surface_blur_passes);
+		if (!bank_shading.empty())
+		{
+			// the bank joins the shading surface after its wide blur (blurring it against the bare floor under the object
+			// pulled its crest off the wall); a light blur of its own irons out the distance field's stair steps
+			blur_grid(bank_shading, scratch, bank_blur_radius, surface_blur_passes);
+			for (std::size_t o = 0; o < grid_cells; ++o)
+			{
+				surface[o] += bank_shading[o];
+			}
+		}
 
 		// ---- renderChunk: each px's colour from its depth and slopes ----
 		const snow_tint tint = snow_tint_of(look, !key.sun);
@@ -807,6 +1008,7 @@ namespace hb::client
 			chunk.glinty = std::move(done.glinty);
 			chunk.version = done.version;
 			chunk.hold_serial = done.hold_serial;
+			chunk.bank_signature = done.bank_signature;
 			chunk.last_used = m_frame;
 			++uploads;
 		}
@@ -895,8 +1097,10 @@ namespace hb::client
 				const bool inside = cx >= first_x && cx <= last_x && cy >= first_y && cy <= last_y;
 				const auto found = m_chunks.find(key);
 				const grass_field::snow_hold_view hold = m_holds->snow_hold_of(cx, cy);
+				const auto signature = m_bank_signatures.find(key);
+				const std::uint64_t banks = signature == m_bank_signatures.end() ? 0 : signature->second;
 				if (found == m_chunks.end() || found->second.version != version
-				    || found->second.hold_serial != hold.serial)
+				    || found->second.hold_serial != hold.serial || found->second.bank_signature != banks)
 				{
 					request_bake(cx, cy, hold); // an older one draws until its re-bake lands
 				}
@@ -926,6 +1130,7 @@ namespace hb::client
 		m_stats.pending = m_pending.size();
 		m_stats.glints = 0; // draw_glints counts this frame's after
 		m_stats.bake_ms_last = m_last_bake_ms.load();
+		m_stats.banks = m_banks.size();
 		m_stats.level = m_loaded && m_live ? m_key.level : 0.0;
 		m_stats.blanket = m_key.blanket;
 		m_stats.theta = m_key.theta;

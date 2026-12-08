@@ -33,9 +33,9 @@ namespace hb::client
 	// HB-0905: the ground snow, a port of the snow painter's ground layer (src/tools/snow_painter/snow_layer.js, approved
 	// 2026-12-08). Per 8x8-tile chunk, on a worker: where snow lies from the grass table (grass px: variable depth with the
 	// drift noise; non-grass near grass: step_count soft terraces stepping down over step_reach tiles; every other ground
-	// tile: the thin blanket; water: none), its shading from the smoothed depth slopes against the sun or moon, the faint
-	// blue hue, baked to an RGBA texture drawn straight after the ground so the light layer lights it. The glints are
-	// worked out per frame. Trails, footprints, caps, object drifts and snowfall are later phases.
+	// tile: the thin blanket; water: none), the drift bank against every object's base, its shading from the smoothed
+	// depth slopes against the sun or moon, the faint blue hue, baked to an RGBA texture drawn straight after the ground
+	// so the light layer lights it. The glints are worked out per frame. Trails, footprints and snowfall are later phases.
 	class snow_field
 	{
 	public:
@@ -59,6 +59,17 @@ namespace hb::client
 			snow_look look{};
 		};
 
+		// One base column of a placed object (snow_bases): the ground bank seeds from its bottom bank_seed_rows px
+		// (snow_layer.js buildChunk) and takes that object's shading share.
+		struct bank_column
+		{
+			int x = 0;          // world px
+			int y = 0;          // world px of its lowest opaque row
+			float shade = 0.0f; // the bank's shading share
+			[[nodiscard]] bool operator==(const bank_column&) const = default;
+		};
+		static constexpr int bank_seed_rows = 3; // snow_layer.js BASE_ROWS
+
 #ifdef DEF_CLAUDE_TESTING
 		// What the last frames did, for the bridge's read-out.
 		struct frame_stats
@@ -68,6 +79,7 @@ namespace hb::client
 			std::size_t pending = 0;   // bakes queued or running
 			std::size_t glints = 0;    // glints lit this frame
 			double bake_ms_last = 0.0; // the last chunk bake, on its worker
+			std::size_t banks = 0;     // object base columns the drift banks seed from
 			double level = 0.0;        // the stepped key the chunks bake to
 			double blanket = 0.0;
 			double theta = 0.0;
@@ -94,6 +106,9 @@ namespace hb::client
 		// Uploads finished chunks and queues the bakes the view needs. `origin` is where world (0,0) lands in the world
 		// layer. True when snow lies under the view.
 		[[nodiscard]] bool prepare(renderer& target, int origin_x, int origin_y);
+		// Every placed object's base columns on the map (the drifts against objects). A chunk whose region's columns
+		// changed re-bakes, the old one drawing until it lands.
+		void set_banks(const std::vector<bank_column>& columns);
 		// The chunks, then the glints over them; straight after the ground (and the grass ground tint).
 		void draw(renderer& target);
 
@@ -148,6 +163,8 @@ namespace hb::client
 			std::vector<std::array<std::uint8_t, tile_pixel_count>> water_masks;
 			std::vector<float> hold;       // the grass chunk's snow hold (chunk_px x chunk_px), empty = 1 everywhere
 			std::uint64_t hold_serial = 0; // its grass_field serial, 0 = none
+			std::vector<bank_column> banks; // the base columns seeding inside the chunk's region
+			std::uint64_t bank_signature = 0;
 		};
 
 		struct finished_bake
@@ -156,6 +173,7 @@ namespace hb::client
 			std::uint64_t generation = 0;
 			std::uint64_t version = 0;
 			std::uint64_t hold_serial = 0;
+			std::uint64_t bank_signature = 0;
 			bool skipped = false;
 			bool failed = false;               // the bake threw: the chunk draws bare
 			bool empty = true;                 // no px of snow: nothing to upload
@@ -170,6 +188,7 @@ namespace hb::client
 			std::vector<std::uint8_t> glinty;
 			std::uint64_t version = 0;
 			std::uint64_t hold_serial = 0; // the grass hold it baked with: a new one re-bakes it
+			std::uint64_t bank_signature = 0; // the base columns it baked with: a change re-bakes it
 			std::uint64_t last_used = 0;
 		};
 
@@ -220,6 +239,9 @@ namespace hb::client
 		std::atomic<std::uint64_t> m_generation{0};
 
 		std::unordered_map<int, cached_chunk> m_chunks;
+		std::vector<bank_column> m_banks;                          // set_banks' last list
+		std::unordered_map<int, std::vector<bank_column>> m_bank_buckets; // per chunk key: the columns in its region
+		std::unordered_map<int, std::uint64_t> m_bank_signatures;  // per chunk key: a hash of its bucket (absent = 0)
 		std::unordered_set<int> m_pending;
 		std::vector<finished_bake> m_uploads;
 		std::vector<int> m_visible;

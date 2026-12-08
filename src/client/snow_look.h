@@ -20,7 +20,7 @@ namespace hb::client
 {
 	// HB-0905: the ground snow's look, the snow painter's client look keys this phase reads (snow_data.py CLIENT_SPECS).
 	// The compiled values are the user's approved painter preset "1st" (snow_look.local.json, 2026-12-08), not the
-	// painter's base; step_feather is not in that preset and keeps its default. Trail and drift-bank keys come later.
+	// painter's base; step_feather is not in that preset and keeps its default. Trail keys come later.
 	struct snow_look
 	{
 		double depth_px = 24.0;        // snow depth at 1.0 (px): buries blades
@@ -51,6 +51,11 @@ namespace hb::client
 		double edge_wave = 0.5;        // snow edges: crest waviness
 		double edge_shade = 0.35;      // snow edges: face shade below the lit crest
 		double edge_contact = 0.0;     // snow edges: contact shadow where the snow meets the art
+		// the drifts against objects (snow.md sect. 4 "drifts against objects")
+		double bank_width = 0.75;      // drift bank width against objects (tiles)
+		double bank_height = 0.45;     // drift bank height at an object's base (share of the map depth)
+		double wrap_height = 1.0;      // front mound height over an object's base (share of the snow depth px)
+		double unevenness = 1.0;       // drift bank unevenness along an object's base
 		[[nodiscard]] bool operator==(const snow_look&) const = default;
 	};
 
