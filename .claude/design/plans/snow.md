@@ -60,8 +60,12 @@ so it's natural"):
   November start thin and build up storm by storm, and December's heavy cover is whatever the storms laid down.
 - **As the hold level falls** (late February) and **after the season** (March on), the snow melts away gradually over
   days, never vanishing on a date.
-- The depth is per map and must survive a server restart, now that it is built up storm by storm (open question:
-  where it is stored).
+- The depth is per map and survives a server restart, stored in the database (user, 2026-12-08: "We can store it in
+  the database under season_* whatever you want to suffix it with"). Proposal for the sql agent: `season_map_state`
+  in `hb_gamedata` (runtime state, beside `spawned_creatures`), one row per map: a row-id primary key
+  (auto-increment, the table standard), `map_id` UNIQUE, `snow_depth` (0..1), `snowing_since` (nullable, so a storm
+  in progress survives a restart) and `updated_at`. The world server reads it at boot and writes it on change,
+  throttled (at most about once a minute per map). The exact shape is the server <-> sql contract, agreed first.
 
 **Starting values, all adjustable** (user, 2026-12-08: "Pick your best, make them adjustable like the grass"). Depth
 runs 0 (bare) .. 1 (the deepest drift the look allows); the PM's picks, to be tuned by eye:
@@ -207,5 +211,5 @@ simulation, so the snow sits on the real grass and real maps:
 
 - The numbers for the accumulation rate, the per-month cap and the settle-back time (the model is settled, section 3).
 - Server time zone for the month boundary (default: the server's local time).
-- Where the per-map snow depth is stored so it survives a restart (it must, since it builds up storm by storm).
+- The `season_map_state` shape (section 3), agreed between the server and sql agents before either writes it.
 - The light-snow fade reach near grass (painter).
