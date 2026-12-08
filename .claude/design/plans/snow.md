@@ -108,6 +108,13 @@ Where they live, mirroring the grass split:
 - The client blends snow into the object's pixels where mask value <= current depth, lit by the light layer, with a
   soft edge.
 
+- **Caps bulge over their edges** (user, 2026-12-08: "Snow on top of the roofs should also bulge over the edges").
+  Where a cap meets the edge of a roof, ledge or lamp top (the eaves and gable edges, the lower front edges most of
+  all), the snow does not stop at the art's edge. It rolls over it as a rounded overhang a few pixels past the
+  silhouette, with a lit top and a soft shadow underneath on the wall below. It has a slightly wavy, uneven lip, and
+  at full depth a few small icicle-like sags. The overhang grows with the cap's depth (none at a dusting) and is
+  derived from the cap mask's boundary against the art's alpha, never painted separately.
+
 ### drifts against objects (not painted)
 
 User, 2026-12-08: "Around objects we should also create a depth effect where snow accumulates more along an objects
