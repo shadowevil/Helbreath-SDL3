@@ -155,6 +155,14 @@ Where they live, mirroring the grass split:
   - Brush softness and strength (user, 2026-12-08: "a softness setting of the brush - so we can paint gently on edges
     instead of hard edges"). The falloff runs from a hard core to the radius, and paint builds up with repeated
     passes. Erase works the same way.
+- **Caps keep every face's relative brightness** (user, 2026-12-08, on the church tower's pyramid roof rendering as one
+  flat white: "The snow still needs to take on the depth which is lost on some area's - we want to match the
+  relative brightness of the underlying pixels - the snow edges are great though").
+  - The snow is shaded from the art's luminance relative to the cap's own range, through an edge-preserving smooth
+    (bilateral or guided filter). Each face, hip and ridge keeps its brightness against its neighbours (a pyramid
+    shows its lit face, its shaded face and the hip lines between them), and the tile texture is removed.
+  - Brightness is not limited to two planes. Snow stays bright overall: the art's range is remapped into the snow's
+    range, never copied.
 - **Caps have volume like the ground slopes** (user, 2026-12-08: "Can we also add depth to the snow on the roof?
   Similar to the sloped sections"). A cap carries its own height field: thicker mid-plane and toward the eave,
   rounding down at ridges and edges, with gentle broad undulation. It is shaded like the ground snow's slopes and
