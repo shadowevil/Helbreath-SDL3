@@ -140,6 +140,11 @@ view's, not the map's):
     - near and far layers differ by their distance along the view, so a nearer flake lands lower on the screen;
     - a flat crystal lying level shows squashed to 0.67 of its height; as it tumbles it varies between that and full
       size, so the tumble reads in this view.
+    - Flake sizes are 3 / 6 / 12 px (user, 2026-12-08: "Make the snowflakes 25% smaller", from 4 / 8 / 16).
+    - A flake shrinks as it nears the ground, down to about one pixel at touchdown (user, 2026-12-08: "the closer to
+      the tile/ground they get, it should get even smaller, almost down to a pixel small"): its drawn size scales
+      with its height, stepping down through the smaller sprites (12 -> 6 -> 3 px, then a single soft pixel), so it
+      never blurs from being scaled in code.
 - Graphics setting "Snow intensity", a 0.0 .. 1.0 slider, default 1.0 (user, 2026-12-08: "The client should also be
   able to adjust how intense the snow coverage is, for performance sake. 0.0 would be minimal, being as minimal but
   still visible while being highly efficient. Maximum would be what we default to"). There is no Off: snow always
