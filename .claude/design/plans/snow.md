@@ -26,10 +26,16 @@ No ground painting. The grass table (`data/grass_tiles.json`, per-pixel masks pe
 
 - **Grass pixels:** variable-depth snow. Depth = the snow level x a smooth world-space drift noise (seeded per map like
   the grass patchiness), so a field shows drifts and thinner patches. Painted Dense grass may hold deeper drifts.
-- **Non-grass near grass:** light snow, fading with the distance to the nearest grass pixel to nothing over a reach
-  (proposal: about 1 tile, tuned in the painter). Baked per chunk as a distance field, next to the grass bake.
+- **Non-grass near grass:** the snow steps down from the thick snow on the grass in a few distinct levels, not one
+  smooth fade (user, 2026-12-08: "the non-grass tiles should have a few steps down from the thick snow on the
+  grass"): proposal 3 steps over about 2 tiles (thick edge -> medium -> thin dusting -> bare), each step's edge
+  broken by noise so it never reads as a tile line. Baked per chunk as a distance field, next to the grass bake.
 - **Everything else:** none. Maps without grass (dungeons, interiors) never get ground snow.
-- Snow buries grass: blade height scales down with depth; under deep snow the blades are hidden.
+- **Grass under snow** (user, 2026-12-08: "The grass should be reduced by half or to none while the snow is visible -
+  and the clumps should behave naturally"): while snow lies, the blades are cut to half (height and count) in light
+  snow and to none in deep snow, scaling with the local depth. Clumps behave naturally: snow mounds over a grass
+  clump's dome instead of flattening it, the tallest tufts at a clump's crown are the last to poke through, and
+  bald spots hold less snow than the clumps around them. With fewer blades, footprints read in light snow.
 
 ## 3. how much snow
 
@@ -57,7 +63,8 @@ runs 0 (bare) .. 1 (the deepest drift the look allows); the PM's picks, to be tu
 | build-up | heavy snowfall fills the cap in 2 h; the rate scales with the precipitation level |
 | settle-back | from the cap to the base in 4 h after snowfall stops, eased |
 | footprint / trail refill | 5 s (user rule; adjustable, but 5 s is the decision) |
-| light-snow fade reach past grass | 1 tile |
+| step-down past grass | 3 steps over about 2 tiles |
+| grass under snow | half the blades (height and count) in light snow, none in deep snow |
 | light vs deep threshold (footprints vs trails) | depth 0.35 |
 
 Where they live, mirroring the grass split:
