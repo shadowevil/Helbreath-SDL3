@@ -41,6 +41,28 @@ namespace hb::server
 		return m_sky.force_weather(map_id, kind, intensity, m_sky.config().dwell_max_seconds, m_now_seconds);
 	}
 
+	std::optional<double> world_runtime::snow_depth_of(std::int64_t map_id) const
+	{
+		return m_sky.snow().depth_of(m_sky.resolve_reference(map_id));
+	}
+
+	bool world_runtime::set_snow_depth(std::int64_t map_id, double depth)
+	{
+		const std::int64_t shown = m_sky.resolve_reference(map_id);
+		if (!m_sky.snow().set_depth(shown, depth))
+		{
+			return false;
+		}
+		enqueue_snow_save(false); // the GM's depth survives a crash right away, past the per-map throttle
+		return true;
+	}
+
+	void world_runtime::set_season_date(std::optional<std::chrono::year_month_day> date)
+	{
+		// a snow/rain flip marks every map, and the next sky push carries it
+		m_sky.snow().set_date_override(date);
+	}
+
 	void world_runtime::set_time_of_day(double hour)
 	{
 		m_sky.set_time01(hour / hours_per_day);

@@ -359,6 +359,26 @@ namespace hb::server
 	void world_runtime::on_sky_checkpoint_refused()
 	{
 		m_sky.checkpoint_refused();
+		enqueue_sky_map_check();
+	}
+
+	void world_runtime::enqueue_snow_save(bool all)
+	{
+		std::optional<write_unit> unit = m_sky.snow().save_unit(m_now_seconds, all);
+		if (!unit.has_value())
+		{
+			return; // no map's snow moved past its throttle
+		}
+		unit->on_refused = [this]
+		{
+			m_sky.snow().save_refused();
+			enqueue_sky_map_check(); // season_map_state rows go with their map, as sky_state rows do
+		};
+		m_persistence.enqueue(std::move(*unit));
+	}
+
+	void world_runtime::enqueue_sky_map_check()
+	{
 		// A map deleted from hb_world takes its sky_state row with it, and the key to maps then refuses the
 		// upsert: ask which maps are left, so the next checkpoint goes without the missing ones.
 		m_persistence.enqueue(read_job{

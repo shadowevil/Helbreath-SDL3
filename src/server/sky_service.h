@@ -3,6 +3,7 @@
 #include "map_service.h"
 #include "persistence_character.h"
 #include "persistence_unit.h"
+#include "snow_season.h"
 
 #include "shared/db/database.h"
 #include "shared/util/claude_testing.h"
@@ -51,6 +52,7 @@ namespace hb::server
 		// listed beside cloud_band_count / weather_band_count above
 		std::array<double, cloud_band_count> cloud_weights = {30.0, 30.0, 25.0, 15.0};
 		std::array<double, weather_band_count> weather_weights = {58.75, 15.0, 13.5, 7.5, 5.25};
+		snow_config snow; // HB-0905: the "sky.snow" block
 
 		[[nodiscard]] bool operator==(const sky_config&) const = default;
 	};
@@ -94,13 +96,27 @@ namespace hb::server
 			return m_clock_paused ? phase_durations{} : m_wire_phase_durations;
 		}
 
-		// A map's current levels (0..255 wire form); zeros for an unknown map.
+		// A map's current levels (0..255 wire form) as map_weather carries them; zeros for an unknown map.
 		struct sky_levels
 		{
 			std::uint8_t clouds = 0;
 			std::uint8_t weather = 0;
+			std::uint8_t snow_depth = 0; // HB-0905
+			std::uint8_t snow_falls = 0; // 1 = precipitation falls as snow this season
 		};
 		[[nodiscard]] sky_levels levels_of(std::int64_t map_id) const;
+		// The map whose sky a map shows: a building's outdoor reference, followed outward; the map itself otherwise.
+		[[nodiscard]] std::int64_t resolve_reference(std::int64_t map_id) const;
+
+		// HB-0905: the seasonal snow, stepped on the weather's cadence and keyed by the maps that own their sky.
+		[[nodiscard]] snow_season& snow()
+		{
+			return m_snow;
+		}
+		[[nodiscard]] const snow_season& snow() const
+		{
+			return m_snow;
+		}
 
 		// The maps whose weather moved since the last call, by id (the runtime pushes those to their players).
 		[[nodiscard]] std::vector<std::int64_t> consume_dirty();
@@ -240,6 +256,7 @@ namespace hb::server
 		std::map<std::int64_t, map_sky> m_maps;
 		// building map id -> its outdoor reference map's id (see load); levels_of resolves this chain outward
 		std::unordered_map<std::int64_t, std::int64_t> m_references;
+		snow_season m_snow;
 		double m_time01 = 0.5; // noon until load() resumes the stored clock
 		bool m_clock_paused = false; // set_clock_paused: update() leaves m_time01 where it is
 		// The clock the last checkpoint wrote; empty = unknown, so the next one writes it.

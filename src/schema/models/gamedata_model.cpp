@@ -164,6 +164,19 @@ namespace hb::shared::schema::models
 			}
 
 			{
+				// HB-0905: each map's snow depth (0..1), so snow survives a world restart. One row per map, gone with its
+				// map. snowing_since is unix seconds (NULL = not snowing): a storm in progress resumes. updated_at is unix seconds.
+				table_builder t("season_map_state");
+				t.integer("id").key().rowid();
+				t.integer("map_id").unique();
+				t.real("snow_depth").check("snow_depth BETWEEN 0 AND 1");
+				t.integer("snowing_since").null();
+				t.integer("updated_at");
+				t.references_in("map_id", "world", "maps", "id", schemata::ReferentialAction::cascade);
+				model.add_table(t.take());
+			}
+
+			{
 				// HB-0676: a tile that held a rock, barred from holding another until available_at (unix seconds). Persists
 				// across reboots; world maps(id): gone with its map.
 				table_builder t("rock_tile_cooldowns");

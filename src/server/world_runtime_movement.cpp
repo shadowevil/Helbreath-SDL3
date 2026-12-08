@@ -403,12 +403,7 @@ namespace hb::server
 		warp.map_id = static_cast<std::uint32_t>(session.map_id); // HB-0757: the map's own id, not the layout's
 		session.conn.queue_message(warp.serialize());
 		// the destination's sky rides the same flush, so the arrival fades in under the right weather
-		hb::shared::net::map_weather weather;
-		weather.map_name = std::string(m_maps.label_of(session.map_id));
-		const sky_service::sky_levels levels = m_sky.levels_of(session.map_id);
-		weather.clouds = levels.clouds;
-		weather.weather = levels.weather;
-		session.conn.queue_message(weather.serialize());
+		session.conn.queue_message(map_weather_of(session.map_id).serialize());
 
 		// Graced before the new map's creatures are woken and shown the arrival.
 		if (changes_map && !session.dead)

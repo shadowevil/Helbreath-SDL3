@@ -605,6 +605,53 @@ namespace hb::server
 		m_last_clock_push_seconds = m_now_seconds;
 	}
 
+	hb::shared::net::map_weather world_runtime::map_weather_of(std::int64_t map_id) const
+	{
+		const sky_service::sky_levels levels = m_sky.levels_of(map_id);
+		return hb::shared::net::map_weather{.map_name = std::string(m_maps.label_of(map_id)),
+		                                    .clouds = levels.clouds,
+		                                    .weather = levels.weather,
+		                                    .snow_depth = levels.snow_depth,
+		                                    .snow_falls = levels.snow_falls};
+	}
+
+	void world_runtime::push_moved_weather()
+	{
+		// The moved skies that are shown: a building's private row is never sent, so it moves nothing; a building
+		// hears its town's weather and snow move below.
+		std::set<std::int64_t> moved;
+		for (const std::int64_t map_id : m_sky.consume_dirty())
+		{
+			if (m_sky.resolve_reference(map_id) == map_id)
+			{
+				moved.insert(map_id);
+			}
+		}
+		for (const std::int64_t map_id : m_sky.snow().consume_dirty())
+		{
+			moved.insert(map_id);
+		}
+		if (moved.empty())
+		{
+			return;
+		}
+		// one map_weather per map, built once, to each entered player whose map shows a moved sky
+		std::unordered_map<std::int64_t, hb::shared::net::message> packed;
+		for (client_session& session : m_clients)
+		{
+			if (!session.entered || !moved.contains(m_sky.resolve_reference(session.map_id)))
+			{
+				continue;
+			}
+			auto found = packed.find(session.map_id);
+			if (found == packed.end())
+			{
+				found = packed.emplace(session.map_id, map_weather_of(session.map_id).serialize()).first;
+			}
+			session.conn.queue_message(found->second);
+		}
+	}
+
 	void world_runtime::load_holiday_schedule(const std::filesystem::path& file)
 	{
 		const std::size_t loaded = m_holidays.load_file(file);
@@ -921,26 +968,15 @@ namespace hb::server
 				m_last_holiday_check_seconds = now;
 				refresh_holiday(); // HB-0751: a date rollover re-skins the interiors, no restart
 			}
-			for (const std::int64_t map_id : m_sky.consume_dirty())
-			{
-				hb::shared::net::map_weather weather;
-				weather.map_name = std::string(m_maps.label_of(map_id));
-				const sky_service::sky_levels levels = m_sky.levels_of(map_id);
-				weather.clouds = levels.clouds;
-				weather.weather = levels.weather;
-				const hb::shared::net::message packed = weather.serialize();
-				for (client_session& session : m_clients)
-				{
-					if (session.entered && session.map_id == map_id)
-					{
-						session.conn.queue_message(packed);
-					}
-				}
-			}
+			push_moved_weather();
 			if (m_sky.checkpoint_due(now))
 			{
 				// the periodic checkpoint IS the crash tolerance (no shutdown signal); the worker writes it
 				enqueue_sky_checkpoint();
+			}
+			if (m_sky.snow().save_due(now))
+			{
+				enqueue_snow_save(false); // HB-0905: each changed map at most once per sky.snow.save_min_seconds
 			}
 			m_phase_sky_seconds = monotonic_seconds() - sky_started;
 
@@ -1047,6 +1083,7 @@ namespace hb::server
 		m_statistics.drain();
 		save_world(save_trigger_shutdown, true); // every live player position and the creature population, on a clean shutdown
 		enqueue_sky_checkpoint(); // and the clock + per-map weather, so the sky resumes
+		enqueue_snow_save(true);  // HB-0905: and every map's snow, past its per-map throttle
 		// Everything queued lands before the process ends, or is logged as lost when MySQL is gone (user Q3/Q4).
 		// The reader first: a recheck in flight only swaps a cache nobody will be sent.
 		m_cache_reader.stop_and_drain();
