@@ -154,6 +154,13 @@ edge, and since it's a 3D object we should naturally wrap the snow around the ed
   rounded lip that overlaps the bottom of the art. It has a lit top, a faint shadow line where it meets the wall,
   and a slightly wavy crest, so the wall disappears into the snow instead of ending in a hard line. Back edges are
   hidden behind the object and get only the bank. Pillars, posts and arches get their own small bulge at each foot.
+  **It is a volume in front, not frost on the wall** (user, 2026-12-08: "make the snow sit actually in front of the
+  building not just painted frost/snow so it looks like it's part of the object").
+  - A heightfield strip along the front base edges, about 4-12 px high at depth 0.65.
+  - It is drawn after the object in the object's own depth slot (sorted at the base row), so it occludes the wall's foot
+    while bodies still sort correctly against it.
+  - Shading: a lit top, a slightly darker front face, and a contact shadow darkening the wall just above the crest.
+  - It blends into the ground snow without a seam.
 - **Scaled by the map's depth** (no drift on a bare map, the biggest drift at the storm cap), lit and glinting like
   the rest of the ground snow, and covered by the intensity slider (at 0.0 a flat, cheap bank; no wrap texture).
 - Bodies walking into a drift sink deeper and leave a deeper trail there, like any deep snow.
