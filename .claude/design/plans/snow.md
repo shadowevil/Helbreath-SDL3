@@ -158,6 +158,15 @@ view's, not the map's):
     and dim (parallax against the camera). Each flake sways on its own phase and tumbles (rotation, plus a flip read
     as a width squash). The map's wind pushes them all, with gusts shared with the grass wind. Fall speed scales with
     size, density with the precipitation level.
+  - Each flake has a landing point, like the rain (user, 2026-12-08: "similar to the rain it should pick a tile and
+    fall toward that tile"): it picks a world point on a tile when it spawns (as `weather.cpp`'s drops pick
+    `impact_x` / `impact_y`) and its whole path is worked out back from that point, wind and drift included, so it
+    always lands exactly there and the landing can mark the snow (a faint settle) or fade on a roof line.
+  - Flakes float, not fall (user, 2026-12-08: "It also looks like the snow is just falling not floating to the
+    bottom"): a slow, gentle descent (real snow sinks at about 1 m/s, a fraction of rain), each flake drifting side to
+    side on its own slow sway and flutter, some spiralling, with small speed changes so a flake seems to hang a
+    moment, catch a breath of wind and drift on. Gusts lift and carry them along the ground axis. Near the ground the
+    sway calms and the flake settles softly onto its point.
   - Light: lit by the light layer, so flakes glow near lamps and dim at night.
   - Look (user, 2026-12-08: "the flakes to have a shimmer/glassy/reflective see-through kind of look"): flakes are
     see-through ice, not white paper. The art keeps a mostly transparent body with bright edges and facet lines, plus
