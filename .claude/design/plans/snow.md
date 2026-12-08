@@ -108,6 +108,16 @@ Where they live, mirroring the grass split:
 - The client blends snow into the object's pixels where mask value <= current depth, lit by the light layer, with a
   soft edge.
 
+- **Roofs are mostly covered** (user, 2026-12-08: "The snow should mostly cover the roof"). In heavy snow the cap
+  covers nearly the whole roof surface, with only the steepest pitches, chimneys and a few broken patches showing.
+  Light months start as a dusting on the ridges and fill in from there. Suggest masks cover whole roof planes, not
+  just ridges and edges.
+- **Snow takes the art's shading, never a flat white** (user, 2026-12-08: "it should adopt the shadowing under the
+  object not just cover it"). The snow colour is modulated by the underlying art's own light and shade: its
+  luminance relative to the art's local average, plus the art's baked shadow side. So a roof plane facing away from
+  the light stays a shaded blue-grey snow, the lit plane is bright, and tile rows, ridges and seams still read
+  faintly through as soft relief. The same applies to drifts and bulges against walls, which pick up the shadow the
+  object casts. It is lit by the light layer on top of that.
 - **Caps bulge over their edges** (user, 2026-12-08: "Snow on top of the roofs should also bulge over the edges").
   Where a cap meets the edge of a roof, ledge or lamp top (the eaves and gable edges, the lower front edges most of
   all), the snow does not stop at the art's edge. It rolls over it as a rounded overhang a few pixels past the
