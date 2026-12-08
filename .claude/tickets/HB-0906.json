@@ -1,0 +1,26 @@
+{
+  "id": "HB-0906",
+  "summary": "Snow: moon glints barely show (drawn before the light layer dims the world)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    2,
+    4
+  ],
+  "author": "client",
+  "created": "2026-12-08T20:17:08Z",
+  "updated": "2026-12-08T20:17:08Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/snow_field.cpp"
+    ],
+    "tickets": [],
+    "relates_to": [
+      "HB-0905"
+    ]
+  },
+  "body": ""
+}

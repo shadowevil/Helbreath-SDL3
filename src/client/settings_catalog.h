@@ -68,6 +68,7 @@ namespace hb::client::settings_catalog
 		grass_height,
 		grass_displacement,
 		grass_quality,
+		snow_intensity,
 
 		// --- interface ---
 		ui_scale,
@@ -132,6 +133,7 @@ namespace hb::client::settings_catalog
 		debug_grass_variation,
 		debug_grass_look,
 		debug_press_overlay,
+		debug_snow_depth,
 
 		count,
 	};

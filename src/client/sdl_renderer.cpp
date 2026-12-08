@@ -2559,7 +2559,7 @@ namespace hb::client
 			0.0f, 0.0f, 0.0f, 0.0f,
 			0.0f, 0.0f, 0.0f, grass_press_window_rows(pass.press_front_px),
 			static_cast<float>(pass.origin_x), grass_intrusion_depth, grass_intrusion_noise_rate, grass_intrusion_share,
-			pass.feet_cover_px, pass.bubble_row, grass_player_flag(), grass_unused_uniform};
+			pass.feet_cover_px, pass.bubble_row, grass_player_flag(), pass.frost};
 		std::ranges::copy(grass_bubble_uniforms(), params.begin() + grass_header_floats);
 		if (!bind_render_state(state, params, "grass blades"))
 		{
@@ -2678,7 +2678,7 @@ namespace hb::client
 			left, top, 1.0f / scale_y, grass_press_window_rows(m_grass_high_pass.press_front_px),
 			static_cast<float>(m_grass_high_pass.origin_x), grass_intrusion_depth, grass_intrusion_noise_rate,
 			grass_intrusion_share, m_grass_high_pass.feet_cover_px, m_grass_high_pass.bubble_row,
-			grass_player_flag(), grass_unused_uniform};
+			grass_player_flag(), m_grass_high_pass.frost};
 		std::ranges::copy(m_grass_high_bubble, params.begin() + grass_header_floats);
 		// in output px: the resolve reads its layers per output pixel
 		SDL_FlushRenderer(m_renderer);

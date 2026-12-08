@@ -1305,11 +1305,20 @@ namespace hb::client::grass_bake
 		{
 			used = used || pass_field.mounds || pass_field.bald;
 		}
-		if (!used || !(globals.bald_tint > 0.0 || globals.mound_shade > 0.0))
+		const bool tint_live = globals.bald_tint > 0.0 || globals.mound_shade > 0.0; // sim.js groundLayer's `live`
+		const bool hold_live = m_input.grass_look.snow.level > 0.0; // snow_layer.js reads tintIn for clumpHold
+		if (!used || !(tint_live || hold_live))
 		{
-			return; // sim.js groundLayer's `live`
+			return;
 		}
-		out.tint.assign(static_cast<std::size_t>(chunk_px) * chunk_px * rgba_bytes, 0);
+		if (tint_live)
+		{
+			out.tint.assign(static_cast<std::size_t>(chunk_px) * chunk_px * rgba_bytes, 0);
+		}
+		if (hold_live)
+		{
+			out.snow_hold.assign(static_cast<std::size_t>(chunk_px) * chunk_px, 1.0f);
+		}
 		bool any = false;
 		const int left = m_input.chunk_x * chunk_px;
 		const int top = m_input.chunk_y * chunk_px;
@@ -1348,6 +1357,15 @@ namespace hb::client::grass_bake
 						dome = std::max(dome, forced ? dense_forced_dome : pass_field.dome[at]);
 					}
 				}
+				const std::size_t px = static_cast<std::size_t>(y) * chunk_px + x;
+				if (hold_live)
+				{
+					out.snow_hold[px] = static_cast<float>(snow_core::hold_of(grow) * snow_core::mound_of(std::max(0.0, dome)));
+				}
+				if (!tint_live)
+				{
+					continue;
+				}
 				const double dirt = globals.bald_tint * bald_tint_alpha * (1.0 - grow);
 				const double shade = dome < 0.0 ? 0.0 : globals.mound_shade * mound_shade_alpha * (1.0 - dome) * grow;
 				const double alpha = dirt + shade * (1.0 - dirt);
@@ -1356,7 +1374,7 @@ namespace hb::client::grass_bake
 					continue;
 				}
 				const double share = dirt / alpha;
-				const std::size_t texel = (static_cast<std::size_t>(y) * chunk_px + x) * rgba_bytes;
+				const std::size_t texel = px * rgba_bytes;
 				for (std::size_t channel = 0; channel < dirt_rgb.size(); ++channel)
 				{
 					out.tint[texel + channel] = static_cast<std::uint8_t>(js_round(dirt_rgb[channel] * share));
@@ -1439,6 +1457,40 @@ namespace hb::client::grass_bake
 		}
 	}
 
+	void chunk_baker::bury(blade_list& out, std::size_t first, field& fields)
+	{
+		const snow_core::burial& snow = m_input.grass_look.snow;
+		std::size_t kept = first;
+		for (std::size_t index = first; index < out.count; ++index)
+		{
+			blade made = out.store[index];
+			double dome = 0.0;
+			double grow = 1.0;
+			const bool inside = made.x >= m_input.region_x && made.y >= m_input.region_y
+			                    && made.x < m_input.region_x + m_input.region_width
+			                    && made.y < m_input.region_y + m_input.region_height;
+			if (inside && (fields.mounds || fields.bald))
+			{
+				fill_field(fields, made.x, made.y);
+				const auto at = static_cast<std::size_t>(region_index(made.x, made.y));
+				dome = fields.mounds ? fields.dome[at] : 0.0;
+				grow = fields.bald ? fields.grow[at] : 1.0;
+			}
+			const double px = snow_core::root_px(made.x, made.y, snow) * snow_core::hold_of(grow) * snow_core::mound_of(dome);
+			const double share = snow_core::blade_share(px, px * snow_core::crown_of(dome), snow);
+			if (share < 1.0)
+			{
+				if (share <= 0.0 || hash(made.x, made.y, snow_core::cut_salt) >= share)
+				{
+					continue; // buried whole
+				}
+				made.height = static_cast<std::uint8_t>(std::max(1.0, js_round(made.height * share)));
+			}
+			out.store[kept++] = made;
+		}
+		out.count = kept;
+	}
+
 	bake_output chunk_baker::run()
 	{
 		bake_output out;
@@ -1463,7 +1515,12 @@ namespace hb::client::grass_bake
 				}
 				for (field& pass_field : m_fields)
 				{
+					const std::size_t first = cell_blades.count;
 					bake_pass(cell_blades, cell_x, cell_y, pass_field);
+					if (m_input.grass_look.snow.level > 0.0)
+					{
+						bury(cell_blades, first, pass_field);
+					}
 				}
 				// back to front inside the cell: a nearer blade overwrites a farther one (a stable sort, as sim.js's). One
 				// key per blade, y then x then the order made, so a plain sort of the keys is that stable order exactly

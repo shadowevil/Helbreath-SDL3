@@ -3,6 +3,7 @@
 #include "chat_message_face.h" // the chat font slider's range and its px read-out
 #include "content_box.h"       // the row painter's hint marker and checkbox metrics
 #include "font.h"              // the sentence choice row measures and draws its lead
+#include "game_settings.h"     // the Debug snow depth slider's range
 #include "graphics_settings.h" // the scale sliders' ranges
 #include "lang.h"
 #include "renderer.h"          // the display query behind detect_resolutions / detect_refresh_rates
@@ -60,6 +61,14 @@ namespace hb::client
 		case setting_id::grass_height:
 			control.set_range(min_grass_share, max_grass_share, grass_share_step);
 			break;
+		case setting_id::snow_intensity:
+			control.set_range(min_snow_intensity, max_snow_intensity, snow_intensity_step);
+			break;
+#ifdef DEF_CLAUDE_TESTING
+		case setting_id::debug_snow_depth:
+			control.set_range(min_debug_snow_depth, max_debug_snow_depth, debug_snow_depth_step);
+			break;
+#endif
 		default:
 			break;
 		}

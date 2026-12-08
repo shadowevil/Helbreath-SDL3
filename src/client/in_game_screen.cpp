@@ -872,6 +872,7 @@ namespace hb::client
 			}
 			m_fish.clear(); // never the previous map's fish
 			m_grass.clear(); // the next frame that wants grass reads this map's
+			m_snow.clear();  // HB-0905: and the snow, after the water above (it reads the water's tile masks)
 			m_grass_presses.clear();
 			if (m_context.graphics.grass)
 			{
@@ -924,6 +925,7 @@ namespace hb::client
 		m_fish.clear();
 		m_grass.clear();
 		m_grass_presses.clear();
+		m_snow.clear();
 	}
 
 	void in_game_screen::load_map_objects()
@@ -1784,6 +1786,7 @@ namespace hb::client
 		object_editor_watch();
 		teleport_editor_watch();
 		grass_look_watch(step_seconds); // HB-0823
+		snow_look_watch(step_seconds);  // HB-0905
 #endif
 		m_ambient_life_seconds += step_seconds;  // the tree wind / firefly clock
 		note_tree_sway_setting();
@@ -2743,6 +2746,11 @@ namespace hb::client
 				prepare_grass(target, frame_seconds);
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_grass);
+#endif
+				// HB-0905: the ground snow over the ground and its tint, under every object and sprite, lit with them
+				draw_snow(target);
+#ifdef DEF_CLAUDE_TESTING
+				lap.split(frame_section::render_snow);
 #endif
 				// HB-0803: the ground-layer objects lie on the ground and its tint, under every mark, splash and sprite
 				draw_ground_layer_objects(target, extra_seconds);

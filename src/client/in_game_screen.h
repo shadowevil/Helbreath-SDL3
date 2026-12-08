@@ -67,6 +67,8 @@
 #include "water_surface.h"   // the animated water (HB-0714)
 #include "water_tiles.h"     // which tiles show water, for it
 #include "grass_field.h"     // the grass blades (HB-0742)
+#include "snow_field.h"      // the ground snow (HB-0905)
+#include "snow_look.h"       // its look; the Debug look file is gated internally
 #include "grass_presses.h"   // what bends them, over time
 #include "grass_press_overlay.h" // HB-0884: the Debug press map overlay; gated internally
 #include "grass_tiles.h"     // which tiles grow grass, for them
@@ -2658,6 +2660,31 @@ namespace hb::client
 		grass_press_overlay m_press_overlay; // HB-0884: Settings > Debug's press map overlay
 #endif
 		item_hitmask m_ground_item_masks; // the ground icons' solid pixels, read on the first frame that presses
+
+		// HB-0905: the ground snow, baked per chunk from the grass table, drawn straight after the ground (and the grass
+		// ground tint) so the light layer lights it; it also buries and frosts the blades
+		snow_field m_snow;
+		// the map's snow depth, 0..1: the one source the snow reads. The server's map weather will feed it; until then it
+		// is 0 (no snow), or Settings > Debug's override in the Debug build
+		[[nodiscard]] double snow_depth() const;
+		// the snow under the view, and the blades' burial and frost; after prepare_grass, before the ground-layer objects
+		void draw_snow(renderer& target);
+		// the light direction the snow shades against (snow_layer.js theta, degrees toward the light) and whether it is
+		// the sun (false: the moon); held from the last frame the sky gave one
+		void snow_light(double& theta, bool& sun);
+		double m_snow_theta = snow_default_theta;
+		static constexpr double snow_default_theta = 225.0; // the painter's default: light from the upper left
+		// the snow painter's peak hold level (server peak_depth): the thin blanket reaches its full depth there. A server
+		// value: it comes with the depth once the server sends one
+		static constexpr double snow_peak_depth = 0.65;
+		static constexpr double snow_depth_epsilon = 1e-4; // snow_layer.js SNOW_EPSILON
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0905: the snow painter's look file (dev/snow_look.local.json), read only, checked once a second
+		void snow_look_watch(double step_seconds);
+		snow_look_file m_snow_look;
+		double m_snow_look_poll_seconds = 0.0;
+		static constexpr double snow_look_poll_interval_seconds = 1.0;
+#endif
 		// the ground icons as silhouettes for the depth stamp, read on the first frame that stamps one
 		shadow_caster m_ground_item_silhouettes{shadow_anchor::foot_center};
 		bool m_ground_item_silhouettes_tried = false;

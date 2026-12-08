@@ -87,6 +87,13 @@ namespace hb::client
 	constexpr float default_grass_density = 1.0f; // the authored look
 	constexpr float default_grass_height = 1.0f;
 
+	// The Snow intensity slider (HB-0905): cost only, never where snow lies; 0 is one cheap flat pass, never off (snow.md
+	// sect. 6: "Maximum would be what we default to").
+	constexpr float min_snow_intensity = 0.0f;
+	constexpr float max_snow_intensity = 1.0f;
+	constexpr float snow_intensity_step = 0.05f;
+	constexpr float default_snow_intensity = 1.0f;
+
 	// Action-bar scale, a sanctioned render-time scale about the bar's bottom-centre. Capped at 150%
 	// (decisions/display-scaling.md); the status icon sheet's bake (status_icon_bar.h) depends on the cap.
 	constexpr float min_action_bar_scale = 0.5f;
@@ -194,6 +201,8 @@ namespace hb::client
 		// the blades' look and cost (HB-0745): Standard at the world's resolution, High at the window's (client.json
 		// "grass_quality")
 		grass_quality grass_quality_choice = grass_quality::standard;
+		// the ground snow's detail and cost, 0..1 (HB-0905; client.json "snow_intensity")
+		float snow_intensity = default_snow_intensity;
 		// user scale of the in-game action bar, applied at render time (the sanctioned draw-scale exception).
 		float action_bar_scale = default_action_bar_scale;
 		// user scale of the in-game dialog windows only, applied at render time

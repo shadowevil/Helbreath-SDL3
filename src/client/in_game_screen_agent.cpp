@@ -931,6 +931,21 @@ namespace hb::client
 			}
 			state["grass"]["fading_count"] = fading_pressers.size();
 			state["grass"]["fading"] = std::move(fading);
+			// HB-0905: the ground snow - the depth asked for, the stepped key its chunks bake to, and the bake queue
+			const snow_field::frame_stats& snow = m_snow.stats();
+			state["snow"] = {{"depth", snow_depth()},
+			                 {"loaded", m_snow.is_loaded()},
+			                 {"level", snow.level},
+			                 {"blanket", snow.blanket},
+			                 {"theta", snow.theta},
+			                 {"sun", snow.sun},
+			                 {"texel", snow.texel},
+			                 {"flat", snow.flat},
+			                 {"chunks", snow.chunks},
+			                 {"cached", snow.cached},
+			                 {"pending", snow.pending},
+			                 {"glints", snow.glints},
+			                 {"bake_ms_last", snow.bake_ms_last}};
 		}
 		nlohmann::json windows = nlohmann::json::array();
 		bool modal_open = false;

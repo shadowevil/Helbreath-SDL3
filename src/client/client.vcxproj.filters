@@ -154,6 +154,9 @@
     <Filter Include="helbreath\world\grass">
       <UniqueIdentifier>{3f6a2c1e-8b4d-5e7f-a091-2c4d6e8f0a13}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\world\snow">
+      <UniqueIdentifier>{8b15ba51-94fb-441a-adc1-5283b47034d3}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\world\atmosphere">
       <UniqueIdentifier>{6beed457-67f4-57b2-9b0a-1e355c8e8f12}</UniqueIdentifier>
     </Filter>
@@ -525,6 +528,15 @@
     </ClCompile>
     <ClCompile Include="in_game_screen_object_editor.cpp">
       <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_snow.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="snow_field.cpp">
+      <Filter>helbreath\world\snow</Filter>
+    </ClCompile>
+    <ClCompile Include="snow_look.cpp">
+      <Filter>helbreath\world\snow</Filter>
     </ClCompile>
     <ClCompile Include="in_game_screen_grass_look.cpp">
       <Filter>helbreath\screens\in_game</Filter>
@@ -1453,6 +1465,15 @@
     </ClInclude>
     <ClInclude Include="sdl_grass.h">
       <Filter>engine\rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="snow_core.h">
+      <Filter>helbreath\world\snow</Filter>
+    </ClInclude>
+    <ClInclude Include="snow_field.h">
+      <Filter>helbreath\world\snow</Filter>
+    </ClInclude>
+    <ClInclude Include="snow_look.h">
+      <Filter>helbreath\world\snow</Filter>
     </ClInclude>
     <ClInclude Include="grass_bake.h">
       <Filter>helbreath\world\grass</Filter>

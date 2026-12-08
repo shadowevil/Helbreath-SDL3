@@ -1,0 +1,25 @@
+{
+  "id": "HB-0908",
+  "summary": "Grass/snow worker bakes may outlive world assets on window close",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    2,
+    4
+  ],
+  "author": "pm",
+  "created": "2026-12-08T20:30:21Z",
+  "updated": "2026-12-08T20:30:21Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/helbreath_game.h"
+    ],
+    "tickets": [
+      "HB-0905"
+    ]
+  },
+  "body": "Found by the HB-0905 review (unverified, pre-existing). In `helbreath_game.h` (around lines 205/210), `m_world_assets` is declared after `m_screen_manager`, so it is destroyed before the screens. The grass and snow worker bakes hold pointers into `world.grass_table`. If the game object is destroyed while the in-game screen is still live (for example, closing the window mid-game skips `exit_screen`), a bake running at that moment could read a freed grass table before the field's worker pool joins.\n\nTo confirm: check that every quit path tears down the in-game screen before `helbreath_game` is destroyed. If one doesn't, reorder the members or clear the screens explicitly in the destructor.\n"
+}

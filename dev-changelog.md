@@ -1,4 +1,17 @@
-## Seasonal snow: design, the snow painter preview and snowflake art
+## Seasonal snow: design, the snow painter preview, snowflake art and client ground snow
+
+### Client
+
+**Added**
+
+- Ground snow (HB-0905): a port of the snow painter's look (`snow_core.h`, `snow_look.*`, `snow_field.*`, `in_game_screen_snow.cpp`), baked per chunk on worker threads from the hold the grass bake writes; `in_game_screen::snow_depth()` is the single plug for the server's depth. Measured Debug `render_snow` p50 ~0.8 ms, p99 ~1.6 ms.
+- Grass under snow: blades are cut to half in light snow and buried in deep snow, and light-snow blades are frosted 25% toward the snow colour.
+- New "Snow intensity" Graphics setting, saved to `client.json` (lang keys `settings.row_snow_intensity`, `settings.hint_snow_intensity`).
+- Debug only (`DEF_CLAUDE_TESTING`): a "Snow depth" slider (default 0) that stands in for the server depth until it is sent, and a look-file parser for painter presets.
+
+**Fixed**
+
+- Snow bake review fixes: the worker pool is created lazily on the first bake, held chunks are dropped with the field, the bake key carries the grass masks, glint art loading cannot throw out of the frame, and glint keys are bounds-checked.
 
 ### Project
 
@@ -15,4 +28,4 @@
 - Snow painter: the game view follows the cap editor's zoom and pan on the focused placement (`CapsEditor.region()`, `followClip()`), clamped between 160x120 and 2048 px, with a remembered "Follow editor" toggle.
 - `src/tools/snowflake_art/`: generates 6 snowflake variants (branched stars and clumps) at 12/6/3/1 px into `build/snowflakes/`, as sprites, an atlas and JSON.
 
-Summary: Snow design spec plus two new PM tools, the snow painter preview with its cap editor and the snowflake art generator; no game code changed yet (2026-12-08)
+Summary: Snow design spec, the snow painter preview with its cap editor, the snowflake art generator, and client ground snow baked per chunk behind a single depth plug (2026-12-08)

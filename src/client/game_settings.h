@@ -85,6 +85,10 @@ namespace hb::client
 	constexpr int default_debug_pathfinder = 0;
 	// noon: what the time-of-day slider shows before the world first mirrors the sky into it
 	constexpr float default_debug_sky_time = 0.5f;
+	// HB-0905: the Debug snow depth slider, the server's depth range in 5% steps
+	constexpr float min_debug_snow_depth = 0.0f;
+	constexpr float max_debug_snow_depth = 1.0f;
+	constexpr float debug_snow_depth_step = 0.05f;
 #endif
 
 	// How the Alt key reveals ground-item name labels (the Settings Game-tab dropdown).
@@ -179,6 +183,8 @@ namespace hb::client
 		bool debug_grass_look = false;
 		// the press map tinted over the world (HB-0884)
 		bool debug_press_overlay = false;
+		// HB-0905: the snow depth the world shows in place of the server's (0 = none), until the server sends one
+		float debug_snow_depth = 0.0f;
 #endif
 	};
 

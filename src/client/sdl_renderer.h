@@ -304,7 +304,6 @@ namespace hb::client
 		static constexpr float grass_tone_range = 2.5f; // grass_compute.hlsl tone_range (keep in step)
 		static constexpr float grass_lit = 1.0f;        // the resolve's light flag: multiply by the light layer
 		static constexpr float grass_unlit = 0.0f;
-		static constexpr float grass_unused_uniform = 0.0f; // the body line's spare lane
 		static constexpr float grass_player_mask_on = 1.0f; // the body line's z: the player mask holds this frame's
 		static constexpr float grass_player_mask_off = 0.0f;
 		// HB-0808: the edge intrusion's line (grass_blades.hlsl edge), from grass_bake's tunables

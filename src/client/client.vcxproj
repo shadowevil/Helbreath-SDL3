@@ -183,6 +183,17 @@
     <ClCompile Include="in_game_screen_dialogs.cpp" />
     <ClCompile Include="in_game_screen_object_editor.cpp" />
     <ClCompile Include="in_game_screen_grass_look.cpp" />
+    <ClCompile Include="in_game_screen_snow.cpp" />
+    <ClCompile Include="snow_look.cpp" />
+    <!-- The snow bake (HB-0905): optimized even in Debug, as grass_bake.cpp below, for the chunk bake on its workers
+         (distance fields and blurs over a 480 px region per chunk). -->
+    <ClCompile Include="snow_field.cpp">
+      <Optimization Condition="'$(Configuration)'=='Debug'">MaxSpeed</Optimization>
+      <InlineFunctionExpansion Condition="'$(Configuration)'=='Debug'">AnySuitable</InlineFunctionExpansion>
+      <BasicRuntimeChecks Condition="'$(Configuration)'=='Debug'">Default</BasicRuntimeChecks>
+      <SupportJustMyCode Condition="'$(Configuration)'=='Debug'">false</SupportJustMyCode>
+      <DebugInformationFormat Condition="'$(Configuration)'=='Debug'">ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
     <ClCompile Include="object_editor_dialog.cpp" />
     <ClCompile Include="grass_look_dialog.cpp" />
     <ClCompile Include="object_footprint_overrides.cpp" />
@@ -525,6 +536,9 @@
     <ClInclude Include="sdl_grass.h" />
     <ClInclude Include="grass_bake.h" />
     <ClInclude Include="grass_field.h" />
+    <ClInclude Include="snow_core.h" />
+    <ClInclude Include="snow_field.h" />
+    <ClInclude Include="snow_look.h" />
     <ClInclude Include="grass_presses.h" />
     <ClInclude Include="grass_press_overlay.h" />
     <ClInclude Include="grass_tiles.h" />

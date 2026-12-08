@@ -110,6 +110,7 @@ namespace hb::client
 				grass_quality_names,
 				graphics.value("grass_quality", client_config::name_of(grass_quality_names, settings.grass_quality_choice)),
 				settings.grass_quality_choice, "grass_quality");
+			settings.snow_intensity = graphics.value("snow_intensity", settings.snow_intensity);
 			// the retired "light_screen_blend" key (spells.md 4.79) is ignored and dropped on the next save
 			settings.action_bar_scale = graphics.value("action_bar_scale", settings.action_bar_scale);
 			settings.ui_scale = graphics.value("ui_scale", settings.ui_scale);
@@ -135,6 +136,7 @@ namespace hb::client
 		settings.cursor_scale = std::clamp(settings.cursor_scale, min_cursor_scale, max_cursor_scale);
 		settings.grass_density = std::clamp(settings.grass_density, min_grass_share, max_grass_share);
 		settings.grass_height = std::clamp(settings.grass_height, min_grass_share, max_grass_share);
+		settings.snow_intensity = std::clamp(settings.snow_intensity, min_snow_intensity, max_snow_intensity);
 		settings.world_antialiasing = snap_aa_strength(settings.world_antialiasing);
 		settings.ui_antialiasing = snap_aa_strength(settings.ui_antialiasing);
 		return settings;
@@ -164,6 +166,7 @@ namespace hb::client
 		graphics["grass_height"] = settings.grass_height;
 		graphics["grass_displacement"] = settings.grass_displacement;
 		graphics["grass_quality"] = client_config::name_of(grass_quality_names, settings.grass_quality_choice);
+		graphics["snow_intensity"] = settings.snow_intensity;
 		graphics["action_bar_scale"] = settings.action_bar_scale;
 		graphics["ui_scale"] = settings.ui_scale;
 		graphics["cursor_scale"] = settings.cursor_scale;

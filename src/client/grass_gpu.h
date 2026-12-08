@@ -156,5 +156,7 @@ namespace hb::client
 		float feet_cover_px = grass_feet_cover_default_px;
 		// HB-0743: the local player's stamp row; revealed grass keeps off its body by the body rules at this row
 		float bubble_row = 0.0f;
+		// HB-0905: the light-snow frost, 0..1: every blade pixel leans this far toward the snow colour (the body line's w)
+		float frost = 0.0f;
 	};
 }
