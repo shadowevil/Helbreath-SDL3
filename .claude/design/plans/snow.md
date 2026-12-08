@@ -277,6 +277,8 @@ view's, not the map's):
     is not a set of separate wobbling paths. Sideways drift is as large as the fall or larger, with no regular
     sine-wave rhythm. Depth layers drift at different apparent speeds (near flakes faster and larger, far ones slow
     and faint). A flake may rise briefly in an updraft, and light flakes tumble.
+  - **Approved** (user, 2026-12-08: "snowfall is approved"). The painter's snowfall (`snowfall.js` as of that day)
+    is the reference the client port must match.
   - Light: lit by the light layer, so flakes glow near lamps and dim at night.
   - Look (user, 2026-12-08: "the flakes to have a shimmer/glassy/reflective see-through kind of look"): flakes are
     see-through ice, not white paper. The art keeps a mostly transparent body with bright edges and facet lines, plus
