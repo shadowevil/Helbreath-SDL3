@@ -124,6 +124,12 @@ edge, and since it's a 3D object we should naturally wrap the snow around the ed
   the object's bottom few pixels with a soft, irregular top edge, so the object reads as standing IN the snow, not
   pasted on top (the same draw-over-the-base trick grass uses, HB-0808). The wrap height scales with depth; at
   the thin blanket it is a dusting at the very base.
+- **Front edges bulge over the object** (user, 2026-12-08, on a screenshot of a building's base sitting flat on the
+  snow: "we should make sure we slightly bulge the front facing edges overlapping the objects so it looks more
+  realistic"). On the camera-facing edges of the base (the lower, front sides on screen) the snow rises in a soft,
+  rounded lip that overlaps the bottom of the art. It has a lit top, a faint shadow line where it meets the wall,
+  and a slightly wavy crest, so the wall disappears into the snow instead of ending in a hard line. Back edges are
+  hidden behind the object and get only the bank. Pillars, posts and arches get their own small bulge at each foot.
 - **Scaled by the map's depth** (no drift on a bare map, the biggest drift at the storm cap), lit and glinting like
   the rest of the ground snow, and covered by the intensity slider (at 0.0 a flat, cheap bank; no wrap texture).
 - Bodies walking into a drift sink deeper and leave a deeper trail there, like any deep snow.
