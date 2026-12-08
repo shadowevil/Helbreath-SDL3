@@ -98,7 +98,12 @@ view's, not the map's):
 
 - Ground snow: one pass after the ground (with the grass ground tint) and before the sprites; white with fine
   noise, shaded from the depth and disturbance gradient against the sun or moon direction (the shadow system's), lit
-  by the light layer so it takes shadows and day/night; a faint sparkle.
+  by the light layer so it takes shadows and day/night.
+  - Shine (user, 2026-12-08: "the snow on the ground should shine when hit by sunrays" "Or moonrays"): fine glints
+    scattered over the snow, each a tiny facet with its own angle, lighting up only where direct sun or moon light
+    lands (not in shadow, not under clouds), brightest inside the weather's sun and moon shafts. Glints twinkle as
+    the camera moves and as the light angle changes, with a soft bloom on the brightest. Moon glints are cooler and
+    dimmer, by the moon's own strength against the sun (as the moon shafts are); lamps may add a faint warm glint.
 - Snow caps: in the object draw, from the cap mask.
 - Snowfall: the weather's rain particles become flakes in the season (`weather.cpp`), as realistic as we can make
   them (user, 2026-12-08: "make the snow fall look as realistic as we can ... snowflake art at least 6 variations
@@ -112,6 +117,10 @@ view's, not the map's):
     as a width squash). The map's wind pushes them all, with gusts shared with the grass wind. Fall speed scales with
     size, density with the precipitation level.
   - Light: lit by the light layer, so flakes glow near lamps and dim at night.
+  - Look (user, 2026-12-08: "the flakes to have a shimmer/glassy/reflective see-through kind of look"): flakes are
+    see-through ice, not white paper. The art keeps a mostly transparent body with bright edges and facet lines, plus
+    a separate highlight layer per flake. As a flake tumbles, its highlight flashes when its facets face the sun, the
+    moon or a lamp, so the fall shimmers; small flakes twinkle as single bright points.
   - Landing: ground flakes fade into the snow instead of splashing; flakes falling over roofs fade at the roof line.
   - Drawn in output pixels (like High grass) so small flakes stay crisp at high resolutions.
 - Graphics setting "Snow intensity", a 0.0 .. 1.0 slider, default 1.0 (user, 2026-12-08: "The client should also be
@@ -122,9 +131,10 @@ view's, not the map's):
   - 1.0: everything in this plan (drift detail, footprints and trails, sinking, soft cap edges, all three flake
     layers at full density).
   - In between: fewer flakes (far layer first), coarser drift and disturbance texels, trails and footprints thinned
-    out, sparkle off below a mid point. Each feature's cut-off is a named threshold, tuned when measured.
+    out, fewer and simpler glints. Each feature's cut-off is a named threshold, tuned when measured.
   - 0.0: one cheap pass: flat lit snow over the same coverage with the light fade at the grass edge, caps as a hard
-    mask, a sparse single layer of small flakes; no disturbance field, no trails, no sinking.
+    mask, a sparse single layer of small flakes, and a sparse cheap glint in direct sun or moon light; no
+    disturbance field, no trails, no sinking.
   - Like grass, a change never rebakes: the drawn values ease to the new setting.
 - Vulkan GPU path like grass; measured Debug and Release (`performance_measurement.md`).
 
