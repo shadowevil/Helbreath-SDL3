@@ -28,9 +28,12 @@ No ground painting. The grass table (`data/grass_tiles.json`, per-pixel masks pe
   the grass patchiness), so a field shows drifts and thinner patches. Painted Dense grass may hold deeper drifts.
 - **Non-grass near grass:** the snow steps down from the thick snow on the grass in a few distinct levels, not one
   smooth fade (user, 2026-12-08: "the non-grass tiles should have a few steps down from the thick snow on the
-  grass"): proposal 3 steps over about 2 tiles (thick edge -> medium -> thin dusting -> bare), each step's edge
-  broken by noise so it never reads as a tile line. Baked per chunk as a distance field, next to the grass bake.
-- **Everything else:** none. Maps without grass (dungeons, interiors) never get ground snow.
+  grass"): proposal 3 steps over about 2 tiles (thick edge -> medium -> thin blanket), each step's edge broken by
+  noise so it never reads as a tile line. Baked per chunk as a distance field, next to the grass bake.
+- **Every other ground tile:** a thin blanket of snow (user, 2026-12-08: "And every tile that is not grass should have a
+  thin blanket of snow"), the floor the step-down lands on. Roads, dirt and stone read as evenly dusted, their art
+  faintly showing through. PM assumption until the user says otherwise: water stays open, and indoor and dungeon maps
+  (no sky) get no snow; outdoor maps without grass still get the thin blanket.
 - **Grass under snow** (user, 2026-12-08: "The grass should be reduced by half or to none while the snow is visible -
   and the clumps should behave naturally"): while snow lies, the blades are cut to half (height and count) in light
   snow and to none in deep snow, scaling with the local depth. With fewer blades, footprints read in light snow.
@@ -66,7 +69,8 @@ runs 0 (bare) .. 1 (the deepest drift the look allows); the PM's picks, to be tu
 | build-up | heavy snowfall fills the cap in 2 h; the rate scales with the precipitation level |
 | settle-back | from the cap to the base in 4 h after snowfall stops, eased |
 | footprint / trail refill | 5 s (user rule; adjustable, but 5 s is the decision) |
-| step-down past grass | 3 steps over about 2 tiles |
+| step-down past grass | 3 steps over about 2 tiles, ending on the thin blanket |
+| thin blanket on every other ground tile | depth 0.12 at the month's peak, scaled by the season |
 | grass under snow | half the blades (height and count) in light snow, none in deep snow |
 | light vs deep threshold (footprints vs trails) | depth 0.35 |
 
