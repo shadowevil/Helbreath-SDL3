@@ -1,0 +1,109 @@
+# snow (HB-0905)
+
+PLAN, no code written (2026-12-08, branch `dev-61-snow`). Seasonal snow that follows the grass, with snow caps
+painted on fixtures and buildings, footprints and trails, and snowfall in place of rain.
+
+Contents: 1 decisions - 2 where snow lies - 3 how much snow - 4 snow caps - 5 interaction - 6 drawing - 7 the
+painter preview - 8 phases and owners - 9 open questions.
+
+## 1. decisions (user, 2026-12-08)
+
+- "This shader would only be active during set months ... all of November to February. November and February being
+  lighter snow months. December and January being the heavier snow months."
+- Clock: the server's real date, sent to every client (multiple choice: "Server's real date").
+- "Honestly, the snow shader can follow the grass shader. Whever there is grass, we want 'variable depth snow'.
+  Wherever there is not grass, we want transitions into light snow if transitioning near grass."
+- "During those months, any rain would transform into snow fall. The snow then would accumulate over time during
+  snow falls."
+- "The only real painting I would need is the object painting so I can paint snow on fixtures" "And buildings".
+- Footprints in light snow; snow "semi-permanently parted when walking through deeper snow, filling back in within
+  5s"; footprints on the same 5 s clock (multiple choice: "Same 5 s").
+- Bodies sink by depth: snow draws over the feet and lower legs, more in deeper snow (multiple choice).
+
+## 2. where snow lies
+
+No ground painting. The grass table (`data/grass_tiles.json`, per-pixel masks per tile art) decides it:
+
+- **Grass pixels:** variable-depth snow. Depth = the snow level x a smooth world-space drift noise (seeded per map like
+  the grass patchiness), so a field shows drifts and thinner patches. Painted Dense grass may hold deeper drifts.
+- **Non-grass near grass:** light snow, fading with the distance to the nearest grass pixel to nothing over a reach
+  (proposal: about 1 tile, tuned in the painter). Baked per chunk as a distance field, next to the grass bake.
+- **Everything else:** none. Maps without grass (dungeons, interiors) never get ground snow.
+- Snow buries grass: blade height scales down with depth; under deep snow the blades are hidden.
+
+## 3. how much snow
+
+Two server-owned values, sent with the map weather (`map_weather`, `0x00D1`, `src/shared/net/protocol.h`) on entry,
+warp and change:
+
+- **Season level** from the server's real date, blended by day so it never jumps on the 1st: rises through November
+  (light), heavy through December and January, falls through February (light), 0 from March to October. 0 = off: no
+  snow system runs and it costs nothing.
+- **Accumulation:** in the season, the existing rain becomes snowfall. While snow falls, accumulation rises at a rate
+  set by the precipitation level; when it stops it settles back toward the season's base over a few hours. It is
+  capped by a per-month maximum so a long storm cannot bury the map (cap and rates: assumption, user to confirm).
+- Drawn depth = f(season, accumulation). Both are per map and kept across restarts only if cheap (open question).
+
+## 4. snow caps (the only painting)
+
+- Painted per object ART (display id), like footprints (`footprint-is-display-id`), on fixtures and buildings:
+  roof ridges, ledges, lamp tops, fences.
+- The mask is a value per art pixel, not a yes/no: the value is how early that pixel gathers snow, so caps grow
+  gradually as the depth rises (a dusting on the ridges first, then the whole roof).
+- Shipped as baked mask sheets beside the art, frame for frame, like the rock tint masks (HB-0722,
+  `dynamic_objects/rocks/<name>_mask`): baked, never sliced client-side.
+- The client blends snow into the object's pixels where mask value <= current depth, lit by the light layer, with a
+  soft edge.
+
+## 5. interaction
+
+A disturbance field (world space, about 2 world px per texel, a ring texture following the camera so its size is the
+view's, not the map's):
+
+- Every frame it refills toward smooth so a mark is gone 5 s after it was made (eased), then every body presses in:
+  players, NPCs and creatures, the same set grass presses take (`grass_presses`).
+- **Light snow:** a footprint stamp per footstep, placed on the animation's footfalls, facing the body's direction.
+- **Deep snow:** a body carves a trail along its path, with a small raised ridge either side.
+- **Sinking:** snow draws over the bottom of each body by the local depth, the way grass covers feet
+  (`feet_cover`, HB-0827), using the depth stamp.
+- Client-only and cosmetic: no wire change; every client sees others' marks because it sees them move. Marks off
+  screen are forgotten (they would refill in 5 s anyway).
+
+## 6. drawing
+
+- Ground snow: one pass after the ground (with the grass ground tint) and before the sprites; white with fine
+  noise, shaded from the depth and disturbance gradient against the sun or moon direction (the shadow system's), lit
+  by the light layer so it takes shadows and day/night; a faint sparkle.
+- Snow caps: in the object draw, from the cap mask.
+- Snowfall: the weather's rain particles become flakes in the season (`weather.cpp`); slower, drifting, no splashes.
+- Graphics setting "Snow": Off / Standard / High, like grass. Off draws no snow at all.
+- Vulkan GPU path like grass; measured Debug and Release (`performance_measurement.md`).
+
+## 7. the painter preview (first step)
+
+A browser tool, `src/tools/snow_painter/`, built like the grass painter and reusing its data layers and grass
+simulation, so the snow sits on the real grass and real maps:
+
+- Ground: snow depth over the grass masks, the light fade near grass, the drift noise, a month slider and an
+  accumulation slider; grass shortening under the snow.
+- Interaction: a steerable body (keys or click-to-walk) leaving footprints in light snow and trails in deep snow,
+  refilling in 5 s; bodies sinking by depth.
+- Object caps: pick an object art, paint its cap mask (value brush: "early" to "late"), preview it at any depth,
+  save per display id.
+- The user approves the look here before the client port, as with grass (HB-0816 flow).
+
+## 8. phases and owners
+
+1. Plan + painter preview (PM tooling). User approves the look.
+2. Server: season level + accumulation + rain-to-snow, on `map_weather` (server; client <-> server contract first).
+3. Client: ground snow from the grass table, buried grass, the Snow setting (client).
+4. Client: disturbance field, footprints, trails, sinking (client).
+5. Snow caps: export from the painter to baked mask sheets in the archive, client draw (client-assets + client).
+6. Snowfall particles; measure Debug and Release; settle the setting tiers.
+
+## 9. open questions
+
+- Accumulation rates, the per-month cap, and the settle-back time (section 3 assumption).
+- Server time zone for the month boundary (default: the server's local time).
+- Whether accumulation survives a server restart.
+- The light-snow fade reach near grass (painter).

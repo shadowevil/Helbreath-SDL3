@@ -37,6 +37,7 @@ Index created 2026-10-29 (HB-0773). The decisions ledger is `.claude/design/deci
 
 - `plans/combat_stats.md`, `plans/combat_stats_contract.md` - hit ratio, dodge, armour, critical damage, HB-0770: BUILT 2026-10-28, ticket in review. Both move to `completed/` when HB-0770 closes.
 - `plans/grass_look_menu.md` - the Debug grass look menu and its shared presets file `dev/grass_look.local.json`, HB-0823: client built 2026-11-01, in review; the painter side and the PM merge script are open. Read before the painter reads or writes that file.
+- `plans/snow.md` - seasonal snow following the grass, footprints, trails and painted snow caps, HB-0905: designed 2026-12-08, painter preview first. Read before any snow work.
 - `plans/chat_lock.md` - the chat-log padlock; designed 2026-09-05, nothing built. Read before touching the chat overlay's input handling.
 - `plans/network-dual-connection.md` - world traffic on two connections; QUEUED, no code. Read before changing how server and client exchange messages.
 - `plans/shapes_and_icons.md` - Material icon / shape plan; designed 2026-09-04, not built (kit pieces landed: `decisions/ui-palette.md`). Evidence: `plans/icon_audit.md` (a review, not a plan).
