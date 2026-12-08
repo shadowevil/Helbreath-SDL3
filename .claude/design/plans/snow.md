@@ -22,6 +22,8 @@ painter preview - 8 phases and owners - 9 open questions.
 - Snow dims with the weather like the rest of the world (multiple choice: "Dim with weather", 2026-12-08): ground snow
   and caps take the client's cloud and gloom light, so the client reads a few percent darker than the painter, which has
   no weather.
+- No lightning while it snows (user, 2026-12-08: "No lightning when snowing, thunder is fine but no lightning"); the
+  rain sound bed is muted while snow falls, and snowfall drifts with the world's one wind, the way rain blows.
 
 ## 2. where snow lies
 
