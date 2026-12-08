@@ -10,6 +10,9 @@ Bound to 127.0.0.1 only, Host-checked. Writes (POST routes, which need the X-Sno
 beside this script, the snow look presets file bin/client/dev/snow_look.local.json, and captures as
 build/screenshots/snow_painter_<name>.png. Nothing here writes a .hba, the client or any other tool's files.
 
+Suggest and Roof pick (GET /api/caps/suggest, /api/caps/pick) compute a mask from the art with cap_suggest.py and only
+return it; the page applies it as an undoable change and saves through /api/caps/save as usual.
+
 The grass blade simulation is the grass painter's own code, served read only from src/tools/grass_painter
 (grass_core.js, sim.js, its sim_worker.js as /grass_sim_worker.js). /sim_worker.js is this tool's snow_worker.js, which
 loads the grass worker and buries blades under the snow at bake time.
@@ -17,14 +20,21 @@ loads the grass worker and buries blades under the snow at bake time.
 
 import argparse
 import base64
+import hashlib
 import http.server
+import io
 import json
 import os
 import re
 import signal
 import sys
+import threading
+import time
 import urllib.parse
 import urllib.request
+
+# numpy, Pillow and cap_suggest (scipy) load on the first Suggest or Roof pick (suggest_modules), not here. The painter
+# still needs all three to start: snow_data reads maps through the grass painter's grass_data, which imports them
 
 try:
 	sys.stdout.reconfigure(encoding="ascii", errors="replace")
@@ -77,8 +87,79 @@ FLAKE_ROUTES = {
 CONTENT_SECURITY_POLICY = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
 	"connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
 
+FEATURE_CACHE_SIZE = 4                 # art feature sets kept at most ...
+FEATURE_CACHE_MAX_PX = 3_000_000       # ... and art px in all (1028: 1.26 M px, about 60 MB of features); the newest always stays
+MAX_PICK_POINTS = 12                   # distinct clicks one pick is recomputed over
+PICK_POINT = re.compile(r"^(\d{1,5}),(\d{1,5})$")
+
 model = None
 looks = None
+features = {}                          # display id -> (art digest, cap_suggest.art_features, px), most recent last
+features_lock = threading.Lock()
+building = {}                          # (display id, art digest) -> the lock its one feature build holds
+suggest_mods = None                    # (numpy, PIL.Image, cap_suggest) once loaded
+
+
+def suggest_modules():
+	"""numpy, PIL.Image and cap_suggest (which needs scipy), imported on first use; raises ImportError without them."""
+	global suggest_mods
+	if suggest_mods is None:
+		import numpy
+		from PIL import Image
+		import cap_suggest
+		suggest_mods = (numpy, Image, cap_suggest)
+	return suggest_mods
+
+
+def cached_features(display_id, digest):
+	"""The cached features of this art version, moved to most recent; None on a miss. Call holding features_lock."""
+	hit = features.get(display_id)
+	if hit is None or hit[0] != digest:
+		return None
+	features[display_id] = features.pop(display_id)
+	return hit[1]
+
+
+def art_features(display_id):
+	"""The art's suggestion features, cached per art version (its PNG's digest, so a re-export rebuilds them) for the last
+	few display ids within FEATURE_CACHE_MAX_PX (a pick after a Suggest reuses them). Concurrent requests for one
+	uncached art build it once."""
+	png = model.frame_png(display_id)
+	if png is None:
+		return None
+	digest = hashlib.sha1(png).hexdigest()
+	with features_lock:
+		feat = cached_features(display_id, digest)
+		if feat is not None:
+			return feat
+		gate = building.setdefault((display_id, digest), threading.Lock())
+	with gate:
+		with features_lock:
+			feat = cached_features(display_id, digest)
+		if feat is not None:
+			return feat
+		try:
+			numpy, image_mod, cs = suggest_modules()
+			with image_mod.open(io.BytesIO(png)) as image:
+				feat = cs.art_features(numpy.asarray(image.convert("RGBA")))
+			with features_lock:
+				features.pop(display_id, None)
+				features[display_id] = (digest, feat, feat.w * feat.h)
+				while len(features) > 1 and (len(features) > FEATURE_CACHE_SIZE or sum(e[2] for e in features.values()) > FEATURE_CACHE_MAX_PX):
+					features.pop(next(iter(features)))
+		finally:
+			with features_lock:
+				building.pop((display_id, digest), None)
+	return feat
+
+
+def kind_of(display_id, cs):
+	"""building / tree / prop from the world catalog's category (a decal or an unknown id counts as a prop)."""
+	for row in model.grass.world.catalog.values():
+		if row["display_id"] == display_id:
+			name = sd.fd.CATEGORY_NAMES.get(row["category"], "")
+			return name if name in cs.KINDS else "prop"
+	return "prop"
 
 
 def stamp_of(files):
@@ -177,6 +258,9 @@ class painter_handler(http.server.BaseHTTPRequestHandler):
 		if path == "/api/caps":
 			self.send_json(model.caps_view())
 			return
+		if path in ("/api/caps/suggest", "/api/caps/pick"):
+			self.suggestion(path, params)
+			return
 		if path in ("/api/map", "/api/atlas"):
 			name = params.get("map", [""])[0]
 			if name not in model.grass.maps:
@@ -214,6 +298,56 @@ class painter_handler(http.server.BaseHTTPRequestHandler):
 			self.send_body(200, png, "image/png")
 			return
 		self.send_json({"error": "not found"}, 404)
+
+	def suggestion(self, path, params):
+		"""A suggested mask (cap_suggest), read only: the page applies it as one undoable change and saves as usual.
+		/api/caps/suggest?display_id=N[&kind=building|tree|prop]; /api/caps/pick?display_id=N&points=x,y;x,y[&tolerance=T]"""
+		try:
+			did = int(params.get("display_id", ["0"])[0])
+		except ValueError:
+			did = 0
+		if not 0 < did <= sd.MAX_DISPLAY_ID:
+			self.send_json({"error": "a display id is required"}, 400)
+			return
+		try:
+			cs = suggest_modules()[2]
+		except ImportError as error:
+			self.send_json({"error": "Suggest and Roof pick need numpy, Pillow and scipy ({})".format(error)}, 503)
+			return
+		points = []
+		kind = "pick"
+		if path == "/api/caps/suggest":
+			kind = params.get("kind", [""])[0] or kind_of(did, cs)
+			if kind not in cs.KINDS:
+				self.send_json({"error": "kind is building, tree or prop"}, 400)
+				return
+		else:
+			# distinct clicks only, at most MAX_PICK_POINTS: each one is a region grown over the whole art
+			for text in params.get("points", [""])[0].split(";"):
+				match = PICK_POINT.match(text)
+				point = (int(match.group(1)), int(match.group(2))) if match else None
+				if point and point not in points:
+					points.append(point)
+					if len(points) >= MAX_PICK_POINTS:
+						break
+			if not points:
+				self.send_json({"error": "points=x,y;x,y is required"}, 400)
+				return
+		started = time.perf_counter()
+		feat = art_features(did)
+		if feat is None:
+			self.send_json({"error": "no art for that display id"}, 404)
+			return
+		if path == "/api/caps/suggest":
+			values = cs.suggest(feat, kind, did)
+		else:
+			try:
+				tolerance = float(params.get("tolerance", [str(cs.PICK_DEFAULT_TOLERANCE)])[0])
+			except ValueError:
+				tolerance = cs.PICK_DEFAULT_TOLERANCE
+			values = cs.pick(feat, points, max(1.0, min(200.0, tolerance)), did)
+		self.send_json({"display_id": did, "w": feat.w, "h": feat.h, "kind": kind, "rle": cs.rle(values),
+			"capped": int((values > 0).sum()), "ms": round((time.perf_counter() - started) * 1000)})
 
 	def do_POST(self):
 		try:

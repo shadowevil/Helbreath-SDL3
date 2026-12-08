@@ -66,11 +66,28 @@ placed instance and outlines it (prev / next walk the instances, "k of N"; it sa
   (outer ring); **Strength** is how far one stroke moves a pixel toward the brush value, so repeated strokes build
   up. The soft rim gathers snow later, so a soft edge shows as the cap growing outward with depth. Wand and Snap
   pick by colour. The brush settings are remembered.
-- **Suggest**: fills in tops and ledges first. Undo / redo, Revert, and a saved / unsaved badge.
+- **Suggest**: asks the server (`/api/caps/suggest`, `cap_suggest.py`) for a whole cap in one undoable step. It tells
+  roof from wall per art (seed bands under the silhouette top and above its foot, scored on blurred colour, texture
+  and long vertical lines), drops windows and doors by shape, smooths the edge with disk shapes, and fills values
+  per roof run: early at the ridge, later toward the eave, with broad noise. Narrow spires get a late dusting; trees
+  get early canopy tops. **Suggest (simple)** is the old local fill (tops and ledges first).
+- **Roof pick** (R): click a roof plane to fill it with run-based values (`/api/caps/pick`); Shift+click adds planes
+  to the same pick; with Erase on it clears them. The region grows on blurred colour and texture and stops at plane
+  edges; the Wand slider widens or narrows it. One pick holds up to 12 distinct clicks. An edit made after a pick
+  (a stroke, Suggest, Undo, Revert, Wand) ends it, so the next Shift+click starts a new pick and the edit stays.
+- Suggest and Roof pick need **numpy, Pillow and scipy** (`pip install numpy pillow scipy`). serve.py loads
+  `cap_suggest.py` on the first request (a missing module answers 503: Roof pick reports it, Suggest falls back to
+  Suggest (simple)), but the painter needs all three to start anyway: it reads maps through the grass painter's
+  `grass_data.py`, which imports numpy, Pillow and (via `grass_classify.py`) scipy. The server caches each art's features per art version (re-exported art is rebuilt) for the last
+  4 display ids and about 3 M art px in all.
+- Undo / redo, Revert, and a saved / unsaved badge.
 - **Depth**: a scrubber with 0.30 / 0.65 / 1.00 buttons, or follow the scene.
 - **Bank shade**: how dark this object's drift bank shades (0.20 when unset), stored in its cap entry.
-- **Shading**: the capped pixels split into a lit plane and a soft blue-grey shadow plane from the art's wide
-  light; stains and chimney shadows smaller than 6 % of the cap join the plane round them.
+- **Shading**: every roof face keeps its brightness relative to its neighbours (a pyramid shows its lit face, its
+  shaded face and the hip between them). The capped pixels' light, read as a ratio, goes through a median and an
+  edge-preserving bilateral smooth (tile texture and weathering go, face edges stay as soft creases), then the cap's
+  own range maps into the snow's: the main lit face near white, darker faces down to a soft blue-grey. A low height
+  field adds the snow's own volume.
 - **Save** writes `painted_snow_caps.json`. The caps also draw on every placed object of that display id.
 
 **Shine.** Glints are facets on a jittered grid. One lights only when the sun or moon reaches it directly: it
@@ -201,7 +218,8 @@ about 12 ms of that. It is not a client figure and was not measured in a visible
 - Glint shadow is a 6-step march heuristic, not the client's light map.
 - Bare holes inside the grass mask give soft shaded patches; the share blur softens but keeps them.
 - Water beside grass gets the light fade like any other ground.
-- At high Suggest values the sample building cap also covers walls; real caps would be painted by hand.
+- Suggest misses some steep or small roof faces (the 1028 tower pyramid's lit face, a front spire) and can take
+  trim or a platform strip as roof; check and touch up by hand or with Roof pick.
 
 ## 7. open questions (for the user)
 

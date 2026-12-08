@@ -1,7 +1,7 @@
 "use strict";
 // The snow cap editor (HB-0905), built on the grass painter's paint workspace (src/tools/grass_painter/app.js): the art fills
-// a zoomable, pannable view (wheel zoom at the cursor, Fit, 1:1, middle / right / Space drag to pan), with Brush, Wand and
-// Snap tools, a brush ring at the current zoom and undo / redo. The default view is the object RENDERED with its snow at the
+// a zoomable, pannable view (wheel zoom at the cursor, Fit, 1:1, middle / right / Space drag to pan), with Brush, Wand,
+// Snap and Roof pick tools, Suggest (the server's cap_suggest.py) and Suggest (simple), a brush ring at the current zoom and undo / redo. The default view is the object RENDERED with its snow at the
 // preview depth, by the scene's own cap code (SnowLayer.capRender, the base mound from SnowLayer.lipFor); a stroke repaints
 // only the rectangle it touched, so the preview follows the brush, and the game view takes the unsaved mask live.
 // A mask value is how early a px gathers snow: 1 (the lightest snow) .. 255 (only at depth 1.0); 0 = never. Saved per display
@@ -23,13 +23,14 @@ const CapsEditor = (() => {
 	const SUGGEST_REACH = 0.35;            // Suggest: a column's cap reaches this share of the art's height below its top surface
 	const SUGGEST_EARLY = 0.12, SUGGEST_LATE = 0.95;
 	const LEDGE_MIN_RUN = 3;               // Suggest: an upward-facing ledge needs this many transparent px above it
+	const MAX_PICK_POINTS = 12;            // Roof pick: distinct clicks one pick holds (serve.py's MAX_PICK_POINTS)
 	const DEFAULT_BANK_SHADE = 0.2;        // the drift bank's shade on an object without its own value (lighter than round 3's 0.35)
 	const VIEWS = ["rendered", "values", "art"];
 	const $ = (id) => document.getElementById(id);
 	const canvas = $("cap-canvas"), ctx = canvas.getContext("2d");
 	const E = { did: 0, art: null, img: null, values: null, saved: null, bank: DEFAULT_BANK_SHADE, savedBank: DEFAULT_BANK_SHADE, dirty: false,
 		undo: [], redo: [], stroke: null, view: { scale: 1, ox: 0, oy: 0 }, tool: "brush", shape: "circle", size: 8, tolerance: 18, soft: 0, strength: 1, mode: "rendered",
-		cursor: null, pan: null, spaceDown: false, hot: false, lastPaint: null, last: null, snapRef: null, opts: null, drawQueued: false,
+		busy: false, pick: null, cursor: null, pan: null, spaceDown: false, hot: false, lastPaint: null, last: null, snapRef: null, opts: null, drawQueued: false,
 		capImg: null, capCvs: null, capKey: "", range: null, heatImg: null, heatCvs: null, liveTimer: 0, lastKey: "", list: [], filter: "" };
 
 	// ---- the RLE (README sect. 3) ----
@@ -113,7 +114,7 @@ const CapsEditor = (() => {
 	// ---- the layers: the rendered cap (padded ImageData + canvas), the values heat map, both art-sized ----
 	function buildLayers() {
 		const A = E.art, P = SnowLayer.CAP_PAD;
-		E.range = null;   // a new art: its planes are measured afresh
+		E.range = null;   // a new art: its face map is measured afresh
 		E.capCvs = document.createElement("canvas"); E.capCvs.width = A.w + 2 * P; E.capCvs.height = A.h + 2 * P;
 		E.capImg = E.capCvs.getContext("2d").createImageData(E.capCvs.width, E.capCvs.height);
 		E.heatCvs = document.createElement("canvas"); E.heatCvs.width = A.w; E.heatCvs.height = A.h;
@@ -132,7 +133,7 @@ const CapsEditor = (() => {
 	function depth() { return $("cap-follow").checked ? E.opts.level() : Number($("cap-depth").value); }
 	function lookKey() { return [E.opts.capEdge(), E.opts.hard(), JSON.stringify(SnowLayer.capOpts())].join("|"); }
 	// the whole cap again when the depth or the look changed (or force); returns whether it did
-	// range: the planes already measured for the current mask (the stroke end has them), else measured here
+	// range: the face map already measured for the current mask (the stroke end has them), else measured here
 	function renderCap(force, range) {
 		if (!E.art || !SnowLayer.capOpts()) return false;
 		const key = [depth().toFixed(3), lookKey()].join("|");
@@ -226,7 +227,7 @@ const CapsEditor = (() => {
 		const [x, y] = E.cursor, s = E.view.scale, cx = E.view.ox + (x + 0.5) * s, cy = E.view.oy + (y + 0.5) * s;
 		ctx.lineWidth = 1;
 		const colour = erasing() ? "#ff8a8a" : "#ffd36b";
-		if (E.tool === "wand") {
+		if (E.tool === "wand" || E.tool === "pick") {
 			ctx.strokeStyle = colour;
 			ctx.beginPath(); ctx.moveTo(cx - 8, cy); ctx.lineTo(cx + 8, cy); ctx.moveTo(cx, cy - 8); ctx.lineTo(cx, cy + 8); ctx.stroke();
 			return;
@@ -340,7 +341,7 @@ const CapsEditor = (() => {
 		S.rect = null;
 		markDirty();
 		requestDraw();
-		// the game view takes the stroke's pinned planes: measuring them on a big art (1028) costs a few hundred ms
+		// the game view takes the stroke's pinned face map: measuring them on a big art (1028) costs a few hundred ms
 		if (!E.liveTimer) E.liveTimer = setTimeout(() => { E.liveTimer = 0; E.opts.preview(E.did, E.values.slice(), E.range); }, LIVE_SCENE_MS);
 	}
 	function endStroke() {
@@ -352,22 +353,24 @@ const CapsEditor = (() => {
 			const idx = Int32Array.from(S.idx), old = Uint8Array.from(S.old), neu = new Uint8Array(idx.length);
 			for (let k = 0; k < idx.length; k++) neu[k] = E.values[idx[k]];
 			pushUndo({ idx, old, neu });
-			// the planes follow the new mask: a whole repaint only when they moved
+			// the face map follows the new mask: a whole repaint only when it moved
 			const r = SnowLayer.capRange(E.art, E.values.slice());
-			if (!E.range || r.sig !== E.range.sig || r.split !== E.range.split || Math.abs(r.lo - E.range.lo) + Math.abs(r.hi - E.range.hi) > 0.004) renderCap(true, r);
+			if (!E.range || r.sig !== E.range.sig || Math.abs(r.lo - E.range.lo) + Math.abs(r.hi - E.range.hi) > 0.004) renderCap(true, r);
 			else E.range = r;
 			E.opts.preview(E.did, E.values.slice(), r);
 		}
 	}
 	function pushUndo(entry) { E.undo.push(entry); if (E.undo.length > MAX_UNDO) E.undo.shift(); E.redo = []; }
-	// a whole-mask change (Suggest, Revert) as one undo entry
+	// a whole-mask change (Suggest, Revert) as one undo entry; returns the entry, or null when nothing changed
 	function replaceAll(next) {
 		const idx = [], old = [], neu = [];
 		for (let i = 0; i < next.length; i++) if (next[i] !== E.values[i]) { idx.push(i); old.push(E.values[i]); neu.push(next[i]); }
-		if (!idx.length) return;
-		pushUndo({ idx: Int32Array.from(idx), old: Uint8Array.from(old), neu: Uint8Array.from(neu) });
+		if (!idx.length) return null;
+		const entry = { idx: Int32Array.from(idx), old: Uint8Array.from(old), neu: Uint8Array.from(neu) };
+		pushUndo(entry);
 		E.values.set(next);
 		afterBulk();
+		return entry;
 	}
 	function applyHistory(from, to, back) {
 		const e = from.pop();
@@ -391,8 +394,65 @@ const CapsEditor = (() => {
 		note(E.dirty ? "unsaved changes (Ctrl+S saves)" : "saved");
 	}
 	function same(a, b) { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
-	// a starting mask from the art: each column's top surface and every upward-facing ledge gathers snow first, deeper below
-	// the surface later; the user paints over it
+	// Suggest: the server's mask from the art (cap_suggest.py: roofs told from walls per art, canopy tops, prop ledges),
+	// applied as one undo entry; without the route (an older server) the simple suggest below stands in, and says so
+	async function smartSuggest() {
+		if (!E.art || E.busy) return;
+		const did = E.did, n = E.art.w * E.art.h;
+		E.busy = true; note("suggesting from the art...");
+		try {
+			const r = await fetch("/api/caps/suggest?display_id=" + did);
+			const j = await r.json().catch(() => ({}));
+			if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+			if (did !== E.did) return;
+			if (j.w !== E.art.w || j.h !== E.art.h) throw new Error("the suggestion is " + j.w + "x" + j.h);
+			replaceAll(decode(j.rle, n));
+			note("suggested: " + j.kind + ", " + j.capped + " px, " + j.ms + " ms (Ctrl+Z undoes)");
+		} catch (err) {
+			if (did !== E.did) return;
+			replaceAll(suggested());
+			note("smart suggest unavailable (" + err.message + "): used Suggest (simple)");
+		} finally { E.busy = false; }
+	}
+	// Roof pick: a click grows one roof plane on the art's BLURRED colour and texture (server side), so noisy tiles fill
+	// as one plane, and fills it with run-based values (ridge early, eave late). Shift+click adds planes to the same pick:
+	// the pick is recomputed over all its clicks and replaces its own undo entry, applied over the CURRENT mask with only
+	// that entry reversed. A pick whose entry is no longer the newest (a stroke, Suggest, Undo, Revert or Wand since) is
+	// over: the next Shift+click starts a new pick, so those edits survive. Erase on: the planes are cleared
+	const pickLive = (P) => !P.entry || E.undo[E.undo.length - 1] === P.entry;
+	async function roofPick(p, add) {
+		if (!E.art || E.busy || !opaque(p[0], p[1])) return;
+		if (!add || !E.pick || E.pick.did !== E.did || !pickLive(E.pick)) E.pick = { did: E.did, points: [], entry: null };
+		const P = E.pick, did = E.did, n = E.art.w * E.art.h;
+		if (P.points.some(q => q[0] === p[0] && q[1] === p[1])) return;
+		if (P.points.length >= MAX_PICK_POINTS) { note("roof pick: " + MAX_PICK_POINTS + " clicks is the most one pick holds; a plain click starts a new one"); return; }
+		P.points.push([p[0], p[1]]);
+		E.busy = true; note("roof pick: growing the plane...");
+		try {
+			const pts = P.points.map(q => q[0] + "," + q[1]).join(";");
+			const r = await fetch("/api/caps/pick?display_id=" + did + "&tolerance=" + E.tolerance + "&points=" + encodeURIComponent(pts));
+			const j = await r.json().catch(() => ({}));
+			if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+			if (did !== E.did || P !== E.pick) return;
+			// the mask was edited while the pick was computed: its entry is no longer the newest, so nothing is applied
+			if (!pickLive(P)) { E.pick = null; note("roof pick: the mask changed meanwhile; click again"); return; }
+			// a Shift+click replaces the pick's previous entry (still the newest one) instead of stacking on it
+			const vals = decode(j.rle, n);
+			if (P.entry) { E.undo.pop(); for (let k = 0; k < P.entry.idx.length; k++) E.values[P.entry.idx[k]] = P.entry.old[k]; }
+			const next = E.values.slice(), wipe = erasing();
+			for (let i = 0; i < n; i++) if (vals[i]) next[i] = wipe ? 0 : vals[i];
+			P.entry = replaceAll(next);
+			// nothing changed: the pick ends (with no entry of its own it could not tell a later edit), and the reversed
+			// values still need redrawing
+			if (!P.entry) { E.pick = null; afterBulk(); }
+			note("roof pick: " + P.points.length + " plane click(s), " + j.capped + " px, " + j.ms + " ms (Shift+click adds a plane; the Wand slider widens or narrows it)");
+		} catch (err) {
+			P.points.pop();
+			note("roof pick unavailable: " + err.message);
+		} finally { E.busy = false; }
+	}
+	// Suggest (simple), the first suggest: each column's top surface and every upward-facing ledge gathers snow first,
+	// deeper below the surface later
 	function suggested() {
 		const A = E.art, reach = Math.max(3, Math.round(A.h * SUGGEST_REACH)), out = new Uint8Array(A.w * A.h);
 		for (let x = 0; x < A.w; x++) {
@@ -427,6 +487,7 @@ const CapsEditor = (() => {
 		const p = artPx(e);
 		beginStroke();
 		if (E.tool === "wand") { flashKey(e.shiftKey ? "shift" : "lmb"); wand(p[0], p[1], e.shiftKey); endStroke(); return; }
+		if (E.tool === "pick") { E.stroke = null; flashKey(e.shiftKey ? "shift-pick" : "lmb"); roofPick(p, e.shiftKey); return; }
 		flashKey(e.shiftKey && E.lastPaint ? "shift-line" : "lmb");
 		if (e.shiftKey && E.lastPaint) brushLine(E.lastPaint, p); else brush(p[0], p[1]);
 		E.last = p;
@@ -479,6 +540,7 @@ const CapsEditor = (() => {
 		{ ids: ["b", "w", "s"], keys: "B / W / S", label: "Brush / wand / snap brush" }, { ids: ["q", "e"], keys: "Q / E", label: "Square / circle" },
 		{ ids: ["[", "]"], keys: "[ / ]", label: "Brush size" }, { ids: ["x"], keys: "X", label: "Erase on / off" },
 		{ ids: ["shift"], keys: "Shift+wand", label: "Every px of that colour" }, { ids: ["shift-line"], keys: "Shift+click", label: "Line from the last stroke" },
+		{ ids: ["r"], keys: "R", label: "Roof pick: click a roof plane" }, { ids: ["shift-pick"], keys: "Shift+roof pick", label: "Add a plane to the pick" },
 		{ ids: [" ", "mmb"], keys: "Space / mid / right drag", label: "Pan" }, { ids: ["wheel"], keys: "Wheel", label: "Zoom at the cursor" },
 		{ ids: ["f", "1"], keys: "F / 1", label: "Fit / 1:1" }, { ids: ["v"], keys: "V", label: "Rendered / values / art" },
 		{ ids: ["3", "6", "0"], keys: "3 / 6 / 0", label: "Preview depth 0.30 / 0.65 / 1.0" },
@@ -521,7 +583,7 @@ const CapsEditor = (() => {
 		if (k === " ") { e.preventDefault(); E.spaceDown = true; return; }
 		const size = (d) => () => { setSize(E.size + d); remember(); return "Size " + E.size + " px"; };
 		const keys = {
-			b: () => { setTool("brush"); return "Brush"; }, w: () => { setTool("wand"); return "Wand"; }, s: () => { setTool("snap"); return "Snap brush"; },
+			b: () => { setTool("brush"); return "Brush"; }, w: () => { setTool("wand"); return "Wand"; }, s: () => { setTool("snap"); return "Snap brush"; }, r: () => { setTool("pick"); return "Roof pick"; },
 			q: () => { setShape("square"); return "Square"; }, e: () => { setShape("circle"); return "Circle"; },
 			"[": size(-1), "]": size(1), x: () => { $("cap-erase").checked = !$("cap-erase").checked; return $("cap-erase").checked ? "Erase" : "Paint"; },
 			f: () => { fit(); return "Fit"; }, "1": () => { const [cx, cy] = viewCentre(); setView(1, cx, cy); return "1:1"; },
@@ -552,7 +614,7 @@ const CapsEditor = (() => {
 		let s = null;
 		try { s = JSON.parse(localStorage.getItem(BRUSH_KEY) || "null"); } catch (err) { s = null; }
 		if (!s) return;
-		if (["brush", "wand", "snap"].includes(s.tool)) { E.tool = s.tool; pressSeg("cap-tool-seg", s.tool); }
+		if (["brush", "wand", "snap", "pick"].includes(s.tool)) { E.tool = s.tool; pressSeg("cap-tool-seg", s.tool); }
 		if (["square", "circle"].includes(s.shape)) { E.shape = s.shape; pressSeg("cap-shape-seg", s.shape); }
 		if (Number.isFinite(s.size)) setSize(s.size);
 		if (Number.isFinite(s.soft)) setSoft(Math.max(0, Math.min(PERCENT, s.soft)));
@@ -589,7 +651,8 @@ const CapsEditor = (() => {
 			E.bank = Number(e.target.value); syncBank(); markDirty();
 			E.opts.previewBank(E.did, E.bank);
 		});
-		$("btn-cap-suggest").addEventListener("click", () => { if (E.art) replaceAll(suggested()); });
+		$("btn-cap-suggest").addEventListener("click", smartSuggest);
+		$("btn-cap-suggest-simple").addEventListener("click", () => { if (E.art) { replaceAll(suggested()); note("Suggest (simple): tops and ledges"); } });
 		$("btn-cap-undo").addEventListener("click", () => applyHistory(E.undo, E.redo, true));
 		$("btn-cap-redo").addEventListener("click", () => applyHistory(E.redo, E.undo, false));
 		$("btn-cap-revert").addEventListener("click", () => {

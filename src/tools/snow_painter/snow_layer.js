@@ -676,14 +676,12 @@ const SnowLayer = (() => {
 	}
 
 	// ---- caps: the painted mask per display id, drawn over the object at the level ----
-	const CAP_PLANE_MIN = 0.76;            // cap snow on the art's shadow plane reads 76 % bright, a soft blue-grey
+	const CAP_SHADE_TONE = 0.76;           // cap snow on the art's darkest face reads 76 % bright, a soft blue-grey
 	const CAP_REF_PERCENTILE = 0.9, CAP_REF_MIN = 0.08;   // the edge lip's lit reference: the art's 90th luminance percentile
-	// the plane stretch (round 4): over the capped px, the shade's 4th percentile maps to the shadow plane and its median to the
-	// lit plane, eased between; the lit plane (most of a roof) saturates, so weathering in it never shows as grey clouds
-	const CAP_PLANE_LO = 0.04, CAP_PLANE_HI = 0.5, CAP_PLANE_SPAN_MIN = 0.02;
-	// the wide shade: a masked median keeps plane edges and drops tile weathering; larger stains are left to planeMap's islands
+	// the wide shade (the face map's fallback for px painted since it was measured): a masked median keeps face edges and
+	// drops tile weathering
 	const CAP_MEDIAN_RADIUS = 6, CAP_MEDIAN_PASSES = 2, CAP_MEDIAN_BINS = 64;
-	const CAP_SHADE_RADIUS = 3, CAP_SHADE_PASSES = 2;   // then a light blur, so the plane edges are soft
+	const CAP_SHADE_RADIUS = 3, CAP_SHADE_PASSES = 2;   // then a light blur, so the face edges are soft
 	const CAP_VALUE_SMOOTH = 2;            // painted values are averaged over +-2 px, so a brush seam never cuts a straight line at a dusting
 	const CAP_RELIEF_RADIUS = 3, CAP_RELIEF_GAIN = 0.9, CAP_RELIEF_MAX = 0.06;   // tile rows and seams show as +-6 % relief
 	const CAP_SHADE_BLUE = 0.75, CAP_TONE_MAX = 1.04;
@@ -698,6 +696,26 @@ const SnowLayer = (() => {
 	const CAP_DUST_ALPHA = 0.55;           // a fresh dusting's opacity
 	const CAP_THICK_RAMP = 0.4;            // the layer reaches cap_thickness this far past a px's value
 	const CAP_HARD_TAG = "hard";
+	// the cap's own volume (user, 2026-12-08: "add depth to the snow on the roof ... similar to the sloped sections"): a
+	// height field over the capped px, shaded by the ground snow's light and slope rule (shadePx), so fine relief is the
+	// snow's own and never the art's tile rows
+	// the faces carry the form now (faceMap), so the relief stays low and rounds gently: at 6 px over 12 its edge rounding
+	// and column runs showed as dark halos along top edges, pits in inner corners and grey streaks (2026-12-08 review)
+	const CAP_RELIEF_PX = 1.2;             // px of snow relief at full cover, in a face's middle
+	const CAP_ROUND_PX = 24;               // the relief rounds down over this far from the cap's edges (ridge, eave, a wall)
+	const CAP_DOWNSLOPE_LIFT = 0.35;       // a run's lower part (toward the eave) stands up to 35 % thicker than its top
+	const CAP_WAVE_PX = 70, CAP_WAVE_STRETCH = 1.8, CAP_WAVE_AMP = 0.12;   // broad, gentle undulation (wider than tall)
+	const CAP_WAVE_SALT = 917;
+	// the relief darkens a cap by at most 3 % (the ground's floor is SHADE_MIN): two edge slopes meeting in an inner corner
+	// add up, and past this they read as a dark pit (the aisle's stepped top edge)
+	const CAP_RELIEF_SHADE_MIN = 0.97;
+	// the roll over the eave (the lower end of each column run): the snow rounds down toward the overhang, so the eave
+	// keeps the soft shaded band it had at 6 px over 12 px (2026-12-08 review: "the snow edges are great")
+	const CAP_EAVE_ROLL_PX = 6, CAP_EAVE_ROLL_SPAN_PX = 12;
+	const CAP_HEIGHT_SMOOTH = 4, CAP_HEIGHT_PASSES = 2;   // the height field is box-blurred over +-4 px, two passes
+	// the height field is built this far past its window, so the blur never clamps inside it and a stroke's local repaint
+	// matches a whole render
+	const CAP_HEIGHT_MARGIN = CAP_HEIGHT_SMOOTH * CAP_HEIGHT_PASSES;
 	// ---- drifts against objects (snow.md sect. 4) ----
 	const DECAL_CATEGORY = 4;              // flat ground decals stand in nothing
 	const BASE_ALPHA = 128, BASE_ROWS = 3; // an opaque px; the bank seeds from a column's bottom 3 px
@@ -740,7 +758,7 @@ const SnowLayer = (() => {
 	const pinned = new Map();
 	function setCaps(map) { caps = map; pinned.clear(); capsVersion++; M.capCanvases && M.capCanvases.clear(); M.objCanvases && M.objCanvases.clear(); }
 	// one display id's mask replaced live (the editor's unsaved strokes), or removed with null; only its caches drop
-	// range: the editor's planes for this mask (capRange's result), so the scene skips measuring them again
+	// range: the editor's face map for this mask (capRange's result), so the scene skips measuring them again
 	function setCap(d, values, range) {
 		caps = new Map(caps);
 		if (values) caps.set(d, values); else caps.delete(d);
@@ -768,7 +786,7 @@ const SnowLayer = (() => {
 		M.art.set(d, a);
 		return a;
 	}
-	// per art: luminance, its local mean (the relief reference) and per mask the lit-plane reference (cached)
+	// per art: luminance, its local mean (the relief reference), the wide shade and per mask the face map (cached)
 	function artStats(art) {
 		if (art.lum) return art;
 		const n = art.w * art.h, lum = new Float32Array(n), a = art.px;
@@ -776,8 +794,8 @@ const SnowLayer = (() => {
 		art.lum = lum;
 		art.mean = boxBlurWH(lum, art.w, art.h, CAP_RELIEF_RADIUS);
 		// the wide shade (round 4, user: "Remove the cloudy grey blotches"): a masked median of the luminance keeps a roof
-		// plane's edge and drops tile weathering and small dark art (a chimney side) that a plain blur smeared into clouds;
-		// then a light alpha-weighted blur softens the plane edges
+		// face's edge and drops tile weathering and small dark art (a chimney side) that a plain blur smeared into clouds;
+		// then a light alpha-weighted blur softens the face edges
 		const mask = new Uint8Array(n);
 		for (let i = 0; i < n; i++) mask[i] = a[i * 4 + 3] ? 1 : 0;
 		let med = lum;
@@ -791,10 +809,10 @@ const SnowLayer = (() => {
 		art.refs = new WeakMap();
 		return art;
 	}
-	// a median over the opaque px of a (2r+1)^2 window (Huang's sliding histogram, CAP_MEDIAN_BINS levels); transparent px
-	// neither count nor change
-	function maskedMedian(src, mask, w, h, r) {
-		const B = CAP_MEDIAN_BINS, out = new Float32Array(w * h), hist = new Int32Array(B), q = new Uint8Array(w * h);
+	// a median over the masked px (src in 0..1) of a (2r+1)^2 window (Huang's sliding histogram, bins levels, default
+	// CAP_MEDIAN_BINS); unmasked px neither count nor change
+	function maskedMedian(src, mask, w, h, r, bins) {
+		const B = bins || CAP_MEDIAN_BINS, out = new Float32Array(w * h), hist = new Int32Array(B), q = new Uint8Array(w * h);
 		for (let i = 0; i < w * h; i++) q[i] = Math.min(B - 1, Math.max(0, Math.floor(src[i] * B)));
 		const column = (x, y0, y1, d) => { if (x < 0 || x >= w) return 0; let c = 0; for (let y = y0; y <= y1; y++) { const i = y * w + x; if (mask[i]) { hist[q[i]] += d; c += d; } } return c; };
 		for (let y = 0; y < h; y++) {
@@ -814,6 +832,34 @@ const SnowLayer = (() => {
 		}
 		return out;
 	}
+	// an edge-preserving smooth over the masked px (src in 0..1): a separable bilateral, each axis steered by the values it
+	// starts from, iterated `passes` times. Steps larger than about 2 x sigma survive (a face's edge, a hip); smaller
+	// variation (tile shading, weathering) flows together. Unmasked px neither count nor change
+	const BILATERAL_LUT_SIZE = 256, BILATERAL_LUT_SIGMAS = 3;   // weights tabled out to 3 sigma; past it a px does not count
+	function maskedBilateral(src, mask, w, h, r, sigma, passes) {
+		const span = BILATERAL_LUT_SIGMAS * sigma, scale = BILATERAL_LUT_SIZE / span, lut = new Float32Array(BILATERAL_LUT_SIZE);
+		for (let j = 0; j < BILATERAL_LUT_SIZE; j++) { const d = (j + 0.5) / scale; lut[j] = Math.exp(-d * d / (2 * sigma * sigma)); }
+		let cur = Float32Array.from(src), nxt = new Float32Array(w * h);
+		const axis = (horizontal) => {
+			for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+				const i = y * w + x;
+				if (!mask[i]) { nxt[i] = cur[i]; continue; }
+				const g = cur[i], c = horizontal ? x : y, last = horizontal ? w - 1 : h - 1, step = horizontal ? 1 : w;
+				let s = 0, ws = 0;
+				for (let t = Math.max(0, c - r); t <= Math.min(last, c + r); t++) {
+					const j = i + (t - c) * step;
+					if (!mask[j]) continue;
+					const q = Math.floor(Math.abs(cur[j] - g) * scale);
+					if (q >= BILATERAL_LUT_SIZE) continue;
+					s += lut[q] * cur[j]; ws += lut[q];
+				}
+				nxt[i] = s / ws;   // ws > 0: the px itself always counts
+			}
+			const t = cur; cur = nxt; nxt = t;
+		};
+		for (let k = 0; k < passes; k++) { axis(true); axis(false); }
+		return cur;
+	}
 	function boxBlurWH(src, w, h, r) {   // a separable box blur over a w x h grid (edges clamp), returned new
 		const tmp = new Float32Array(w * h), out = new Float32Array(w * h), k = 1 / (2 * r + 1);
 		for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0; for (let d = -r; d <= r; d++) s += src[y * w + Math.max(0, Math.min(w - 1, x + d))]; tmp[y * w + x] = s * k; }
@@ -828,107 +874,121 @@ const SnowLayer = (() => {
 		art.gref = ls.length ? Math.max(CAP_REF_MIN, ls[Math.floor(ls.length * CAP_REF_PERCENTILE)]) : 1;
 		return art.gref;
 	}
-	// the plane stretch over the capped px: { lo, hi } = the shade's CAP_PLANE_LO and CAP_PLANE_HI percentiles (a histogram,
-	// so a 1134 x 1110 mask costs one pass). Cached per values array: callers that mutate a mask pass a fresh copy or opts.range
-	const RANGE_BINS = 256;
+	// the cap's shading over its capped px (cached per values array: callers that mutate a mask pass a fresh copy or
+	// opts.range): { lo, hi (the face map's shade and lit levels, 0 / 1 without one), face, sig, glo, gspan } - see faceMap
 	function capRange(art, values) {
 		artStats(art);
 		let r = art.refs.get(values);
 		if (r !== undefined) return r;
-		const hist = new Int32Array(RANGE_BINS);
 		let n = 0;
-		for (let i = 0; i < values.length; i++) if (values[i] && art.px[i * 4 + 3]) { hist[Math.min(RANGE_BINS - 1, Math.floor(art.shade[i] * RANGE_BINS))]++; n++; }
-		// an empty mask (the first stroke on a new art) takes the whole art's range, so its preview is not a flat grey
-		if (!n) for (let i = 0; i < values.length; i++) if (art.px[i * 4 + 3]) { hist[Math.min(RANGE_BINS - 1, Math.floor(art.shade[i] * RANGE_BINS))]++; n++; }
-		const pct = (p) => { let c = 0; for (let b = 0; b < RANGE_BINS; b++) { c += hist[b]; if (c >= p * n) return (b + 0.5) / RANGE_BINS; } return 1; };
-		r = n ? { lo: pct(CAP_PLANE_LO), hi: Math.max(pct(CAP_PLANE_LO) + CAP_PLANE_SPAN_MIN, pct(CAP_PLANE_HI)) } : { lo: 0, hi: 1 };
-		Object.assign(r, planeMap(art, values, n));
+		for (let i = 0; i < values.length; i++) if (values[i] && art.px[i * 4 + 3]) n++;
+		r = faceMap(art, values, n);
 		art.refs.set(values, r);
 		return r;
 	}
-	// the two planes (round 4, user: "two distinct planes, lit bright and shadow a soft blue-grey, from the art's wide light
-	// only"): the capped px split in two by the shade (Otsu), every island smaller than a share of the cap flips to the plane
-	// round it (a stain, a chimney's shadow), then the split is softened. One plane when the two lie close (a lamp).
-	// { split, plane (Float32 0 shadow .. 1 lit per art px, or null), sig (changes when the map does) }
-	const PLANE_SPLIT_MIN = 0.07;          // the two planes' mean shades must differ this much, else one lit plane
-	const PLANE_ISLAND_SHARE = 0.06, PLANE_ISLAND_MIN_PX = 400;   // islands under 6 % of the cap (and at least 400 px) flip
-	const PLANE_MIN_CAP_PX = 3 * PLANE_ISLAND_MIN_PX;
-	const PLANE_SOFT_RADIUS = 3, PLANE_SOFT_PASSES = 2;           // the split's edge softens over about 12 px
-	const PLANE_RAMP = 0.04;               // a px outside the map (an unsaved stroke) ramps by its shade over +-0.04 of the split
-	function planeMap(art, values, n) {
-		if (n < PLANE_MIN_CAP_PX) return { split: -1, plane: null, sig: 0 };   // a cap this small (a lamp, first strokes) is one lit plane
-		// the light of the capped px only: an uncapped chimney or wall beside the cap never darkens it
-		const cap = new Uint8Array(art.w * art.h);
-		for (let i = 0; i < cap.length; i++) cap[i] = values[i] && art.px[i * 4 + 3] ? 1 : 0;
-		let light = art.lum;
-		for (let k = 0; k < CAP_MEDIAN_PASSES; k++) light = maskedMedian(light, cap, art.w, art.h, CAP_MEDIAN_RADIUS);
-		const hist = new Int32Array(RANGE_BINS);
-		for (let i = 0; i < cap.length; i++) if (cap[i]) hist[Math.min(RANGE_BINS - 1, Math.floor(light[i] * RANGE_BINS))]++;
-		let sum = 0;
-		for (let b = 0; b < RANGE_BINS; b++) sum += b * hist[b];
-		let best = -1, split = 0, w0 = 0, s0 = 0, gap = 0;
-		for (let b = 0; b < RANGE_BINS - 1; b++) {
-			w0 += hist[b]; s0 += b * hist[b];
-			const w1 = n - w0;
-			if (!w0 || !w1) continue;
-			const m0 = s0 / w0, m1 = (sum - s0) / w1, v = w0 * w1 * (m0 - m1) * (m0 - m1);
-			if (v > best) { best = v; split = b; gap = (m1 - m0) / RANGE_BINS; }
+	// the faces (user, 2026-12-08: "The snow still needs to take on the depth which is lost on some area's - we want to
+	// match the relative brightness of the underlying pixels - the snow edges are great though"): every face, hip and ridge
+	// of the roof keeps its brightness against its neighbours, with no fixed number of planes. The capped px's light, read
+	// as a ratio (log) on 2 x 2 cells, goes through a masked median (tile seams, speckle) and an edge-preserving bilateral
+	// (tile shading, weathering), then the cap's own range is remapped into the snow's: its FACE_LO percentile is the full
+	// shade (CAP_SHADE_TONE), its FACE_HI percentile and above full lit, eased between. Only capped px count, so an uncapped
+	// chimney or wall never darkens the cap. face: Float32 0 shade .. 1 lit per art px, -1 where uncapped (or null: one lit
+	// face); sig changes when the map does
+	const FACE_MIN_CAP_PX = 1200;          // a cap this small (a lamp, first strokes) is one lit face
+	const FACE_CELL = 2;                   // the map runs on 2 x 2 px cells: faces span tens of px, and it costs a quarter
+	const FACE_LOG_FLOOR = 0.01;           // light is read as log(lum + 0.01): faces differ by ratio, on a dark roof as on a bright one
+	// the log light is normalized over (and clamped to) these percentiles of the capped cells: a thin dark line the mask
+	// takes in at its rim (an eave, a wall's top) counts no darker than the darkest face, so it never pools into a halo
+	const FACE_RANGE_LO = 0.05, FACE_RANGE_HI = 0.99;
+	const FACE_MEDIAN_RADIUS = 5, FACE_MEDIAN_PASSES = 2, FACE_MEDIAN_BINS = 128;   // cells: about 21 px, twice
+	const FACE_SMOOTH_RADIUS = 8, FACE_SMOOTH_PASSES = 4;   // cells: the bilateral's reach (about 34 px) and iterations
+	const FACE_SIGMA_LOG = 0.15;           // light steps well under ~15 % flow together; a face's step (1028's tower: x1.5 to x3) stays
+	// the smoothed light's percentiles that read full shade and full lit: the main lit face (1028's nave, about the 70th
+	// to 85th) stays near white, and only the faces clearly darker than it go blue-grey
+	const FACE_LO = 0.03, FACE_HI = 0.85;
+	const FACE_SPAN_MIN = 0.02;            // a flat cap (one face) keeps a span, so it reads lit rather than noisy
+	const FACE_SIG_LEVELS = 255, FACE_SIG_SPREAD = 97;
+	const ONE_FACE = { lo: 0, hi: 1, face: null, sig: 0, glo: 0, gspan: 1 };
+	function faceMap(art, values, n) {
+		if (n < FACE_MIN_CAP_PX) return ONE_FACE;
+		const w = art.w, h = art.h, C = FACE_CELL, cw = Math.ceil(w / C), ch = Math.ceil(h / C), cn = cw * ch;
+		const sum = new Float32Array(cn), cnt = new Float32Array(cn), cell = new Uint8Array(cn), G = new Float32Array(cn);
+		for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+			const i = y * w + x;
+			if (!values[i] || !art.px[i * 4 + 3]) continue;
+			const c = Math.floor(y / C) * cw + Math.floor(x / C);
+			sum[c] += art.lum[i]; cnt[c]++;
 		}
-		if (gap < PLANE_SPLIT_MIN) return { split: -1, plane: null, sig: 0 };
-		const t = (split + 1) / RANGE_BINS, w = art.w, h = art.h, N = w * h;
-		const lab = new Int8Array(N).fill(-1);
-		for (let i = 0; i < N; i++) if (cap[i]) lab[i] = light[i] >= t ? 1 : 0;
-		// islands: 4-connected runs of one label; a small one flips
-		const seen = new Uint8Array(N), stack = new Int32Array(N), comp = [];
-		const minPx = Math.max(PLANE_ISLAND_MIN_PX, PLANE_ISLAND_SHARE * n);
-		for (let s = 0; s < N; s++) {
-			if (lab[s] < 0 || seen[s]) continue;
-			const L = lab[s];
-			let top = 0, touches = false;
-			comp.length = 0;
-			stack[top++] = s; seen[s] = 1;
-			const visit = (j) => { if (lab[j] === 1 - L) touches = true; else if (lab[j] === L && !seen[j]) { seen[j] = 1; stack[top++] = j; } };
-			while (top) {
-				const i = stack[--top], x = i % w;
-				comp.push(i);
-				if (x > 0) visit(i - 1);
-				if (x < w - 1) visit(i + 1);
-				if (i >= w) visit(i - w);
-				if (i < N - w) visit(i + w);
+		for (let c = 0; c < cn; c++) if (cnt[c]) { cell[c] = 1; G[c] = Math.log(sum[c] / cnt[c] + FACE_LOG_FLOOR); }
+		const [glo, ghi] = percentilesOf(G, cell, [FACE_RANGE_LO, FACE_RANGE_HI]), gspan = Math.max(FACE_SPAN_MIN, ghi - glo);
+		for (let c = 0; c < cn; c++) if (cell[c]) G[c] = SnowCore.clamp01((G[c] - glo) / gspan);
+		let J = G;
+		for (let k = 0; k < FACE_MEDIAN_PASSES; k++) J = maskedMedian(J, cell, cw, ch, FACE_MEDIAN_RADIUS, FACE_MEDIAN_BINS);
+		J = maskedBilateral(J, cell, cw, ch, FACE_SMOOTH_RADIUS, FACE_SIGMA_LOG / gspan, FACE_SMOOTH_PASSES);
+		const [lo, hiRaw] = percentilesOf(J, cell, [FACE_LO, FACE_HI]), hi = Math.max(lo + FACE_SPAN_MIN, hiRaw);
+		const r = { lo, hi, face: null, sig: n, glo, gspan };
+		const lit = new Float32Array(cn);
+		for (let c = 0; c < cn; c++) if (cell[c]) { lit[c] = faceLit(r, J[c]); r.sig += Math.round(lit[c] * FACE_SIG_LEVELS) * (c % FACE_SIG_SPREAD + 1); }
+		// per art px: bilinear over the capped cells round it, so a face edge is a soft crease and never a cell step
+		const face = new Float32Array(w * h).fill(-1);
+		for (let y = 0; y < h; y++) {
+			const fy = Math.min(ch - 1, Math.max(0, (y + 0.5) / C - 0.5)), y0 = Math.floor(fy), y1 = Math.min(ch - 1, y0 + 1), ty = fy - y0;
+			for (let x = 0; x < w; x++) {
+				const i = y * w + x;
+				if (!values[i] || !art.px[i * 4 + 3]) continue;
+				const fx = Math.min(cw - 1, Math.max(0, (x + 0.5) / C - 0.5)), x0 = Math.floor(fx), x1 = Math.min(cw - 1, x0 + 1), tx = fx - x0;
+				let s = 0, ws = 0;
+				const add = (c, wt) => { if (cell[c] && wt > 0) { s += lit[c] * wt; ws += wt; } };
+				add(y0 * cw + x0, (1 - tx) * (1 - ty)); add(y0 * cw + x1, tx * (1 - ty)); add(y1 * cw + x0, (1 - tx) * ty); add(y1 * cw + x1, tx * ty);
+				face[i] = ws > 0 ? s / ws : lit[Math.floor(y / C) * cw + Math.floor(x / C)];
 			}
-			// only an island inside the other plane flips; a small piece standing alone (a chimney top) keeps its own light
-			if (touches && comp.length < minPx) for (const i of comp) lab[i] = 1 - L;
 		}
-		let lit = 0;
-		const wl = new Float32Array(N), wa = new Float32Array(N);
-		for (let i = 0; i < N; i++) if (lab[i] >= 0) { wl[i] = lab[i]; wa[i] = 1; lit += lab[i]; }
-		let bl = wl, ba = wa;
-		for (let k = 0; k < PLANE_SOFT_PASSES; k++) { bl = boxBlurWH(bl, w, h, PLANE_SOFT_RADIUS); ba = boxBlurWH(ba, w, h, PLANE_SOFT_RADIUS); }
-		const plane = new Float32Array(N);
-		for (let i = 0; i < N; i++) plane[i] = lab[i] < 0 ? -1 : (ba[i] > 0 ? bl[i] / ba[i] : lab[i]);
-		return { split: t, plane, sig: lit * 7 + n };
+		r.face = softenFace(face, w, h);
+		return r;
 	}
-	// snow over an art px, shaded by the art under it (user, 2026-12-08: "it should adopt the shadowing under the object not
-	// just cover it"): the art's light against the lit plane (its baked shadow side) plus its relief against the local mean
-	// Refined (user, 2026-12-08: "the object shouldn't show through the snow unless it's a light coverage - so it should
-	// only show a shadow"): the plane's light comes from the art's luminance blurred wide (art.shade: the shadowed plane,
-	// the shade under ridges and beside chimneys, never a tile row or seam); the art's own relief shows only while the
-	// cover is a dusting (show = 1 .. 0 as the cover thickens)
+	// the face map softened over the capped px (+-FACE_SOFT_RADIUS, twice) inside their bounding box, so a diagonal face
+	// edge reads as a soft crease and never as the cell grid's stair steps
+	const FACE_SOFT_RADIUS = 2, FACE_SOFT_PASSES = 2;
+	function softenFace(face, w, h) {
+		let x0 = w, y0 = h, x1 = -1, y1 = -1;
+		for (let i = 0; i < face.length; i++) if (face[i] >= 0) { const x = i % w, y = (i - x) / w; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+		if (x1 < 0) return face;
+		const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+		let bl = new Float32Array(bw * bh), ba = new Float32Array(bw * bh);
+		for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) { const v = face[(y + y0) * w + x + x0]; if (v >= 0) { bl[y * bw + x] = v; ba[y * bw + x] = 1; } }
+		for (let k = 0; k < FACE_SOFT_PASSES; k++) { bl = boxBlurWH(bl, bw, bh, FACE_SOFT_RADIUS); ba = boxBlurWH(ba, bw, bh, FACE_SOFT_RADIUS); }
+		for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) { const i = (y + y0) * w + x + x0; if (face[i] >= 0) face[i] = bl[y * bw + x] / ba[y * bw + x]; }
+		return face;
+	}
+	// a smoothed, normalized light level (faceMap's J) -> 0 shade .. 1 lit
+	function faceLit(r, v) { return SnowCore.ease((v - r.lo) / (r.hi - r.lo)); }
+	// the ps quantiles of src over its masked entries (sorted), in order
+	function percentilesOf(src, mask, ps) {
+		let n = 0;
+		for (let i = 0; i < src.length; i++) if (mask[i]) n++;
+		if (!n) return ps.map(() => 0);
+		const v = new Float32Array(n);
+		for (let i = 0, k = 0; i < src.length; i++) if (mask[i]) v[k++] = src[i];
+		v.sort();
+		return ps.map(p => v[Math.min(n - 1, Math.floor(p * n))]);
+	}
+	// snow over an art px, shaded by the art under it: its face's relative light (faceMap), the art's own relief only while
+	// the cover is a dusting (show = 1 .. 0 as the cover thickens). A px painted since the map was measured reads the wide
+	// shade (art.shade) through the same normalization
 	function capTone(art, i, range, show) {
 		let lit = 1;
-		if (range.plane) lit = range.plane[i] >= 0 ? range.plane[i] : SnowCore.ease((art.shade[i] - range.split + PLANE_RAMP) / (2 * PLANE_RAMP));
-		else if (range.split === undefined) lit = SnowCore.ease((art.shade[i] - range.lo) / (range.hi - range.lo));
-		const plane = CAP_PLANE_MIN + (1 - CAP_PLANE_MIN) * lit;
+		if (range.face) lit = range.face[i] >= 0 ? range.face[i] : faceLit(range, SnowCore.clamp01((Math.log(art.shade[i] + FACE_LOG_FLOOR) - range.glo) / range.gspan));
+		const tone = CAP_SHADE_TONE + (1 - CAP_SHADE_TONE) * lit;
 		const relief = Math.max(-CAP_RELIEF_MAX, Math.min(CAP_RELIEF_MAX, (art.lum[i] - art.mean[i]) * CAP_RELIEF_GAIN));
-		return plane + relief * (show || 0);
+		return tone + relief * (show || 0);
 	}
 	// cap snow takes CAP_TINT_SHARE of the look's blue tint (round 4 brief: a faint blue, about +6 to +9 B over R on the lit
-	// plane at the default look), so a roof reads white beside the bluer ground
+	// face at the default look), so a roof reads white beside the bluer ground
 	const CAP_TINT_SHARE = 0.45;
 	// tint: the share of the look's tint (1 = the ground's; caps and their overhangs pass CAP_TINT_SHARE, the base mound 1 so it
 	// meets the ground bank without a seam)
 	function putSnow(out, q, k, alpha, tint) {
-		const blue = SnowCore.clamp01((1 - k) / (1 - CAP_PLANE_MIN)) * CAP_SHADE_BLUE, kk = Math.min(CAP_TONE_MAX, k), t = tint === undefined ? 1 : tint;
+		const blue = SnowCore.clamp01((1 - k) / (1 - CAP_SHADE_TONE)) * CAP_SHADE_BLUE, kk = Math.min(CAP_TONE_MAX, k), t = tint === undefined ? 1 : tint;
 		for (let c = 0; c < 3; c++) {
 			const lit = WHITE_RGB[c] + (SNOW_RGB[c] - WHITE_RGB[c]) * t, shade = GREY_RGB[c] + (SHADOW_RGB[c] - GREY_RGB[c]) * t;
 			out[q + c] = (lit + (shade - lit) * blue) * kk;
@@ -950,7 +1010,7 @@ const SnowLayer = (() => {
 	// the cap of art at depth D into img (an ImageData of the padded cap canvas), whole, or only inside region { x0, y0, x1,
 	// y1 } (art px, exclusive end; the painted rectangle): the area that region's snow can reach is cleared and drawn again
 	// from every px whose snow or edge strips land in it, so a stroke repaints in a frame. Returns the padded-canvas rect
-	// that changed. opts.range pins the plane stretch (a stroke keeps the one its mask had when it started).
+	// that changed. opts.range pins the face map (a stroke keeps the one its mask had when it started).
 	function capRender(art, values, D, hard, edge, opts, img, region) {
 		const w = art.w, h = art.h, W = w + 2 * CAP_PAD, out = img.data, a = art.px;
 		artStats(art);
@@ -967,6 +1027,7 @@ const SnowLayer = (() => {
 		const ww = wx1 - wx0, wh = wy1 - wy0, n = ww * wh;
 		const cov = new Float32Array(n), thick = new Float32Array(n), opaque = new Float32Array(n);
 		const t = smoothValues(values, a, w, h, wx0, wy0, ww, wh);
+		const rim = hard ? null : rimCover(values, a, w, h, wx0, wy0, ww, wh);
 		for (let k = 0; k < n; k++) {
 			if (t[k] < 0) continue;
 			cov[k] = hard ? (D >= t[k] ? 1 : 0) : SnowCore.clamp01((D - t[k]) / edge + 0.5);
@@ -975,13 +1036,105 @@ const SnowLayer = (() => {
 			thick[k] = maxThick * SnowCore.ease((D - t[k]) / CAP_THICK_RAMP);   // the painted value plus depth make the layer thick
 		}
 		const at = (x, y) => (x < cx0 || x >= cx1 || y < cy0 || y >= cy1 ? -1 : ((y + CAP_PAD) * W + x + CAP_PAD) * 4);
+		const relief = hard || !P.c ? null : capHeight(values, a, w, h, wx0, wy0, ww, wh);
 		for (let y = Math.max(wy0, cy0); y < Math.min(wy1, cy1); y++) for (let x = Math.max(wx0, cx0); x < Math.min(wx1, cx1); x++) {
 			const k = (y - wy0) * ww + x - wx0, i = y * w + x;
-			if (cov[k] > 0) putSnow(out, at(x, y), capTone(art, i, range, 1 - opaque[k]), cov[k] * (CAP_DUST_ALPHA + (1 - CAP_DUST_ALPHA) * opaque[k]) * a[i * 4 + 3] / 255, CAP_TINT_SHARE);
+			if (!(cov[k] > 0)) continue;
+			// the snow's own volume, grown with the cover past the px's value: its slopes shaded by the ground's light rule
+			let vol = 1;
+			if (relief) {
+				const grow = SnowCore.ease((D - t[k]) / CAP_THICK_RAMP) * opaque[k], R = relief.height, EV = relief.eave;
+				const inX = x > wx0 && x < wx1 - 1, inY = y > wy0 && y < wy1 - 1;
+				const hx = inX ? (R[k + 1] - R[k - 1]) * 0.5 * grow : 0;
+				const hy = inY ? (R[k + ww] - R[k - ww]) * 0.5 * grow : 0;
+				const shadeOf = (lit, floor) => Math.max(floor, Math.min(SHADE_MAX, 1 + P.c.shade * SHADE_GAIN * (lit > 0 ? lit * BRIGHT_SHARE : lit)));
+				// the eave's roll is a vertical slope only, so it shades at the ground's full floor without corner pits
+				const ey = inY ? (EV[k + ww] - EV[k - ww]) * 0.5 * grow : 0;
+				vol = shadeOf(-(clampSlope(hx, SLOPE_MAX) * P.lx + clampSlope(hy, SLOPE_MAX) * P.ly), CAP_RELIEF_SHADE_MIN) * shadeOf(-clampSlope(ey, SLOPE_MAX) * P.ly, SHADE_MIN);
+			}
+			// the rim cover only feathers the drawn alpha; the edge strips still read the plain cover
+			putSnow(out, at(x, y), capTone(art, i, range, 1 - opaque[k]) * vol, cov[k] * (rim ? rim[k] : 1) * (CAP_DUST_ALPHA + (1 - CAP_DUST_ALPHA) * opaque[k]) * a[i * 4 + 3] / 255, CAP_TINT_SHARE);
 		}
 		const amount = hard || !opts ? 0 : opts.overhang * SnowCore.ease((D - OVERHANG_FROM) / OVERHANG_RAMP);
 		if (amount > 0 || maxThick > 0) overhangs(art, { cov, thick, x0: wx0, y0: wy0, w: ww, h: wh }, D, amount, opts.edge, out, at, range);
 		return changed;
+	}
+	// per work px: the cap's snow height (px) at full cover, or 0 where uncapped. Rounds down near the cap's edges (a
+	// chamfer distance over the window plus CAP_ROUND_PX), stands thicker toward the lower end of its column run (the
+	// eave), and undulates broadly. Built over the window plus CAP_HEIGHT_MARGIN (the blur's reach) and cropped to it, so a
+	// stroke repaints locally and matches a whole render
+	function capHeight(values, a, w, h, x0, y0, ww, wh) {
+		const bx0 = Math.max(0, x0 - CAP_HEIGHT_MARGIN), by0 = Math.max(0, y0 - CAP_HEIGHT_MARGIN);
+		const bw = Math.min(w, x0 + ww + CAP_HEIGHT_MARGIN) - bx0, bh = Math.min(h, y0 + wh + CAP_HEIGHT_MARGIN) - by0;
+		const big = capHeightRaw(values, a, w, h, bx0, by0, bw, bh), height = new Float32Array(ww * wh), eave = new Float32Array(ww * wh);
+		for (let y = 0; y < wh; y++) for (let x = 0; x < ww; x++) {
+			const j = (y + y0 - by0) * bw + x + x0 - bx0;
+			height[y * ww + x] = big.height[j]; eave[y * ww + x] = big.eave[j];
+		}
+		return { height, eave };
+	}
+	function capHeightRaw(values, a, w, h, x0, y0, ww, wh) {
+		const M = CAP_ROUND_PX, ex0 = Math.max(0, x0 - M), ey0 = Math.max(0, y0 - M), ex1 = Math.min(w, x0 + ww + M), ey1 = Math.min(h, y0 + wh + M);
+		const EW = ex1 - ex0, EH = ey1 - ey0, d = new Float32Array(EW * EH), DIAG = Math.SQRT2;
+		const capped = (X, Y) => values[Y * w + X] && a[(Y * w + X) * 4 + 3];
+		for (let y = 0; y < EH; y++) for (let x = 0; x < EW; x++) d[y * EW + x] = capped(ex0 + x, ey0 + y) ? M : 0;
+		// two-pass chamfer: the distance to the nearest uncapped px, capped at M (the window's border counts as capped)
+		for (let y = 0; y < EH; y++) for (let x = 0; x < EW; x++) {
+			const o = y * EW + x;
+			if (!d[o]) continue;
+			let v = d[o];
+			if (x > 0) v = Math.min(v, d[o - 1] + 1);
+			if (y > 0) { v = Math.min(v, d[o - EW] + 1); if (x > 0) v = Math.min(v, d[o - EW - 1] + DIAG); if (x < EW - 1) v = Math.min(v, d[o - EW + 1] + DIAG); }
+			d[o] = v;
+		}
+		for (let y = EH - 1; y >= 0; y--) for (let x = EW - 1; x >= 0; x--) {
+			const o = y * EW + x;
+			if (!d[o]) continue;
+			let v = d[o];
+			if (x < EW - 1) v = Math.min(v, d[o + 1] + 1);
+			if (y < EH - 1) { v = Math.min(v, d[o + EW] + 1); if (x < EW - 1) v = Math.min(v, d[o + EW + 1] + DIAG); if (x > 0) v = Math.min(v, d[o + EW - 1] + DIAG); }
+			d[o] = v;
+		}
+		const H = new Float32Array(ww * wh), EV = new Float32Array(ww * wh);
+		for (let x = 0; x < ww; x++) {
+			const X = x0 + x;
+			// the column's capped runs through the window: each px's share of the way down its run
+			let y = 0;
+			while (y < wh) {
+				if (!capped(X, y0 + y)) { y++; continue; }
+				let top = y0 + y, bot = y0 + y;
+				while (top > 0 && capped(X, top - 1)) top--;
+				while (bot < h - 1 && capped(X, bot + 1)) bot++;
+				const span = Math.max(1, bot - top);
+				for (; y < wh && y0 + y <= bot; y++) {
+					const Y = y0 + y, s = (Y - top) / span;
+					const round = SnowCore.ease(d[(Y - ey0) * EW + X - ex0] / M);
+					const wave = 1 + CAP_WAVE_AMP * (SnowCore.valueNoise(X / CAP_WAVE_PX, Y / (CAP_WAVE_PX / CAP_WAVE_STRETCH), CAP_WAVE_SALT) * 2 - 1);
+					H[y * ww + x] = CAP_RELIEF_PX * round * (1 + CAP_DOWNSLOPE_LIFT * SnowCore.ease(s)) * wave;
+					EV[y * ww + x] = CAP_EAVE_ROLL_PX * SnowCore.ease((bot - Y) / CAP_EAVE_ROLL_SPAN_PX);
+				}
+			}
+		}
+		let out = H, eave = EV;
+		for (let k = 0; k < CAP_HEIGHT_PASSES; k++) { out = boxBlurWH(out, ww, wh, CAP_HEIGHT_SMOOTH); eave = boxBlurWH(eave, ww, wh, CAP_HEIGHT_SMOOTH); }
+		return { height: out, eave };
+	}
+	// per work px: how much of the px the cap covers at the mask's rim, from the share of capped px in its 3 x 3 (1 inside;
+	// a straight edge ~0.8, a stair step's outer corner ~0.4), so a diagonal mask edge renders anti-aliased instead of as
+	// px stairs (user, 2026-12-08: "mitigate the hard right angles"). Uncapped px stay uncapped
+	const RIM_FROM = 0.25, RIM_SPAN = 0.6;
+	function rimCover(values, a, w, h, x0, y0, ww, wh) {
+		const out = new Float32Array(ww * wh);
+		// a transparent neighbour counts as capped: the art's own silhouette is the edge there, and the edge strips draw it
+		const capped = (X, Y) => (X < 0 || Y < 0 || X >= w || Y >= h || !a[(Y * w + X) * 4 + 3] || values[Y * w + X] ? 1 : 0);
+		for (let y = 0; y < wh; y++) for (let x = 0; x < ww; x++) {
+			const X = x0 + x, Y = y0 + y, i = Y * w + X;
+			if (!values[i] || !a[i * 4 + 3]) continue;
+			let s = 0;
+			for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) s += capped(X + dx, Y + dy);
+			out[y * ww + x] = s === 9 ? 1 : SnowCore.clamp01((s / 9 - RIM_FROM) / RIM_SPAN);
+		}
+		return out;
 	}
 	// per work px: the painted value / 255 averaged over the capped px within CAP_VALUE_SMOOTH, or -1 where uncapped
 	function smoothValues(values, a, w, h, x0, y0, ww, wh) {

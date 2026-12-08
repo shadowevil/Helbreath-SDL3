@@ -34,7 +34,8 @@
 				<span class="sep"></span>
 				<button id="btn-cap-undo" title="Ctrl+Z">Undo</button>
 				<button id="btn-cap-redo" title="Ctrl+Y">Redo</button>
-				<button id="btn-cap-suggest" title="Replace the mask with a starting mask from the art: top surfaces and ledges first">Suggest</button>
+				<button id="btn-cap-suggest" title="Replace the mask with one suggested from the art: roofs told from walls (windows and doors left out), canopy tops on trees, tops and ledges on props; ridges gather snow first, eaves later, spires late">Suggest</button>
+				<button id="btn-cap-suggest-simple" title="The first, simple suggest: every column's top surface and upward-facing ledges, walls included">Suggest (simple)</button>
 				<span class="sep"></span>
 				<button id="btn-cap-fit" title="F: the whole art in view">Fit</button>
 				<button id="btn-cap-one" title="1: one art px per screen px">1:1</button>
@@ -47,6 +48,7 @@
 					<button data-v="brush" aria-pressed="true" title="B">Brush</button>
 					<button data-v="wand" aria-pressed="false" title="W: fill the touching px of a similar colour (Shift: every such px in the art). The Wand slider sets how alike counts.">Wand</button>
 					<button data-v="snap" aria-pressed="false" title="S: a brush that keeps to the art's edge, taking only px like the one the stroke started on">Snap</button>
+					<button data-v="pick" aria-pressed="false" title="R: click a roof plane; it grows on the blurred colour and texture, so noisy tiles fill as one plane, and gets ridge-to-eave values. Shift+click adds planes. The Wand slider widens (higher) or narrows (lower) it; Erase clears the planes">Roof pick</button>
 				</div>
 				<div class="seg" id="cap-shape-seg">
 					<button data-v="square" aria-pressed="false" title="Q">Square</button>
