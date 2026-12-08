@@ -125,6 +125,15 @@ Where they live, mirroring the grass split:
   the light stays a shaded blue-grey snow, the lit plane is bright, and tile rows, ridges and seams still read
   faintly through as soft relief. The same applies to drifts and bulges against walls, which pick up the shadow the
   object casts. It is lit by the light layer on top of that.
+- **Caps have depth, painted by hand** (user, 2026-12-08: "We should add a bit more depth to the snow on top of
+  buildings, but that will need to come with painting each object by hand - so effectively we just need to make sure
+  it gets it right look wise, then I will paint").
+  - A cap reads as a layer of snow with thickness, not a white film. It is raised a few px above the roof surface,
+    with a visible lit top and a shaded side and lip along the edges that face the camera.
+  - The renderer, editor and look sliders are built and proven on one or two objects; the user then paints every
+    object.
+  - The editor must make that painting fast: zoom and pan, fit, brush and erase, a preview at any depth, and Suggest
+    as a starting point.
 - **Caps bulge over their edges** (user, 2026-12-08: "Snow on top of the roofs should also bulge over the edges").
   Where a cap meets the edge of a roof, ledge or lamp top (the eaves and gable edges, the lower front edges most of
   all), the snow does not stop at the art's edge. It rolls over it as a rounded overhang a few pixels past the
