@@ -189,6 +189,12 @@ view's, not the map's):
 - Ground snow: one pass after the ground (with the grass ground tint) and before the sprites; white with fine
   noise, shaded from the depth and disturbance gradient against the sun or moon direction (the shadow system's), lit
   by the light layer so it takes shadows and day/night.
+  - Blue-ish hue (user, 2026-12-08: "right now it looks too white/bright which is fine, but in real life snow has a
+    blue-ish hue to it"). The base snow colour is a cool, slightly blue white, not pure white. The blue deepens in
+    shade, in furrows, footprints and drift walls, and on the shadow side of caps and bulges (sky light filling the
+    shadows), and it grows stronger at night and dusk. Lit tops and glints stay nearly white, so the snow keeps its
+    brightness. This applies to ground snow, caps, drifts, bulges and trails alike. Tunables in the look file: base
+    tint, shadow tint, tint strength.
   - Shine (user, 2026-12-08: "the snow on the ground should shine when hit by sunrays" "Or moonrays"): fine glints
     scattered over the snow, each a tiny facet with its own angle, lighting up only where direct sun or moon light
     lands (not in shadow, not under clouds), brightest inside the weather's sun and moon shafts. Glints twinkle as
