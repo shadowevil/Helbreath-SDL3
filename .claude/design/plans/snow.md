@@ -41,7 +41,8 @@ warp and change:
   snow system runs and it costs nothing.
 - **Accumulation:** in the season, the existing rain becomes snowfall. While snow falls, accumulation rises at a rate
   set by the precipitation level; when it stops it settles back toward the season's base over a few hours. It is
-  capped by a per-month maximum so a long storm cannot bury the map (cap and rates: assumption, user to confirm).
+  capped by a per-month maximum so a long storm cannot bury the map. Settled (user, 2026-12-08: "The settle-back
+  assumption is fine, go with it"); the exact rates, caps and settle time are tuned in the painter.
 - Drawn depth = f(season, accumulation). Both are per map and kept across restarts only if cheap (open question).
 
 ## 4. snow caps (the only painting)
@@ -103,7 +104,7 @@ simulation, so the snow sits on the real grass and real maps:
 
 ## 9. open questions
 
-- Accumulation rates, the per-month cap, and the settle-back time (section 3 assumption).
+- The numbers for the accumulation rate, the per-month cap and the settle-back time (the model is settled, section 3).
 - Server time zone for the month boundary (default: the server's local time).
 - Whether accumulation survives a server restart.
 - The light-snow fade reach near grass (painter).
