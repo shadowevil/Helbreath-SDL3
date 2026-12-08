@@ -12,6 +12,7 @@
 - Snow painter: objects stand in a soft front drift (a rounded crest capped at 14 art px, pillar-foot domes, a feathered bank that widens with depth) through one shared `edgeStrip` routine that also draws cap overhangs and the raised cap top.
 - Snow painter: caps are opaque under full cover, shaded by the art's broad lit and shadow planes with a faint blue tint, with a `cap_thickness` slider and a per-object `bank_shade` stored in `painted_snow_caps.json`.
 - Snow painter cap editor: rebuilt on the grass painter layout, with zoom, pan, Fit/1:1, Brush/Wand/Snap, Softness and Strength, a live Rendered/Values/Art preview with a depth scrubber, undo/redo, a saved badge, and a world view that jumps to the picked object's placements.
+- Snow painter: the game view follows the cap editor's zoom and pan on the focused placement (`CapsEditor.region()`, `followClip()`), clamped between 160x120 and 2048 px, with a remembered "Follow editor" toggle.
 - `src/tools/snowflake_art/`: generates 6 snowflake variants (branched stars and clumps) at 12/6/3/1 px into `build/snowflakes/`, as sprites, an atlas and JSON.
 
 Summary: Snow design spec plus two new PM tools, the snow painter preview with its cap editor and the snowflake art generator; no game code changed yet (2026-12-08)

@@ -519,6 +519,31 @@ function clipAround(x, y) {
 	const d = state.data, W = d.w * TILE, H = d.h * TILE, w = Math.min(VIEW_W, W), h = Math.min(VIEW_H, H);
 	return { x: Math.max(0, Math.min(W - w, Math.round(x - w / 2))), y: Math.max(0, Math.min(H - h, Math.round(y - h / 2))), w, h };
 }
+// the cap editor's view in the game view ("Follow editor"): the same part of the same placed instance, at the editor's zoom.
+// The clip is the region the editor shows (in world px, nearest-neighbour via the canvas' pixelated CSS scale); it is held
+// between a smallest size (the game view's zoom-in limit) and the largest the panel shows at its minimum scale
+const FOLLOW_MIN_W = 160, FOLLOW_MIN_H = 120, FOLLOW_MAX_PX = 2048;
+function followClip() {
+	const f = state.focus, r = state.camera && f && CapsEditor.follow() ? CapsEditor.region() : null, o = r && r.d === f.d ? placementsOf(f.d)[f.i] : null;
+	if (!o) { followNote(""); return null; }
+	const d = state.data, box = $("game-box");
+	let w = r.w, h = r.h, why = "";
+	const room = Math.min(FOLLOW_MAX_PX, box.clientWidth / GAME_MIN_SCALE || FOLLOW_MAX_PX), roomH = Math.min(FOLLOW_MAX_PX, box.clientHeight / GAME_MIN_SCALE || FOLLOW_MAX_PX);
+	const shrink = Math.min(1, room / w, roomH / h);
+	if (shrink < 1) { w *= shrink; h *= shrink; why = "zoomed-out limit"; }
+	const grow = Math.max(1, FOLLOW_MIN_W / w, FOLLOW_MIN_H / h);
+	if (grow > 1) { w *= grow; h *= grow; why = "zoomed-in limit"; }
+	const W = d.w * TILE, H = d.h * TILE;
+	w = Math.min(W, Math.max(1, Math.round(w))); h = Math.min(H, Math.max(1, Math.round(h)));
+	const x = o.x * TILE + o.frame.pivot_x + r.cx, y = o.y * TILE + o.frame.pivot_y + r.cy;
+	followNote(why ? "game view follows the editor, held at its " + why + " (the editor shows more or less than the game view)" : "");
+	return { x: Math.max(0, Math.min(W - w, Math.round(x - w / 2))), y: Math.max(0, Math.min(H - h, Math.round(y - h / 2))), w, h };
+}
+function followNote(text) {
+	if (state.followNote === text) return;
+	state.followNote = text;
+	if (text) setStatus(text); else if ($("status").textContent.startsWith("game view follows")) setStatus("");
+}
 const GAME_MIN_SCALE = 0.25, GAME_SCALE_STEP = 4;   // the game view shrinks to fit a narrow side panel, in quarter steps
 function fitCanvas(clip) {
 	if (game.width !== clip.w || game.height !== clip.h) { game.width = clip.w; game.height = clip.h; }
@@ -537,7 +562,7 @@ function tick(now) {
 	const se = season(), c = state.look.client, intensity = Number($("intensity").value);
 	const p = player();
 	for (const b of state.bodies) moveBody(b, dt, now);
-	const clip = state.camera ? clipAround(state.camera.x, state.camera.y) : clipAround(p.x, p.y);
+	const clip = followClip() || (state.camera ? clipAround(state.camera.x, state.camera.y) : clipAround(p.x, p.y));
 	gameClip = clip;
 	if (!state.shaft) {
 		const p = player(), a = state.shaftAt;

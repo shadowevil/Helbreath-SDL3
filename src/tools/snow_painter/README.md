@@ -57,6 +57,10 @@ is used.
 placed instance and outlines it (prev / next walk the instances, "k of N"; it says so when the map has none).
 - **View**: Rendered (the cap exactly as the scene draws it, updated while you paint), Values (early red .. late
   blue over the art) or Art. Wheel zooms at the cursor; Fit, 1:1; pan with the middle or right button or space+drag.
+- **Follow editor** (on by default, remembered): the game view shows the same part of the same placed instance the editor
+  shows, so zooming or panning the editor zooms and pans the game view with it (at Fit the whole object is in view).
+  Scaling is nearest neighbour. The game view's own limits (a smallest and a largest clip) hold it back and the status
+  line says so. Off, the game view keeps its own scale. Steering the body hands the view back to the body.
 - **Brush**: paints a value from early (it shows at shallow depth) to late (it shows only at deep snow), plus an
   erase brush, on opaque pixels only. **Softness** fades the brush from its hard core (inner ring) to its radius
   (outer ring); **Strength** is how far one stroke moves a pixel toward the brush value, so repeated strokes build

@@ -10,6 +10,7 @@ const CapsEditor = (() => {
 	const MAX_RUN = 255, BYTE_MAX = 255;
 	const NO_CAP_TARGET = 256, HALF_STEP = 0.5;   // "no cap" sits one step past the latest value; within half a step of it rounds to no cap
 	const BRUSH_KEY = "snow_painter.brush";         // localStorage: the brush settings between sessions
+	const FOLLOW_KEY = "snow_painter.follow_editor"; // localStorage: whether the game view follows the editor's zoom and pan ("0" = off)
 	const PERCENT = 100;
 	const MIN_SCALE = 0.05, MAX_SCALE = 24, WHEEL_STEP = 1.2, FIT_MARGIN_PX = 16;
 	const PIXEL_GRID_SCALE = 10;           // a faint px grid from 10 screen px per art px
@@ -578,6 +579,10 @@ const CapsEditor = (() => {
 		$("cap-overlay-alpha").addEventListener("input", (e) => { $("cap-overlay-alpha-out").textContent = e.target.value + "%"; requestDraw(); });
 		$("cap-depth").addEventListener("input", () => { $("cap-follow").checked = false; depthChanged(); });
 		$("cap-follow").addEventListener("input", depthChanged);
+		let follow = true;
+		try { follow = localStorage.getItem(FOLLOW_KEY) !== "0"; } catch (err) { follow = true; }
+		$("cap-follow-view").checked = follow;
+		$("cap-follow-view").addEventListener("input", () => { try { localStorage.setItem(FOLLOW_KEY, $("cap-follow-view").checked ? "1" : "0"); } catch (err) { /* storage off */ } });
 		document.querySelectorAll(".depth-quick").forEach(b => b.addEventListener("click", () => setDepth(Number(b.dataset.d))));
 		$("cap-bank").addEventListener("input", (e) => {
 			if (!E.art) return;
@@ -643,6 +648,14 @@ const CapsEditor = (() => {
 		drawScene(g, E.view);
 		return c;
 	}
-	return { init, setObjects, renderList, select, draw, encode, decode, save, snapshot, setView, setMode, setDepth, fit, current: () => E.did, dirty: () => E.dirty,
+	// the part of the art the editor shows (art px: centre and size), for the game view to follow
+	function region() {
+		if (!E.art) return null;
+		resize();
+		const [cx, cy] = viewCentre();
+		return { d: E.did, cx, cy, w: canvas.width / E.view.scale, h: canvas.height / E.view.scale };
+	}
+	return { init, setObjects, renderList, select, draw, encode, decode, save, snapshot, setView, setMode, setDepth, fit, region, follow: () => $("cap-follow-view").checked,
+		current: () => E.did, dirty: () => E.dirty,
 		hot: () => E.hot, view: () => Object.assign({}, E.view), DEFAULT_BANK_SHADE };
 })();

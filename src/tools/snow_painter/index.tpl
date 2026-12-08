@@ -66,6 +66,7 @@
 				<span class="inst" title="Where this art stands on the map: the game view centres on one placement and outlines it">
 					<button id="btn-inst-prev" title="The previous placement on this map">&lsaquo;</button><span id="cap-inst-out" class="muted">-</span><button id="btn-inst-next" title="The next placement on this map">&rsaquo;</button>
 				</span>
+				<label class="check" title="The game view shows the part of the placed object the editor shows, at the editor's zoom (nearest neighbour). Off: it stays at its own scale"><input id="cap-follow-view" type="checkbox" checked> Follow editor</label>
 				<div class="seg" id="cap-view-seg" title="V cycles: Rendered = the object with its snow as the scene draws it; Values = the painted values (red early .. blue late) over the art; Art = the bare art">
 					<button data-v="rendered" aria-pressed="true">Rendered</button>
 					<button data-v="values" aria-pressed="false">Values</button>
