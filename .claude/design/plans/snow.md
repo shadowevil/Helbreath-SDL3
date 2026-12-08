@@ -33,9 +33,12 @@ No ground painting. The grass table (`data/grass_tiles.json`, per-pixel masks pe
 - **Everything else:** none. Maps without grass (dungeons, interiors) never get ground snow.
 - **Grass under snow** (user, 2026-12-08: "The grass should be reduced by half or to none while the snow is visible -
   and the clumps should behave naturally"): while snow lies, the blades are cut to half (height and count) in light
-  snow and to none in deep snow, scaling with the local depth. Clumps behave naturally: snow mounds over a grass
-  clump's dome instead of flattening it, the tallest tufts at a clump's crown are the last to poke through, and
-  bald spots hold less snow than the clumps around them. With fewer blades, footprints read in light snow.
+  snow and to none in deep snow, scaling with the local depth. With fewer blades, footprints read in light snow.
+- **An even blanket** (user, 2026-12-08, on the first painter pass: "The grass should be covered by the snow, small
+  patches can come through - but the snow needs to look good. Right now it looks clumpy, like it didn't fall
+  evenly"). Snow reads as one smooth fallen layer: only broad, low undulation (wind-shaped, metres across), no domes,
+  cells or round dents; grass clumps barely lift it. Grass shows through only as a few small, sparse patches where the
+  snow is thinnest. The earlier "snow mounds over each clump" reading made it lumpy and is withdrawn.
 
 ## 3. how much snow
 
@@ -96,6 +99,13 @@ view's, not the map's):
   players, NPCs and creatures, the same set grass presses take (`grass_presses`).
 - **Light snow:** a footprint stamp per footstep, placed on the animation's footfalls, facing the body's direction.
 - **Deep snow:** a body carves a trail along its path, with a small raised ridge either side.
+- **They must look natural** (user, 2026-12-08: "the snow walking through and footprints do not look nice"; the first
+  pass drew straight, hard-edged channels with bright outlines). A trail is a soft, slightly irregular furrow that
+  follows the path actually walked (curves when the walker turns), about body-width, with a soft shadowed wall on the
+  side away from the light, a low rounded shoulder of pushed snow, faint bluish-grey compacted snow at the bottom and
+  a few kicked-up crumbs; in shallower snow single footprints show inside it. A footprint is a small soft oval dent
+  with a little shade on its light-facing edge, in alternating left/right pairs at stride spacing. No crisp outlines
+  or rim highlights anywhere.
 - **Sinking:** snow draws over the bottom of each body by the local depth, the way grass covers feet
   (`feet_cover`, HB-0827), using the depth stamp.
 - Client-only and cosmetic: no wire change; every client sees others' marks because it sees them move. Marks off
