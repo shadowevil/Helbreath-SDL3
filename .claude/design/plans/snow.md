@@ -19,6 +19,9 @@ painter preview - 8 phases and owners - 9 open questions.
 - Footprints in light snow; snow "semi-permanently parted when walking through deeper snow, filling back in within
   5s"; footprints on the same 5 s clock (multiple choice: "Same 5 s").
 - Bodies sink by depth: snow draws over the feet and lower legs, more in deeper snow (multiple choice).
+- Snow dims with the weather like the rest of the world (multiple choice: "Dim with weather", 2026-12-08): ground snow
+  and caps take the client's cloud and gloom light, so the client reads a few percent darker than the painter, which has
+  no weather.
 
 ## 2. where snow lies
 
