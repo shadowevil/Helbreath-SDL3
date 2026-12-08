@@ -155,6 +155,13 @@ Where they live, mirroring the grass split:
   - Brush softness and strength (user, 2026-12-08: "a softness setting of the brush - so we can paint gently on edges
     instead of hard edges"). The falloff runs from a hard core to the radius, and paint builds up with repeated
     passes. Erase works the same way.
+- **Caps have volume like the ground slopes** (user, 2026-12-08: "Can we also add depth to the snow on the roof?
+  Similar to the sloped sections"). A cap carries its own height field: thicker mid-plane and toward the eave,
+  rounding down at ridges and edges, with gentle broad undulation. It is shaded like the ground snow's slopes and
+  drifts. Fine relief comes from that height field, never from the art showing through.
+- **Cap edges avoid hard right angles** (user, 2026-12-08: "We also want to mitigate the hard right angles as much as
+  possible"). Mask edges follow the art's own lines, with no box cuts or stair steps, and the drawn edge is
+  anti-aliased and feathered.
 - **Caps bulge over their edges** (user, 2026-12-08: "Snow on top of the roofs should also bulge over the edges").
   Where a cap meets the edge of a roof, ledge or lamp top (the eaves and gable edges, the lower front edges most of
   all), the snow does not stop at the art's edge. It rolls over it as a rounded overhang a few pixels past the
