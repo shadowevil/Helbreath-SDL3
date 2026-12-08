@@ -145,6 +145,10 @@ Where they live, mirroring the grass split:
     object.
   - The editor must make that painting fast: zoom and pan, fit, brush and erase, a preview at any depth, and Suggest
     as a starting point.
+  - It needs a live rendered preview (user, 2026-12-08: "The painter needs serious work and we need to be able to
+    see a preview"). The editor shows the object with its rendered snow, the real cap look, updating on every
+    stroke, with a toggle to the values view and to the bare art. A depth scrubber sits in the editor, and the
+    scene view updates live too.
 - **Caps bulge over their edges** (user, 2026-12-08: "Snow on top of the roofs should also bulge over the edges").
   Where a cap meets the edge of a roof, ledge or lamp top (the eaves and gable edges, the lower front edges most of
   all), the snow does not stop at the art's edge. It rolls over it as a rounded overhang a few pixels past the
