@@ -17,6 +17,23 @@
 
 - Snow bake review fixes: the worker pool is created lazily on the first bake, held chunks are dropped with the field, the bake key carries the grass masks, glint art loading cannot throw out of the frame, and glint keys are bounds-checked.
 
+### Server
+
+**Added**
+
+- Season snow (HB-0905, `snow_season.*` in the sky service): each map's snow depth follows the season by the server's local date (Nov-Feb eased hold level and storm cap per `snow.md` sect. 3), builds up only while it snows (weather >= `snowfall_weather`), settles back to the hold over hours and melts at `melt_per_day` when the hold falls; a restored or GM-set depth counts as settled snow unless a storm was still falling. Downtime is not caught up.
+- `map_weather` (0x00D1) appends `snow_depth` (u8, depth x 255) and `snow_falls` (u8, 1 = precipitation falls as snow); an older, shorter message still parses. All three send sites use one helper; a depth push goes out only when the byte changes, at most once per `push_min_seconds` per map, one message per player per map per tick. Players inside buildings now get their town's weather pushes.
+- Live config block `sky.snow.*`: `hold_light` 0.30, `hold_deep` 0.65, `deep_ramp_days` 7, `storm_cap_light` 0.25, `storm_cap_deep` 0.30, `snowfall_weather` 0.15, `heavy_weather` 0.75, `build_up_hours` 2, `settle_hours` 4, `melt_per_day` 0.1, `ease_depth` 0.05, `push_min_seconds` 15, `save_min_seconds` 60.
+- Snow depth is saved to `hb_gamedata.season_map_state` through the background write queue (upsert on `map_id`), at most once a minute per map, at once after `/snow`, and flushed on clean shutdown.
+- GM commands: `/snow <0..1>`, `/snow --clear`, bare `/snow` names the depth; `/season --date YYYY-MM-DD` previews the season on another date for this server run, `/season --off` returns to the real date, bare `/season` names it. The shared parser's `--on`/`--off` binding fault is HB-0910.
+
+### SQL
+
+**Added**
+
+- `hb_gamedata.season_map_state` (HB-0905): id PK, `map_id` UNIQUE (FK to `hb_world.maps`, ON DELETE CASCADE, cross-schema key X34), `snow_depth` real 0..1 (CHECK), `snowing_since` int64 unix seconds (NULL = not snowing), `updated_at` int64.
+- World data migration 0228 seeds the GM `/snow` (id 25) and `/season` (id 26) chat commands (role 50, admin), their 4 parameters and 21 enUS strings; content sha256 f17fa3c3... measured from a fresh chain.
+
 ### Project
 
 **Added**
@@ -32,6 +49,7 @@
 - Snow painter: the game view follows the cap editor's zoom and pan on the focused placement (`CapsEditor.region()`, `followClip()`), clamped between 160x120 and 2048 px, with a remembered "Follow editor" toggle.
 - Snow painter cap editor: a server-side Suggest (`cap_suggest.py`, route `/api/caps/suggest`) tells roofs from walls per art, canopy tops and prop ledges with smoothed boundaries and no box cuts, and a Roof pick (Shift+click, `/api/caps/pick`, at most 12 distinct clicks) grows a roof plane from clicked points; picks apply over the current mask as one undo entry and never revert later edits. The feature cache holds at most 4 arts / ~3 M px, is keyed on the art PNG's hash, builds once under concurrent requests, and numpy, Pillow and `cap_suggest` load lazily (503 if missing; the painter itself still needs scipy through the grass painter's modules). The 1028 church cap is painted.
 - Snow painter caps: every roof face keeps its brightness relative to its neighbours (the art's light on half-res cells through a masked median and an edge-preserving bilateral smooth, the cap's own range remapped into the snow's), replacing the two-plane split; the cap height field is lowered (1.2 px over 24 px, darkening capped at 3%) with a separate vertical eave roll, and has its own repaint margin so region repaints match full renders.
+- `db_migrate_verify.py` agrees cross-schema key X34 (`season_map_state.map_id` -> `hb_world.maps`).
 - `src/tools/snowflake_art/`: generates 6 snowflake variants (branched stars and clumps) at 12/6/3/1 px into `build/snowflakes/`, as sprites, an atlas and JSON.
 
 Summary: Snow design spec, the snow painter preview with its cap editor, the snowflake art generator, client ground snow baked per chunk behind a single depth plug, and baked roof caps (2026-12-08)
