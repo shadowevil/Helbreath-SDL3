@@ -161,6 +161,8 @@ edge, and since it's a 3D object we should naturally wrap the snow around the ed
     while bodies still sort correctly against it.
   - Shading: a lit top, a slightly darker front face, and a contact shadow darkening the wall just above the crest.
   - It blends into the ground snow without a seam.
+  - Target look: `snow/front-drift-target.png` (user, 2026-12-08: "Like this almost"). The snow rises over the wall
+    and pillar feet with a soft rounded crest, and a broad soft shaded hollow runs along in front of the bank.
 - **Scaled by the map's depth** (no drift on a bare map, the biggest drift at the storm cap), lit and glinting like
   the rest of the ground snow, and covered by the intensity slider (at 0.0 a flat, cheap bank; no wrap texture).
 - Bodies walking into a drift sink deeper and leave a deeper trail there, like any deep snow.
