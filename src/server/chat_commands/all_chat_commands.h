@@ -16,9 +16,11 @@
 #include "server/chat_commands/cmd_reset.h"
 #include "server/chat_commands/cmd_reply.h"
 #include "server/chat_commands/cmd_rocks.h"
+#include "server/chat_commands/cmd_season.h"
 #include "server/chat_commands/cmd_set_level.h"
 #include "server/chat_commands/cmd_set_skill.h"
 #include "server/chat_commands/cmd_set_stats.h"
+#include "server/chat_commands/cmd_snow.h"
 #include "server/chat_commands/cmd_spawn.h"
 #include "server/chat_commands/cmd_teleport.h"
 #include "server/chat_commands/cmd_to.h"
@@ -54,6 +56,8 @@ namespace hb::server::chat_commands
 		manager.add<cmd_kill>(chat_command_id::kill);
 		manager.add<cmd_set_skill>(chat_command_id::set_skill);
 		manager.add<cmd_go_to>(chat_command_id::go_to);
+		manager.add<cmd_snow>(chat_command_id::snow);
+		manager.add<cmd_season>(chat_command_id::season);
 	}
 
 } // namespace hb::server::chat_commands

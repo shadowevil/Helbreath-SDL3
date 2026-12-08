@@ -21,7 +21,7 @@ WHAT EACH STEP PROVES
      model - collation, stamp, the retired schema_migrations table absent, the data migrations derived from
      the files.
   4  an unchanged reboot is a no-op: no DDL (table CREATE_TIMEs), no history row, no fingerprint change.
-  5  the cross-schema keys: X1-X11 + X13-X33 in information_schema.REFERENTIAL_CONSTRAINTS with the agreed
+  5  the cross-schema keys: X1-X11 + X13-X34 in information_schema.REFERENTIAL_CONSTRAINTS with the agreed
      ON DELETE and nothing else crossing schemas; one refused orphan insert per schema pair; two cascades.
   6  a destructive model drift in player is refused BY NAME on an ordinary boot (schema untouched, no copy),
      and under the DEV opt-in (login --allow-destructive-schema) applied after a `__pd_` copy that keeps the
@@ -138,6 +138,7 @@ CROSS_SCHEMA_KEYS = [
 	("X31", "player", "stack_ledger_types", "item_id", "world", "items", "id", "CASCADE"),
 	("X32", "gamedata", "ground_items", "placed_by_character_id", "player", "characters", "id", "SET NULL"),
 	("X33", "player", "ledger_audits", "item_id", "world", "items", "id", "CASCADE"),
+	("X34", "gamedata", "season_map_state", "map_id", "world", "maps", "id", "CASCADE"),
 ]
 
 RELEASE_HEADER = re.compile(r"^\s*--\s*release:\s*\S", re.MULTILINE)
@@ -540,7 +541,7 @@ def steps(args, state) -> int:
 	say("      no DDL, no history row, no fingerprint change in any schema")
 
 	# -----------------------------------------------------------------------------------------------
-	say("[5/10] cross-schema keys: X1-X11, X13-X33, one refused orphan per schema pair, two cascades")
+	say("[5/10] cross-schema keys: X1-X11, X13-X34, one refused orphan per schema pair, two cascades")
 
 	kind_of = {names.world: "world", names.player: "player", names.gamedata: "gamedata", names.logistics: "logistics"}
 	found = {}

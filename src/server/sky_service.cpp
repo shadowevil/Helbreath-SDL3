@@ -89,6 +89,10 @@ namespace hb::server
 		};
 		read_weights("cloud_weights", config.cloud_weights.data(), cloud_band_count);
 		read_weights("weather_weights", config.weather_weights.data(), weather_band_count);
+		if (const auto snow = sky.find("snow"); snow != sky.end())
+		{
+			config.snow = parse_snow_config(*snow);
+		}
 		return config;
 	}
 
@@ -97,6 +101,10 @@ namespace hb::server
 		const bool phases_moved = config.day_cycle_seconds != m_config.day_cycle_seconds ||
 		                          config.day_percent != m_config.day_percent ||
 		                          config.night_percent != m_config.night_percent;
+		if (config.snow != m_config.snow)
+		{
+			m_snow.reconfigure(config.snow);
+		}
 		m_config = config;
 		if (phases_moved)
 		{
@@ -107,6 +115,7 @@ namespace hb::server
 
 	sky_service::sky_service(const sky_config& config)
 		: m_config(config),
+		  m_snow(config.snow),
 		  m_rng(static_cast<std::uint64_t>(
 			  std::chrono::steady_clock::now().time_since_epoch().count()))
 	{
@@ -225,6 +234,16 @@ namespace hb::server
 		}
 		log::info("sky: clock resumed at t={:.3f}; {} map(s), {} resumed from gamedata", m_time01,
 		          m_maps.size(), resumed);
+		// snow lies on the maps that own their sky; a building shows its reference's
+		std::vector<std::int64_t> sky_owners;
+		for (const auto& [map_id, sky] : m_maps)
+		{
+			if (resolve_reference(map_id) == map_id)
+			{
+				sky_owners.push_back(map_id);
+			}
+		}
+		m_snow.load(gamedata, sky_owners);
 	}
 
 	void sky_service::update(double now_seconds)
@@ -294,6 +313,12 @@ namespace hb::server
 				sky.dirty = true;
 			}
 		}
+		// the snow follows each sky owner's own precipitation
+		m_snow.step(now_seconds, [this](std::int64_t map_id)
+		{
+			const auto found = m_maps.find(map_id);
+			return found != m_maps.end() ? found->second.weather.value : 0.0;
+		});
 	}
 
 	bool sky_service::force_weather(std::int64_t map_id, weather_kind kind, double intensity, double hold_seconds,
@@ -389,7 +414,7 @@ namespace hb::server
 			std::clamp(m_time01, 0.0, 1.0) * clock_time_scale_max);
 	}
 
-	sky_service::sky_levels sky_service::levels_of(std::int64_t map_id) const
+	std::int64_t sky_service::resolve_reference(std::int64_t map_id) const
 	{
 		// A building inherits the weather of the first ancestor with no reference; the sim still runs on
 		// each map's own row. The hop cap stops any cycle.
@@ -403,26 +428,26 @@ namespace hb::server
 			}
 			resolved = ref->second;
 		}
-		// pack a resolved map's drifting 0..1 levels into the 0..255 wire form (same for both branches below)
-		const auto to_levels = [](const map_sky& sky)
-		{
-			sky_levels levels;
-			levels.clouds = static_cast<std::uint8_t>(std::lround(sky.clouds.value * wire_level_max));
-			levels.weather = static_cast<std::uint8_t>(std::lround(sky.weather.value * wire_level_max));
-			return levels;
-		};
+		// a reference that is not a seeded map falls back to the map's own row
+		return m_maps.contains(resolved) ? resolved : map_id;
+	}
+
+	sky_service::sky_levels sky_service::levels_of(std::int64_t map_id) const
+	{
+		const std::int64_t resolved = resolve_reference(map_id);
 		const auto found = m_maps.find(resolved);
 		if (found == m_maps.end())
 		{
-			// the resolved reference is not a seeded map: fall back to the original map's own row
-			const auto self = m_maps.find(map_id);
-			if (self == m_maps.end())
-			{
-				return {};
-			}
-			return to_levels(self->second);
+			return {};
 		}
-		return to_levels(found->second);
+		// a resolved map's drifting 0..1 levels in the 0..255 wire form
+		const map_sky& sky = found->second;
+		sky_levels levels;
+		levels.clouds = static_cast<std::uint8_t>(std::lround(sky.clouds.value * wire_level_max));
+		levels.weather = static_cast<std::uint8_t>(std::lround(sky.weather.value * wire_level_max));
+		levels.snow_depth = m_snow.depth_byte(resolved);
+		levels.snow_falls = static_cast<std::uint8_t>(m_snow.snow_falls() ? 1 : 0);
+		return levels;
 	}
 
 	std::vector<std::int64_t> sky_service::consume_dirty()
@@ -540,6 +565,7 @@ namespace hb::server
 
 	void sky_service::drop_missing_maps(const std::vector<std::int64_t>& present)
 	{
+		m_snow.drop_missing_maps(present); // its rows go with the map too
 		for (auto& [map_id, sky] : m_maps)
 		{
 			if (!sky.checkpointed || std::ranges::find(present, sky.map_id) != present.end())

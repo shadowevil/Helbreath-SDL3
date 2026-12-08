@@ -1315,6 +1315,9 @@ namespace hb::shared::net
 		std::string map_name;
 		std::uint8_t clouds = 0;  // 0 = clear .. 255 = dense cover
 		std::uint8_t weather = 0; // 0 = dry .. 255 = thunderstorm
+		// HB-0905: appended; absent from an older server (both stay 0)
+		std::uint8_t snow_depth = 0; // 0 = bare .. 255 = the deepest (the server's 0..1 depth x 255, rounded)
+		std::uint8_t snow_falls = 0; // 1 = precipitation falls as snow this season, 0 = rain
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<map_weather> deserialize(const message& received);

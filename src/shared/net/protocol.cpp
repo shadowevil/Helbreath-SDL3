@@ -6304,6 +6304,8 @@ namespace hb::shared::net
 		writer.write_fixed_string(map_name, map_name_size);
 		writer.write_u8(clouds);
 		writer.write_u8(weather);
+		writer.write_u8(snow_depth); // HB-0905: appended, so an older client still reads the first fields
+		writer.write_u8(snow_falls);
 		return writer.take();
 	}
 
@@ -6314,6 +6316,12 @@ namespace hb::shared::net
 			weather.map_name = reader.read_fixed_string(map_name_size);
 			weather.clouds = reader.read_u8();
 			weather.weather = reader.read_u8();
+			// HB-0905: appended; absent from an older server (both stay 0)
+			if (reader.remaining() >= sizeof(std::uint8_t) + sizeof(std::uint8_t))
+			{
+				weather.snow_depth = reader.read_u8();
+				weather.snow_falls = reader.read_u8();
+			}
 		});
 	}
 
