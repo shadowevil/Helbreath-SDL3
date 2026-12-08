@@ -40,6 +40,13 @@ No ground painting. The grass table (`data/grass_tiles.json`, per-pixel masks pe
   Superseded in part by the later review ("The grass should be covered by the snow, small patches can come through"):
   once the blanket has settled, grass is covered and shows only as a few small, sparse patches where the snow is
   thinnest; the half-blade rule applies only to the thinnest early dusting.
+  **Current rule** (user, 2026-12-08, supersedes the two above: "we should hide the grass when the snow is covering
+  it. light snow can still allow grass to poke through, but it should be tinted with the snow pixel slightly. 25%
+  snow, 75% grass pixel"):
+  - Where snow covers the grass (deep snow, the settled blanket), the grass is hidden: no blades are drawn.
+  - In light snow, blades may poke through, but every grass pixel drawn is blended 25% toward the snow pixel under it
+    and kept 75% its own colour, so the grass reads as frosted.
+  - The 25% is a look-file tunable whose default is 0.25.
 - **An even blanket** (user, 2026-12-08, on the first painter pass: "The grass should be covered by the snow, small
   patches can come through - but the snow needs to look good. Right now it looks clumpy, like it didn't fall
   evenly"). Snow reads as one smooth fallen layer: only broad, low undulation (wind-shaped, metres across), no domes,
@@ -85,7 +92,7 @@ runs 0 (bare) .. 1 (the deepest drift the look allows); the PM's picks, to be tu
 | footprint / trail refill | 5 s (user rule; adjustable, but 5 s is the decision) |
 | step-down past grass | 3 steps over about 2 tiles, ending on the thin blanket |
 | thin blanket on every other ground tile | up to depth 0.12, growing with the map's snow depth (none before the first snowfall) |
-| grass under snow | covered once settled, a few small sparse patches through; half the blades only in the thinnest early dusting |
+| grass under snow | hidden where snow covers it; in light snow blades poke through, each pixel 25% snow / 75% grass |
 | light vs deep threshold (footprints vs trails) | depth 0.35 |
 
 Where they live, mirroring the grass split:
