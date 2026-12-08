@@ -132,6 +132,23 @@ Where they live, mirroring the grass split:
   at full depth a few small icicle-like sags. The overhang grows with the cap's depth (none at a dusting) and is
   derived from the cap mask's boundary against the art's alpha, never painted separately.
 
+### one rule for every snow edge
+
+User, 2026-12-08, on the front-drift target: "This effectively breaks up the edge of the object - this logic can be
+moved to all aspects". Wherever snow meets something, the edge is a small soft volume that overlaps and breaks up the
+line, never a flat painted boundary. It has a rounded, slightly wavy crest, a lit top, a darker shaded face with the
+faint blue, and a contact shadow. That covers:
+
+- every object's base (buildings, trees, lamps, fences, rocks, fixtures), not only buildings;
+- cap edges on roofs, ledges and lamp tops, which roll over as an overhang;
+- snow against paths and stone (the step-down from deep grass snow to the thin blanket);
+- snow against open water, as a soft rim along the shore;
+- the walls of trails and footprints;
+- body feet sinking into the snow.
+
+One shared edge routine drives all of them, with the same look-file sliders for crest height, waviness, shade and
+contact shadow, scaled by local depth and by the intensity slider.
+
 ### drifts against objects (not painted)
 
 User, 2026-12-08: "Around objects we should also create a depth effect where snow accumulates more along an objects
