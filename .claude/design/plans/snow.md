@@ -100,7 +100,20 @@ view's, not the map's):
   noise, shaded from the depth and disturbance gradient against the sun or moon direction (the shadow system's), lit
   by the light layer so it takes shadows and day/night; a faint sparkle.
 - Snow caps: in the object draw, from the cap mask.
-- Snowfall: the weather's rain particles become flakes in the season (`weather.cpp`); slower, drifting, no splashes.
+- Snowfall: the weather's rain particles become flakes in the season (`weather.cpp`), as realistic as we can make
+  them (user, 2026-12-08: "make the snow fall look as realistic as we can ... snowflake art at least 6 variations
+  with 3 sizes each").
+  - Art: 6 flake designs x 3 sizes (small, medium, large) = 18 sprites, each size drawn at its own native size, never
+    scaled in code. Large flakes show a crystal shape; small ones read as soft specks. Made by a generator script
+    (symmetric six-fold crystals rendered large and reduced with a high-sharpness filter, never plain linear), shown
+    to the user as a contact sheet, then baked into the archive.
+  - Motion: three depth layers. Near flakes are large, faster, slightly soft and drift more; far ones are small, slow
+    and dim (parallax against the camera). Each flake sways on its own phase and tumbles (rotation, plus a flip read
+    as a width squash). The map's wind pushes them all, with gusts shared with the grass wind. Fall speed scales with
+    size, density with the precipitation level.
+  - Light: lit by the light layer, so flakes glow near lamps and dim at night.
+  - Landing: ground flakes fade into the snow instead of splashing; flakes falling over roofs fade at the roof line.
+  - Drawn in output pixels (like High grass) so small flakes stay crisp at high resolutions.
 - Graphics setting "Snow": Off / Standard / High, like grass. Off draws no snow at all.
 - Vulkan GPU path like grass; measured Debug and Release (`performance_measurement.md`).
 
