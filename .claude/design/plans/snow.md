@@ -108,6 +108,27 @@ Where they live, mirroring the grass split:
 - The client blends snow into the object's pixels where mask value <= current depth, lit by the light layer, with a
   soft edge.
 
+### drifts against objects (not painted)
+
+User, 2026-12-08: "Around objects we should also create a depth effect where snow accumulates more along an objects
+edge, and since it's a 3D object we should naturally wrap the snow around the edge".
+
+- **Deeper along the edge:** the ground snow banks up against every object's base, deepest at the edge and easing
+  out to the map's depth over about half a tile to a tile. Derived from data, never painted: the object's footprint
+  (`object_footprints`) gives the base outline, and the bottom rows of its art's alpha give the silhouette, so a
+  round tree trunk gets a round bank and a wall gets a long straight one.
+- **The bank follows the outline:** it curves around corners and trunks instead of stopping square, is a little
+  uneven along its length (wind-piled, not a ruler line), and is deeper on the windward side when snow is falling at
+  an angle.
+- **It wraps the object:** because the object is solid, the drift climbs onto the lower edge of its art, drawn over
+  the object's bottom few pixels with a soft, irregular top edge, so the object reads as standing IN the snow, not
+  pasted on top (the same draw-over-the-base trick grass uses, HB-0808). The wrap height scales with depth; at
+  the thin blanket it is a dusting at the very base.
+- **Scaled by the map's depth** (no drift on a bare map, the biggest drift at the storm cap), lit and glinting like
+  the rest of the ground snow, and covered by the intensity slider (at 0.0 a flat, cheap bank; no wrap texture).
+- Bodies walking into a drift sink deeper and leave a deeper trail there, like any deep snow.
+- Tunable in the look file: bank width, bank height over the map depth, wrap height, unevenness.
+
 ## 5. interaction
 
 A disturbance field (world space, about 2 world px per texel, a ring texture following the camera so its size is the
