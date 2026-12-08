@@ -125,6 +125,13 @@ Where they live, mirroring the grass split:
   the light stays a shaded blue-grey snow, the lit plane is bright, and tile rows, ridges and seams still read
   faintly through as soft relief. The same applies to drifts and bulges against walls, which pick up the shadow the
   object casts. It is lit by the light layer on top of that.
+  **Refined** (user, 2026-12-08: "the object shouldn't show through the snow unless it's a light coverage - so it
+  should only show a shadow to make it look natural"; "The snow on the roof should also have the blue hue"):
+  - Under full cover the snow is opaque: none of the art's colour, texture, tile rows or seams show through.
+  - Only the art's large-scale light and shadow carry into the snow, as smooth broad shading. That means the
+    shadowed plane, the shadow under a chimney or the shade below a ridge, blurred so no detail survives.
+  - In light coverage, a dusting, the art may show through, fading out as the cover thickens.
+  - Caps take the same faint blue hue as the ground snow, deeper in their shaded parts.
 - **Caps have depth, painted by hand** (user, 2026-12-08: "We should add a bit more depth to the snow on top of
   buildings, but that will need to come with painting each object by hand - so effectively we just need to make sure
   it gets it right look wise, then I will paint").
