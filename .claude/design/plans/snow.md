@@ -37,6 +37,9 @@ No ground painting. The grass table (`data/grass_tiles.json`, per-pixel masks pe
 - **Grass under snow** (user, 2026-12-08: "The grass should be reduced by half or to none while the snow is visible -
   and the clumps should behave naturally"): while snow lies, the blades are cut to half (height and count) in light
   snow and to none in deep snow, scaling with the local depth. With fewer blades, footprints read in light snow.
+  Superseded in part by the later review ("The grass should be covered by the snow, small patches can come through"):
+  once the blanket has settled, grass is covered and shows only as a few small, sparse patches where the snow is
+  thinnest; the half-blade rule applies only to the thinnest early dusting.
 - **An even blanket** (user, 2026-12-08, on the first painter pass: "The grass should be covered by the snow, small
   patches can come through - but the snow needs to look good. Right now it looks clumpy, like it didn't fall
   evenly"). Snow reads as one smooth fallen layer: only broad, low undulation (wind-shaped, metres across), no domes,
@@ -82,7 +85,7 @@ runs 0 (bare) .. 1 (the deepest drift the look allows); the PM's picks, to be tu
 | footprint / trail refill | 5 s (user rule; adjustable, but 5 s is the decision) |
 | step-down past grass | 3 steps over about 2 tiles, ending on the thin blanket |
 | thin blanket on every other ground tile | up to depth 0.12, growing with the map's snow depth (none before the first snowfall) |
-| grass under snow | half the blades (height and count) in light snow, none in deep snow |
+| grass under snow | covered once settled, a few small sparse patches through; half the blades only in the thinnest early dusting |
 | light vs deep threshold (footprints vs trails) | depth 0.35 |
 
 Where they live, mirroring the grass split:
@@ -121,6 +124,13 @@ view's, not the map's):
   a few kicked-up crumbs; in shallower snow single footprints show inside it. A footprint is a small soft oval dent
   with a little shade on its light-facing edge, in alternating left/right pairs at stride spacing. No crisp outlines
   or rim highlights anywhere.
+- **The trail takes the shape of the walker's legs** (user, 2026-12-08: "The snow trail should take on the legs of the
+  entity sprite"). Each frame, the walker's own sprite frame is measured in its leg band (the opaque pixels in the
+  bottom part of the frame, near the feet) and that shape is pressed into the disturbance field at the body's
+  position. So a trail is as wide as that creature's legs and stance (a chicken leaves a narrow furrow, a player a
+  body-wide one, a four-legged beast a wide one), and its edges follow the legs' swing as the walk animation plays.
+  Footprints in light snow likewise come from where the leg band touches the ground on the footfall frames. The
+  measurement is per sprite frame, taken once when the frame is loaded and cached.
 - **Sinking:** snow draws over the bottom of each body by the local depth, the way grass covers feet
   (`feet_cover`, HB-0827), using the depth stamp.
 - Client-only and cosmetic: no wire change; every client sees others' marks because it sees them move. Marks off
