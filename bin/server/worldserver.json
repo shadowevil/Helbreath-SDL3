@@ -308,7 +308,7 @@
 	},
 	// The bag cap, and the items lying on the ground.
 	"items": {
-		// The most SLOTS a character holds. A stack is one slot up to the item's max stack; worn pieces count; gold takes none. Lowering it takes nothing away: a character over it is logged and gains no new slot until back under. Range: 1 to 1328. [live]
+		// The most SLOTS a character holds. A stack is one slot up to the item's max stack; worn pieces count; gold takes none. Lowering it takes nothing away: a character over it is logged and gains no new slot until back under. Range: 1 to 1198. [live]
 		"inventory_max": 50,
 		// Items lying on the ground.
 		"ground": {
@@ -337,13 +337,42 @@
 		// The longest hold; at least the minimum. Unit: seconds. Range: 0 to 86400. [live]
 		"dwell_max_seconds": 600.0,
 		// How often the clock is re-sent to every client. Unit: seconds. Range: above 0, up to 3600. [live]
-		"clock_push_seconds": 2.0,
+		"clock_push_seconds": 45.0,
 		// How often the sky is saved, so a crash resumes it. Unit: seconds. Range: above 0, up to 86400. [live]
 		"checkpoint_seconds": 30.0,
 		// Goal-roll weights for clear, light, cloudy, dense; all zero = clear sky. Range: 0 to 1000000. [live]
 		"cloud_weights": [30.0,30.0,25.0,15.0],
 		// Goal-roll weights for none, drizzle, rainy, heavy, thunderstorm. Range: 0 to 1000000. [live]
-		"weather_weights": [58.75,15.0,13.5,7.5,5.25]
+		"weather_weights": [58.75,15.0,13.5,7.5,5.25],
+		// The seasonal snow, November to February on the server's date: the month's hold and storm cap, how fast snowfall builds, settles back and melts.
+		"snow": {
+			// The hold at the end of November, where December starts: fallen snow up to it stays between snowfalls. November eases up to it from 0. Range: 0 to 1. [live]
+			"hold_light": 0.3,
+			// The hold after December's ramp and through January; February eases it back to 0. Range: 0 to 1. [live]
+			"hold_deep": 0.65,
+			// Days from 1 December for the hold to ease from hold_light to hold_deep. Unit: days. Range: above 0, up to 31. [live]
+			"deep_ramp_days": 7.0,
+			// How far above the hold a snowfall builds in November and February (never past 1). Range: 0 to 1. [live]
+			"storm_cap_light": 0.25,
+			// How far above the hold a snowfall builds in December and January (never past 1). Range: 0 to 1. [live]
+			"storm_cap_deep": 0.3,
+			// The weather level (0..1) from which snow falls and builds; 0.15 is drizzle's floor. Range: 0 to 1. [live]
+			"snowfall_weather": 0.15,
+			// The weather level that counts as heavy snowfall: it fills to the cap in build_up_hours, lighter snow proportionally slower. Range: above 0, up to 1. [live]
+			"heavy_weather": 0.75,
+			// How long heavy snowfall takes to fill bare ground to the cap. Unit: hours. Range: above 0, up to 168. [live]
+			"build_up_hours": 2.0,
+			// About how long a full storm's excess takes to settle back to the hold once the snowfall stops (eased). Unit: hours. Range: above 0, up to 168. [live]
+			"settle_hours": 4.0,
+			// Depth melted per day while the hold is below the settled snow (late February, March on; eased). Range: above 0, up to 1. [live]
+			"melt_per_day": 0.1,
+			// Within this depth of its target, settling and melting slow down. Range: above 0, up to 1. [live]
+			"ease_depth": 0.05,
+			// A map's depth change is sent to its players at most this often. Unit: seconds. Range: 0 to 3600. [live]
+			"push_min_seconds": 15.0,
+			// A map's snow is saved at most this often (and always on a clean shutdown). Unit: seconds. Range: 0 to 86400. [live]
+			"save_min_seconds": 60.0
+		}
 	},
 	// Dials across every creature; per-creature numbers live in hb_world. The three factors multiply the authored values (1.0 = as authored).
 	"creatures": {
@@ -423,6 +452,16 @@
 		"city_tax_percent": 3,
 		// The sales a character can buy back. A sale past it drops the oldest; a lower value drops the oldest extras at the next sale or shop open. 0 = no buy-back. Unit: sales. Range: 0 to 16. [live]
 		"buyback_pool_max": 12
+	},
+	"ledger": {
+		// Off: a stack that disagrees with its ledger balance is recorded and the ledger takes the stack's amount. On: the stack is set silently to the ledger's amount and the holder is flagged. Overdrafts are refused either way. Server-only. [live]
+		"enforce": false,
+		// How often the stack ledger's server-wide audit and orphan sweep run, also once at boot. A change applies from the next cycle. Server-only. Unit: minutes. Range: 1 to 1440. [live]
+		"audit_minutes": 15
+	},
+	"persistence": {
+		// How long the database may stay out of reach before buying, selling, buy-back, mail, dropping, picking up and the warehouse answer "try again"; they resume as soon as it answers. Saves are never dropped while it is out. Server-only. Unit: seconds. Range: 1 to 600. [live]
+		"economy_pause_seconds": 10.0
 	},
 	// Per-player statistics files in data/statistics: what each character did, lifetime and by session.
 	"statistics": {
