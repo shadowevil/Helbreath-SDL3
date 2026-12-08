@@ -130,6 +130,16 @@ view's, not the map's):
     moon or a lamp, so the fall shimmers; small flakes twinkle as single bright points.
   - Landing: ground flakes fade into the snow instead of splashing; flakes falling over roofs fade at the roof line.
   - Drawn in output pixels (like High grass) so small flakes stay crisp at high resolutions.
+  - Camera angle (user, 2026-12-08: "Now make the animation match the angle so it looks realistic", with their own
+    references `snow/camera-axes.png` and `snow/camera-reference.png`). Measured from `camera-axes.png`: up is exactly
+    screen-vertical, and both ground axes run 33.8 / 34.1 deg from horizontal (slope 0.67). That is an orthographic view
+    looking down about 42 deg (sin 42.3 deg = 0.673), turned 45 deg to the ground axes, so:
+    - a flake falls straight down the screen, its height drawn at cos 42.3 deg = 0.74 of a ground px;
+    - wind blows along the ground, so drift runs along the ground axes' screen directions (a wind along one axis drifts
+      at 34 deg, never flat sideways), and a flake's shadow-free landing point is where its fall line meets the ground;
+    - near and far layers differ by their distance along the view, so a nearer flake lands lower on the screen;
+    - a flat crystal lying level shows squashed to 0.67 of its height; as it tumbles it varies between that and full
+      size, so the tumble reads in this view.
 - Graphics setting "Snow intensity", a 0.0 .. 1.0 slider, default 1.0 (user, 2026-12-08: "The client should also be
   able to adjust how intense the snow coverage is, for performance sake. 0.0 would be minimal, being as minimal but
   still visible while being highly efficient. Maximum would be what we default to"). There is no Off: snow always
