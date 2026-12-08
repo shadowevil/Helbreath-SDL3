@@ -114,7 +114,18 @@ view's, not the map's):
   - Light: lit by the light layer, so flakes glow near lamps and dim at night.
   - Landing: ground flakes fade into the snow instead of splashing; flakes falling over roofs fade at the roof line.
   - Drawn in output pixels (like High grass) so small flakes stay crisp at high resolutions.
-- Graphics setting "Snow": Off / Standard / High, like grass. Off draws no snow at all.
+- Graphics setting "Snow intensity", a 0.0 .. 1.0 slider, default 1.0 (user, 2026-12-08: "The client should also be
+  able to adjust how intense the snow coverage is, for performance sake. 0.0 would be minimal, being as minimal but
+  still visible while being highly efficient. Maximum would be what we default to"). There is no Off: snow always
+  shows in the season. It scales cost, never where snow lies (that stays the grass table and the server's level, the
+  same for everyone).
+  - 1.0: everything in this plan (drift detail, footprints and trails, sinking, soft cap edges, all three flake
+    layers at full density).
+  - In between: fewer flakes (far layer first), coarser drift and disturbance texels, trails and footprints thinned
+    out, sparkle off below a mid point. Each feature's cut-off is a named threshold, tuned when measured.
+  - 0.0: one cheap pass: flat lit snow over the same coverage with the light fade at the grass edge, caps as a hard
+    mask, a sparse single layer of small flakes; no disturbance field, no trails, no sinking.
+  - Like grass, a change never rebakes: the drawn values ease to the new setting.
 - Vulkan GPU path like grass; measured Debug and Release (`performance_measurement.md`).
 
 ## 7. the painter preview (first step)
