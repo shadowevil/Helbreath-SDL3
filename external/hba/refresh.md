@@ -9,9 +9,64 @@ This note starts on 2026-09-30. How the libraries vendored before that date were
 
 ## what is vendored
 
-Everything below is hba-lib commit `99f227354c639d9f74cff277a4b02b48ffdb0396` (master, 2026-10-31, "Merge hba-19-backlog:
-stricter open, path safety, standing .tmp protection, CLI parity (22 tickets)"), built and taken on 2026-10-31
-(HB-0821). Headers and libraries were taken together: they must always match.
+Everything below is hba-lib commit `bc2d2512a227d860ad8573afb0c14d156fcfd778` (master, 2026-11-24, "Merge
+hba-23-heldenian: Linux/CMake, mount stack with whiteouts, write API docs (HBA-0071..0074)"), built and taken on
+2026-11-24. Headers and libraries were taken together: they must always match.
+
+| file | sha256 |
+|---|---|
+| `lib/x64/debug/hba.lib` | `290c1131aa100c427108d32e198a0f80eb10d1532e5d187923e7f11e52dd337d` |
+| `lib/x64/debug/zstd.lib` | `ca034ad21c24c171b914271ea8d837276f46daaab4a288c0c842b5c103f87733` |
+| `lib/x64/release/hba.lib` | `555be3339fc0887ef4949b4bc61019f8cc57fd387cecbb7d96f8100f2f617ba5` |
+| `lib/x64/release/zstd.lib` | `236b780a126ac681b6ecc67452423da52f43489ea2c7b5cb1de01e6b8ecb3b77` |
+| `include/hba/archive.h` | `a31192964315f83c5e6f0065f2f53b57266ed5823a49ecc6dbb7979d1b05bf91` |
+| `include/hba/byte_io.h` | `1e5c087d74d6a16916881ddefdaca33e097d2d8e9683ec334c8409dd31487693` |
+| `include/hba/codec.h` | `d5dbe45dfc384eaf7277ffbc1cf55ee6d0c5b465a9ab90cda8c6db50711ded6a` |
+| `include/hba/format.h` | `f4fd2d3f72dad6ff5affd4d95d1e9bae7f2cf8382c6628ec4fdf0cac90c1d5aa` |
+| `include/hba/hash.h` | `2d572e2abd9f3d574d89a488aea9a0afbaadf08bb5797a6ad9e663e2f3b54e27` |
+| `include/hba/mount_stack.h` | `a84e3570577e6ffc2dab5b0c4762e8445a655152b1f7df83e08d9b650620798e` (new) |
+| `include/hba/profile.h` | `555291d75a51dc55223b744bf60faaaf5a65f548ff85cd54ed1e40da2206605a` |
+
+Headers are LF with the copy time as their mtime, as before. `archive.h` and `format.h` changed and `mount_stack.h`
+is new; `byte_io.h`, `codec.h`, `hash.h` and `profile.h` are byte-identical to the `99f2273` copies (same hashes).
+PDB sizes (bytes): Debug `hba.pdb` 2682880, `zstd.pdb` 258048; Release `hba.pdb` 2600960, `zstd.pdb` 258048. The only
+project-file change since `99f2273` is `src\mount_stack.cpp` / `include\hba\mount_stack.h` added to `hba.vcxproj`
+(`git diff`, 2026-11-24; `external/zstd/zstd.vcxproj` unchanged, a `CMakeLists.txt` was added beside it), so the
+flags table below still holds. Built with the same commands as below, `bc2d251` in place of `99f2273`, with
+`/m:2 /p:CL_MPCount=6` instead of a bare `/m`; all builds 0 errors, 0 warnings.
+
+**Layout change (binary-breaking): rebuild every consumer.** `entry_meta` gained a fifth alternative,
+`whiteout_meta`, for the new `entry_type::whiteout` (4); `materialize()` of a whiteout throws "'<path>' is a
+whiteout"; `add` / `put` refuse whiteouts (`archive::add_whiteout` makes one); `check_standing_temps` changed
+signature (private). New `hba/mount_stack.h` (`hb::hba::mount_stack`, layered base / patch / mod mounting, spec
+sect. 13). **No source change was needed**: nothing in `src/` visits or switches over `entry_meta` / `entry_type`
+exhaustively - `asset_archives.cpp` and `pivot_reload.cpp` only test `type() == spritesheet` and
+`std::get<spritesheet_meta>`, and `map_timing` / `grass_timing` read paths and sizes (grep, 2026-11-24). Our
+archives hold no whiteouts, so they stay format minor 0, and **the client's reader must learn whiteouts before any
+patch archive containing one ships**. `client`, `map_timing` and `grass_timing` were rebuilt with `/t:Rebuild`,
+Debug and Release, after the scratch export was deleted: 0 errors, **0 LNK4099**, `asset_archives.cpp`,
+`pivot_reload.cpp` and `main.cpp` compiling.
+
+Checked before vendoring (2026-11-24, `bc2d251`):
+- Debug `zstd.lib`: 29 `/DEFAULTLIB:MSVCRTD`, 0 `_RTC_`, 0 JMC symbols. Debug `hash.obj`: 0 `_RTC_`, 0 JMC. Debug
+  `hba.lib` as a whole: 30 `_RTC_` symbols (25 at `99f2273`; the new `mount_stack.cpp` is a `/RTC1` source).
+- `hbacli verify` (Release, from the export) passed on all eight archives in BOTH `bin/client/data` and
+  `stage/client/data`: 114 + 2366 + 693 + 148 + 281 + 168 + 169 + 3 = 3942 entries each (general, items, entities,
+  tiles, sounds, minimaps, effects, models).
+- The Debug client (`--start-screen login --no-agent-bridge`) logged eight `mounted` lines and
+  `loading: assets_ready=true` after 6.8 s, no archive error; stopped by PID.
+- Those checks ran on `dev-59-3d-player-models`. On `dev-60-hba-lib-refresh` (2026-11-29, cut from `dev` without the
+  3D system) `models.hba` is gone, so there are seven archives (3939 entries). `client`, `map_timing` and `grass_timing`
+  were rebuilt there in Debug and Release with exit 0, and the Debug client mounted all seven.
+
+What this refresh brought in, for us: whiteouts and `mount_stack` (unused by game code today), the documented write
+API (hba-lib `docs/hba/toolkit.md` sect. 8), exclusive per-save temp files, and a CMake / Linux build we do not use.
+No format change for our archives and no measurable speed change (see the cost section).
+
+### previous refresh: 99f2273
+
+The `99f227354c639d9f74cff277a4b02b48ffdb0396` refresh (master, 2026-10-31, "Merge hba-19-backlog: stricter open,
+path safety, standing .tmp protection, CLI parity (22 tickets)"), built and taken on 2026-10-31 (HB-0821):
 
 | file | sha256 |
 |---|---|
@@ -187,6 +242,36 @@ Checked before vendoring (2026-10-31, `0fb5e8c`):
 - The client (Debug and Release) and `map_timing` (Debug and Release) rebuilt clean: the log shows
   `asset_archives.cpp`, `pivot_reload.cpp` and the client's `main.cpp` (and `map_timing`'s `main.cpp`)
   compiling, 0 errors, 0 LNK4099.
+
+## what bc2d251 costs and saves
+
+`map_timing`, `--asset-root bin/client --repeat 6`, pinned (`/affinity FFF`); "before" = the `99f2273` libraries (a
+`/t:Rebuild` of `map_timing` before the vendor copy, the exe copied to scratch) and "after" = the `bc2d251` rebuild,
+interleaved (alternating which arm ran first), 5 runs per arm; each figure is the median of the five warm medians,
+with the range of the five in brackets. Same session, 2026-11-24, no client running.
+
+| materialize (warm median, ms) | config | 99f2273 | bc2d251 | ratio |
+|---|---|---|---|---|
+| tiles.hba split group `sprites/tiles` | Release | 227.0 (220.1-229.4) | 227.6 (220.9-231.4) | 1.00 |
+| same | Debug | 240.3 (233.4-244.6) | 239.7 (227.2-250.3) | 1.00 |
+| general.hba `--entry sprites/ui_screens` | Release | 87.4 (85.3-88.2) | 87.9 (84.3-90.2) | 1.01 |
+| same | Debug | 89.6 (86.4-91.0) | 88.7 (87.2-97.2) | 0.99 |
+| general.hba `--entry sprites` | Release | 126.8 (126.5-128.0) | 126.4 (124.8-128.6) | 1.00 |
+| same | Debug | 132.2 (130.4-133.4) | 133.1 (131.2-134.5) | 1.01 |
+| tiles.hba `--entry sprites` | Release | 393.6 (381.5-398.4) | 391.6 (379.8-396.6) | 0.99 |
+| same | Debug | 430.8 (411.5-438.3) | 437.8 (416.9-454.7) | 1.02 |
+| minimaps.hba `--entry sprites` | Release | 1501.6 (1479.6-1661.7) | 1490.0 (1485.3-1560.1) | 0.99 |
+| same | Debug | 1651.8 (1625.7-4429.8) | 1705.6 (1602.2-4587.1) | 1.03 |
+
+| mount (warm median, ms) | Release 99f2273 | Release bc2d251 | Debug 99f2273 | Debug bc2d251 |
+|---|---|---|---|---|
+| general.hba | 0.1 | 0.1 | 1.1 | 1.1 |
+| tiles.hba | 0.7 | 0.7 | 24.2 | 23.3 |
+| minimaps.hba | 0.5 | 0.5 | 2.4 | 2.2 |
+
+No change: every after-range overlaps its before-range. The Debug minimaps arms each held one ~4.5 s outlier run,
+so that row says nothing finer than "no regression". Items, entities, sounds, effects and models were not
+re-measured, and the client boot was a single check, not a benchmark.
 
 ## what 99f2273 costs and saves (HB-0821)
 
