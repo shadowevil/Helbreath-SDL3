@@ -152,6 +152,8 @@ view's, not the map's):
   body-wide one, a four-legged beast a wide one), and its edges follow the legs' swing as the walk animation plays.
   Footprints in light snow likewise come from where the leg band touches the ground on the footfall frames. The
   measurement is per sprite frame, taken once when the frame is loaded and cached.
+- **Turns are rounded in the trail only** (user, 2026-12-08, multiple choice: "Round the trail only"). Bodies keep
+  the client's straight tile-to-tile movement; the furrow is smoothed through the corner so a turn reads as a bend.
 - **Sinking:** snow draws over the bottom of each body by the local depth, the way grass covers feet
   (`feet_cover`, HB-0827), using the depth stamp.
 - Client-only and cosmetic: no wire change; every client sees others' marks because it sees them move. Marks off
