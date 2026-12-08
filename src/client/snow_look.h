@@ -19,37 +19,38 @@
 namespace hb::client
 {
 	// HB-0905: the ground snow's look, the snow painter's client look keys this phase reads (snow_data.py CLIENT_SPECS).
-	// The compiled values are the painter's defaults; the trail and drift-bank keys belong to later phases.
+	// The compiled values are the user's approved painter preset "1st" (snow_look.local.json, 2026-12-08), not the
+	// painter's base; step_feather is not in that preset and keeps its default. Trail and drift-bank keys come later.
 	struct snow_look
 	{
-		double depth_px = 20.0;        // snow depth at 1.0 (px): buries blades
-		double drift_strength = 0.25;  // broad, low undulation
-		double drift_scale = 420.0;    // px
+		double depth_px = 24.0;        // snow depth at 1.0 (px): buries blades
+		double drift_strength = 0.0;   // broad, low undulation
+		double drift_scale = 1024.0;   // px
 		double step_reach = 2.0;       // step-down reach past grass (tiles)
-		double step_count = 3.0;       // step-down steps past grass
-		double edge_light = 0.6;       // the thick edge step (share of the grass depth)
-		double blanket = 0.12;         // thin blanket on every other ground tile (depth at the month's peak)
-		double blanket_opacity = 0.75; // thin blanket opacity off grass
+		double step_count = 5.0;       // step-down steps past grass
+		double edge_light = 1.0;       // the thick edge step (share of the grass depth)
+		double blanket = 0.1;          // thin blanket on every other ground tile (depth at the month's peak)
+		double blanket_opacity = 0.94; // thin blanket opacity off grass
 		double step_feather = 6.0;     // step-down edge feather (px at 1x)
-		double frost = 0.25;           // light-snow frost on blades that poke through (snow share of each grass px)
-		double tint_strength = 0.35;   // blue hue strength (deepens at night)
-		double tint_base = 0.5;        // blue hue in lit snow
+		double frost = 1.0;            // light-snow frost on blades that poke through (snow share of each grass px)
+		double tint_strength = 0.67;   // blue hue strength (deepens at night)
+		double tint_base = 0.66;       // blue hue in lit snow
 		double tint_shadow = 0.8;      // blue hue in shade
-		double cover_px = 2.5;         // full cover from (px of depth)
-		double grain = 0.35;           // fine noise, thin-snow breakup
-		double shade = 0.6;            // shading from the depth slopes
+		double cover_px = 2.4;         // full cover from (px of depth)
+		double grain = 0.5;            // fine noise, thin-snow breakup
+		double shade = 2.0;            // shading from the depth slopes
 		double glint = 0.6;            // glint strength
 		double glint_density = 0.5;
 		double bloom = 0.5;            // glint bloom
 		double threshold = 0.35;       // light vs deep (depth)
 		// the snow caps (phase 5) and the shared edge rule they draw their lips with
 		double cap_edge = 0.08;        // cap soft edge (depth)
-		double overhang = 0.6;         // cap overhang: snow rolled over roof and ledge edges
-		double cap_thickness = 3.0;    // px the cap stands proud of a roof at full cover
-		double edge_height = 1.0;      // snow edges: crest height
+		double overhang = 1.0;         // cap overhang: snow rolled over roof and ledge edges
+		double cap_thickness = 5.0;    // px the cap stands proud of a roof at full cover
+		double edge_height = 0.25;     // snow edges: crest height
 		double edge_wave = 0.5;        // snow edges: crest waviness
-		double edge_shade = 0.5;       // snow edges: face shade below the lit crest
-		double edge_contact = 0.5;     // snow edges: contact shadow where the snow meets the art
+		double edge_shade = 0.35;      // snow edges: face shade below the lit crest
+		double edge_contact = 0.0;     // snow edges: contact shadow where the snow meets the art
 		[[nodiscard]] bool operator==(const snow_look&) const = default;
 	};
 
@@ -87,8 +88,8 @@ namespace hb::client
 	inline constexpr std::string_view snow_look_local_file = "snow_look.local.json";
 
 	// HB-0905: the Debug build reads the snow painter's look file, dev/snow_look.local.json (the grass look file's format,
-	// grass_look_menu.md sect. 2-3): the active preset's client block, or the compiled look with no preset, as the painter
-	// does. Read only: the client never writes it.
+	// grass_look_menu.md sect. 2-3): the active preset's client block, or the compiled (approved) look with no preset.
+	// Read only: the client never writes it.
 	class snow_look_file
 	{
 	public:

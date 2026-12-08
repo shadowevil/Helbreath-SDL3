@@ -123,7 +123,7 @@ namespace hb::client
 			const nlohmann::json& presets = document.at(std::string(key_presets));
 			if (!presets.is_array() || presets.empty())
 			{
-				return snow_look{}; // the painter's defaults with no preset saved
+				return snow_look{}; // the compiled (approved) look with no preset saved
 			}
 			const std::int64_t active = document.value(std::string(key_active), std::int64_t{0});
 			const std::size_t index =

@@ -9,7 +9,8 @@
 - New "Snow intensity" Graphics setting, saved to `client.json` (lang keys `settings.row_snow_intensity`, `settings.hint_snow_intensity`).
 - Snow caps (HB-0905 phase 5, `snow_caps.*`): objects past their cap threshold draw a baked snow cap matching the painter (per-face shading, eave lips, raised top), composited on a worker per depth step, sun angle and look; unused textures drop after 600 frames. Measured Debug at the church: frame p50 3.40 ms vs 3.36 ms. The snow tint moved to `snow_look.h`, shared by ground snow and caps, with seven cap look settings at the painter's defaults. Animated objects, own-sheet trees, ground-layer objects and HD frames get no cap yet; per-step upload cost is HB-0909.
 - `src/tools/snow_painter/export_caps.py`: bakes `painted_snow_caps.json` and each object's art into `data/snow_caps.bin` (HBSC v1, little-endian; per cap: display id, art size, crop rect, bank shade, reserved flags 0; per px alpha + threshold byte, 0 = never capped; per capped px rim, face, relief, two slopes, eave) in `general.hba`. Bake cost measured: 1028 3.7-5.3 s, all three caps 4.4-7.2 s, 5.3 MB. A cap with no painted px on its art is skipped instead of failing the export.
-- Debug only (`DEF_CLAUDE_TESTING`): agent state reports `snow.caps` (loaded, caps, textures, pending, last build); a "Snow depth" slider (default 0) that stands in for the server depth until it is sent, and a look-file parser for painter presets.
+- Snow look: the compiled defaults are the user's approved painter preset "1st" instead of the painter's base, so a build without the dev look file draws the approved snow.
+- Debug only (`DEF_CLAUDE_TESTING`): agent state reports `snow.caps` (loaded, caps, textures, pending, last build) and `snow.look` (whether the painter look file was read, plus the cap look values); a "Snow depth" slider (default 0) that stands in for the server depth until it is sent, and a look-file parser for painter presets.
 
 **Fixed**
 

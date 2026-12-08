@@ -953,6 +953,16 @@ namespace hb::client
 			                           {"textures", caps.textures},
 			                           {"pending", caps.pending},
 			                           {"compose_ms_last", caps.compose_ms_last}};
+			// the look the snow draws with: the painter file's active preset once read, else the compiled one
+			const snow_look& look = m_snow_look.is_loaded() ? m_snow_look.look() : snow_look{};
+			state["snow"]["look"] = {{"from_file", m_snow_look.is_loaded()},
+			                         {"shade", look.shade},
+			                         {"tint_strength", look.tint_strength},
+			                         {"tint_base", look.tint_base},
+			                         {"cap_thickness", look.cap_thickness},
+			                         {"overhang", look.overhang},
+			                         {"edge_height", look.edge_height},
+			                         {"edge_shade", look.edge_shade}};
 		}
 		nlohmann::json windows = nlohmann::json::array();
 		bool modal_open = false;
