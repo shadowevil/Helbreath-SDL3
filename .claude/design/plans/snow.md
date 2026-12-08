@@ -151,7 +151,9 @@ view's, not the map's):
   position. So a trail is as wide as that creature's legs and stance (a chicken leaves a narrow furrow, a player a
   body-wide one, a four-legged beast a wide one), and its edges follow the legs' swing as the walk animation plays.
   Footprints in light snow likewise come from where the leg band touches the ground on the footfall frames. The
-  measurement is per sprite frame, taken once when the frame is loaded and cached.
+  measurement is per sprite frame, taken once when the frame is loaded and cached. **Only the body and worn equipment
+  layers are sampled, never the weapon or shield** (user, 2026-12-08: "it should only sample the equipment not the
+  weapon/shield"), so a sword held low does not widen or streak the trail.
 - **Turns are rounded in the trail only** (user, 2026-12-08, multiple choice: "Round the trail only"). Bodies keep
   the client's straight tile-to-tile movement; the furrow is smoothed through the corner so a turn reads as a bend.
 - **Sinking:** snow draws over the bottom of each body by the local depth, the way grass covers feet
@@ -190,6 +192,12 @@ view's, not the map's):
     side on its own slow sway and flutter, some spiralling, with small speed changes so a flake seems to hang a
     moment, catch a breath of wind and drift on. Gusts lift and carry them along the ground axis. Near the ground the
     sway calms and the flake settles softly onto its point.
+  - Like real snow drifting (user, 2026-12-08, after the first float pass: "The snowfall should look more like real
+    snow drifting"): the air carries the flakes more than gravity does. A slow, shared wind field (smooth noise
+    over space and time) moves neighbouring flakes together in lazy currents, so the snowfall drifts as a body and
+    is not a set of separate wobbling paths. Sideways drift is as large as the fall or larger, with no regular
+    sine-wave rhythm. Depth layers drift at different apparent speeds (near flakes faster and larger, far ones slow
+    and faint). A flake may rise briefly in an updraft, and light flakes tumble.
   - Light: lit by the light layer, so flakes glow near lamps and dim at night.
   - Look (user, 2026-12-08: "the flakes to have a shimmer/glassy/reflective see-through kind of look"): flakes are
     see-through ice, not white paper. The art keeps a mostly transparent body with bright edges and facet lines, plus
