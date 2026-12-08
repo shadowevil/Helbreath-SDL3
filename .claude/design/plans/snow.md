@@ -30,6 +30,10 @@ No ground painting. The grass table (`data/grass_tiles.json`, per-pixel masks pe
   smooth fade (user, 2026-12-08: "the non-grass tiles should have a few steps down from the thick snow on the
   grass"): proposal 3 steps over about 2 tiles (thick edge -> medium -> thin blanket), each step's edge broken by
   noise so it never reads as a tile line. Baked per chunk as a distance field, next to the grass bake.
+  **Softer** (user, 2026-12-08: "Can we make the transition pieces a bit more faded so it doesn't have a harsh
+  edge?"). The steps stay, but each step's edge is a wide soft fade, several px of feathering at 1x plus a broken,
+  thinning fringe, not a crisp line. The outermost edge onto the thin blanket and the stone fades most. There is a
+  look-file slider for edge feather.
 - **Every other ground tile:** a thin blanket of snow (user, 2026-12-08: "And every tile that is not grass should have a
   thin blanket of snow"), the floor the step-down lands on. Roads, dirt and stone read as evenly dusted, their art
   faintly showing through. PM assumption until the user says otherwise: water stays open, and indoor and dungeon maps
