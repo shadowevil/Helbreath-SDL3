@@ -349,7 +349,9 @@ simulation, so the snow sits on the real grass and real maps:
 
 ## 8. phases and owners
 
-1. Plan + painter preview (PM tooling). User approves the look.
+1. Plan + painter preview (PM tooling). User approves the look. **Approved 2026-12-08** ("But so far, approved. Go
+   ahead and start working on the client side implementation"); client work started with phase 3, with a Debug
+   depth override until phase 2 feeds the real depth.
 2. Server: season level + accumulation + rain-to-snow, on `map_weather` (server; client <-> server contract first).
 3. Client: ground snow from the grass table, buried grass, the Snow setting (client).
 4. Client: disturbance field, footprints, trails, sinking (client).
