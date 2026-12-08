@@ -45,32 +45,39 @@ No ground painting. The grass table (`data/grass_tiles.json`, per-pixel masks pe
 
 ## 3. how much snow
 
-Two server-owned values, sent with the map weather (`map_weather`, `0x00D1`, `src/shared/net/protocol.h`) on entry,
-warp and change:
+One server-owned value per map, the **snow depth**, sent with the map weather (`map_weather`, `0x00D1`,
+`src/shared/net/protocol.h`) on entry, warp and change. Snow only ever arrives by falling (user, 2026-12-08: "when
+moving from October 28th to Nov. 1st - it immediately has snow - the first snowfall should accumulate snow gradually -
+so it's natural"):
 
-- **Season level** from the server's real date, blended by day so it never jumps on the 1st: rises through November
-  (light), heavy through December and January, falls through February (light), 0 from March to October. 0 = off: no
-  snow system runs and it costs nothing.
-- **Accumulation:** in the season, the existing rain becomes snowfall. While snow falls, accumulation rises at a rate
-  set by the precipitation level; when it stops it settles back toward the season's base over a few hours. It is
-  capped by a per-month maximum so a long storm cannot bury the map. Settled (user, 2026-12-08: "The settle-back
-  assumption is fine, go with it").
-- Drawn depth = f(season, accumulation). Both are per map and kept across restarts only if cheap (open question).
+- **The season** (the server's real date, November to February) decides two things only: whether precipitation falls
+  as snow ("any rain would transform into snow fall"), and the month's **hold level** and **storm cap**. It never puts
+  snow on the ground by itself, so 1 November looks exactly like 31 October until the first snowfall.
+- **Snowfall** raises the depth at a rate set by the precipitation level, up to the month's storm cap.
+- **Between snowfalls** the depth settles back toward the month's hold level, but only from above: snow that has
+  fallen stays up to that level, any excess settles back over hours (settled, user, 2026-12-08: "The settle-back
+  assumption is fine, go with it"). Below the hold level nothing is added without snowfall. So the first snows of
+  November start thin and build up storm by storm, and December's heavy cover is whatever the storms laid down.
+- **As the hold level falls** (late February) and **after the season** (March on), the snow melts away gradually over
+  days, never vanishing on a date.
+- The depth is per map and must survive a server restart, now that it is built up storm by storm (open question:
+  where it is stored).
 
 **Starting values, all adjustable** (user, 2026-12-08: "Pick your best, make them adjustable like the grass"). Depth
 runs 0 (bare) .. 1 (the deepest drift the look allows); the PM's picks, to be tuned by eye:
 
 | value | start |
 |---|---|
-| base depth, 1 Nov -> 30 Nov | 0 -> 0.30, eased |
-| base depth, 1 Dec -> 7 Dec | 0.30 -> 0.65, eased; 0.65 through January |
-| base depth, 1 Feb -> 28 Feb | 0.65 -> 0, eased (light by mid-February) |
-| storm cap above the base | +0.25 in Nov and Feb, +0.30 in Dec and Jan; never above 1.0 |
+| hold level, 1 Nov -> 30 Nov | 0 -> 0.30, eased (a ceiling on what stays, never added without snowfall) |
+| hold level, 1 Dec -> 7 Dec | 0.30 -> 0.65, eased; 0.65 through January |
+| hold level, 1 Feb -> 28 Feb | 0.65 -> 0, eased (light by mid-February) |
+| storm cap above the hold level | +0.25 in Nov and Feb, +0.30 in Dec and Jan; never above 1.0 |
 | build-up | heavy snowfall fills the cap in 2 h; the rate scales with the precipitation level |
-| settle-back | from the cap to the base in 4 h after snowfall stops, eased |
+| settle-back | from the cap to the hold level in 4 h after snowfall stops, eased |
+| melt when the hold level is below the depth (late Feb, March on) | 0.1 depth per day, eased |
 | footprint / trail refill | 5 s (user rule; adjustable, but 5 s is the decision) |
 | step-down past grass | 3 steps over about 2 tiles, ending on the thin blanket |
-| thin blanket on every other ground tile | depth 0.12 at the month's peak, scaled by the season |
+| thin blanket on every other ground tile | up to depth 0.12, growing with the map's snow depth (none before the first snowfall) |
 | grass under snow | half the blades (height and count) in light snow, none in deep snow |
 | light vs deep threshold (footprints vs trails) | depth 0.35 |
 
@@ -200,5 +207,5 @@ simulation, so the snow sits on the real grass and real maps:
 
 - The numbers for the accumulation rate, the per-month cap and the settle-back time (the model is settled, section 3).
 - Server time zone for the month boundary (default: the server's local time).
-- Whether accumulation survives a server restart.
+- Where the per-map snow depth is stored so it survives a restart (it must, since it builds up storm by storm).
 - The light-snow fade reach near grass (painter).
