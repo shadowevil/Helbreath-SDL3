@@ -231,7 +231,9 @@ view's, not the map's):
   layers are sampled, never the weapon or shield** (user, 2026-12-08: "it should only sample the equipment not the
   weapon/shield"), so a sword held low does not widen or streak the trail.
 - **Trails and footprints approved** (user, 2026-12-08: "The trail footprints look good now too"). The painter's
-  trail and footprint code as of that day is the reference for the client port.
+  trail and footprint code as of that day is the reference for the client port. One later change, softer edges
+  (user, 2026-12-08: "The trails should have softer edges too"): the furrow's rim and walls fade softly into the
+  surrounding snow, wider feathering and no crisp outline. Shape, width, leg band and footprints are unchanged.
 - **Turns are rounded in the trail only** (user, 2026-12-08, multiple choice: "Round the trail only"). Bodies keep
   the client's straight tile-to-tile movement; the furrow is smoothed through the corner so a turn reads as a bend.
 - **Sinking:** snow draws over the bottom of each body by the local depth, the way grass covers feet
