@@ -781,6 +781,10 @@ namespace hb::client
 					const std::size_t frame_index = tinted != nullptr ? 0 : plain_frame_index;
 					const bool faded = item.bubble_fade && m_bubble_amount > 0.0f && target.begin_bubble_fade();
 					draw_object_frame(target, art, frame_index, anchor_x, anchor_y, alpha, hovered || flashing);
+					if (tinted == nullptr)
+					{
+						draw_snow_cap(target, *item.object, art, frame_index, anchor_x, anchor_y, alpha);
+					}
 					if (faded)
 					{
 						++m_bubble_faded;

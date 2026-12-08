@@ -946,6 +946,13 @@ namespace hb::client
 			                 {"pending", snow.pending},
 			                 {"glints", snow.glints},
 			                 {"bake_ms_last", snow.bake_ms_last}};
+			// HB-0905 phase 5: the caps - the table, the composited textures held, the queue and the last composite's cost
+			const snow_caps::frame_stats caps = m_snow_caps.stats();
+			state["snow"]["caps"] = {{"loaded", m_snow_caps.is_loaded()},
+			                           {"caps", caps.caps},
+			                           {"textures", caps.textures},
+			                           {"pending", caps.pending},
+			                           {"compose_ms_last", caps.compose_ms_last}};
 		}
 		nlohmann::json windows = nlohmann::json::array();
 		bool modal_open = false;

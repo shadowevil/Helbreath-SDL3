@@ -4,6 +4,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
+
 #ifdef DEF_CLAUDE_TESTING
 #include "shared/util/config.h" // file_watch: the outside-change check
 
@@ -15,7 +19,7 @@
 namespace hb::client
 {
 	// HB-0905: the ground snow's look, the snow painter's client look keys this phase reads (snow_data.py CLIENT_SPECS).
-	// The compiled values are the painter's defaults; the trail, cap, drift-bank and edge keys belong to later phases.
+	// The compiled values are the painter's defaults; the trail and drift-bank keys belong to later phases.
 	struct snow_look
 	{
 		double depth_px = 20.0;        // snow depth at 1.0 (px): buries blades
@@ -38,8 +42,42 @@ namespace hb::client
 		double glint_density = 0.5;
 		double bloom = 0.5;            // glint bloom
 		double threshold = 0.35;       // light vs deep (depth)
+		// the snow caps (phase 5) and the shared edge rule they draw their lips with
+		double cap_edge = 0.08;        // cap soft edge (depth)
+		double overhang = 0.6;         // cap overhang: snow rolled over roof and ledge edges
+		double cap_thickness = 3.0;    // px the cap stands proud of a roof at full cover
+		double edge_height = 1.0;      // snow edges: crest height
+		double edge_wave = 0.5;        // snow edges: crest waviness
+		double edge_shade = 0.5;       // snow edges: face shade below the lit crest
+		double edge_contact = 0.5;     // snow edges: contact shadow where the snow meets the art
 		[[nodiscard]] bool operator==(const snow_look&) const = default;
 	};
+
+	// The snow's faint blue (snow_layer.js setTint): the lit colour and the shade colour, leaning from neutral toward the
+	// cool ones by the look's tint keys; at night the strength rises by snow_night_tint_gain. Ground snow and caps share it.
+	inline constexpr std::array<double, 3> snow_white_rgb{246.0, 247.0, 248.0};
+	inline constexpr std::array<double, 3> snow_cool_rgb{222.0, 234.0, 255.0};
+	inline constexpr std::array<double, 3> snow_grey_rgb{176.0, 180.0, 186.0};
+	inline constexpr std::array<double, 3> snow_blue_grey_rgb{150.0, 172.0, 218.0};
+	inline constexpr double snow_night_tint_gain = 1.4;
+
+	struct snow_tint
+	{
+		std::array<double, 3> snow{};
+		std::array<double, 3> shadow{};
+	};
+
+	[[nodiscard]] inline snow_tint snow_tint_of(const snow_look& look, bool night)
+	{
+		const double k = std::min(1.0, look.tint_strength * (night ? snow_night_tint_gain : 1.0));
+		snow_tint out{};
+		for (std::size_t i = 0; i < out.snow.size(); ++i)
+		{
+			out.snow[i] = snow_white_rgb[i] + (snow_cool_rgb[i] - snow_white_rgb[i]) * look.tint_base * k;
+			out.shadow[i] = snow_grey_rgb[i] + (snow_blue_grey_rgb[i] - snow_grey_rgb[i]) * look.tint_shadow * k;
+		}
+		return out;
+	}
 
 #ifdef DEF_CLAUDE_TESTING
 	// A look file's "client" block over the compiled values: each known key clamped to the painter's range, a missing one

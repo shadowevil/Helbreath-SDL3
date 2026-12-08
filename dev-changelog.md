@@ -1,4 +1,4 @@
-## Seasonal snow: design, the snow painter preview, snowflake art and client ground snow
+## Seasonal snow: design, the snow painter, client ground snow and roof caps
 
 ### Client
 
@@ -7,7 +7,9 @@
 - Ground snow (HB-0905): a port of the snow painter's look (`snow_core.h`, `snow_look.*`, `snow_field.*`, `in_game_screen_snow.cpp`), baked per chunk on worker threads from the hold the grass bake writes; `in_game_screen::snow_depth()` is the single plug for the server's depth. Measured Debug `render_snow` p50 ~0.8 ms, p99 ~1.6 ms.
 - Grass under snow: blades are cut to half in light snow and buried in deep snow, and light-snow blades are frosted 25% toward the snow colour.
 - New "Snow intensity" Graphics setting, saved to `client.json` (lang keys `settings.row_snow_intensity`, `settings.hint_snow_intensity`).
-- Debug only (`DEF_CLAUDE_TESTING`): a "Snow depth" slider (default 0) that stands in for the server depth until it is sent, and a look-file parser for painter presets.
+- Snow caps (HB-0905 phase 5, `snow_caps.*`): objects past their cap threshold draw a baked snow cap matching the painter (per-face shading, eave lips, raised top), composited on a worker per depth step, sun angle and look; unused textures drop after 600 frames. Measured Debug at the church: frame p50 3.40 ms vs 3.36 ms. The snow tint moved to `snow_look.h`, shared by ground snow and caps, with seven cap look settings at the painter's defaults. Animated objects, own-sheet trees, ground-layer objects and HD frames get no cap yet; per-step upload cost is HB-0909.
+- `src/tools/snow_painter/export_caps.py`: bakes `painted_snow_caps.json` and each object's art into `data/snow_caps.bin` (HBSC v1, little-endian; per cap: display id, art size, crop rect, bank shade, reserved flags 0; per px alpha + threshold byte, 0 = never capped; per capped px rim, face, relief, two slopes, eave) in `general.hba`. Bake cost measured: 1028 3.7-5.3 s, all three caps 4.4-7.2 s, 5.3 MB. A cap with no painted px on its art is skipped instead of failing the export.
+- Debug only (`DEF_CLAUDE_TESTING`): agent state reports `snow.caps` (loaded, caps, textures, pending, last build); a "Snow depth" slider (default 0) that stands in for the server depth until it is sent, and a look-file parser for painter presets.
 
 **Fixed**
 
@@ -30,4 +32,4 @@
 - Snow painter caps: every roof face keeps its brightness relative to its neighbours (the art's light on half-res cells through a masked median and an edge-preserving bilateral smooth, the cap's own range remapped into the snow's), replacing the two-plane split; the cap height field is lowered (1.2 px over 24 px, darkening capped at 3%) with a separate vertical eave roll, and has its own repaint margin so region repaints match full renders.
 - `src/tools/snowflake_art/`: generates 6 snowflake variants (branched stars and clumps) at 12/6/3/1 px into `build/snowflakes/`, as sprites, an atlas and JSON.
 
-Summary: Snow design spec, the snow painter preview with its cap editor, the snowflake art generator, and client ground snow baked per chunk behind a single depth plug (2026-12-08)
+Summary: Snow design spec, the snow painter preview with its cap editor, the snowflake art generator, client ground snow baked per chunk behind a single depth plug, and baked roof caps (2026-12-08)

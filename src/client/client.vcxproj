@@ -194,6 +194,15 @@
       <SupportJustMyCode Condition="'$(Configuration)'=='Debug'">false</SupportJustMyCode>
       <DebugInformationFormat Condition="'$(Configuration)'=='Debug'">ProgramDatabase</DebugInformationFormat>
     </ClCompile>
+    <!-- The snow caps' composite (HB-0905), optimized even in Debug like snow_field.cpp: a whole building's cap per
+         depth step on its workers. -->
+    <ClCompile Include="snow_caps.cpp">
+      <Optimization Condition="'$(Configuration)'=='Debug'">MaxSpeed</Optimization>
+      <InlineFunctionExpansion Condition="'$(Configuration)'=='Debug'">AnySuitable</InlineFunctionExpansion>
+      <BasicRuntimeChecks Condition="'$(Configuration)'=='Debug'">Default</BasicRuntimeChecks>
+      <SupportJustMyCode Condition="'$(Configuration)'=='Debug'">false</SupportJustMyCode>
+      <DebugInformationFormat Condition="'$(Configuration)'=='Debug'">ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
     <ClCompile Include="object_editor_dialog.cpp" />
     <ClCompile Include="grass_look_dialog.cpp" />
     <ClCompile Include="object_footprint_overrides.cpp" />
@@ -536,6 +545,7 @@
     <ClInclude Include="sdl_grass.h" />
     <ClInclude Include="grass_bake.h" />
     <ClInclude Include="grass_field.h" />
+    <ClInclude Include="snow_caps.h" />
     <ClInclude Include="snow_core.h" />
     <ClInclude Include="snow_field.h" />
     <ClInclude Include="snow_look.h" />

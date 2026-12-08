@@ -57,12 +57,7 @@ namespace hb::client
 		constexpr double step_grain = 0.6;
 		constexpr double step_grain_freq = 0.8;
 		constexpr double share_floor = 0.002; // a share under it lies bare
-		// the very faint blue (user, 2026-12-08: "A very faint blue - but blue none the less")
-		constexpr std::array<double, 3> white_rgb{246.0, 247.0, 248.0};
-		constexpr std::array<double, 3> cool_rgb{222.0, 234.0, 255.0};
-		constexpr std::array<double, 3> grey_rgb{176.0, 180.0, 186.0};
-		constexpr std::array<double, 3> blue_grey_rgb{150.0, 172.0, 218.0};
-		constexpr double night_tint_gain = 1.4;
+		// the very faint blue (user, 2026-12-08: "A very faint blue - but blue none the less"): snow_look.h snow_tint_of
 		constexpr double shade_gain = 1.0;
 		constexpr double shade_min = 0.8;
 		constexpr double shade_max = 1.03;
@@ -85,7 +80,7 @@ namespace hb::client
 		constexpr double channel_max = 255.0;
 		constexpr double half = 0.5;
 		// intensity cut-offs (snow.md sect. 6 "Snow intensity")
-		constexpr double flat_below = 0.05;
+		constexpr double flat_below = snow_field::flat_intensity_below;
 		constexpr double drift_fine_from = 0.75;
 		constexpr double drift_mid_from = 0.35;
 		constexpr int texel_fine = 1;
@@ -239,24 +234,6 @@ namespace hb::client
 			std::vector<float> to_grass; // px, capped
 			std::vector<float> to_bare;
 		};
-
-		struct tint_colours
-		{
-			std::array<double, 3> snow{};
-			std::array<double, 3> shadow{};
-		};
-
-		[[nodiscard]] tint_colours tint_of(const snow_look& look, bool night)
-		{
-			const double k = std::min(1.0, look.tint_strength * (night ? night_tint_gain : 1.0));
-			tint_colours out{};
-			for (std::size_t i = 0; i < out.snow.size(); ++i)
-			{
-				out.snow[i] = white_rgb[i] + (cool_rgb[i] - white_rgb[i]) * look.tint_base * k;
-				out.shadow[i] = grey_rgb[i] + (blue_grey_rgb[i] - grey_rgb[i]) * look.tint_shadow * k;
-			}
-			return out;
-		}
 
 		// a px's share of the level from where it lies (snow_layer.js coverShare): grass eased in from its edge, water
 		// none, other ground the blanket b with the step-down from the grass
@@ -720,7 +697,7 @@ namespace hb::client
 		blur_grid(surface, scratch, surface_blur_radius, surface_blur_passes);
 
 		// ---- renderChunk: each px's colour from its depth and slopes ----
-		const tint_colours tint = tint_of(look, !key.sun);
+		const snow_tint tint = snow_tint_of(look, !key.sun);
 		const double theta = key.theta * std::numbers::pi / half_circle_degrees;
 		const double light_x = std::cos(theta);
 		const double light_y = std::sin(theta);

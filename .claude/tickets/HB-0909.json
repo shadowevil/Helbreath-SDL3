@@ -1,0 +1,25 @@
+{
+  "id": "HB-0909",
+  "summary": "Snow caps: per-step texture uploads and failed-upload requeue",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    2,
+    4
+  ],
+  "author": "pm",
+  "created": "2026-12-08T21:49:08Z",
+  "updated": "2026-12-08T21:49:08Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/snow_caps.cpp"
+    ],
+    "tickets": [
+      "HB-0905"
+    ]
+  },
+  "body": "Found in the review of the client snow caps (HB-0905 phase 5), `src/client/snow_caps.cpp`.\n\n1. **Texture upload per depth step** (around line 239): each finished composite allocates a new texture instead of updating one in place; the church (1028) is about 4.6 MB per 0.01 depth step, on the main thread. `uploads_per_frame = 2` caps the spike, not the total. The hitch has not been measured. Measure it in Debug and Release, then consider an in-place update or a coarser depth step for caps.\n2. **Failed upload requeues forever** (lines 237-246 with 282): if `create_texture` keeps throwing (for example out of VRAM), `in_flight` clears and `cap_of` requeues the same composite next frame - a worker composite and a warning every frame. Remember the key that failed and skip it.\n3. **Compose throw strands the cap** (lines 302-312, unverified): if `compose` throws (`bad_alloc`), `in_flight` may stay true and the cap never recomposes, depending on whether `worker_pool` catches.\n4. Nit (lines 248-254): a composite finishing after its cap was evicted uploads a texture that is evicted again next frame.\n"
+}

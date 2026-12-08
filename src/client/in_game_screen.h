@@ -67,6 +67,7 @@
 #include "water_surface.h"   // the animated water (HB-0714)
 #include "water_tiles.h"     // which tiles show water, for it
 #include "grass_field.h"     // the grass blades (HB-0742)
+#include "snow_caps.h"       // the snow caps on objects (HB-0905)
 #include "snow_field.h"      // the ground snow (HB-0905)
 #include "snow_look.h"       // its look; the Debug look file is gated internally
 #include "grass_presses.h"   // what bends them, over time
@@ -2672,6 +2673,13 @@ namespace hb::client
 		// the light direction the snow shades against (snow_layer.js theta, degrees toward the light) and whether it is
 		// the sun (false: the moon); held from the last frame the sky gave one
 		void snow_light(double& theta, bool& sun);
+		// HB-0905 phase 5: the caps painted per object art, composited at the map's depth and drawn over each object
+		snow_caps m_snow_caps;
+		// the caps' params for this frame (level 0: none) and their finished composites uploaded; from draw_snow
+		void prepare_snow_caps(renderer& target, double level, const snow_look& look);
+		// the cap over an object drawn at (anchor_x, anchor_y) with frame of art, at the object's alpha
+		void draw_snow_cap(renderer& target, const map_object& object, sprite& art, std::size_t frame, int anchor_x,
+		                   int anchor_y, std::uint8_t alpha);
 		double m_snow_theta = snow_default_theta;
 		static constexpr double snow_default_theta = 225.0; // the painter's default: light from the upper left
 		// the snow painter's peak hold level (server peak_depth): the thin blanket reaches its full depth there. A server

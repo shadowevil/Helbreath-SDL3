@@ -47,6 +47,13 @@ namespace hb::client
 			{"glint_density", 0.0, 1.0, &snow_look::glint_density},
 			{"bloom", 0.0, 1.0, &snow_look::bloom},
 			{"threshold", 0.05, 1.0, &snow_look::threshold},
+			{"cap_edge", 0.01, 0.3, &snow_look::cap_edge},
+			{"overhang", 0.0, 1.0, &snow_look::overhang},
+			{"cap_thickness", 0.0, 8.0, &snow_look::cap_thickness},
+			{"edge_height", 0.0, 2.0, &snow_look::edge_height},
+			{"edge_wave", 0.0, 1.0, &snow_look::edge_wave},
+			{"edge_shade", 0.0, 1.0, &snow_look::edge_shade},
+			{"edge_contact", 0.0, 1.0, &snow_look::edge_contact},
 		});
 
 		constexpr std::string_view key_format = "format";

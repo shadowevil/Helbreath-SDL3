@@ -45,6 +45,8 @@ namespace hb::client
 		static constexpr double burial_bake_step = 0.02;
 		// the light direction re-shades in steps this big (degrees): a slow sun re-shades every few minutes, not every frame
 		static constexpr double theta_bake_step = 15.0;
+		// under this Snow intensity everything takes the flat tier (snow_layer.js FLAT_BELOW; the caps go hard too)
+		static constexpr double flat_intensity_below = 0.05;
 
 		// What the chunks bake under.
 		struct params

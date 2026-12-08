@@ -149,6 +149,21 @@ building) are script-generated samples for the proofs (roof planes and ledges on
 paints the real ones. A cap draws on a canvas `CAP_PAD` (8) px larger than the frame on every side, so its overhang
 and raised top can pass the silhouette.
 
+**Client export** (`export_caps.py`, phase 5): `python src/tools/snow_painter/export_caps.py` bakes every cap for the
+game into `build/snow_painter/export/snow_caps.bin`, which goes into `general.hba` as `data/snow_caps.bin` (Workbench
+`add_file`, then `save_archive` with the archive named). It reads each capped object's art from `tiles.hba` (its own
+frame cache under `build/snow_painter/export/`, so the painter's cache is untouched) and runs the depth-independent half
+of the cap look offline, number for number with `snow_layer.js`: `smoothValues`, `rimCover`, `faceMap` + `softenFace`,
+the dusting relief and `capHeight`'s slopes. The face plane was checked against `capRange` run in node on 1028 (all
+315,099 px identical). The client (`src/client/snow_caps.*`) only thresholds those fields against the depth and
+composites `capRender`, `overhangs` and `edgeStrip` per depth step on a worker. The format (little endian): `HBSC`, u16
+version 1, u16 count; per cap u16 display id, u16 art w and h, i16 rect left and top, u16 rect w and h (the capped px
+plus 16 px, clipped to `CAP_PAD` past the art), u8 bank shade x255, u8 flags (0), u32 capped px; then two rect-sized
+planes, the art's alpha and the threshold (0 uncapped, else the smoothed value), and six per-capped-px planes in raster
+order: rim x255, face light x255, relief (int8, +-0.06), slope x and y (int8, +-0.25) and the eave slope (int8, +-1).
+It prints each cap's bake cost (1028: about 5.3 s and 4.2 MB raw, about 0.8 MB once the archive compresses it).
+Re-run it and re-add the entry after any cap is saved.
+
 **How a cap looks** (snow.md sect. 4, `capImage`): under full cover the snow is opaque. Its light comes from the
 art's luminance blurred wide (`CAP_SHADE_RADIUS`, twice), so you see the shadowed plane and the shade under ridges
 and beside chimneys, never tile rows or seams. The art's own detail shows only while the cover is a dusting

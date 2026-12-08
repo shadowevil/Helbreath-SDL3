@@ -62,6 +62,7 @@ namespace hb::client
 #else
 		const snow_look look{};
 #endif
+		prepare_snow_caps(target, level, look);
 		// the blades: buried under the snow in steps (each a rebake), frosted where they poke through
 		snow_core::burial burial{};
 		if (level > 0.0)
@@ -98,6 +99,59 @@ namespace hb::client
 		if (m_snow.prepare(target, m_camera.origin_x(), m_camera.origin_y()))
 		{
 			m_snow.draw(target);
+		}
+	}
+
+	void in_game_screen::prepare_snow_caps(renderer& target, double level, const snow_look& look)
+	{
+		snow_caps::params chosen{};
+		if (level > 0.0)
+		{
+			if (!m_snow_caps.is_loaded())
+			{
+				m_snow_caps.load(m_context.archives.read_data(snow_caps::data_entry));
+			}
+			chosen.level = level;
+			snow_light(chosen.theta, chosen.sun);
+			// the same light steps as the ground snow, so a slow sun re-shades the caps every few minutes, not every frame
+			chosen.theta = std::fmod(std::round(chosen.theta / snow_field::theta_bake_step) * snow_field::theta_bake_step
+			                         + full_circle_degrees,
+			                         full_circle_degrees);
+			chosen.flat = m_context.graphics.snow_intensity < snow_field::flat_intensity_below;
+			chosen.look = look;
+		}
+		m_snow_caps.set_params(chosen);
+		m_snow_caps.prepare(target);
+	}
+
+	void in_game_screen::draw_snow_cap(renderer& target, const map_object& object, sprite& art, std::size_t frame,
+	                                   int anchor_x, int anchor_y, std::uint8_t alpha)
+	{
+		if (object.is_stump() || frame >= art.get_frame_count())
+		{
+			return;
+		}
+		const hb::shared::sprite_sheet::sprite_frame shown = art.get_frame(frame);
+		if (shown.logical_width() != shown.width || shown.logical_height() != shown.height)
+		{
+			return; // HD-baked art: not the px the painter painted
+		}
+		const snow_caps::drawable cap = m_snow_caps.cap_of(object.display_id, shown.width, shown.height);
+		if (cap.pixels == nullptr)
+		{
+			return;
+		}
+		// sprite::draw puts the frame's top-left at anchor + pivot; the cap's rect sits against that
+		const rect source{0, 0, cap.width, cap.height};
+		const int x = anchor_x + shown.pivot_x + cap.left;
+		const int y = anchor_y + shown.pivot_y + cap.top;
+		if (alpha >= opaque_alpha)
+		{
+			target.draw(*cap.pixels, source, x, y);
+		}
+		else
+		{
+			target.draw_tinted(*cap.pixels, source, x, y, color{untinted_color.r, untinted_color.g, untinted_color.b, alpha});
 		}
 	}
 
