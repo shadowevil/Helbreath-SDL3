@@ -190,7 +190,8 @@ view's, not the map's):
   noise, shaded from the depth and disturbance gradient against the sun or moon direction (the shadow system's), lit
   by the light layer so it takes shadows and day/night.
   - Blue-ish hue (user, 2026-12-08: "right now it looks too white/bright which is fine, but in real life snow has a
-    blue-ish hue to it"). The base snow colour is a cool, slightly blue white, not pure white. The blue deepens in
+    blue-ish hue to it"; "A very faint blue - but blue none the less"). The base snow colour is a very faint cool
+    blue white, not pure white: noticeable beside pure white, but never reading as blue snow. The blue deepens in
     shade, in furrows, footprints and drift walls, and on the shadow side of caps and bulges (sky light filling the
     shadows), and it grows stronger at night and dusk. Lit tops and glints stay nearly white, so the snow keeps its
     brightness. This applies to ground snow, caps, drifts, bulges and trails alike. Tunables in the look file: base
