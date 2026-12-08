@@ -42,8 +42,32 @@ warp and change:
 - **Accumulation:** in the season, the existing rain becomes snowfall. While snow falls, accumulation rises at a rate
   set by the precipitation level; when it stops it settles back toward the season's base over a few hours. It is
   capped by a per-month maximum so a long storm cannot bury the map. Settled (user, 2026-12-08: "The settle-back
-  assumption is fine, go with it"); the exact rates, caps and settle time are tuned in the painter.
+  assumption is fine, go with it").
 - Drawn depth = f(season, accumulation). Both are per map and kept across restarts only if cheap (open question).
+
+**Starting values, all adjustable** (user, 2026-12-08: "Pick your best, make them adjustable like the grass"). Depth
+runs 0 (bare) .. 1 (the deepest drift the look allows); the PM's picks, to be tuned by eye:
+
+| value | start |
+|---|---|
+| base depth, 1 Nov -> 30 Nov | 0 -> 0.30, eased |
+| base depth, 1 Dec -> 7 Dec | 0.30 -> 0.65, eased; 0.65 through January |
+| base depth, 1 Feb -> 28 Feb | 0.65 -> 0, eased (light by mid-February) |
+| storm cap above the base | +0.25 in Nov and Feb, +0.30 in Dec and Jan; never above 1.0 |
+| build-up | heavy snowfall fills the cap in 2 h; the rate scales with the precipitation level |
+| settle-back | from the cap to the base in 4 h after snowfall stops, eased |
+| footprint / trail refill | 5 s (user rule; adjustable, but 5 s is the decision) |
+| light-snow fade reach past grass | 1 tile |
+| light vs deep threshold (footprints vs trails) | depth 0.35 |
+
+Where they live, mirroring the grass split:
+- **Server values** (the month curve, caps, build-up, settle-back) in the world server's config file, live-reloadable
+  like `chat.link_cache_seconds` (servers are configurable; user rule 2026-10-31).
+- **Client look** (drift strength and scale, fade reach, shading, sparkle, the light/deep threshold, refill, sinking)
+  in a look file with named presets, read by the snow painter and a Debug in-game look menu, exactly as
+  `dev/grass_look.local.json` works for grass (`plans/grass_look_menu.md`); the approved preset is exported into the
+  archive as the shipped defaults.
+- The painter has a slider for every value above, including the server ones, so a whole season can be previewed.
 
 ## 4. snow caps (the only painting)
 
