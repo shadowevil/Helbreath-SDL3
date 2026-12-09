@@ -22,6 +22,9 @@ painter preview - 8 phases and owners - 9 open questions.
 - Snow dims with the weather like the rest of the world (multiple choice: "Dim with weather", 2026-12-08): ground snow
   and caps take the client's cloud and gloom light, so the client reads a few percent darker than the painter, which has
   no weather.
+- Step-down risers shade softly at every sun angle (multiple choice: "Soften risers only", 2026-12-08): the step-down
+  slopes shade less than drifts and blend where the slope ends; drifts, trails and caps keep their shading. Found when
+  light from the lower left turned whole terraces into hard grey bands in client and painter alike.
 - A sunk body shows it is in the snow (user, 2026-12-08: "the snow we are standing it should have a slight shadow
   fading upward so it shows that there is something there"): a soft shadow at the sink line fading upward into the
   snow, and the cast shadow starting at the snow surface.
