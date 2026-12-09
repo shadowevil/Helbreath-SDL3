@@ -1,4 +1,4 @@
-## Wings, Gods Hand and a new mailbox
+## God's Hand and a new mailbox
 
 ### Added
 
