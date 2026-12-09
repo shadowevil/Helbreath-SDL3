@@ -1,7 +1,7 @@
 {
   "id": "HB-0912",
   "summary": "Deep snow shows straight shading seams (likely chunk bake borders)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,9 +11,11 @@
   ],
   "author": "client",
   "created": "2026-12-09T01:38:47Z",
-  "updated": "2026-12-09T03:04:18Z",
+  "updated": "2026-12-09T04:20:28Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "32210929"
+    ],
     "files": [
       "src/client/snow_field.cpp"
     ],
