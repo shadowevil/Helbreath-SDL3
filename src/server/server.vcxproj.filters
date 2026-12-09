@@ -418,6 +418,9 @@
     <ClCompile Include="chat_commands\cmd_season.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
+    <ClCompile Include="chat_commands\cmd_weather.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
     <ClCompile Include="chat_commands\command_target.cpp">
       <Filter>helbreath\chat\commands</Filter>
     </ClCompile>
@@ -861,6 +864,9 @@
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
     <ClInclude Include="chat_commands\cmd_season.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_commands\cmd_weather.h">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
     <ClInclude Include="chat_commands\command_target.h">

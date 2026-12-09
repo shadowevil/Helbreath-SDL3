@@ -38,6 +38,7 @@ namespace hb::shared::game
 		go_to = 24,        // HB-0718: /goto <map> [x y] [--player <name>] - a GM moves a character to a map and tile
 		snow = 25,         // HB-0905: /snow [depth] [--clear] - the snow depth on the GM's map, or names it
 		season = 26,       // HB-0905: /season [--date YYYY-MM-DD] [--off] - the season's date for this server run
+		weather = 27,      // HB-0905: /weather [level] [--clear] - the weather level on the GM's map, or names it
 #ifdef DEF_CLAUDE_TESTING
 		// the self-tests' command: no hb_world row ever carries it
 		self_test_probe = 0xFFFF,

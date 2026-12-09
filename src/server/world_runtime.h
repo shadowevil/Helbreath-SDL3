@@ -273,6 +273,9 @@ namespace hb::server
 		// A map's weather at `intensity` (0..1) inside `kind`'s band, held for the sky's longest dwell; false for a map
 		// the sky does not hold. Its players get it with the next sky push.
 		bool set_weather(std::int64_t map_id, sky_service::weather_kind kind, double intensity);
+		// HB-0905: the weather level (0..1) the map shows, set now and held for the sky's longest dwell, or read back.
+		bool set_weather_level(std::int64_t map_id, double level);
+		[[nodiscard]] std::optional<double> weather_level_of(std::int64_t map_id) const;
 		// HB-0905, for /snow: the snow depth (0..1) a map shows (a building shows its town's); nullopt for a map with
 		// no sky. The setter puts the depth on the sky the map shows, pushed to its players and saved at once.
 		[[nodiscard]] std::optional<double> snow_depth_of(std::int64_t map_id) const;

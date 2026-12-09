@@ -13,7 +13,7 @@
 - Server snow in the client (HB-0905): ground snow, caps and drifts follow the server's per-map snow depth from `map_weather`, glided over 8 s; bakes read a stepped copy refreshed at most once a second, the first value on a new map snaps, and a push for another map waits for the warp. A large GM jump re-bakes about 8 times on the way (Debug frames spike to 60-100 ms at 2560x1080 during a `/snow` glide; HB-0907 / HB-0909).
 - Snowfall: when `snow_falls` is 1, precipitation draws as the approved painter's flakes (`weather_snowfall.cpp`, a port of `snowfall.js`: glints, sway, flutter, spirals, gusts, see-through near flakes), drifting down-left with the world's wind like rain; 900 flakes per Mpx x precipitation x (0.25 + 0.75 x Snow intensity); off-screen flakes whose landing point leaves the view re-spawn over it. No rain sound bed, no drops on water and no lightning flashes while it snows (thunder still plays). New flake atlas `sprites/snowflakes/00` (53x79, 48 frames) in `general.hba`. Measured Debug: 432 flakes cost at most ~0.2 ms p50, within drift; Release unmeasured.
 - Snow look: the compiled defaults are the user's approved painter preset "1st" instead of the painter's base, so a build without the dev look file draws the approved snow.
-- Debug only (`DEF_CLAUDE_TESTING`): agent state reports `snow.caps` (loaded, caps, textures, pending, last build, banks, bases, lips, lip cost, `lip_rows`) and `snow.look` (whether the painter look file was read, plus the cap look values); "Snow depth" and "Precipitation" sliders that override the server only while above 0 (lang keys `settings.row_debug_precipitation`, `settings.hint_debug_precipitation`); the old "Snow depth" slider (default 0) that stands in for the server depth until it is sent, and a look-file parser for painter presets.
+- Debug only (`DEF_CLAUDE_TESTING`): agent state reports `snow.caps` (loaded, caps, textures, pending, last build, banks, bases, lips, lip cost, `lip_rows`) and `snow.look` (whether the painter look file was read, plus the cap look values); "Snow depth" and "Precipitation" sliders that override the server only while above 0 (lang keys `settings.row_debug_precipitation`, `settings.hint_debug_precipitation`); and a look-file parser for painter presets.
 
 **Fixed**
 
@@ -28,6 +28,7 @@
 - Live config block `sky.snow.*`: `hold_light` 0.30, `hold_deep` 0.65, `deep_ramp_days` 7, `storm_cap_light` 0.25, `storm_cap_deep` 0.30, `snowfall_weather` 0.15, `heavy_weather` 0.75, `build_up_hours` 2, `settle_hours` 4, `melt_per_day` 0.1, `ease_depth` 0.05, `push_min_seconds` 15, `save_min_seconds` 60.
 - Snow depth is saved to `hb_gamedata.season_map_state` through the background write queue (upsert on `map_id`), at most once a minute per map, at once after `/snow`, and flushed on clean shutdown.
 - GM commands: `/snow <0..1>`, `/snow --clear`, bare `/snow` names the depth; `/season --date YYYY-MM-DD` previews the season on another date for this server run, `/season --off` returns to the real date, bare `/season` names it. The shared parser's `--on`/`--off` binding fault is HB-0910.
+- GM `/weather <0..1>`, `/weather --clear`, bare `/weather` (id 27, role 50): sets or reads a map's weather level through `sky_service::force_weather_level` (the level picks its weather band), resolves a building to its town's sky, and uses the usual weather push.
 
 ### SQL
 
@@ -35,6 +36,7 @@
 
 - `hb_gamedata.season_map_state` (HB-0905): id PK, `map_id` UNIQUE (FK to `hb_world.maps`, ON DELETE CASCADE, cross-schema key X34), `snow_depth` real 0..1 (CHECK), `snowing_since` int64 unix seconds (NULL = not snowing), `updated_at` int64.
 - World data migration 0228 seeds the GM `/snow` (id 25) and `/season` (id 26) chat commands (role 50, admin), their 4 parameters and 21 enUS strings; content sha256 f17fa3c3... measured from a fresh chain.
+- World data migration 0229 seeds the GM `/weather` chat command (id 27, role 50, admin), its 2 parameters and 10 enUS strings; content sha256 d63a6300... measured from a fresh chain.
 
 ### Project
 

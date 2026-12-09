@@ -149,6 +149,11 @@ namespace hb::server
 		// there for `hold_seconds` before the sim rolls a new goal. False for a map the sky does not hold.
 		bool force_weather(std::int64_t map_id, weather_kind kind, double intensity, double hold_seconds,
 		                   double now_seconds);
+		// HB-0905: puts the weather the map shows (a building's town) at `level` (0..1) at once, the clouds with it, and
+		// rests it for `hold_seconds`. False for a map the sky does not hold.
+		bool force_weather_level(std::int64_t map_id, double level, double hold_seconds, double now_seconds);
+		// The weather level (0..1) the map shows; nullopt for a map the sky does not hold.
+		[[nodiscard]] std::optional<double> weather_level_of(std::int64_t map_id) const;
 		// Moves the clock to t in [0, 1) (wrapped); the runtime pushes the clock after.
 		void set_time01(double time01);
 		// A paused clock holds its place; the weather keeps stepping.

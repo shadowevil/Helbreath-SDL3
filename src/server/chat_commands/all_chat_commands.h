@@ -21,6 +21,7 @@
 #include "server/chat_commands/cmd_set_skill.h"
 #include "server/chat_commands/cmd_set_stats.h"
 #include "server/chat_commands/cmd_snow.h"
+#include "server/chat_commands/cmd_weather.h"
 #include "server/chat_commands/cmd_spawn.h"
 #include "server/chat_commands/cmd_teleport.h"
 #include "server/chat_commands/cmd_to.h"
@@ -58,6 +59,7 @@ namespace hb::server::chat_commands
 		manager.add<cmd_go_to>(chat_command_id::go_to);
 		manager.add<cmd_snow>(chat_command_id::snow);
 		manager.add<cmd_season>(chat_command_id::season);
+		manager.add<cmd_weather>(chat_command_id::weather);
 	}
 
 } // namespace hb::server::chat_commands

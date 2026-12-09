@@ -41,6 +41,16 @@ namespace hb::server
 		return m_sky.force_weather(map_id, kind, intensity, m_sky.config().dwell_max_seconds, m_now_seconds);
 	}
 
+	bool world_runtime::set_weather_level(std::int64_t map_id, double level)
+	{
+		return m_sky.force_weather_level(map_id, level, m_sky.config().dwell_max_seconds, m_now_seconds);
+	}
+
+	std::optional<double> world_runtime::weather_level_of(std::int64_t map_id) const
+	{
+		return m_sky.weather_level_of(map_id);
+	}
+
 	std::optional<double> world_runtime::snow_depth_of(std::int64_t map_id) const
 	{
 		return m_sky.snow().depth_of(m_sky.resolve_reference(map_id));

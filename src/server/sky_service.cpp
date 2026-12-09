@@ -351,6 +351,33 @@ namespace hb::server
 		return true;
 	}
 
+	bool sky_service::force_weather_level(std::int64_t map_id, double level, double hold_seconds, double now_seconds)
+	{
+		const double clamped = std::clamp(level, 0.0, 1.0);
+		for (std::size_t index = 0; index < weather_band_count; ++index)
+		{
+			const goal_band& band = weather_bands[index];
+			if (clamped <= band[1] || index + 1 == weather_band_count)
+			{
+				const double width = band[1] - band[0];
+				const double share = width > 0.0 ? (clamped - band[0]) / width : 0.0;
+				return force_weather(resolve_reference(map_id), static_cast<weather_kind>(index), share, hold_seconds,
+				                     now_seconds);
+			}
+		}
+		return false;
+	}
+
+	std::optional<double> sky_service::weather_level_of(std::int64_t map_id) const
+	{
+		const auto found = m_maps.find(resolve_reference(map_id));
+		if (found == m_maps.end())
+		{
+			return std::nullopt;
+		}
+		return found->second.weather.value;
+	}
+
 	void sky_service::set_time01(double time01)
 	{
 		m_time01 = time01 - std::floor(time01);
