@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -789,15 +790,24 @@ namespace hb::client
 
 		// The wire names no look any more (the field was always 0): 0 = compose the pick here.
 		constexpr int default_beat_variant = 0;
-		bool sounded = false;
+		// A RAY (God's Hand) voices its own launch and draws the aim beat as its impact (cast_ray, below); the band
+		// never reaches the aim, so the beat ON the aim tile is the zone's.
+		const bool ray = m_spells.has_ray(row->display_id);
+		std::optional<double> ray_arrival;
+		bool sounded = ray;
 		std::size_t beat_index = 0;
 		for (const hb::shared::net::spell_beat& beat : resolved.beats)
 		{
 			const double delay = beat_delays[beat_index++];
 			const double to_x = beat.tile_x * tile_pixels + tile_pixels / 2.0;
 			const double to_y = beat.tile_y * tile_pixels + tile_pixels / 2.0;
+			const bool ray_zone_beat = ray && beat.tile_x == resolved.aim_x && beat.tile_y == resolved.aim_y;
 			// A beat is a tile, not a hit: its target_id is only an anchor for numbers that arrive separately.
-			if (authored_volley)
+			if (ray_zone_beat)
+			{
+				ray_arrival = std::max(ray_arrival.value_or(0.0), delay);
+			}
+			else if (authored_volley)
 			{
 				m_spells.cast_volley_beat(row->display_id, direction, origin_x, origin_y, to_x, to_y,
 				                          cast_launch_fraction * caster_body_height, delay, default_beat_variant,
@@ -822,6 +832,17 @@ namespace hb::client
 					memory.anchors.push_back({beat.target_id, delay});
 				}
 			}
+		}
+		// The ray lands with the zone's beat; with none drawn (the aim off-map) it lands after the last beat.
+		if (ray)
+		{
+			double arrival = ray_arrival.value_or(0.0);
+			if (!ray_arrival && !beat_delays.empty())
+			{
+				arrival = *std::max_element(beat_delays.begin(), beat_delays.end());
+			}
+			m_spells.cast_ray(row->display_id, origin_x, origin_y, resolved.aim_x * tile_pixels + tile_pixels / 2.0,
+			                  resolved.aim_y * tile_pixels + tile_pixels / 2.0, arrival, resolved.cast_id);
 		}
 		// The climax, once, on the aimed tile, after the last beat.
 		if (m_spells.has_end_burst(row->display_id) && !beat_delays.empty())

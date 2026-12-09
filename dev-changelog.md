@@ -2,6 +2,10 @@
 
 ### Client
 
+**Added**
+
+- God's Hand effect: a crown above the caster after the uniform wind-up, a ray stretched from the crown to a front moving out from tile 1 at 60 ms a tile (`draw_frame_stretched`, along the length only, nearest filter, the one user-approved `// scale-ok` stretch), a travelling contact head repacked offline into 8 headings N..NW, an echo on each band beat and the impact on the aim-tile beat; crown, beam and contact cast light. New `ray` block in `spells.json` (`start_tiles`, `ms_per_tile`, `linger_ms`, `crown` / `beam` (`length_px`) / `contact` / `impact`), documented in `effects/schema.md` 6r. `effects.hba` gains five `sprites/effects/gods_hand_*` sheets and records; `sounds.hba` gains `effect_gods_hand_beam` (on cast) and `effect_gods_hand_impact` (on the impact). No packet change.
+
 **Changed**
 
 - Mailbox art: display ids 1031 (sw) and 1032 (se) draw from a new 25x50 own sheet `sprites/dynamic_objects/mailbox/mailbox` in `tiles.hba` through `object_art.json`, pivots (3,-22) for both (the old se frame sat 4 px lower, an authoring slip); sheet 04 frames 6-7 are now unused; footprint, DB and server unchanged.

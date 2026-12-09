@@ -196,6 +196,12 @@ namespace hb::client
 		                         double world_x, double world_y, blend_mode blend,
 		                         const std::optional<color>& tint_override = {},
 		                         std::uint8_t alpha = opaque_alpha) const;
+		// draw_frame STRETCHED along the frame's own x axis and turned, so its pivot lands on `from` and the point
+		// `native_length` px along that axis lands on `to`; the thickness stays native (God's Hand's ray only).
+		void draw_frame_stretched(renderer& target, const camera& view, std::string_view id, int frame_index,
+		                          double from_x, double from_y, double to_x, double to_y, double native_length,
+		                          blend_mode blend, const std::optional<color>& tint_override = {},
+		                          std::uint8_t alpha = opaque_alpha) const;
 		// Any effect's frame as a ground drop shadow at the ground point + elevation * projection.
 		void draw_effect_shadow(std::string_view id, int frame_index, double ground_x, double ground_y,
 		                        double elevation, renderer& target, const camera& view,
