@@ -151,13 +151,25 @@ namespace hb::shared::game
 		// HB-0883 (Blizzard): one rolled list of impact tiles per cast - a corridor band, then 4 picks in a 2x2 around
 		// the aim - read by every row of the set with this target; radius is each impact's splash ring
 		impact_line = 6,
+		// God's Hand: the walk from tile 1 up to the ray_impact zone, each tile once; the step tile is direct, its
+		// minor-axis sides out to radius are splash. Never the zone's tiles, never the caster.
+		ray_band = 7,
+		// God's Hand: the square of radius around the aim, centre direct and ring splash, landing as one beat at the
+		// end of the ray. Never the caster.
+		ray_impact = 8,
 	};
 
 	// Does this integer name an outcome_target? Ask it BEFORE casting a column value.
 	[[nodiscard]] inline constexpr bool is_known_outcome_target(std::int64_t code)
 	{
 		return code >= static_cast<std::int64_t>(outcome_target::caster) &&
-		       code <= static_cast<std::int64_t>(outcome_target::impact_line);
+		       code <= static_cast<std::int64_t>(outcome_target::ray_impact);
+	}
+
+	// Is this target one of the ray's two (God's Hand)? Such rows never strike their caster.
+	[[nodiscard]] inline constexpr bool is_ray_outcome_target(int code)
+	{
+		return code == static_cast<int>(outcome_target::ray_band) || code == static_cast<int>(outcome_target::ray_impact);
 	}
 
 	// What happens when a status is re-applied (per status). The set is closed and contiguous; test the INTEGER with

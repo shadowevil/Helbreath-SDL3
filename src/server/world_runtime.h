@@ -5818,6 +5818,9 @@ namespace hb::server
 		// HB-0883: the impact_line roll's band (3 wide straight, 2 angled, diagonals included), the zone's 2x2 and its
 		// 4 picks with repeats, the beats, the hit cap with splash outside it, the caster's safe aim and m_roll untouched.
 		[[nodiscard]] static bool self_test_impact_line(hb::shared::db::database& world, map_service& maps);
+		// God's Hand: the ray_band footprint (direct steps, splash sides, once per tile, stops before the zone, never
+		// the caster), the ray_impact zone as one beat with a full centre and splash ring, and the 1/1 hit caps.
+		[[nodiscard]] static bool self_test_ray(hb::shared::db::database& world, map_service& maps);
 		// HB-0767: where a revive lands (Hall of Rebirth, enemy-city jail, traveler start map) and the 3-minute jail
 		// lock (pad and Recall refused, expiry, the release countdown and home-town warp, the off-map return check, and
 		// place_entry for a jail map with and without a live sentence). save_player's row is not covered.
@@ -6357,6 +6360,15 @@ namespace hb::server
 		// index x strike_step_ms), clamped to the u16 wire field with `clamped` set. Pure, for the self-test.
 		[[nodiscard]] static int strike_beat_offset_ms(int ramped_ms, int roll_index, int strike_step_ms,
 		                                              bool& clamped);
+		// God's Hand's zone half-extent: the widest ray_impact row's radius, 0 with none (the aim tile alone).
+		[[nodiscard]] static int ray_zone_radius(const spell_definition& spell);
+		// God's Hand's ray_band: the corridor walk from tile 1, stopping at the first step inside the zone or past
+		// length_tiles (line_length_tiles); each step tile direct, then its minor-axis sides out to side_radius as
+		// splash. Every tile once, a step before a side; never the caster's tile or a zone tile. Pure. Appends.
+		static void collect_ray_band_tiles(hb::shared::game::tile_coord caster_tile, int aim_x, int aim_y,
+		                                   int side_radius, int zone_radius, int length_tiles,
+		                                   std::vector<hb::shared::game::tile_coord>& tiles,
+		                                   std::vector<tile_source>& sources);
 		// The 1999 corridor: a Bresenham walk with a PLUS per step (overlaps are the mechanic), plus a splash
 		// square UNIONED in (spell_outcomes.radius, 2026-09-07; 0 is the old footprint). Step tiles are impacts.
 		static void collect_line_tiles(int from_x, int from_y, int to_x, int to_y,

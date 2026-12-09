@@ -225,6 +225,77 @@ namespace hb::server
 		}
 	}
 
+	int world_runtime::ray_zone_radius(const spell_definition& spell)
+	{
+		// The widest ray_impact row is the zone every band avoids; with none the zone is the aim tile alone.
+		int radius = line_splash_none;
+		for (const spell_outcome_def& outcome : spell.outcomes)
+		{
+			if (outcome.target == static_cast<int>(hb::shared::game::outcome_target::ray_impact))
+			{
+				radius = std::max(radius, outcome.radius);
+			}
+		}
+		return radius;
+	}
+
+	void world_runtime::collect_ray_band_tiles(hb::shared::game::tile_coord caster_tile, int aim_x, int aim_y,
+	                                           int side_radius, int zone_radius, int length_tiles,
+	                                           std::vector<hb::shared::game::tile_coord>& tiles,
+	                                           std::vector<tile_source>& sources)
+	{
+		namespace game = hb::shared::game;
+
+		const int reach = game::chebyshev_distance(caster_tile.x, caster_tile.y, aim_x, aim_y);
+		// The zone lands at the aim's reach, so a band tile at that reach or past it would land with or after the zone
+		// (the walk lags a tile off-axis, and wide sides overhang); such a tile is not the band's.
+		const auto in_zone = [aim_x, aim_y, zone_radius, caster_tile, reach](game::tile_coord tile)
+		{
+			return game::chebyshev_distance(tile.x, tile.y, aim_x, aim_y) <= zone_radius ||
+			       game::chebyshev_distance(caster_tile.x, caster_tile.y, tile.x, tile.y) >= reach;
+		};
+		// The step tiles first, from tile 1 until the walk reaches the zone or line_length_tiles (as the corridor caps
+		// it), so a tile that is both a step and a side is claimed as a step before any side is pushed.
+		std::vector<game::tile_coord> steps;
+		const int last_step = std::min(reach, length_tiles);
+		for (int step = 1; step <= last_step; ++step)
+		{
+			const game::tile_coord walked = line_step_tile(caster_tile.x, caster_tile.y, aim_x, aim_y, step);
+			if (in_zone(walked))
+			{
+				break;
+			}
+			steps.push_back(walked);
+		}
+		// The sides lie across the walk's major axis (x when |dx| > |dy|, as roll_impact_points reads it).
+		const bool x_major = std::abs(aim_x - caster_tile.x) > std::abs(aim_y - caster_tile.y);
+		const int side_reach = std::max(line_splash_none, side_radius);
+		std::vector<game::tile_coord> claimed = steps;
+		constexpr std::array<int, 2> side_signs = {{-1, 1}};
+		for (const game::tile_coord& walked : steps)
+		{
+			// The step's own hit, then its splash: one offset, pushed in that order, so the stable sort keeps it.
+			tiles.push_back(walked);
+			sources.push_back({0, true});
+			for (int across = 1; across <= side_reach; ++across)
+			{
+				for (const int sign : side_signs)
+				{
+					const game::tile_coord side = x_major ? game::tile_coord{walked.x, walked.y + sign * across}
+					                                      : game::tile_coord{walked.x + sign * across, walked.y};
+					const bool taken = std::ranges::find(claimed, side) != claimed.end();
+					if (taken || side == caster_tile || in_zone(side))
+					{
+						continue;
+					}
+					claimed.push_back(side);
+					tiles.push_back(side);
+					sources.push_back({0, false});
+				}
+			}
+		}
+	}
+
 	void world_runtime::collect_outcome_tiles(hb::shared::game::tile_coord caster_tile, const spell_definition& spell,
 	                                          const spell_outcome_def& outcome, int aim_x, int aim_y,
 	                                          std::vector<hb::shared::game::tile_coord>& tiles,
@@ -275,6 +346,14 @@ namespace hb::server
 			break;
 		case game::outcome_target::impact_line:
 			// Rolled, so schedule_spell_cast collects it from the cast's one impact list (HB-0883); nothing here.
+			break;
+		case game::outcome_target::ray_band:
+			collect_ray_band_tiles(caster_tile, aim_x, aim_y, outcome.radius, ray_zone_radius(spell),
+			                       spell.line_length_tiles, tiles, sources);
+			break;
+		case game::outcome_target::ray_impact:
+			// Timed and drawn as one beat at the aim by schedule_spell_cast; the band never reaches these tiles.
+			rectangle(aim_x, aim_y, outcome.radius);
 			break;
 		}
 	}
@@ -936,6 +1015,13 @@ namespace hb::server
 			// The loader refuses multi-strike here, so the two paths never meet (HB-0883).
 			const bool impact_line =
 				!multi_strike && static_cast<game::outcome_target>(outcome.target) == game::outcome_target::impact_line;
+			// The ray's zone (God's Hand) is one beat at the end of the ray: every tile shares the aim's offset, and a
+			// drawing row draws that one beat at the aim, whatever its authored mode (none still draws nothing).
+			const bool ray_impact =
+				!multi_strike && static_cast<game::outcome_target>(outcome.target) == game::outcome_target::ray_impact;
+			const beat_draw_mode drawn_mode = ray_impact && outcome.beat_mode != beat_draw_mode::none
+			                                      ? beat_draw_mode::single_at_aim
+			                                      : outcome.beat_mode;
 			strikes.clear();
 			int strikes_off_map = 0;
 			tiles.clear();
@@ -969,7 +1055,7 @@ namespace hb::server
 
 			// Beats drawn AHEAD of the tile sweep (volley, single_at_aim), so the cap cannot turn them away after a
 			// wide per_tile outcome; per_tile draws inside the sweep.
-			std::string aim_beat_note(beat_mode_note(outcome.beat_mode));
+			std::string aim_beat_note(beat_mode_note(drawn_mode));
 			if (impact_line)
 			{
 				// One beat per impact, repeats kept, drawn ONCE per cast by the first drawing row (the client contract,
@@ -1028,7 +1114,7 @@ namespace hb::server
 				                                : std::string(),
 				                            drawn_note);
 			}
-			else if (outcome.beat_mode == beat_draw_mode::single_at_aim)
+			else if (drawn_mode == beat_draw_mode::single_at_aim)
 			{
 				// Mode 2: one beat at the RESOLVED aim (spells.md 4.42), outside the tile loop since the aim may
 				// not be in the footprint. Off-map draws nothing; an empty aim draws with anchor 0.
@@ -1108,9 +1194,11 @@ namespace hb::server
 				// One offset for the beat and the application (4.4a): ramp by distance from the caster, plus the
 				// strike's stagger, gated on multi_strike so a stray step on a single-strike row stays inert.
 				// An impact's ring lands with its impact: the offset is the impact's, never the tile's own reach.
+				// A ray zone lands all at once with the aim's own reach, the beat its single_at_aim draw carries.
 				const int offset_ms =
-					impact_line ? impacts[static_cast<std::size_t>(tile_roll)].offset_ms
-					            : beat_offset_of_tile(tile.x, tile.y, tile_roll, multi_strike ? outcome.strike_step_ms : 0);
+					impact_line  ? impacts[static_cast<std::size_t>(tile_roll)].offset_ms
+					: ray_impact ? beat_offset_of_tile(aim_x, aim_y)
+					             : beat_offset_of_tile(tile.x, tile.y, tile_roll, multi_strike ? outcome.strike_step_ms : 0);
 				const std::uint32_t packed = pack_tile_key(tile.x, tile.y);
 				const std::uint32_t anchor_id = occupant_of_tile(packed, tile.x, tile.y);
 				if (anchor_id != 0)
@@ -1121,7 +1209,7 @@ namespace hb::server
 
 				// Per_tile draws every tile, direct_only only impact tiles; other modes skip without claiming the
 				// tile. The DAMAGE does not follow the picture: every tile is scheduled below, whatever the mode.
-				if (!multi_strike && !impact_line && beat_mode_draws_tile(outcome.beat_mode, source.direct))
+				if (!multi_strike && !impact_line && beat_mode_draws_tile(drawn_mode, source.direct))
 				{
 					emit_beat_on_tile(packed, tile.x, tile.y, offset_ms, anchor_id);
 				}

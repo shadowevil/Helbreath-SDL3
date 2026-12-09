@@ -267,6 +267,12 @@ namespace hb::server
 				                        impact_caster_safe_aim_tiles));
 				continue;
 			}
+			// God's Hand: neither the ray's band nor its zone ever strikes the caster, whatever can_target_self says.
+			if (victim_id == caster_id && game::is_ray_outcome_target(outcome.target))
+			{
+				note_victim(std::format("{} skip self (ray)", label));
+				continue;
+			}
 
 			// HB-0638: an invulnerable creature is no target for harm, whoever casts it and whatever the category.
 			if (self_harm && victim_npc != nullptr && refuses_harm(*victim_npc))
