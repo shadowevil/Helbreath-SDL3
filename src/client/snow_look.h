@@ -36,6 +36,9 @@ namespace hb::client
 		double step_shade = 0.1;       // the risers' share of the slope shading (drifts keep theirs)
 		double step_edge_px = 10.0;    // the step edge's half width (px at 1x), at the top of each step-down
 		double step_edge_shade = 0.08; // how much the step edge darkens, light-independent
+		double step_edge_front = 2.0;  // the step edge's width (x step_edge_px) where it faces the camera: the riser's face
+		double step_edge_back = 0.3;   // and where it faces away: only the lip shows
+		double step_edge_crisp = 0.25; // where a camera-facing edge peaks across its span: crisp at the drop, long fade
 		double frost = 1.0;            // light-snow frost on blades that poke through (snow share of each grass px)
 		double tint_strength = 0.67;   // blue hue strength (deepens at night)
 		double tint_base = 0.66;       // blue hue in lit snow

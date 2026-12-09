@@ -19,7 +19,9 @@
 #include <utility>
 
 // snow_layer.js, number for number (its constant names in the comments where they differ), the drift banks against
-// objects included. The disturbance field is a later phase; the caps and the front mounds are snow_caps'.
+// objects included, except where the painter seams at chunk borders (HB-0912): the grid margin covers the chained blurs
+// and the margin reads the neighbour chunks' grass holds. The disturbance field is a later phase; the caps and the front
+// mounds are snow_caps'.
 
 namespace hb::client
 {
@@ -29,14 +31,27 @@ namespace hb::client
 
 		constexpr double chunk_bake_report_ms = 100.0; // a chunk bake past this on its worker is logged (Debug runs ~30-50)
 
-		constexpr int grid_margin = 16;      // a chunk's depth grid reaches this far past it (the blurs and slopes read it)
+		constexpr int share_blur_radius = 3;
+		constexpr int share_blur_passes = 2;
+		constexpr int surface_blur_radius = 6;
+		constexpr int surface_blur_passes = 2;
+		constexpr int slope_reach_px = 1; // the central-difference slopes and the kept 1 px ring read one px past the chunk
+		// HB-0912: a chunk's depth grid reaches this far past it. The shading surface blurs the blurred share, so a grid px
+		// is exact only this far in from the grid edge (each blur pass clamps there); any less and two neighbours shade
+		// their shared border from different data (the painter's GRID_MARGIN 16 is short by 3)
+		constexpr int grid_margin = share_blur_radius * share_blur_passes + surface_blur_radius * surface_blur_passes
+		                            + slope_reach_px;
+		static_assert(grid_margin <= grass_bake::chunk_px, "the margin's hold comes from the eight neighbour chunks only");
 		constexpr int grid_side = grass_bake::chunk_px + 2 * grid_margin; // snow_layer.js S
 		constexpr std::size_t grid_cells = static_cast<std::size_t>(grid_side) * grid_side;
-		constexpr int share_blur_radius = 3;
 		constexpr int step_edge_blur_radius = 2; // STEP_EDGE_BLUR_RADIUS: the step edge's own light blur
 		constexpr double step_edge_span_widths = 2.0; // the step edge's bump spans 2 x step_edge_px
+		// STEP_FACING_REACH_PX: the step edge reads which way it faces across this many px each side (the chamfer
+		// distance is stepped; a wider read steadies the direction)
+		constexpr int step_facing_reach_px = 3;
+		constexpr double step_facing_floor = 1e-6; // a flatter distance than this faces nowhere (both weights blend)
+		constexpr double step_crisp_low = 0.1;     // STEP_CRISP_LOW: the earliest a camera-facing edge may peak (of its span)
 		constexpr double signed_noise_span = 2.0;     // 2 n - 1: value noise 0..1 to -1..1
-		constexpr int share_blur_passes = 2;
 		constexpr int max_reach_tiles = 3;   // the step reach slider's top: the distance field reads this far past
 		constexpr int max_reach_px = max_reach_tiles * grass_bake::tile_px;
 		constexpr int region_side = grid_side + 2 * max_reach_px; // snow_layer.js RW
@@ -66,8 +81,6 @@ namespace hb::client
 		constexpr double shade_max = 1.03;
 		constexpr double bright_share = 0.2;
 		constexpr double thick_shade_covers = 2.0;
-		constexpr int surface_blur_radius = 6;
-		constexpr int surface_blur_passes = 2;
 		constexpr double slope_max = 0.45;
 		constexpr double slope_half = 0.5; // central difference
 		constexpr double shadow_blue = 0.6;
@@ -96,6 +109,9 @@ namespace hb::client
 		constexpr double bank_uneven_share = 0.5; // the wander moves the bank +-50 % of unevenness
 		constexpr std::int64_t bank_salt = 5227;  // BANK_SALT
 		constexpr int bank_blur_radius = 3;   // BANK_BLUR_RADIUS: the bank's own light smoothing (the ground's is 6)
+		static_assert(grid_margin >= bank_blur_radius * surface_blur_passes + slope_reach_px
+		                  && grid_margin >= step_facing_reach_px + step_edge_blur_radius * share_blur_passes + slope_reach_px,
+		              "the grid margin covers every blur's reach");
 		// a chunk's region reaches this far round it on each side (snow_layer.js: the grid margin plus the widest reach)
 		constexpr int region_reach_px = grid_margin + max_reach_px;
 		constexpr std::uint64_t fnv_offset = 1469598103934665603ULL;
@@ -376,6 +392,23 @@ namespace hb::client
 			std::vector<float> to_bare;
 		};
 
+		// which way a step edge faces in screen space (snow_layer.js facingDown): -1 away from the camera (the top of the
+		// screen) .. 1 toward it, the direction the distance from the grass grows
+		[[nodiscard]] double facing_down(const chunk_shape& shape, std::size_t o)
+		{
+			const int x = static_cast<int>(o % grid_side);
+			const int y = static_cast<int>(o / grid_side);
+			const auto at = [&shape](int ax, int ay)
+			{
+				return static_cast<double>(shape.to_grass[static_cast<std::size_t>(std::clamp(ay, 0, grid_side - 1)) * grid_side
+				                                          + static_cast<std::size_t>(std::clamp(ax, 0, grid_side - 1))]);
+			};
+			const double gx = at(x + step_facing_reach_px, y) - at(x - step_facing_reach_px, y);
+			const double gy = at(x, y + step_facing_reach_px) - at(x, y - step_facing_reach_px);
+			const double length = std::hypot(gx, gy);
+			return length > step_facing_floor ? gy / length : 0.0;
+		}
+
 		// a px's share of the level from where it lies (snow_layer.js coverShare): grass eased in from its edge, water
 		// none, other ground the blanket b with the step-down from the grass. `edge` (0..1): the step edge, the narrow
 		// shade at the top of the step-down's first riser
@@ -414,7 +447,14 @@ namespace hb::client
 			// the step edge wanders with the risers' coarse noise only: their grain and fine wiggle would scratch a line
 			const double coarse = snow_core::value_noise(wx / step_noise_scale, wy / step_noise_scale, salt);
 			const double d_edge = std::max(0.0, dg + (signed_noise_span * coarse - 1.0) * step_noise_px);
+			// a riser facing the camera shows its face, so its edge is the thick line; one facing away shows only its lip
+			// (user, 2026-12-08: "the thicker line needs to be the edge facing the camera, the thinner line being away")
 			const double edge_w = std::max(0.0, look.step_edge_px);
+			const double facing = edge_w > 0.0 && top > b ? snow_core::ease(half + half * facing_down(shape, o)) : 0.0;
+			const double w = edge_w * (look.step_edge_back + (look.step_edge_front - look.step_edge_back) * facing);
+			// where the bump peaks across its span: a camera-facing edge darkens crisply at the drop and fades long down
+			// the slope (a raised ledge, not a groove); one facing away stays even
+			const double peak = half + (std::clamp(look.step_edge_crisp, step_crisp_low, half) - half) * facing;
 			const int count = std::max(1, static_cast<int>(js_round(look.step_count)));
 			const double terrace = reach / count;
 			double steps = 0.0;
@@ -423,14 +463,15 @@ namespace hb::client
 				const double fw = feather * (step_feather_inner + (1.0 - step_feather_inner) * j / count);
 				const double rise_from = (j - step_soft) * terrace - fw;
 				steps += snow_core::ease((d - rise_from) / (step_soft * terrace + 2.0 * fw));
-				// the first riser only (one per change in elevation): a sine-squared bump 2 x step_edge_px wide, peaking
-				// step_edge_px / 2 below where the snow starts to drop
-				if (j == 1 && edge_w > 0.0 && top > b)
+				// the first riser only (one per change in elevation): a sine-squared bump 2 x its width wide, starting half
+				// its width above where the snow starts to drop and peaking at `peak` of its span
+				if (j == 1 && w > 0.0 && top > b)
 				{
-					const double t = (d_edge - rise_from + edge_w * half) / (step_edge_span_widths * edge_w);
+					const double t = (d_edge - rise_from + w * half) / (step_edge_span_widths * w);
 					if (t > 0.0 && t < 1.0)
 					{
-						const double bump = std::sin(std::numbers::pi * t);
+						const double u = t < peak ? half * t / peak : half + half * (t - peak) / (1.0 - peak);
+						const double bump = std::sin(std::numbers::pi * u);
 						edge = bump * bump;
 					}
 				}
@@ -560,7 +601,33 @@ namespace hb::client
 		}
 	}
 
-	void snow_field::request_bake(int chunk_x, int chunk_y, const grass_field::snow_hold_view& hold)
+	snow_field::hold_views snow_field::holds_round(int chunk_x, int chunk_y) const
+	{
+		hold_views views{};
+		for (int ny = 0; ny < hold_side; ++ny)
+		{
+			for (int nx = 0; nx < hold_side; ++nx)
+			{
+				views[static_cast<std::size_t>(ny) * hold_side + nx] =
+					m_holds->snow_hold_of(chunk_x + nx - hold_side / 2, chunk_y + ny - hold_side / 2);
+			}
+		}
+		return views;
+	}
+
+	bool snow_field::holds_moved(const hold_views& now, const hold_serials& baked)
+	{
+		for (std::size_t n = 0; n < hold_count; ++n)
+		{
+			if (now[n].serial != 0 && now[n].serial != baked[n])
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	void snow_field::request_bake(int chunk_x, int chunk_y, const hold_views& holds)
 	{
 		const int key = chunk_y * m_chunks_x + chunk_x;
 		if (m_pending.contains(key) || m_pending.size() >= bakes_in_flight)
@@ -575,10 +642,35 @@ namespace hb::client
 		request.version = m_version.load();
 		request.params = m_key;
 		request.seed = m_seed;
-		if (hold.hold != nullptr)
+		// HB-0912: the hold over the whole grid, from the chunk's own grass chunk and its eight neighbours, so two
+		// neighbours read the same hold at their shared border (a grass chunk with none holds 1 everywhere). Copied: the
+		// grass may evict or re-bake its chunks while a worker reads this
+		if (std::ranges::any_of(holds, [](const grass_field::snow_hold_view& view) { return view.hold != nullptr; }))
 		{
-			request.hold = *hold.hold; // copied: the grass may evict or re-bake its chunk while a worker reads this
-			request.hold_serial = hold.serial;
+			request.hold.assign(grid_cells, 1.0f);
+			// a grid row or column's three runs: in the neighbour before, the chunk, the neighbour after
+			constexpr std::array<int, hold_side + 1> run_start{0, grid_margin, grid_margin + chunk_px, grid_side};
+			constexpr std::array<int, hold_side> run_local{chunk_px - grid_margin, 0, 0}; // the run's first px in its chunk
+			for (int ny = 0; ny < hold_side; ++ny)
+			{
+				for (int nx = 0; nx < hold_side; ++nx)
+				{
+					const grass_field::snow_hold_view& view = holds[static_cast<std::size_t>(ny) * hold_side + nx];
+					request.hold_serial[static_cast<std::size_t>(ny) * hold_side + nx] = view.serial;
+					if (view.hold == nullptr)
+					{
+						continue;
+					}
+					const int width = run_start[nx + 1] - run_start[nx];
+					for (int gy = run_start[ny]; gy < run_start[ny + 1]; ++gy)
+					{
+						const int local_y = run_local[ny] + gy - run_start[ny];
+						const auto from = view.hold->begin() + static_cast<std::ptrdiff_t>(local_y) * chunk_px + run_local[nx];
+						const auto to = request.hold.begin() + static_cast<std::ptrdiff_t>(gy) * grid_side + run_start[nx];
+						std::copy_n(from, width, to);
+					}
+				}
+			}
 		}
 		if (const auto bucket = m_bank_buckets.find(key); bucket != m_bank_buckets.end())
 		{
@@ -940,15 +1032,9 @@ namespace hb::client
 					}
 					drift = snow_core::drift_factor(noise, look.drift_strength);
 				}
-				// snow_layer.js clumpHold: on grass, bald ground holds less and a clump's crown a little more (read
-				// clamped to the chunk's own px, as the painter clamps to its chunk's tint rect)
-				double hold = 1.0;
-				if (shape.grass[o] != 0 && !request.hold.empty())
-				{
-					const int hx = std::clamp(x - grid_margin, 0, chunk_px - 1);
-					const int hy = std::clamp(y - grid_margin, 0, chunk_px - 1);
-					hold = request.hold[static_cast<std::size_t>(hy) * chunk_px + hx];
-				}
+				// snow_layer.js clumpHold: on grass, bald ground holds less and a clump's crown a little more. HB-0912: read
+				// from the neighbours' holds in the margin (the painter clamps to its chunk's tint rect, which seams)
+				const double hold = shape.grass[o] != 0 && !request.hold.empty() ? request.hold[o] : 1.0;
 				// the shading surface's slope is the drift's level * share * grad(hold * drift) in full plus
 				// level * (hold * drift - riser_keep) * grad(share): the risers at step_shade (snow_layer.js depthGrid)
 				surface[o] = static_cast<float>(level_px * here * (hold * drift - riser_keep));
@@ -1197,13 +1283,13 @@ namespace hb::client
 				const int key = cy * m_chunks_x + cx;
 				const bool inside = cx >= first_x && cx <= last_x && cy >= first_y && cy <= last_y;
 				const auto found = m_chunks.find(key);
-				const grass_field::snow_hold_view hold = m_holds->snow_hold_of(cx, cy);
+				const hold_views holds = holds_round(cx, cy);
 				const auto signature = m_bank_signatures.find(key);
 				const std::uint64_t banks = signature == m_bank_signatures.end() ? 0 : signature->second;
 				if (found == m_chunks.end() || found->second.version != version
-				    || found->second.hold_serial != hold.serial || found->second.bank_signature != banks)
+				    || holds_moved(holds, found->second.hold_serial) || found->second.bank_signature != banks)
 				{
-					request_bake(cx, cy, hold); // an older one draws until its re-bake lands
+					request_bake(cx, cy, holds); // an older one draws until its re-bake lands
 				}
 				if (found == m_chunks.end())
 				{

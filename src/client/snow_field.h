@@ -157,6 +157,13 @@ namespace hb::client
 		static constexpr double chunk_centre_share = 0.5;
 		static constexpr int view_centre_divisor = 2;
 
+		// HB-0912: a chunk's grid reaches into its eight neighbours, so it bakes from the 3 x 3 grass chunks' holds round
+		// it (row-major, the chunk itself in the middle) and keeps the serial each landed with (0 = none held)
+		static constexpr int hold_side = 3;
+		static constexpr std::size_t hold_count = static_cast<std::size_t>(hold_side) * hold_side;
+		using hold_views = std::array<grass_field::snow_hold_view, hold_count>;
+		using hold_serials = std::array<std::uint64_t, hold_count>;
+
 		// a window tile's water (water_tiles): none, every pixel, or its mask (an index into bake_request::water_masks)
 		static constexpr std::uint16_t water_none = 0xFFFF;
 		static constexpr std::uint16_t water_full = 0xFFFE;
@@ -193,8 +200,8 @@ namespace hb::client
 			std::vector<const grass_bake::tile_rows*> grass;  // per window tile, nullptr = no grass (the session's table)
 			std::vector<std::uint16_t> water;                // per window tile: water_* or an index into water_masks
 			std::vector<std::array<std::uint8_t, tile_pixel_count>> water_masks;
-			std::vector<float> hold;       // the grass chunk's snow hold (chunk_px x chunk_px), empty = 1 everywhere
-			std::uint64_t hold_serial = 0; // its grass_field serial, 0 = none
+			std::vector<float> hold;       // the grass snow hold over the chunk's whole depth grid, empty = 1 everywhere
+			hold_serials hold_serial{};    // the grass_field serials it came from
 			std::vector<bank_column> banks; // the base columns seeding inside the chunk's region
 			std::uint64_t bank_signature = 0;
 		};
@@ -204,7 +211,7 @@ namespace hb::client
 			int key = 0;
 			std::uint64_t generation = 0;
 			std::uint64_t version = 0;
-			std::uint64_t hold_serial = 0;
+			hold_serials hold_serial{};
 			std::uint64_t bank_signature = 0;
 			bool skipped = false;
 			bool failed = false;               // the bake threw: the chunk draws bare
@@ -229,7 +236,7 @@ namespace hb::client
 			std::vector<std::uint8_t> edge;
 			std::vector<std::uint8_t> glinty;
 			std::uint64_t version = 0;
-			std::uint64_t hold_serial = 0; // the grass hold it baked with: a new one re-bakes it
+			hold_serials hold_serial{};    // the grass holds it baked with: a newly held one re-bakes it
 			std::uint64_t bank_signature = 0; // the base columns it baked with: a change re-bakes it
 			std::uint64_t last_used = 0;
 		};
@@ -244,7 +251,11 @@ namespace hb::client
 			double centre_y = 0.0;
 		};
 
-		void request_bake(int chunk_x, int chunk_y, const grass_field::snow_hold_view& hold);
+		void request_bake(int chunk_x, int chunk_y, const hold_views& holds);
+		// the grass holds round a chunk (hold_views)
+		[[nodiscard]] hold_views holds_round(int chunk_x, int chunk_y) const;
+		// a hold held now that the bake did not use: a hold that went (an evicted grass chunk) keeps the bake
+		[[nodiscard]] static bool holds_moved(const hold_views& now, const hold_serials& baked);
 		void bake_next();
 		// a request this generation's and version's, inside the focus. Under m_request_mutex.
 		[[nodiscard]] bool still_wanted(const bake_request& request) const;

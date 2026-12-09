@@ -56,6 +56,14 @@ const SnowLayer = (() => {
 	// step_edge_px / step_edge_shade: a narrow light-independent shade at the top of each riser, fading across its width
 	const STEP_SHADE_DEFAULT = 0.1, STEP_EDGE_PX_DEFAULT = 10, STEP_EDGE_SHADE_DEFAULT = 0.08;
 	const STEP_EDGE_BLUR_RADIUS = 2;        // the step edge's own light blur (two passes)
+	// step_edge_front / step_edge_back: the step edge's width (x step_edge_px) where it faces the camera (the riser's face
+	// shows: the thick line) and where it faces away (only the lip: the thin line)
+	// step_edge_crisp: where a camera-facing edge peaks across its span (0.5 even): crisp at the drop, a long fade down
+	// the slope, so it reads as a raised ledge and not a groove
+	const STEP_EDGE_FRONT_DEFAULT = 2.0, STEP_EDGE_BACK_DEFAULT = 0.3, STEP_EDGE_CRISP_DEFAULT = 0.25;
+	const STEP_CRISP_LOW = 0.1;             // the earliest a camera-facing edge may peak
+	const STEP_FACING_REACH_PX = 3;         // the facing reads the distance this many px each side (it is stepped)
+	const STEP_FACING_FLOOR = 1e-6;         // a flatter distance than this faces nowhere
 	const STEP_GRAIN = 0.6, STEP_GRAIN_FREQ = 0.8;   // the fringe's grain: +-60 % of the feather, about 1 px fine
 	const SLOPE_MAX = 0.45;                 // slopes are clamped before shading: a drop at a mask edge never draws a dark outline
 	const DISTURB_SLOPE_MAX = 1.2;          // a print's or trail's own slopes may shade much harder
@@ -374,6 +382,14 @@ const SnowLayer = (() => {
 	// feathered and wandering with noise (thick edge .. medium .. down onto the blanket)
 	// coverShare's step edge at the px it last ran for (0..1): the narrow shade at the top of a riser
 	let stepEdgeLast = 0;
+	// which way a step edge faces in screen space: -1 away from the camera (the top of the screen) .. 1 toward it, the
+	// direction the distance from the grass grows
+	function facingDown(C, o) {
+		const x = o % S, y = (o / S) | 0, r = STEP_FACING_REACH_PX;
+		const at = (ax, ay) => C.dg[Math.max(0, Math.min(S - 1, ay)) * S + Math.max(0, Math.min(S - 1, ax))];
+		const gx = at(x + r, y) - at(x - r, y), gy = at(x, y + r) - at(x, y - r), len = Math.hypot(gx, gy);
+		return len > STEP_FACING_FLOOR ? gy / len : 0;
+	}
 	function coverShare(C, o, c, b) {
 		stepEdgeLast = 0;
 		if (C.water[o]) return 0;
@@ -391,6 +407,14 @@ const SnowLayer = (() => {
 		// the step edge wanders with the risers' coarse noise only: their grain and fine wiggle would scratch a line
 		const nCoarse = SnowCore.valueNoise(wx / STEP_NOISE_SCALE, wy / STEP_NOISE_SCALE, seed);
 		const dEdge = Math.max(0, dg + (2 * nCoarse - 1) * STEP_NOISE_PX);
+		// a riser facing the camera shows its face, so its edge is the thick line; one facing away shows only its lip
+		// (user, 2026-12-08: "the thicker line needs to be the edge facing the camera, the thinner line being away")
+		const front = c.step_edge_front === undefined ? STEP_EDGE_FRONT_DEFAULT : c.step_edge_front;
+		const back = c.step_edge_back === undefined ? STEP_EDGE_BACK_DEFAULT : c.step_edge_back;
+		const facing = edgeW > 0 && top > b ? SnowCore.ease(0.5 + 0.5 * facingDown(C, o)) : 0;
+		const w = edgeW * (back + (front - back) * facing);
+		const crisp = Math.max(STEP_CRISP_LOW, Math.min(0.5, c.step_edge_crisp === undefined ? STEP_EDGE_CRISP_DEFAULT : c.step_edge_crisp));
+		const peak = 0.5 + (crisp - 0.5) * facing;
 		const N = Math.max(1, Math.round(c.step_count)), tw = reach / N;
 		// each terrace's riser eases over its last STEP_SOFT, widened by the feather on both sides; the outer risers widen
 		// most (round 4, user: "a bit more faded so it doesn't have a harsh edge"). Feather 0 is round 3's step exactly
@@ -398,11 +422,12 @@ const SnowLayer = (() => {
 		for (let j = 1; j <= N; j++) {
 			const fw = feather * (STEP_FEATHER_INNER + (1 - STEP_FEATHER_INNER) * j / N), r0 = (j - STEP_SOFT) * tw - fw;
 			steps += SnowCore.ease((d - r0) / (STEP_SOFT * tw + 2 * fw));
-			// the step edge, at the first riser only (one per change in elevation): a sine-squared bump 2 x edge_px wide,
-			// peaking edge_px / 2 below where the snow starts to drop
-			if (j === 1 && edgeW > 0) {
-				const t = (dEdge - r0 + edgeW * 0.5) / (2 * edgeW);
-				if (t > 0 && t < 1) edge = Math.max(edge, Math.sin(Math.PI * t) ** 2);
+			// the step edge, at the first riser only (one per change in elevation): a sine-squared bump 2 x its width wide,
+			// starting half its width above where the snow starts to drop and peaking at `peak` of its span
+			if (j === 1 && w > 0) {
+				const t = (dEdge - r0 + w * 0.5) / (2 * w);
+				const u = t < peak ? 0.5 * t / peak : 0.5 + 0.5 * (t - peak) / (1 - peak);
+				if (t > 0 && t < 1) edge = Math.max(edge, Math.sin(Math.PI * u) ** 2);
 			}
 		}
 		if (top > b) stepEdgeLast = edge;
