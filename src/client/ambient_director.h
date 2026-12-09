@@ -28,6 +28,7 @@ namespace hb::client
 		{
 			double sky_time01 = 0.0;
 			double weather01 = 0.0;
+			bool snowing = false; // HB-0905: the precipitation falls as snow - the rain bed stays silent
 			map_environment::map_light map_kind = map_environment::map_light::cycle;
 			bool flash_active = false;
 			double flash_x = 0.0;

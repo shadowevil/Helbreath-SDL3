@@ -122,6 +122,7 @@ namespace hb::client
 
 	void in_game_screen::block_object_tiles([[maybe_unused]] std::uint32_t object_id, map_object& object)
 	{
+		m_snow_banks_dirty = true; // HB-0905: the object's drift bank follows its footprint
 		if (object.depleted && !object.felled)
 		{
 			return; // HB-0645: a depleted node fading out blocks nothing (a footprint refresh must not restore it)
@@ -144,6 +145,7 @@ namespace hb::client
 
 	void in_game_screen::unblock_object_tiles([[maybe_unused]] std::uint32_t object_id, map_object& object)
 	{
+		m_snow_banks_dirty = true; // HB-0905: and leaves with it
 		if (object.footprint.empty())
 		{
 			return;
@@ -160,6 +162,7 @@ namespace hb::client
 
 	void in_game_screen::clear_map_objects()
 	{
+		m_snow_banks_dirty = true; // HB-0905: no object, no drift bank
 		game::clear_object_footprints(m_map);
 		for (const auto& entry : m_map_objects)
 		{

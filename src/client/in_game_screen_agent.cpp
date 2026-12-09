@@ -931,6 +931,65 @@ namespace hb::client
 			}
 			state["grass"]["fading_count"] = fading_pressers.size();
 			state["grass"]["fading"] = std::move(fading);
+			// HB-0905: the ground snow - the depth asked for, the stepped key its chunks bake to, and the bake queue
+			const snow_field::frame_stats& snow = m_snow.stats();
+			state["snow"] = {{"depth", snow_depth()},
+			                 {"loaded", m_snow.is_loaded()},
+			                 {"level", snow.level},
+			                 {"blanket", snow.blanket},
+			                 {"theta", snow.theta},
+			                 {"sun", snow.sun},
+			                 {"texel", snow.texel},
+			                 {"flat", snow.flat},
+			                 {"chunks", snow.chunks},
+			                 {"cached", snow.cached},
+			                 {"pending", snow.pending},
+			                 {"glints", snow.glints},
+			                 {"bake_ms_last", snow.bake_ms_last},
+			                 {"banks", snow.banks}};
+			// the walkers' marks: blocks showing one, repainted this frame and their cost, and the held repaint data
+			state["snow"]["marks"] = {{"blocks", snow.mark_blocks},
+			                          {"painted", snow.mark_painted},
+			                          {"paint_ms", snow.mark_paint_ms},
+			                          {"kept_kib", snow.kept_kib}};
+			// the server's depth for this map, the glided value, the stepped copy the bakes read, and the snowfall
+			state["snow"]["server"] = {{"target", m_snow_target_depth},
+			                           {"shown", m_snow_shown_depth},
+			                           {"published", m_snow_published_depth},
+			                           {"known", m_snow_depth_known},
+			                           {"falls", m_snow_falls},
+			                           {"snowing", m_weather.snowing()},
+			                           {"flakes", m_weather.falling_streak_count()}};
+			// HB-0905 phase 5: the caps - the table, the composited textures held, the queue and the last composite's cost
+			const snow_caps::frame_stats caps = m_snow_caps.stats();
+			state["snow"]["caps"] = {{"loaded", m_snow_caps.is_loaded()},
+			                           {"caps", caps.caps},
+			                           {"textures", caps.textures},
+			                           {"pending", caps.pending},
+			                           {"compose_ms_last", caps.compose_ms_last},
+			                           {"bases", caps.bases},
+			                           {"lips", caps.lips},
+			                           {"lip_textures", caps.lip_textures},
+			                           {"lip_ms_last", caps.lip_ms_last}};
+			// "id wxh baked columns drawn" per placement's base, one short string each
+			nlohmann::json lip_rows = nlohmann::json::array();
+			for (const snow_caps::lip_row& row : m_snow_caps.lip_rows())
+			{
+				lip_rows.push_back(std::to_string(row.display_id) + " " + std::to_string(row.art_width) + "x"
+				                   + std::to_string(row.art_height) + (row.baked ? " baked " : " unbaked ")
+				                   + std::to_string(row.columns) + (row.has_pixels ? " drawn" : ""));
+			}
+			state["snow"]["caps"]["lip_rows"] = std::move(lip_rows);
+			// the look the snow draws with: the painter file's active preset once read, else the compiled one
+			const snow_look& look = m_snow_look.is_loaded() ? m_snow_look.look() : snow_look{};
+			state["snow"]["look"] = {{"from_file", m_snow_look.is_loaded()},
+			                         {"shade", look.shade},
+			                         {"tint_strength", look.tint_strength},
+			                         {"tint_base", look.tint_base},
+			                         {"cap_thickness", look.cap_thickness},
+			                         {"overhang", look.overhang},
+			                         {"edge_height", look.edge_height},
+			                         {"edge_shade", look.edge_shade}};
 		}
 		nlohmann::json windows = nlohmann::json::array();
 		bool modal_open = false;

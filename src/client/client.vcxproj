@@ -143,6 +143,7 @@
     <ClCompile Include="lang.cpp" />
     <ClCompile Include="map_environment.cpp" />
     <ClCompile Include="weather.cpp" />
+    <ClCompile Include="weather_snowfall.cpp" />
     <ClCompile Include="effect_player.cpp" />
     <ClCompile Include="spell_player.cpp" />
     <ClCompile Include="bolt_geometry.cpp" />
@@ -183,6 +184,45 @@
     <ClCompile Include="in_game_screen_dialogs.cpp" />
     <ClCompile Include="in_game_screen_object_editor.cpp" />
     <ClCompile Include="in_game_screen_grass_look.cpp" />
+    <ClCompile Include="in_game_screen_snow.cpp" />
+    <ClCompile Include="snow_look.cpp" />
+    <ClCompile Include="snow_walkers.cpp" />
+    <!-- The walkers' marks in the snow (HB-0905), optimized even in Debug like snow_field.cpp: their texels are read
+         and blurred for every repainted block, every frame. -->
+    <ClCompile Include="snow_marks.cpp">
+      <Optimization Condition="'$(Configuration)'=='Debug'">MaxSpeed</Optimization>
+      <InlineFunctionExpansion Condition="'$(Configuration)'=='Debug'">AnySuitable</InlineFunctionExpansion>
+      <BasicRuntimeChecks Condition="'$(Configuration)'=='Debug'">Default</BasicRuntimeChecks>
+      <SupportJustMyCode Condition="'$(Configuration)'=='Debug'">false</SupportJustMyCode>
+      <DebugInformationFormat Condition="'$(Configuration)'=='Debug'">ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+    <!-- The snow bake (HB-0905): optimized even in Debug, as grass_bake.cpp below, for the chunk bake on its workers
+         (distance fields and blurs over a 480 px region per chunk). -->
+    <ClCompile Include="snow_field.cpp">
+      <Optimization Condition="'$(Configuration)'=='Debug'">MaxSpeed</Optimization>
+      <InlineFunctionExpansion Condition="'$(Configuration)'=='Debug'">AnySuitable</InlineFunctionExpansion>
+      <BasicRuntimeChecks Condition="'$(Configuration)'=='Debug'">Default</BasicRuntimeChecks>
+      <SupportJustMyCode Condition="'$(Configuration)'=='Debug'">false</SupportJustMyCode>
+      <DebugInformationFormat Condition="'$(Configuration)'=='Debug'">ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+    <!-- The snow caps' composite (HB-0905), optimized even in Debug like snow_field.cpp: a whole building's cap per
+         depth step on its workers. -->
+    <ClCompile Include="snow_caps.cpp">
+      <Optimization Condition="'$(Configuration)'=='Debug'">MaxSpeed</Optimization>
+      <InlineFunctionExpansion Condition="'$(Configuration)'=='Debug'">AnySuitable</InlineFunctionExpansion>
+      <BasicRuntimeChecks Condition="'$(Configuration)'=='Debug'">Default</BasicRuntimeChecks>
+      <SupportJustMyCode Condition="'$(Configuration)'=='Debug'">false</SupportJustMyCode>
+      <DebugInformationFormat Condition="'$(Configuration)'=='Debug'">ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+    <!-- The drifts' front mounds (HB-0905), optimized even in Debug like snow_caps.cpp: a building's mound per depth
+         step on the caps' workers. -->
+    <ClCompile Include="snow_bases.cpp">
+      <Optimization Condition="'$(Configuration)'=='Debug'">MaxSpeed</Optimization>
+      <InlineFunctionExpansion Condition="'$(Configuration)'=='Debug'">AnySuitable</InlineFunctionExpansion>
+      <BasicRuntimeChecks Condition="'$(Configuration)'=='Debug'">Default</BasicRuntimeChecks>
+      <SupportJustMyCode Condition="'$(Configuration)'=='Debug'">false</SupportJustMyCode>
+      <DebugInformationFormat Condition="'$(Configuration)'=='Debug'">ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
     <ClCompile Include="object_editor_dialog.cpp" />
     <ClCompile Include="grass_look_dialog.cpp" />
     <ClCompile Include="object_footprint_overrides.cpp" />
@@ -525,6 +565,15 @@
     <ClInclude Include="sdl_grass.h" />
     <ClInclude Include="grass_bake.h" />
     <ClInclude Include="grass_field.h" />
+    <ClInclude Include="snow_bases.h" />
+    <ClInclude Include="snow_byte_reader.h" />
+    <ClInclude Include="snow_caps.h" />
+    <ClInclude Include="snow_edge.h" />
+    <ClInclude Include="snow_core.h" />
+    <ClInclude Include="snow_field.h" />
+    <ClInclude Include="snow_look.h" />
+    <ClInclude Include="snow_marks.h" />
+    <ClInclude Include="snow_walkers.h" />
     <ClInclude Include="grass_presses.h" />
     <ClInclude Include="grass_press_overlay.h" />
     <ClInclude Include="grass_tiles.h" />

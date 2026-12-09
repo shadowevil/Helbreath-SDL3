@@ -315,6 +315,11 @@ namespace hb::client
 		[[nodiscard]] virtual std::unique_ptr<texture> create_texture(const std::uint8_t* rgba_pixels,
 		                                                              int width, int height, bool smooth = false,
 		                                                              ui_smoothing smoothing = ui_smoothing::never) = 0;
+		// Rewrites one rect of a texture from RGBA8 rows `pitch_bytes` apart (HB-0905: the snow marks patch their chunk).
+		// False when the backend refused it; the texture then keeps its old pixels. Call it before the texture's first draw
+		// in a frame: draws already queued may read the new pixels.
+		virtual bool update_texture(texture& target_texture, const rect& area, const std::uint8_t* rgba_pixels,
+		                            int pitch_bytes) = 0;
 
 		// Blits a source rectangle of the texture 1:1 at the destination.
 		virtual void draw(const texture& source_texture, const rect& source, int dest_x, int dest_y) = 0;

@@ -292,9 +292,46 @@ namespace hb::client
 	}
 #endif
 
+	void grass_field::set_snow(const snow_core::burial& snow)
+	{
+		if (snow == m_snow)
+		{
+			return;
+		}
+		m_snow = snow;
+		if (m_table == nullptr)
+		{
+			return; // no grass on this map: the next reset takes it
+		}
+		m_look.snow = m_snow;
+		// as an edited look: the baked chunks stay and draw until their rebake lands, and nothing queued for the old
+		// snow is baked
+		++m_look_version;
+		m_pending.clear();
+		const std::scoped_lock lock(m_request_mutex);
+		m_requests.clear();
+	}
+
+	grass_field::snow_hold_view grass_field::snow_hold_of(int chunk_x, int chunk_y) const
+	{
+		if (chunk_x < 0 || chunk_y < 0 || chunk_x >= m_chunks_x || chunk_y >= m_chunks_y)
+		{
+			return {};
+		}
+		const auto found = m_chunks.find(chunk_y * m_chunks_x + chunk_x);
+		// a chunk awaiting its rebake still gives its hold: it does not depend on the snow level, so a depth step never
+		// drops it (a rebake lands with a new serial and the snow follows)
+		if (found == m_chunks.end() || found->second.snow_hold.empty())
+		{
+			return {};
+		}
+		return {&found->second.snow_hold, found->second.hold_serial};
+	}
+
 	grass_bake::look grass_field::baked_look() const
 	{
 		grass_bake::look look = m_source.look;
+		look.snow = m_snow;
 #ifdef DEF_CLAUDE_TESTING
 		if (!m_variation_on)
 		{
@@ -546,6 +583,7 @@ namespace hb::client
 			}
 			done.cell_start = output.cell_start;
 			done.tint = std::move(output.tint);
+			done.snow_hold = std::move(output.snow_hold);
 		}
 		catch (const std::exception&)
 		{
@@ -608,6 +646,14 @@ namespace hb::client
 			made.last_used = m_frame;
 			made.look_version = next->look_version;
 			made.gpu_key = next_gpu_key(next->key);
+			if (!next->snow_hold.empty())
+			{
+				// a rebake for a new snow depth bakes the same holds: the serial stays, so the snow does not re-bake for it
+				const auto held = m_chunks.find(next->key);
+				const bool same = held != m_chunks.end() && held->second.snow_hold == next->snow_hold;
+				made.hold_serial = same ? held->second.hold_serial : ++m_hold_serial;
+				made.snow_hold = std::move(next->snow_hold);
+			}
 			if (!next->tint.empty())
 			{
 				++uploads;
@@ -1369,6 +1415,7 @@ namespace hb::client
 			pass.depth_bias = static_cast<float>(depth_bias);
 			pass.press_front_px = static_cast<float>(m_press_front_px);
 			pass.bubble_row = bubble_row;
+			pass.frost = m_frost;
 			// nothing drawn (no depth stamp this frame) is nothing owed: the next frame builds its own
 			static_cast<void>(target.draw_grass(pass));
 		}

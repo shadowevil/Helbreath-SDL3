@@ -154,6 +154,12 @@
     <Filter Include="helbreath\world\grass">
       <UniqueIdentifier>{3f6a2c1e-8b4d-5e7f-a091-2c4d6e8f0a13}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\world\snow">
+      <UniqueIdentifier>{8b15ba51-94fb-441a-adc1-5283b47034d3}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\world\snow\walkers">
+      <UniqueIdentifier>{5d2e7a94-1c3b-4f86-9e0a-7b4c2d8f6e15}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\world\atmosphere">
       <UniqueIdentifier>{6beed457-67f4-57b2-9b0a-1e355c8e8f12}</UniqueIdentifier>
     </Filter>
@@ -375,6 +381,9 @@
     <ClCompile Include="weather.cpp">
       <Filter>helbreath\world\atmosphere</Filter>
     </ClCompile>
+    <ClCompile Include="weather_snowfall.cpp">
+      <Filter>helbreath\world\atmosphere</Filter>
+    </ClCompile>
     <ClCompile Include="effect_player.cpp">
       <Filter>helbreath\spells</Filter>
     </ClCompile>
@@ -525,6 +534,27 @@
     </ClCompile>
     <ClCompile Include="in_game_screen_object_editor.cpp">
       <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_snow.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="snow_field.cpp">
+      <Filter>helbreath\world\snow</Filter>
+    </ClCompile>
+    <ClCompile Include="snow_marks.cpp">
+      <Filter>helbreath\world\snow\walkers</Filter>
+    </ClCompile>
+    <ClCompile Include="snow_walkers.cpp">
+      <Filter>helbreath\world\snow\walkers</Filter>
+    </ClCompile>
+    <ClCompile Include="snow_look.cpp">
+      <Filter>helbreath\world\snow</Filter>
+    </ClCompile>
+    <ClCompile Include="snow_caps.cpp">
+      <Filter>helbreath\world\snow</Filter>
+    </ClCompile>
+    <ClCompile Include="snow_bases.cpp">
+      <Filter>helbreath\world\snow</Filter>
     </ClCompile>
     <ClCompile Include="in_game_screen_grass_look.cpp">
       <Filter>helbreath\screens\in_game</Filter>
@@ -1453,6 +1483,33 @@
     </ClInclude>
     <ClInclude Include="sdl_grass.h">
       <Filter>engine\rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="snow_caps.h">
+      <Filter>helbreath\world\snow</Filter>
+    </ClInclude>
+    <ClInclude Include="snow_bases.h">
+      <Filter>helbreath\world\snow</Filter>
+    </ClInclude>
+    <ClInclude Include="snow_byte_reader.h">
+      <Filter>helbreath\world\snow</Filter>
+    </ClInclude>
+    <ClInclude Include="snow_edge.h">
+      <Filter>helbreath\world\snow</Filter>
+    </ClInclude>
+    <ClInclude Include="snow_core.h">
+      <Filter>helbreath\world\snow</Filter>
+    </ClInclude>
+    <ClInclude Include="snow_field.h">
+      <Filter>helbreath\world\snow</Filter>
+    </ClInclude>
+    <ClInclude Include="snow_marks.h">
+      <Filter>helbreath\world\snow\walkers</Filter>
+    </ClInclude>
+    <ClInclude Include="snow_walkers.h">
+      <Filter>helbreath\world\snow\walkers</Filter>
+    </ClInclude>
+    <ClInclude Include="snow_look.h">
+      <Filter>helbreath\world\snow</Filter>
     </ClInclude>
     <ClInclude Include="grass_bake.h">
       <Filter>helbreath\world\grass</Filter>

@@ -52,7 +52,7 @@ cbuffer grass_params : register(b1, space3)
 	float4 edge;
 	// HB-0827: x the feet cover, how far above a body's feet line (its stamp row) grass in front of it may draw (target
 	// px); HB-0743: y the local player's stamp row (its body rules over the player mask), z 1 while the player mask
-	// holds this frame's (else 0: nothing is revealed); w unused
+	// holds this frame's (else 0: nothing is revealed); HB-0905: w the light-snow frost, 0..1
 	float4 body;
 	// HB-0743: the see-through bubble, bubble_fade_hlsl's four lines (z of the shape: the fade, 0 = no bubble)
 	float4 bubble_ellipse;
@@ -69,6 +69,8 @@ struct pixel_input
 };
 
 static const float channel_max = 255.0;
+// HB-0905: the frost colour, snow_core.js FROST_RGB [240, 244, 250]
+static const float3 frost_rgb = float3(240.0, 244.0, 250.0) / 255.0;
 static const float offset_bias = 64.0; // grass_compute.hlsl offset_bias
 static const uint offset_mask = 127u;
 static const uint pressed_flag = 128u; // grass_compute.hlsl pressed_flag
@@ -365,7 +367,9 @@ float3 ground_at(blade_texel b)
 			taken += 1.0;
 		}
 	}
-	return taken > 0.0 ? sum / taken : texel_at(ground_texture, ground_sampler, b.root).rgb;
+	const float3 ground = taken > 0.0 ? sum / taken : texel_at(ground_texture, ground_sampler, b.root).rgb;
+	// HB-0905: light snow frosts the blades that poke through (snow_core.js frost): body.w of the snow colour
+	return lerp(ground, frost_rgb, body.w);
 }
 
 #ifdef HIGH_QUALITY

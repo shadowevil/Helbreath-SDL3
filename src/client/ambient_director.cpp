@@ -309,7 +309,7 @@ namespace hb::client
 		const std::span<const std::string_view> group = rain_group_for(inputs.map_kind);
 		// hysteresis: once up, rain holds down to the lower stop threshold; a skyless map never rains
 		bool want = m_rain.active ? (inputs.weather01 >= rain_stop_threshold) : (inputs.weather01 >= rain_threshold);
-		if (group.empty())
+		if (group.empty() || inputs.snowing)
 		{
 			want = false;
 		}

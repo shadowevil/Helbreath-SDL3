@@ -595,6 +595,58 @@ namespace hb::server
 			                           "Goal-roll weights for none, drizzle, rainy, heavy, thunderstorm."));
 		}
 
+		// HB-0905: the seasonal snow (plans/snow.md sect. 3). Depths run 0 (bare) .. 1 (the deepest).
+		void add_snow_keys(std::vector<key_spec>& keys)
+		{
+			const snow_config snow;
+			constexpr double ramp_days_high = 31.0; // December's ramp fits inside December
+			constexpr double fill_hours_high = 7.0 * 24.0; // past a week a storm would never show
+			keys.push_back(number_key("sky.snow.hold_light", snow.hold_light, 0.0, whole, reload_class::live,
+			                          "The hold at the end of November, where December starts: fallen snow up to it "
+			                          "stays between snowfalls. November eases up to it from 0."));
+			keys.push_back(number_key("sky.snow.hold_deep", snow.hold_deep, 0.0, whole, reload_class::live,
+			                          "The hold after December's ramp and through January; February eases it back "
+			                          "to 0."));
+			keys.push_back(above(number_key("sky.snow.deep_ramp_days", snow.deep_ramp_days, 0.0, ramp_days_high,
+			                                reload_class::live,
+			                                "Days from 1 December for the hold to ease from hold_light to hold_deep.",
+			                                "days")));
+			keys.push_back(number_key("sky.snow.storm_cap_light", snow.storm_cap_light, 0.0, whole, reload_class::live,
+			                          "How far above the hold a snowfall builds in November and February (never past "
+			                          "1)."));
+			keys.push_back(number_key("sky.snow.storm_cap_deep", snow.storm_cap_deep, 0.0, whole, reload_class::live,
+			                          "How far above the hold a snowfall builds in December and January (never past "
+			                          "1)."));
+			keys.push_back(number_key("sky.snow.snowfall_weather", snow.snowfall_weather, 0.0, whole,
+			                          reload_class::live,
+			                          "The weather level (0..1) from which snow falls and builds; 0.15 is drizzle's "
+			                          "floor."));
+			keys.push_back(above(number_key("sky.snow.heavy_weather", snow.heavy_weather, 0.0, whole,
+			                                reload_class::live,
+			                                "The weather level that counts as heavy snowfall: it fills to the cap in "
+			                                "build_up_hours, lighter snow proportionally slower.")));
+			keys.push_back(above(number_key("sky.snow.build_up_hours", snow.build_up_hours, 0.0, fill_hours_high,
+			                                reload_class::live,
+			                                "How long heavy snowfall takes to fill bare ground to the cap.", "hours")));
+			keys.push_back(above(number_key("sky.snow.settle_hours", snow.settle_hours, 0.0, fill_hours_high,
+			                                reload_class::live,
+			                                "About how long a full storm's excess takes to settle back to the hold once "
+			                                "the snowfall stops (eased).",
+			                                "hours")));
+			keys.push_back(above(number_key("sky.snow.melt_per_day", snow.melt_per_day, 0.0, whole, reload_class::live,
+			                                "Depth melted per day while the hold is below the settled snow (late "
+			                                "February, March on; eased).")));
+			keys.push_back(above(number_key("sky.snow.ease_depth", snow.ease_depth, 0.0, whole, reload_class::live,
+			                                "Within this depth of its target, settling and melting slow down.")));
+			keys.push_back(number_key("sky.snow.push_min_seconds", snow.push_min_seconds, 0.0, one_hour_seconds,
+			                          reload_class::live,
+			                          "A map's depth change is sent to its players at most this often.", "seconds"));
+			keys.push_back(number_key("sky.snow.save_min_seconds", snow.save_min_seconds, 0.0, one_day_seconds,
+			                          reload_class::live,
+			                          "A map's snow is saved at most this often (and always on a clean shutdown).",
+			                          "seconds"));
+		}
+
 		void add_remaining_keys(std::vector<key_spec>& keys)
 		{
 			const creature_tuning creatures;
@@ -805,6 +857,8 @@ namespace hb::server
 				{"items", "The bag cap, and the items lying on the ground."},
 				{"items.ground", "Items lying on the ground."},
 				{"sky", "The day-night clock and the per-map weather."},
+				{"sky.snow", "The seasonal snow, November to February on the server's date: the month's hold and "
+				             "storm cap, how fast snowfall builds, settles back and melts."},
 				{"creatures", "Dials across every creature; per-creature numbers live in hb_world. The three factors "
 				              "multiply the authored values (1.0 = as authored)."},
 				{"players", "Player rules that are not combat."},
@@ -878,6 +932,7 @@ namespace hb::server
 			add_experience_keys(keys);
 			add_ground_keys(keys);
 			add_sky_keys(keys);
+			add_snow_keys(keys);
 			add_remaining_keys(keys);
 			return hb::shared::config::key_table(std::move(keys), world_block_notes());
 		}();

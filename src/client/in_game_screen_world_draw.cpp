@@ -781,6 +781,7 @@ namespace hb::client
 					const std::size_t frame_index = tinted != nullptr ? 0 : plain_frame_index;
 					const bool faded = item.bubble_fade && m_bubble_amount > 0.0f && target.begin_bubble_fade();
 					draw_object_frame(target, art, frame_index, anchor_x, anchor_y, alpha, hovered || flashing);
+					draw_object_snow(target, *item.object, art, frame_index, anchor_x, anchor_y, alpha, tinted != nullptr);
 					if (faded)
 					{
 						++m_bubble_faded;
@@ -946,8 +947,23 @@ namespace hb::client
 				{
 					target.begin_draw_bounds();
 				}
+				// HB-0905: a body sinks into the snow by its depth (snow.md sect. 5): every pass of it is cut that far above
+				// the bottom of its art, and a lip of snow meets it there. A corpse lies on the snow, uncut.
+				int fringe_half = 0;
+				const int sink = item.draw_band == corpse_draw_band ? 0 : m_snow_walkers.sink_of(item.entity->id(), fringe_half);
+				const int sink_line_y = screen_y + snow_walkers::sprite_bottom_px - sink;
+				if (sink > 0)
+				{
+					target.push_clip(rect{screen_x - snow_sink_clip_reach_px, sink_line_y - snow_sink_clip_reach_px,
+					                      snow_sink_clip_reach_px * 2, snow_sink_clip_reach_px});
+				}
 				// The ripple, only where the veil carries one and the Graphics toggle allows it (spells.md 4.80).
 				draw_entity_rippled(target, item, screen_x, screen_y, extra_seconds, draw_body_at);
+				if (sink > 0)
+				{
+					target.pop_clip();
+					m_snow_walkers.draw_fringe(target, screen_x, sink_line_y, fringe_half);
+				}
 				compositor.set_worn_glow_light_queued(false, 0); // the body pass is over: no later draw queues a light
 				if (set_shadowed && !m_effects_after_grass)
 				{

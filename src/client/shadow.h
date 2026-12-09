@@ -71,9 +71,10 @@ namespace hb::client
 		[[nodiscard]] bool load_decoded(const std::vector<loaded_sprite>& sprites, std::string_view prefix);
 
 		// The shadow of (sheet, frame) at the sprite's own (sx, sy), laid along `projection`. A no-op when the
-		// mode is off, the strength is zero, the index is out of range, or the silhouette is empty.
+		// mode is off, the strength is zero, the index is out of range, or the silhouette is empty. `sink_px` > 0: the
+		// caster stands that deep in snow, so the band pivots at the snow surface and drops the rows below it.
 		void draw(renderer& target, shadow_mode mode, std::size_t sheet, std::size_t frame, int sx, int sy,
-		          const shadow_projection& projection, const shadow_bake_knobs& knobs = {});
+		          const shadow_projection& projection, const shadow_bake_knobs& knobs = {}, int sink_px = 0);
 
 		// THE UPRIGHT SILHOUETTE of (sheet, frame) at the sprite's own (sx, sy): a flat WHITE footprint the
 		// caller tints (a shadow-mask hole, a depth stamp). Additive status overlays pass `blend` additive.
@@ -91,6 +92,13 @@ namespace hb::client
 		// The resident alpha of one pixel of (sheet, frame), in the frame's own coordinates; 0 outside it or when
 		// the sheet is not loaded. The see-through bubble asks whether an object's art covers a point.
 		[[nodiscard]] std::uint8_t alpha_at(std::size_t sheet, std::size_t frame, int frame_x, int frame_y) const;
+		// The frame record of (sheet, frame): its size and its pivot from the draw anchor; nullptr when out of range.
+		[[nodiscard]] const hb::shared::sprite_sheet::sprite_frame* frame_at(std::size_t sheet, std::size_t frame) const;
+		// How many frames a sheet holds (0 out of range).
+		[[nodiscard]] std::size_t frame_count(std::size_t sheet) const
+		{
+			return sheet < m_sheets.size() ? m_sheets[sheet].frames.size() : 0;
+		}
 
 		// HB-0742: where the art touches the ground, as a mask in ANCHOR space (the grass bends away from it). The feet
 		// are the solid pixels just above the contact row; a body lying down touches with all of it.

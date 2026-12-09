@@ -57,13 +57,16 @@ namespace hb::client
 		// --- shadow and footprint ---
 		// Faithful to the original, the shadow is cast from the BODY sprite alone. A no-op when the mode is off.
 		void draw_shadow(const hb::shared::game::entity& subject, int x, int y, shadow_mode mode,
-		                 const shadow_projection& projection) override;
+		                 const shadow_projection& projection, int sink_px) override;
 		// The body always; the worn gear too when `worn` is non-empty (see entity_renderer::draw_silhouette).
 		void draw_silhouette(const hb::shared::game::entity& subject, std::span<const equipped_visual> worn,
 		                     int x, int y, const color& tint, tint_blend blend) override;
 		// the body's feet; worn gear (a robe's hem) is not measured
 		[[nodiscard]] const shadow_caster::contact_shape* ground_contact(const hb::shared::game::entity& subject,
 		                                                              bool lying) override;
+		// the body and every worn piece but the held ones (weapon, bow, shield), at the current action and frame
+		void leg_layers(const hb::shared::game::entity& subject, std::span<const equipped_visual> worn,
+		                std::vector<leg_layer>& out) override;
 		void draw_pose_silhouette(const hb::shared::game::appearance& look, std::uint8_t action, std::size_t frame,
 		                          std::span<const equipped_visual> worn, int x, int y, const color& tint,
 		                          tint_blend blend) override;
@@ -157,6 +160,8 @@ namespace hb::client
 		[[nodiscard]] static bool is_cape(const equipped_visual& piece);
 		// The right-hand weapon or a bow (the 1999 client drew both as the weapon); the shield keeps its own depth.
 		[[nodiscard]] static bool is_weapon(const equipped_visual& piece);
+		// A weapon, a bow or the shield: what the hands hold (the snow painter's HELD set)
+		[[nodiscard]] static bool is_held(const equipped_visual& piece);
 		// Does this piece draw in the under-body pass at this facing?
 		[[nodiscard]] bool piece_behind_body(const equipped_visual& piece, std::uint8_t facing, bool running) const;
 		// Does anything at all hide behind the body at this facing? (lets the under pass skip early)
@@ -203,6 +208,8 @@ namespace hb::client
 		// The worn footprints.
 		// A model's white footprint bakes, from the same group as its pak; cached like equipment_pak.
 		shadow_caster* equipment_silhouette(const std::string& model);
+		// A worn piece's footprint caster at this pose's sheet, or nullptr wherever draw_worn_piece would draw nothing.
+		shadow_caster* worn_piece_silhouette(const equipped_visual& piece, std::size_t item_sprite);
 		// Stamps one worn piece's footprint. Mirrors draw_worn_piece's every rejection, so it is absent exactly
 		// where the piece is.
 		void stamp_worn_piece(const equipped_visual& piece, std::size_t item_sprite, std::size_t frame, int x,

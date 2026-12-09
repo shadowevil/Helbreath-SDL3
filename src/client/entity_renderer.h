@@ -6,14 +6,25 @@
 
 #include "shared/game/entity.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace hb::client
 {
 
 	class renderer;
+
+	// HB-0905: one art layer a body is drawn with at its current pose, as resident alpha (the snow's leg band reads it)
+	struct leg_layer
+	{
+		const shadow_caster* caster = nullptr;
+		std::size_t sheet = 0;
+		std::size_t frame = 0;
+		[[nodiscard]] bool operator==(const leg_layer&) const = default;
+	};
 
 	// One worn item to overlay on the world character: its model pak name (items/<model>.pak) and the slot it
 	// occupies (which drives the layer order). The caller resolves these from the equipped items.
@@ -115,9 +126,10 @@ namespace hb::client
 		}
 
 		// --- shadow and footprint ---
-		// The projected shadow at the foot anchor, BEFORE the body (no-op when off or at zero strength).
+		// The projected shadow at the foot anchor, BEFORE the body (no-op when off or at zero strength). A body sunk
+		// `sink_px` into snow casts from the snow surface, and only from what stands above it.
 		virtual void draw_shadow(const hb::shared::game::entity& subject, int x, int y, shadow_mode mode,
-		                         const shadow_projection& projection) = 0;
+		                         const shadow_projection& projection, int sink_px) = 0;
 
 		// The UPRIGHT footprint in `tint`: body only for the shadow mask, plus `worn` for the depth stamp.
 		// `blend` has no default because a default on a virtual binds to the static type.
@@ -134,6 +146,16 @@ namespace hb::client
 			static_cast<void>(subject);
 			static_cast<void>(lying);
 			return nullptr;
+		}
+
+		// HB-0905: the layers of the body and its worn gear at the current action and frame, never a weapon or shield
+		// (user, 2026-12-08: "it should only sample the equipment not the weapon/shield"); `out` is cleared first.
+		virtual void leg_layers(const hb::shared::game::entity& subject, std::span<const equipped_visual> worn,
+		                        std::vector<leg_layer>& out)
+		{
+			static_cast<void>(subject);
+			static_cast<void>(worn);
+			out.clear();
 		}
 
 		// --- the self-composite draws (status_tint_model::self_composite; spells.md 4.50 item 20) ---

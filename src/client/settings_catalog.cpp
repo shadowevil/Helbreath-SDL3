@@ -195,7 +195,7 @@ namespace hb::client::settings_catalog
 
 		// --- the table: label, control, hint, section AND binding on one row, so a mismatch shows ---------
 
-		constexpr std::array<entry, 18> graphics_entries{{
+		constexpr std::array<entry, 19> graphics_entries{{
 			{setting_id::resolution, kind::dropdown, "settings.row_resolution", "settings.hint_resolution",
 			 section_display,
 			 [](const settings_bundle& values) {
@@ -373,6 +373,13 @@ namespace hb::client::settings_catalog
 				                                            ? grass_quality::high
 				                                            : grass_quality::standard;
 			 },
+			 save_graphics},
+
+			// read live by the world draw (HB-0905): the ground snow's detail and cost, never where it lies
+			{setting_id::snow_intensity, kind::slider, "settings.row_snow_intensity", "settings.hint_snow_intensity",
+			 section_quality,
+			 [](const settings_bundle& values) { return setting_value::from_number(values.graphics.snow_intensity); },
+			 [](settings_bundle& values, setting_value chosen) { values.graphics.snow_intensity = chosen.as_number(); },
 			 save_graphics},
 		}};
 
@@ -695,6 +702,18 @@ namespace hb::client::settings_catalog
 			 "settings.hint_debug_press_overlay", {},
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_press_overlay); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_press_overlay = chosen.as_bool(); },
+			 session_only},
+			// HB-0905: the snow depth in place of the server's, read each frame by the snow pass (0 = the server's)
+			{setting_id::debug_snow_depth, kind::slider, "settings.row_debug_snow_depth",
+			 "settings.hint_debug_snow_depth", {},
+			 [](const settings_bundle& values) { return setting_value::from_number(values.game.debug_snow_depth); },
+			 [](settings_bundle& values, setting_value chosen) { values.game.debug_snow_depth = chosen.as_number(); },
+			 session_only},
+			// HB-0905: the precipitation in place of the server's, read each frame by the weather (0 = the server's)
+			{setting_id::debug_precipitation, kind::slider, "settings.row_debug_precipitation",
+			 "settings.hint_debug_precipitation", {},
+			 [](const settings_bundle& values) { return setting_value::from_number(values.game.debug_precipitation); },
+			 [](settings_bundle& values, setting_value chosen) { values.game.debug_precipitation = chosen.as_number(); },
 			 session_only},
 		});
 #endif

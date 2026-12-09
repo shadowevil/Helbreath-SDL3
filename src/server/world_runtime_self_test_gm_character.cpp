@@ -216,6 +216,26 @@ namespace hb::server
 			          is_set(sole, force_at, 1) && sole.size() == learn.parameters.size(),
 			      "flags: --on counts only the booleans the caller can see");
 
+			// HB-0910: a switch word reaches only an on/off boolean; /snow's --clear and /season's --off keep their meaning
+			const std::vector<test_parameter> snow_parameters = {{kind::text_word, true, "depth"},
+			                                                     {kind::boolean, true, "clear"}};
+			const std::vector<test_parameter> season_parameters = {{kind::text_word, true, "date"},
+			                                                       {kind::boolean, true, "off"}};
+			const game::chat_command_def snow = gm_command_def(chat_command_id::snow, "snow", snow_parameters);
+			const game::chat_command_def season = gm_command_def(chat_command_id::season, "season", season_parameters);
+			constexpr std::size_t clear_at = 1;
+			constexpr std::size_t season_off_at = 1;
+			std::vector<game::parsed_argument> clear_by_name;
+			std::vector<game::parsed_argument> season_off;
+			check(names(refusal(snow, {"--on"}), {"--on", "--on"}) && names(refusal(snow, {"--off"}), {"--off", "--off"}) &&
+			          names(refusal(snow, {"--true"}), {"--true", "--true"}) &&
+			          names(refusal(season, {"--on"}), {"--on", "--on"}) &&
+			          validate(snow, {"--clear"}, clear_by_name).code == chat_command_notice::ok &&
+			          is_set(clear_by_name, clear_at, 1) &&
+			          validate(season, {"--off"}, season_off).code == chat_command_notice::ok &&
+			          is_set(season_off, season_off_at, 1),
+			      "flags: --on/--off/--true do not reach /snow's --clear or /season's --off; the named flag still sets it");
+
 			// 3. --<name> <value> gives any other parameter by name
 			std::vector<game::parsed_argument> named_player;
 			std::vector<game::parsed_argument> named_first;

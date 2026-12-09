@@ -112,6 +112,9 @@
     <ClCompile Include="world_runtime_bans.cpp" />
     <ClCompile Include="chat_commands\cmd_set_level.cpp" />
     <ClCompile Include="chat_commands\cmd_set_stats.cpp" />
+    <ClCompile Include="chat_commands\cmd_snow.cpp" />
+    <ClCompile Include="chat_commands\cmd_season.cpp" />
+    <ClCompile Include="chat_commands\cmd_weather.cpp" />
     <ClCompile Include="chat_commands\cmd_learn_spell.cpp" />
     <ClCompile Include="chat_commands\cmd_forget_spell.cpp" />
     <ClCompile Include="chat_commands\cmd_holiday.cpp" />
@@ -155,6 +158,7 @@
     <ClCompile Include="shop_service.cpp" />
     <ClCompile Include="holiday_schedule.cpp" />
     <ClCompile Include="sky_service.cpp" />
+    <ClCompile Include="snow_season.cpp" />
     <ClCompile Include="spell_service.cpp" />
     <ClCompile Include="spell_shop_service.cpp" />
     <ClCompile Include="world_runtime.cpp" />
@@ -262,6 +266,9 @@
     <ClInclude Include="chat_commands\cmd_kill.h" />
     <ClInclude Include="chat_commands\cmd_set_level.h" />
     <ClInclude Include="chat_commands\cmd_set_stats.h" />
+    <ClInclude Include="chat_commands\cmd_snow.h" />
+    <ClInclude Include="chat_commands\cmd_season.h" />
+    <ClInclude Include="chat_commands\cmd_weather.h" />
     <ClInclude Include="chat_commands\cmd_learn_spell.h" />
     <ClInclude Include="chat_commands\cmd_forget_spell.h" />
     <ClInclude Include="chat_commands\cmd_holiday.h" />
@@ -312,6 +319,7 @@
     <ClInclude Include="shop_service.h" />
     <ClInclude Include="holiday_schedule.h" />
     <ClInclude Include="sky_service.h" />
+    <ClInclude Include="snow_season.h" />
     <ClInclude Include="spell_service.h" />
     <ClInclude Include="spell_shop_service.h" />
     <ClInclude Include="world_config.h" />

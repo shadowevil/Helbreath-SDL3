@@ -143,6 +143,8 @@ namespace hb::client
 		[[nodiscard]] std::unique_ptr<texture> create_texture(const std::uint8_t* rgba_pixels, int width, int height,
 		                                                      bool smooth = false,
 		                                                      ui_smoothing smoothing = ui_smoothing::never) override;
+		bool update_texture(texture& target_texture, const rect& area, const std::uint8_t* rgba_pixels,
+		                    int pitch_bytes) override;
 		void draw(const texture& source_texture, const rect& source, int dest_x, int dest_y) override;
 		void draw_scaled(const texture& source_texture, const rect& source, const rect& dest) override;
 		void draw_rotated(const texture& source_texture, const rect& source, const rect& dest,
@@ -304,7 +306,6 @@ namespace hb::client
 		static constexpr float grass_tone_range = 2.5f; // grass_compute.hlsl tone_range (keep in step)
 		static constexpr float grass_lit = 1.0f;        // the resolve's light flag: multiply by the light layer
 		static constexpr float grass_unlit = 0.0f;
-		static constexpr float grass_unused_uniform = 0.0f; // the body line's spare lane
 		static constexpr float grass_player_mask_on = 1.0f; // the body line's z: the player mask holds this frame's
 		static constexpr float grass_player_mask_off = 0.0f;
 		// HB-0808: the edge intrusion's line (grass_blades.hlsl edge), from grass_bake's tunables

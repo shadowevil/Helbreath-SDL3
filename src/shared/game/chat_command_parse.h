@@ -27,7 +27,7 @@ namespace hb::shared::game
 		item_ref = 6,      // a numeric id or an internal name; whether it exists is the command's check
 		creature_ref = 7,  // the same shape as item_ref
 		map_ref = 8,       // the same shape as item_ref
-		boolean = 9,       // set only by a flag (HB-0734): --<name>, or --on/--true/--off/--false when it is the only one
+		boolean = 9,       // set only by a flag (HB-0734): --<name>, or --on/--true/--off/--false when it is the only one and a switch
 		// HB-0593: parsed as item_ref; its dropdown lists the items held by the player named in the nearest earlier
 		// player_name argument (chat_value_query / chat_value_options)
 		held_item_ref = 10,
@@ -114,7 +114,8 @@ namespace hb::shared::game
 	// HB-0734: options are double-dash flags, anywhere after the invoker, any case. <name> is a parameter's name_key
 	// last segment ("chatcmd.learn_spell.param.force" -> force).
 	//   --<name>          sets a boolean parameter
-	//   --on / --true     set, --off / --false clear, the command's only visible boolean (a parameter named so wins)
+	//   --on / --true     set, --off / --false clear, the command's only visible boolean when it is an on/off
+	//                     switch (named state or force; HB-0910), else unknown; a parameter named so wins
 	//   --<name> <value>  gives any other parameter by name; the next word is its value
 	// The remaining plain words bind, in order, to the value parameters not named. A boolean is never a plain word,
 	// and a single-dash word ("-force", a dash then a letter) is refused; "-5" stays a value. Commands with a
@@ -133,6 +134,11 @@ namespace hb::shared::game
 	[[nodiscard]] bool is_chat_flag(std::string_view word);
 	// The name a flag sets a parameter by: its name_key's last segment, lowered.
 	[[nodiscard]] std::string chat_parameter_flag_name(const chat_command_parameter_def& parameter);
+	// HB-0910: the parameter --on / --true / --off / --false set or clear at `role_level`: the command's sole visible
+	// boolean, when it is an on/off switch by name (state or force); null when switch words reach nothing. The parser
+	// and the client's completion both ask this one rule.
+	[[nodiscard]] const chat_command_parameter_def* chat_switch_target(const chat_command_def& command,
+	                                                                   std::uint16_t role_level);
 	// Whether the command reads flags at all: false for a text_rest command with no boolean or flag_only parameter.
 	[[nodiscard]] bool chat_command_takes_flags(const chat_command_def& command);
 

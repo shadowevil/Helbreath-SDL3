@@ -1,0 +1,24 @@
+{
+  "id": "HB-0905",
+  "summary": "Seasonal snow that follows the grass, with footprints, trails and painted snow caps",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-12-08T15:40:13Z",
+  "updated": "2026-12-08T15:40:13Z",
+  "links": {
+    "commits": [],
+    "files": [
+      ".claude/design/plans/snow.md"
+    ],
+    "tickets": []
+  },
+  "body": "Seasonal snow (user, 2026-12-08): active November to February by the server's real date (November and February light, December and January heavy); variable-depth snow wherever there is grass and light snow fading near grass elsewhere; rain becomes snowfall in the season and snow accumulates while it falls; footprints in light snow and trails parted through deep snow, both refilling within 5 s; bodies sink by depth; the only painting is snow caps on fixtures and buildings.\n\nDesign, decisions (quoted) and phases: `.claude/design/plans/snow.md`.\n\nFirst step: the snow painter preview (`src/tools/snow_painter/`) on the real grass and maps, approved by the user before any client port.\n\n**Done when:** snow shows in game through the season as designed, the interaction and caps match the approved preview, the Snow setting is measured in Debug and Release, and the user approves in game.\n"
+}

@@ -77,6 +77,19 @@ namespace hb::client
 		[[nodiscard]] float keep_share() const { return m_keep_share; }
 		// Whether the map tile under world pixel (x, y) grows grass.
 		[[nodiscard]] bool grows_at(double world_x, double world_y) const;
+		// HB-0905: the snow the blades are buried under. A change rebakes every chunk under a new look version, the old
+		// ones drawing until each rebake lands (the caller steps the level, so a slow change rebakes rarely).
+		void set_snow(const snow_core::burial& snow);
+		// HB-0905: the light-snow frost, 0..1: every blade pixel leans this far toward the snow colour
+		void set_frost(float frost) { m_frost = frost; }
+		// HB-0905: a held chunk's snow hold (grass_bake::bake_output::snow_hold), and the serial it
+		// landed with (a new serial = new holds, so the snow re-bakes); hold nullptr when the chunk has none yet
+		struct snow_hold_view
+		{
+			const std::vector<float>* hold = nullptr;
+			std::uint64_t serial = 0;
+		};
+		[[nodiscard]] snow_hold_view snow_hold_of(int chunk_x, int chunk_y) const;
 
 		// What stands in the grass this frame, fed before prepare (begin_standing clears the last frame's). A blocked
 		// tile grows no blade roots (sim.js: a footprint, else the anchor); a pressed tile and an entity's shape bend
@@ -171,6 +184,8 @@ namespace hb::client
 			std::vector<grass_gpu_blade> blades;
 			std::array<std::uint32_t, grass_bake::chunk_cells + 1> cell_start{};
 			std::unique_ptr<texture> tint;
+			std::vector<float> snow_hold;   // HB-0905: empty = none baked
+			std::uint64_t hold_serial = 0;  // HB-0905: m_hold_serial when it landed
 			std::uint64_t last_used = 0;
 			std::uint64_t look_version = 0; // the look it was baked under; an older one draws until its rebake lands
 			// the key the GPU holds its blades under: the chunk key until a look is edited, then a fresh one per bake,
@@ -188,6 +203,7 @@ namespace hb::client
 			std::vector<grass_gpu_blade> blades;
 			std::array<std::uint32_t, grass_bake::chunk_cells + 1> cell_start{};
 			std::vector<std::uint8_t> tint;
+			std::vector<float> snow_hold;
 			double milliseconds = 0.0;
 #ifdef DEF_CLAUDE_TESTING
 			double waited_ms = 0.0; // HB-0822: queued to taken
@@ -303,6 +319,9 @@ namespace hb::client
 		grass_bake::look m_look{};      // what every bake takes, whatever the settings
 		options m_wanted{};             // the chosen settings
 		options m_shown{};              // what draws, easing to m_wanted
+		snow_core::burial m_snow{};     // HB-0905: kept across maps and looks; every bake takes it
+		float m_frost = 0.0f;           // HB-0905: set_frost
+		std::uint64_t m_hold_serial = 0; // HB-0905: counts the chunks landed with a snow hold
 		float m_keep_share = 1.0f;
 		bool m_loaded = false;
 		bool m_gpu_stale = true;        // the GPU's chunks are from an earlier map: forgotten at the next prepare

@@ -111,6 +111,15 @@ namespace hb::client
 		return source.alpha[static_cast<std::size_t>(sheet_y) * source.width + sheet_x];
 	}
 
+	const hb::shared::sprite_sheet::sprite_frame* shadow_caster::frame_at(std::size_t sheet, std::size_t frame) const
+	{
+		if (sheet >= m_sheets.size() || frame >= m_sheets[sheet].frames.size())
+		{
+			return nullptr;
+		}
+		return &m_sheets[sheet].frames[frame];
+	}
+
 	int shadow_caster::anchor_band_left(const hb::shared::sprite_sheet::sprite_frame& frame) const
 	{
 		const int foot_col = -frame.pivot_x; // the column the anchor sits on, in frame space
@@ -404,7 +413,8 @@ namespace hb::client
 	}
 
 	void shadow_caster::draw(renderer& target, shadow_mode mode, std::size_t sheet, std::size_t frame, int sx,
-	                         int sy, const shadow_projection& projection, const shadow_bake_knobs& knobs)
+	                         int sy, const shadow_projection& projection, const shadow_bake_knobs& knobs,
+	                         int sink_px)
 	{
 		if (mode == shadow_mode::off || projection.strength <= 0.0f || sheet >= m_sheets.size() ||
 		    frame >= m_sheets[sheet].frames.size())
@@ -448,22 +458,27 @@ namespace hb::client
 		const std::uint8_t alpha =
 			static_cast<std::uint8_t>(std::lround(std::clamp(projection.strength, 0.0f, 1.0f) * channel_max_f));
 		const color tint{white_channel, white_channel, white_channel, alpha};
-		if (contact_row > 0)
+		// HB-0905: sunk in snow, the hidden legs cast nothing - the band loses the rows standing below the surface
+		// (band rows are heights squashed by the canonical factor) and pivots at the surface, sink_px above the feet
+		const int sink = std::max(0, sink_px);
+		const int sunk_rows = static_cast<int>(std::lround(static_cast<float>(sink) * shadow_canonical_squash));
+		const int band_rows = contact_row - sunk_rows;
+		if (band_rows > 0)
 		{
 			// the contact edge pinned at the base, the tip displaced along the projection: the quad's linear
 			// interpolation IS the affine projection, so any light re-uses this one texture
-			const float base_y = static_cast<float>(origin_y + contact_row);
-			const float tip_height = static_cast<float>(contact_row) / shadow_canonical_squash;
+			const float base_y = static_cast<float>(origin_y + contact_row - sink);
+			const float tip_height = static_cast<float>(band_rows) / shadow_canonical_squash;
 			const float tip_dx = projection.x_per_height * tip_height;
 			const float tip_dy = projection.y_per_height * tip_height;
 			const float left = static_cast<float>(origin_x);
 			const float right = static_cast<float>(origin_x + image_w);
 			const quad_corners corner_xs{left + tip_dx, right + tip_dx, right, left};
 			const quad_corners corner_ys{base_y + tip_dy, base_y + tip_dy, base_y, base_y};
-			baked->image.draw_region_quad(target, 0, rect{0, 0, image_w, contact_row}, corner_xs, corner_ys,
+			baked->image.draw_region_quad(target, 0, rect{0, 0, image_w, band_rows}, corner_xs, corner_ys,
 			                              tint);
 		}
-		if (contact_row < image_h)
+		if (contact_row < image_h && sink == 0) // what lies on the ground is under the snow when sunk
 		{
 			// on-the-ground content below the contact line draws 1:1 at its natural position
 			baked->image.draw_region_tinted(target, 0, rect{0, contact_row, image_w, image_h - contact_row},

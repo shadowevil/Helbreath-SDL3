@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "grass_gpu.h"                 // grass_gpu_blade
+#include "snow_core.h"                 // burial: blades under the snow (HB-0905)
 #include "shared/game/tile_geometry.h" // tile_pixels
 #include "shared/util/claude_testing.h"
 
@@ -196,6 +197,8 @@ namespace hb::client::grass_bake
 		look_globals globals{};
 		std::vector<pass_params> passes;
 		variation_params variation{};
+		// HB-0905: the snow the blades are buried under (snow_core.js bury); level 0 buries none
+		snow_core::burial snow{};
 	};
 
 	// One blade, as sim.js keeps it per root (its Float32 fields stay float, so the frame math matches).
@@ -287,6 +290,9 @@ namespace hb::client::grass_bake
 		std::vector<blade> blades;                      // cell by cell, row-major, each back to front
 		std::array<std::uint32_t, chunk_cells + 1> cell_start{}; // blades of cell c: [cell_start[c], cell_start[c+1])
 		std::vector<std::uint8_t> tint;                 // chunk_px x chunk_px RGBA (dirt and mound shade); empty = none
+		// HB-0905: chunk_px x chunk_px, how much of the snow each grass px holds (snow_core hold_of x mound_of: bald
+		// ground less, a clump's crown a little more); baked only under snow, empty = 1 everywhere
+		std::vector<float> snow_hold;
 	};
 
 	// the Average height setting's 0%: the shortest grass that still reads as grass (user, 2026-10-24: "visually 0% and
@@ -530,6 +536,9 @@ namespace hb::client::grass_bake
 		                 std::vector<std::uint8_t>& open) const;
 		[[nodiscard]] bool root_allowed(int world_x, int world_y, bool dense_only) const;
 		void bake_pass(blade_list& out, int cell_x, int cell_y, field& fields);
+		// HB-0905: the pass's blades made from `first` on, cut to half in light snow and to none in deep snow from the
+		// local depth (snow_core.js bury), compacted in place
+		void bury(blade_list& out, std::size_t first, field& fields);
 		void bake_ground_tint(bake_output& out);
 
 		[[nodiscard]] static double value_noise(double x, double y, std::int64_t seed);

@@ -1,0 +1,25 @@
+{
+  "id": "HB-0913",
+  "summary": "Snow painter chunks likely seam like HB-0912 (margin 16, clamped clump hold)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    3,
+    16
+  ],
+  "author": "client",
+  "created": "2026-12-09T03:46:10Z",
+  "updated": "2026-12-09T03:46:10Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/snow_painter/snow_layer.js"
+    ],
+    "tickets": [
+      "HB-0912"
+    ]
+  },
+  "body": "The snow painter (`src/tools/snow_painter/snow_layer.js`) has the two faults HB-0912 fixed in the client, so its chunks likely show the same straight seams. Not checked in the painter (derived from reading the code).\n\n- `GRID_MARGIN = 16`, but the shading surface blurs the blurred share: share 3 x 2 passes (6 px) + surface 6 x 2 (12 px) + 1 px for the slopes = 19 px. The edge 3 px of every chunk shade from clamped data.\n- `clumpHold` clamps to the chunk's own tint rect, so the whole margin repeats the chunk's edge row of hold. This was the main cause in the client (measured): the hold disagreed by up to 0.059 across the whole 32 px overlap, and the depth by about 1.4 px at depth 1.0.\n\n**Client fix, for reference** (`src/client/snow_field.cpp`):\n- `grid_margin` is now derived from the blur radii and passes (19).\n- The margin's hold comes from the 3 x 3 neighbouring grass chunks.\n\nThe painter is project tooling, so this goes to the PM.\n"
+}

@@ -273,6 +273,20 @@ namespace hb::server
 		// A map's weather at `intensity` (0..1) inside `kind`'s band, held for the sky's longest dwell; false for a map
 		// the sky does not hold. Its players get it with the next sky push.
 		bool set_weather(std::int64_t map_id, sky_service::weather_kind kind, double intensity);
+		// HB-0905: the weather level (0..1) the map shows, set now and held for the sky's longest dwell, or read back.
+		bool set_weather_level(std::int64_t map_id, double level);
+		[[nodiscard]] std::optional<double> weather_level_of(std::int64_t map_id) const;
+		// HB-0905, for /snow: the snow depth (0..1) a map shows (a building shows its town's); nullopt for a map with
+		// no sky. The setter puts the depth on the sky the map shows, pushed to its players and saved at once.
+		[[nodiscard]] std::optional<double> snow_depth_of(std::int64_t map_id) const;
+		bool set_snow_depth(std::int64_t map_id, double depth);
+		// HB-0905, for /season: the season's state (the date in force, whether a GM set it, what it allows), and the
+		// date the season runs on for this server run; nullopt returns it to the real date.
+		[[nodiscard]] const snow_season& snow_state() const
+		{
+			return m_sky.snow();
+		}
+		void set_season_date(std::optional<std::chrono::year_month_day> date);
 		// The world clock to `hour` (0..24, 6 = sunrise, 18 = sunset), pushed to every client.
 		void set_time_of_day(double hour);
 		// One full day-night cycle in real minutes (> 0); false when refused. Pushed to every client.
@@ -3471,6 +3485,10 @@ namespace hb::server
 		void enqueue_sky_checkpoint();
 		// A refused checkpoint counts as unwritten, and the maps hb_world no longer holds leave the next one.
 		void on_sky_checkpoint_refused();
+		// HB-0905: queues the snow rows that changed past their per-map throttle (`all`: every changed row, shutdown).
+		void enqueue_snow_save(bool all);
+		// Reads which maps hb_world still holds; the sky and the snow drop the rest from their saves.
+		void enqueue_sky_map_check();
 		// An instance's whole row in that shape's order, its mutable columns as `image` holds them.
 		[[nodiscard]] static hb::shared::db::value_row creature_row(const npc& instance,
 		                                                            const creature_save_image& image);
@@ -7708,6 +7726,10 @@ namespace hb::server
 		void broadcast_world_rules(const hb::shared::net::world_rules& rules);
 		// world_clock to every entered session, and the cadence restamped.
 		void push_world_clock();
+		// A map's map_weather as its players are sent it: its sky's clouds, weather and snow (HB-0905).
+		[[nodiscard]] hb::shared::net::map_weather map_weather_of(std::int64_t map_id) const;
+		// map_weather to each entered player whose map shows a sky or a snow depth that moved, once per map.
+		void push_moved_weather();
 		// HB-0751: re-evaluates the active holiday for today's date; holiday_changed to every entered session on a change.
 		void refresh_holiday();
 

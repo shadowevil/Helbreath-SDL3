@@ -1,0 +1,26 @@
+{
+  "id": "HB-0907",
+  "summary": "Snow: a snow depth step stalls the main thread 8-24 ms in Debug (chunk uploads) and rebakes all grass",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    2,
+    4
+  ],
+  "author": "client",
+  "created": "2026-12-08T20:17:09Z",
+  "updated": "2026-12-08T20:17:09Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/snow_field.cpp"
+    ],
+    "tickets": [],
+    "relates_to": [
+      "HB-0905"
+    ]
+  },
+  "body": ""
+}

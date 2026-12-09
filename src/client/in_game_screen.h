@@ -67,6 +67,10 @@
 #include "water_surface.h"   // the animated water (HB-0714)
 #include "water_tiles.h"     // which tiles show water, for it
 #include "grass_field.h"     // the grass blades (HB-0742)
+#include "snow_caps.h"       // the snow caps on objects (HB-0905)
+#include "snow_field.h"      // the ground snow (HB-0905)
+#include "snow_look.h"       // its look; the Debug look file is gated internally
+#include "snow_walkers.h"    // the walkers' marks in the snow and their sinking (HB-0905)
 #include "grass_presses.h"   // what bends them, over time
 #include "grass_press_overlay.h" // HB-0884: the Debug press map overlay; gated internally
 #include "grass_tiles.h"     // which tiles grow grass, for them
@@ -2658,6 +2662,57 @@ namespace hb::client
 		grass_press_overlay m_press_overlay; // HB-0884: Settings > Debug's press map overlay
 #endif
 		item_hitmask m_ground_item_masks; // the ground icons' solid pixels, read on the first frame that presses
+
+		// HB-0905: the ground snow, baked per chunk from the grass table, drawn straight after the ground (and the grass
+		// ground tint) so the light layer lights it; it also buries and frosts the blades
+		snow_field m_snow;
+		// the map's snow depth, 0..1: the one source the snow reads - the server's map weather, glided and stepped
+		// (set_snow_target); in the Debug build Settings > Debug's slider overrides it while above 0
+		[[nodiscard]] double snow_depth() const;
+		// the snow under the view, and the blades' burial and frost; after prepare_grass, before the ground-layer objects
+		void draw_snow(renderer& target);
+		// the light direction the snow shades against (snow_layer.js theta, degrees toward the light) and whether it is
+		// the sun (false: the moon); held from the last frame the sky gave one
+		void snow_light(double& theta, bool& sun);
+		// HB-0905 phase 5: the caps painted per object art, composited at the map's depth and drawn over each object
+		snow_caps m_snow_caps;
+		// the caps' params for this frame (level 0: none) and their finished composites uploaded; from draw_snow
+		void prepare_snow_caps(renderer& target, double level, const snow_look& look);
+		// the snow on an object drawn at (anchor_x, anchor_y) with frame of art, at the object's alpha, straight after it in
+		// its depth slot: its cap (not over a tinted copy, which the painter never saw) and the drift mound at its base
+		void draw_object_snow(renderer& target, const map_object& object, sprite& art, std::size_t frame, int anchor_x,
+		                      int anchor_y, std::uint8_t alpha, bool tinted);
+		// the placement the snow on an object reads: its art as drawn (frame of art) and the footprint it stands on
+		[[nodiscard]] static snow_caps::placement snow_placement(const map_object& object,
+		                                                         const hb::shared::sprite_sheet::sprite_frame& shown);
+		// every object's base columns handed to the ground bank, when the objects changed (or art was still loading)
+		void update_snow_banks();
+		bool m_snow_banks_dirty = true;     // an object appeared, left or changed its footprint since the last hand-over
+		int m_snow_banks_retry_frames = 0;  // frames until a hand-over that met unloaded art is tried again
+		static constexpr int snow_banks_retry_interval = 60;
+		double m_snow_theta = snow_default_theta;
+		static constexpr double snow_default_theta = 225.0; // the painter's default: light from the upper left
+		// the snow painter's peak hold level (server peak_depth): the thin blanket reaches its full depth there. A server
+		// value: it comes with the depth once the server sends one
+		static constexpr double snow_peak_depth = 0.65;
+		static constexpr double snow_depth_epsilon = 1e-4; // snow_layer.js SNOW_EPSILON
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0905: the snow painter's look file (dev/snow_look.local.json), read only, checked once a second
+		void snow_look_watch(double step_seconds);
+		snow_look_file m_snow_look;
+		double m_snow_look_poll_seconds = 0.0;
+		static constexpr double snow_look_poll_interval_seconds = 1.0;
+#endif
+		// HB-0905: the look the snow draws with this frame (the Debug look file's, or the compiled one)
+		[[nodiscard]] const snow_look& current_snow_look();
+		// HB-0905: every body's marks in the snow and how far it sinks (snow.md sect. 5); after build_draw_items, so the
+		// marks a body leaves this frame show from the next
+		void collect_snow_walkers(double extra_seconds, double frame_seconds);
+		snow_walkers m_snow_walkers;
+		std::vector<leg_layer> m_snow_leg_layers; // collect_snow_walkers' per-body layer list, kept across frames
+		double m_snow_clock = 0.0;                // seconds: the marks' refill runs on it
+		// the snow over a sunk body's feet: its clip's reach round the anchor (wider and taller than any body art)
+		static constexpr int snow_sink_clip_reach_px = 512;
 		// the ground icons as silhouettes for the depth stamp, read on the first frame that stamps one
 		shadow_caster m_ground_item_silhouettes{shadow_anchor::foot_center};
 		bool m_ground_item_silhouettes_tried = false;
@@ -3912,10 +3967,35 @@ namespace hb::client
 		double m_sky_clouds01 = 0.0;              // the server's levels for THIS map
 		double m_sky_weather01 = 0.0;
 		// The latest map_weather per map name, since a warp's weather can arrive before the name switches.
-		std::unordered_map<std::string, std::pair<std::uint8_t, std::uint8_t>> m_pending_weather_by_map;
-		// Applies m_pending_weather_by_map's entry for m_map_name (if any) to m_sky_clouds01/m_sky_weather01.
-		// Called after m_map_name is assigned in apply_spawn and apply_warp.
+		struct map_weather_levels
+		{
+			std::uint8_t clouds = 0;
+			std::uint8_t weather = 0;
+			std::uint8_t snow_depth = 0; // HB-0905: 0..255 = depth 0..1
+			bool snow_falls = false;     // HB-0905: the precipitation falls as snow
+		};
+		std::unordered_map<std::string, map_weather_levels> m_pending_weather_by_map;
+		// Applies m_pending_weather_by_map's entry for m_map_name (if any) to the sky levels and the snow (snapped: a
+		// map just entered shows its snow at once). Called after m_map_name is assigned in apply_spawn and apply_warp.
 		void apply_pending_weather_for_current_map();
+		// HB-0905: the server's snow depth for THIS map, glided so a new value never pops. The bakes read a stepped copy
+		// (m_snow_published_depth) refreshed at most once per snow_depth_publish_seconds, so a large change re-bakes the
+		// ground and the caps a bounded number of times rather than every 0.005 of the way.
+		void set_snow_target(double depth01, bool snap);
+		void advance_snow_depth(double step_seconds);
+		double m_snow_target_depth = 0.0;    // the server's latest value
+		double m_snow_glide_from = 0.0;      // where the running glide started
+		double m_snow_glide_elapsed = 0.0;   // seconds into it
+		double m_snow_shown_depth = 0.0;     // the continuous glided value
+		double m_snow_published_depth = 0.0; // what snow_depth() hands the bakes
+		double m_snow_publish_countdown = 0.0;
+		bool m_snow_depth_known = false; // false until this map's first value: that one snaps
+		bool m_snow_falls = false;       // this map's precipitation falls as snow
+		// the depth moves in 1/255 steps (pushes arrive every few seconds, the depth changes far slower); a push mid-glide
+		// with the same depth changes nothing, a new depth retargets from where the snow is
+		static constexpr double snow_depth_glide_seconds = 8.0;
+		static constexpr double snow_depth_publish_seconds = 1.0;
+		static constexpr double snow_depth_change_epsilon = 1e-6;
 		// One frame of the local clock at the current phase's rate, plus the owed correction.
 		void advance_world_clock(double step_seconds);
 		// One world_clock push, folded in rather than assigned. Takes the wire values so this header keeps

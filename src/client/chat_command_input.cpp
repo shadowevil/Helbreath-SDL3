@@ -383,7 +383,8 @@ namespace hb::client
 		const caret_state caret = read_caret(typed, *entry);
 		if (caret.open_is_flag)
 		{
-			// HB-0734: complete a parameter's --name; the switches too when exactly one boolean is visible
+			// HB-0734: complete a parameter's --name; HB-0910: the switch words too while the parser's switch target
+			// (chat_switch_target, the one shared rule) is still unset
 			const std::optional<std::string> typed_name =
 				word == hb::shared::game::chat_flag_prefix ? std::optional<std::string>(std::string{}) : hb::shared::game::chat_flag_name(word);
 			if (!typed_name.has_value())
@@ -391,21 +392,24 @@ namespace hb::client
 				return {}; // the retired single-dash form completes nothing
 			}
 			const std::string& name = *typed_name;
+			const auto is_bound = [&caret](const hb::shared::game::chat_command_parameter_def* parameter)
+			{
+				return std::any_of(caret.finished_readings.begin(), caret.finished_readings.end(),
+				                   [parameter](const hb::shared::game::chat_word_reading& reading)
+				                   { return reading.parameter == parameter; });
+			};
 			std::vector<std::string> candidates;
-			std::size_t booleans = 0;
 			for (const auto& flag_param : entry->parameters)
 			{
-				const bool bound = std::any_of(caret.finished_readings.begin(), caret.finished_readings.end(),
-				                               [&flag_param](const hb::shared::game::chat_word_reading& reading)
-				                               { return reading.parameter == &flag_param; });
-				if (bound)
+				if (is_bound(&flag_param))
 				{
 					continue; // already given: --player Bob is not offered --player again
 				}
 				candidates.push_back(hb::shared::game::chat_parameter_flag_name(flag_param));
-				booleans += flag_param.value_kind == hb::shared::game::chat_value_kind::boolean ? 1 : 0;
 			}
-			if (booleans == 1)
+			const hb::shared::game::chat_command_parameter_def* switch_target =
+				hb::shared::game::chat_switch_target(*entry, hb::shared::game::player_role_level);
+			if (switch_target != nullptr && !is_bound(switch_target))
 			{
 				candidates.insert(candidates.end(), switch_words.begin(), switch_words.end());
 			}

@@ -182,7 +182,7 @@ namespace hb::client
 	}
 
 	void player_renderer::draw_shadow(const game::entity& subject, int x, int y, shadow_mode mode,
-	                                  const shadow_projection& projection)
+	                                  const shadow_projection& projection, int sink_px)
 	{
 		if (mode == shadow_mode::off)
 		{
@@ -193,7 +193,7 @@ namespace hb::client
 		sex_set& set = m_sets[look.sex % game::appearance_sex_count];
 		const auto action = static_cast<std::size_t>(subject.action());
 		const std::size_t frame = subject.animation_frame();
-		set.body_shadow.draw(m_target, mode, action, frame, x, y, projection);
+		set.body_shadow.draw(m_target, mode, action, frame, x, y, projection, {}, sink_px);
 	}
 
 	void player_renderer::draw_silhouette(const game::entity& subject, std::span<const equipped_visual> worn,
@@ -445,23 +445,59 @@ namespace hb::client
 	                                       std::size_t frame, int x, int y, const color& tint,
 	                                       tint_blend blend)
 	{
-		// every rejection mirrors draw_worn_piece, using the pak's placeholder test as the draw does
-		sprite_collection* pak = equipment_pak(piece.model);
-		if (pak == nullptr || item_sprite >= pak->slot_count())
-		{
-			return;
-		}
-		if ((*pak)[item_sprite].get_frame_count() < game::direction_count)
-		{
-			return;
-		}
-		shadow_caster* silhouette = equipment_silhouette(piece.model);
+		shadow_caster* silhouette = worn_piece_silhouette(piece, item_sprite);
 		if (silhouette == nullptr)
 		{
 			return;
 		}
 		// the same (x, y) draw_worn_piece blits at; the bake keeps each frame's own pivot
 		silhouette->draw_silhouette(m_target, item_sprite, frame, x, y, tint, blend);
+	}
+
+	shadow_caster* player_renderer::worn_piece_silhouette(const equipped_visual& piece, std::size_t item_sprite)
+	{
+		// every rejection mirrors draw_worn_piece, using the pak's placeholder test as the draw does
+		sprite_collection* pak = equipment_pak(piece.model);
+		if (pak == nullptr || item_sprite >= pak->slot_count())
+		{
+			return nullptr;
+		}
+		if ((*pak)[item_sprite].get_frame_count() < game::direction_count)
+		{
+			return nullptr;
+		}
+		return equipment_silhouette(piece.model);
+	}
+
+	bool player_renderer::is_held(const equipped_visual& piece)
+	{
+		return is_weapon(piece)
+		       || static_cast<game::equip_position>(piece.equip_position) == game::equip_position::left_hand;
+	}
+
+	void player_renderer::leg_layers(const game::entity& subject, std::span<const equipped_visual> worn,
+	                                 std::vector<leg_layer>& out)
+	{
+		out.clear();
+		const game::appearance& look = subject.look();
+		ensure_loaded(look.sex);
+		const sex_set& set = m_sets[look.sex % game::appearance_sex_count];
+		const std::uint8_t action = subject.action();
+		const std::size_t frame = subject.animation_frame();
+		out.push_back({&set.body_shadow, static_cast<std::size_t>(action), frame});
+		const std::size_t item_sprite = worn_item_sprite(look, action);
+		for (const equipped_visual& piece : worn)
+		{
+			if (is_held(piece))
+			{
+				continue;
+			}
+			const shadow_caster* silhouette = worn_piece_silhouette(piece, item_sprite);
+			if (silhouette != nullptr)
+			{
+				out.push_back({silhouette, item_sprite, frame});
+			}
+		}
 	}
 
 	std::size_t player_renderer::worn_item_sprite(const game::appearance& look, std::uint8_t action_id) const

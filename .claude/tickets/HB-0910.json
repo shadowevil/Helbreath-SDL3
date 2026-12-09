@@ -1,0 +1,25 @@
+{
+  "id": "HB-0910",
+  "summary": "Chat parser binds --on/--off to any sole boolean flag",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    2,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-12-08T22:42:57Z",
+  "updated": "2026-12-09T02:14:40Z",
+  "links": {
+    "commits": [
+      "25273f4a"
+    ],
+    "files": [],
+    "tickets": [
+      "HB-0905"
+    ]
+  },
+  "body": "Found in the review of the `/snow` and `/season` GM commands (HB-0905), `src/server/chat_command_parse.cpp:284-293` (shared chat-command parser).\n\n`--on` / `--true` bind to a command's sole boolean parameter with state 1, and `--off` / `--false` bind it with state 0, unless a parameter is literally named `off`. The switch word is applied to whatever the only boolean is, whatever its name means.\n\n- `/snow --on` wipes the map's snow (it sets `--clear`).\n- `/snow --off` silently only reports.\n- `/season --on` or `/season --true` drops the date override, the opposite of the words.\n- `/season --off` works only because its parameter is named `off`.\n\nFix: bind `--on`/`--off`/`--true`/`--false` only to parameters whose meaning is an on/off switch (or by name), and reject an unknown `--word` with the usual error instead of mapping it onto another flag.\n"
+}

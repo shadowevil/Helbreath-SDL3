@@ -2559,7 +2559,7 @@ namespace hb::client
 			0.0f, 0.0f, 0.0f, 0.0f,
 			0.0f, 0.0f, 0.0f, grass_press_window_rows(pass.press_front_px),
 			static_cast<float>(pass.origin_x), grass_intrusion_depth, grass_intrusion_noise_rate, grass_intrusion_share,
-			pass.feet_cover_px, pass.bubble_row, grass_player_flag(), grass_unused_uniform};
+			pass.feet_cover_px, pass.bubble_row, grass_player_flag(), pass.frost};
 		std::ranges::copy(grass_bubble_uniforms(), params.begin() + grass_header_floats);
 		if (!bind_render_state(state, params, "grass blades"))
 		{
@@ -2678,7 +2678,7 @@ namespace hb::client
 			left, top, 1.0f / scale_y, grass_press_window_rows(m_grass_high_pass.press_front_px),
 			static_cast<float>(m_grass_high_pass.origin_x), grass_intrusion_depth, grass_intrusion_noise_rate,
 			grass_intrusion_share, m_grass_high_pass.feet_cover_px, m_grass_high_pass.bubble_row,
-			grass_player_flag(), grass_unused_uniform};
+			grass_player_flag(), m_grass_high_pass.frost};
 		std::ranges::copy(m_grass_high_bubble, params.begin() + grass_header_floats);
 		// in output px: the resolve reads its layers per output pixel
 		SDL_FlushRenderer(m_renderer);
@@ -3159,6 +3159,17 @@ namespace hb::client
 		// already exact, and the fallback atlas of an HD sheet; UI art draws through the sharp pre-resample path
 		SDL_SetTextureScaleMode(native, smooth ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
 		return std::make_unique<sdl_texture>(native, smoothing);
+	}
+
+	bool sdl_renderer::update_texture(texture& target_texture, const rect& area, const std::uint8_t* rgba_pixels,
+	                                  int pitch_bytes)
+	{
+		// the header promises no ordering against draws already queued (external/sdl3 holds headers and a prebuilt lib
+		// only, so the upstream flush cannot be checked here): callers update a texture before its first draw in a frame
+		// (snow_field::paint_marks runs before snow_field::draw)
+		const SDL_Rect where{area.x, area.y, area.width, area.height};
+		return SDL_UpdateTexture(static_cast<sdl_texture&>(target_texture).get_native(), &where, rgba_pixels,
+		                         pitch_bytes);
 	}
 
 	void sdl_renderer::draw(const texture& source_texture, const rect& source, int dest_x, int dest_y)

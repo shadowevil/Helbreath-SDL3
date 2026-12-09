@@ -412,6 +412,15 @@
     <ClCompile Include="chat_commands\cmd_holiday.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
+    <ClCompile Include="chat_commands\cmd_snow.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_commands\cmd_season.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_commands\cmd_weather.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
     <ClCompile Include="chat_commands\command_target.cpp">
       <Filter>helbreath\chat\commands</Filter>
     </ClCompile>
@@ -523,6 +532,9 @@
       <Filter>helbreath\world</Filter>
     </ClCompile>
     <ClCompile Include="sky_service.cpp">
+      <Filter>helbreath\world</Filter>
+    </ClCompile>
+    <ClCompile Include="snow_season.cpp">
       <Filter>helbreath\world</Filter>
     </ClCompile>
     <ClCompile Include="spell_service.cpp">
@@ -848,6 +860,15 @@
     <ClInclude Include="chat_commands\cmd_holiday.h">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
+    <ClInclude Include="chat_commands\cmd_snow.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_commands\cmd_season.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_commands\cmd_weather.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
     <ClInclude Include="chat_commands\command_target.h">
       <Filter>helbreath\chat\commands</Filter>
     </ClInclude>
@@ -976,6 +997,9 @@
       <Filter>helbreath\world</Filter>
     </ClInclude>
     <ClInclude Include="sky_service.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
+    <ClInclude Include="snow_season.h">
       <Filter>helbreath\world</Filter>
     </ClInclude>
     <ClInclude Include="spell_service.h">

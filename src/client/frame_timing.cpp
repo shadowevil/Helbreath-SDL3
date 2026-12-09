@@ -31,6 +31,8 @@ namespace hb::client
 			return "render_fish";
 		case frame_section::render_grass:
 			return "render_grass";
+		case frame_section::render_snow:
+			return "render_snow";
 		case frame_section::render_smoke:
 			return "render_smoke";
 		case frame_section::render_items:

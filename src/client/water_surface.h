@@ -58,6 +58,13 @@ namespace hb::client
 		// HB-0736: whether the visual water body under a world pixel hosts ambient fish, i.e. some tile of the body
 		// carries the map's water bit (a town canal does not). False outside the map and on a dry map.
 		[[nodiscard]] bool hosts_fish(float world_x, float world_y) const;
+		// HB-0905: a rocky or painted tile's pixel mask as read at reset (water_bake::mask_water per pixel), or nullptr
+		// when the tile is not one (or this map's water was never read)
+		[[nodiscard]] const std::array<std::uint8_t, water_bake::tile_pixel_count>* tile_mask(std::uint16_t tile_id) const
+		{
+			const auto found = m_tile_masks.find(tile_id);
+			return found != m_tile_masks.end() ? &found->second : nullptr;
+		}
 
 	private:
 		static constexpr int chunk_tiles = water_bake::chunk_tiles;

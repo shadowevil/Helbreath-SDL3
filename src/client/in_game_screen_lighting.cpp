@@ -864,8 +864,12 @@ namespace hb::client
 				// An invisible body casts nothing (1999: `!bInv`, Game.cpp:8615); authored per record as casts_shadow.
 				const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
 				entity_renderer& compositor = item.is_creature ? m_context.creatures : m_context.entities;
+				// HB-0905: the same sink the body pass cuts at, so the shadow leaves the snow where the body does
+				int fringe_half = 0;
+				const int sink =
+					item.draw_band == corpse_draw_band ? 0 : m_snow_walkers.sink_of(item.entity->id(), fringe_half);
 				compositor.draw_shadow(*item.entity, m_camera.to_screen_x(center.x),
-				                       m_camera.to_screen_y(center.y), shadow, item.shadow_cast);
+				                       m_camera.to_screen_y(center.y), shadow, item.shadow_cast, sink);
 			}
 		}
 	}

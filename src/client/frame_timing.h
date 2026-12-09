@@ -30,6 +30,7 @@ namespace hb::client
 		render_map,        // world layer bind and clear, ground tiles, debug ground overlays
 		render_fish,       // the HB-0721 ambient fish: their steps and their draw into the fish layer (carved out of render_map)
 		render_grass,      // the HB-0742 grass blades: chunk uploads, the blade fill, the ground copy and tint, and their draw
+		render_snow,       // the HB-0905 ground snow: chunk uploads, its draw and the glints
 		render_smoke,      // the HB-0348 teleport motes and the HB-0411 aim patch smoke: a rebuild when the set changed, then their draws
 		render_items,      // splashes, light gathering, the depth-sorted draw list
 		render_occluders,  // the HB-0341 occluder stamp

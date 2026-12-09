@@ -138,6 +138,12 @@ namespace hb::client
 		[[nodiscard]] std::vector<std::uint8_t> walls_for(std::string_view map_name, int width, int height) const;
 		[[nodiscard]] std::size_t tile_count() const { return m_tiles.size(); }
 		[[nodiscard]] bool grows(std::uint16_t tile_id) const { return m_tiles.contains(tile_id); }
+		// HB-0905: a tile's grass mask (the snow field's grass pixels), or nullptr when it grows none
+		[[nodiscard]] const grass_bake::tile_rows* mask_of(std::uint16_t tile_id) const
+		{
+			const auto found = m_tiles.find(tile_id);
+			return found != m_tiles.end() ? &found->second : nullptr;
+		}
 		// The map tiles one chunk's bake reads, from a map's tile ids (width x height tiles, row-major). `walls` (per map
 		// tile, 1 = a footprint; empty = none) is read only by a connected bald pass (HB-0816).
 		[[nodiscard]] tile_window window_for(int chunk_x, int chunk_y, std::span<const std::uint16_t> tile_ids,

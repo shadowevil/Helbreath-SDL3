@@ -5,6 +5,7 @@
 #include "renderer.h"
 #include "world_colors.h"
 
+#include "shared/game/sprite_sheet.h" // the flake atlas's frame table
 #include "shared/util/rng.h"
 
 #include <array>
@@ -12,10 +13,12 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace hb::client
 {
+	class asset_archives;
 
 	// The client-side cloud + weather system, anchored to the MAP. The server owns WHAT the sky does, the
 	// client HOW it looks (.claude/design/decisions/shadows/sky-and-weather.md).
@@ -117,15 +120,31 @@ namespace hb::client
 		// seen in the air, not an emitter). Same ground offset as the shadows; `strength` is the sky's light.
 		void draw_light_shafts(renderer& target, float ground_offset_x, float ground_offset_y, float strength);
 
+		// --- snow (HB-0905) ---
+		// Whether the precipitation falls as snow (the server's season): the drops become flakes, the splashes settle
+		// marks. The level and the landing rule stay the rain's.
+		void set_snowfall(bool falls);
+		[[nodiscard]] bool snowing() const { return m_snowing; }
+		// The Snow intensity setting, 0..1: scales the flake count (never below a quarter).
+		void set_snow_intensity(double intensity01);
+		// The light the flakes glint against: degrees toward the light (the ground snow's theta) and sun or moon.
+		void set_snow_light(double theta_degrees, bool sun);
+		// The flake atlas (general.hba), one attempt; until it loads no flake falls.
+		void load_flake_art(renderer& target, const asset_archives& archives);
+
 		// --- rain ---
 		// Ground ripples + splash specks at TILE LEVEL, after the ground and before objects/entities.
 		void draw_ground_splashes(renderer& target);
 		// Whether draw_ground_splashes would draw anything (HB-0884: a caller skips its scope when not).
-		[[nodiscard]] bool has_ground_splashes() const { return !m_ripples.empty() || !m_specks.empty(); }
-		// The falling streaks, depth-sorted into the world pass by their impact tile (user spec): the caller
-		// queues one per streak keyed by falling_streak_impact, sorts, then calls draw_falling_streak.
-		[[nodiscard]] std::size_t falling_streak_count() const { return m_drops.size(); }
-		// The WORLD impact point of streak `index` - the tile it falls onto, which is its sort key.
+		[[nodiscard]] bool has_ground_splashes() const
+		{
+			return !m_ripples.empty() || !m_specks.empty() || !m_settles.empty();
+		}
+		// The falling streaks (or flakes), depth-sorted into the world pass by their impact tile (user spec): the
+		// caller queues one per streak keyed by falling_streak_impact, sorts, then calls draw_falling_streak.
+		[[nodiscard]] std::size_t falling_streak_count() const { return m_snowing ? m_flakes.size() : m_drops.size(); }
+		// The WORLD impact point of streak `index` - the tile it falls onto, which is its sort key. False when there
+		// is nothing to draw (a flake off the view this frame).
 		[[nodiscard]] bool falling_streak_impact(std::size_t index, float& world_x, float& world_y) const;
 		// Draws streak `index` - only its z-order changed, not how it looks.
 		void draw_falling_streak(renderer& target, std::size_t index) const;
@@ -155,6 +174,10 @@ namespace hb::client
 		// HB-0727: how hard it rains, 0 (dry) .. 1 (the thunderstorm's drop count); the drops on water follow it
 		[[nodiscard]] float rain01() const
 		{
+			if (m_snowing)
+			{
+				return 0.0f; // snow lands on water without drops
+			}
 			return static_cast<float>(m_tuning.drop_count) / static_cast<float>(weather_tunings.back().drop_count);
 		}
 
@@ -208,6 +231,33 @@ namespace hb::client
 			float base_y = 0.0f;
 			float width = 0.0f; // how wide the hole is, world px
 			float phase = 0.0f; // its own place in the breathing cycle, so shafts never pulse in unison
+		};
+		// HB-0905: one snowflake (snowfall.js spawn): like a drop it lands on a fixed WORLD point, its path solved back
+		// from there, so it always lands exactly where it chose.
+		struct flake
+		{
+			float impact_x = 0.0f; // the WORLD point this flake lands on
+			float impact_y = 0.0f;
+			float height = 0.0f;     // remaining fall, ground px
+			float fall_speed = 0.0f; // ground px/s, before the hang wave
+			float hang_hz = 0.0f;
+			int size_tier = 0; // the largest size it may show (index into flake_sizes), by its landing row
+			float alpha = 0.0f;
+			int design = 0;
+			float spin = 0.0f; // radians
+			float tumble_hz = 0.0f;
+			float sway_hz = 0.0f;
+			float flutter_hz = 0.0f;
+			float spiral_hz = 0.0f; // 0: no spiral; signed for the turn
+			float phase = 0.0f;
+		};
+		// The faint mark a flake leaves where it lands, fading out.
+		struct settle_mark
+		{
+			float x = 0.0f; // world px
+			float y = 0.0f;
+			float alpha = 0.0f;
+			double age_seconds = 0.0;
 		};
 		// A colliding pair's midpoint a strike may land on.
 		struct strike_candidate
@@ -276,6 +326,56 @@ namespace hb::client
 		static constexpr int streak_step_pixels = 2;
 		static constexpr int streak_dot_width = 1;
 		static constexpr int streak_dot_height = 2;
+
+		// HB-0905: the snowfall, ported from the approved snow painter (src/tools/snow_painter/snowfall.js; "snowfall is
+		// approved", 2026-12-08). Every number below is the painter's. The one change: the wind's ground axes are
+		// mirrored left-right so the snow drifts down-LEFT with the rain (the world has one wind, PM 2026-12-08).
+		static constexpr double flake_height_scale = 0.74; // cos 42.3 deg: screen px per ground px of height
+		static constexpr double flake_axis_degrees = 34.0; // the wind's ground axis, on screen
+		static constexpr std::array<float, 2> flake_fall_speed{38.0f, 62.0f}; // ground px/s (a tile is 32)
+		static constexpr double flake_hang_depth = 0.65;                        // the speed wave: 0.35 .. 1.65 x the pace
+		static constexpr std::array<float, 2> flake_hang_hz{0.12f, 0.3f};
+		static constexpr std::array<double, 2> flake_spawn_height_share{0.5, 1.25}; // start height, view heights
+		static constexpr double flake_wind_base = 14.0; // ground px/s along the wind axis
+		static constexpr double flake_wind_gust = 12.0;
+		static constexpr double flake_gust_period_seconds = 7.0;
+		static constexpr double flake_sway_amplitude = 9.0; // ground px along the other axis
+		static constexpr std::array<float, 2> flake_sway_hz{0.15f, 0.35f};
+		static constexpr double flake_flutter_amplitude = 1.2;
+		static constexpr std::array<float, 2> flake_flutter_hz{1.5f, 3.0f};
+		static constexpr double flake_flutter_phase_scale = 3.0;
+		static constexpr double flake_spiral_share = 0.35; // some flakes circle as they come down
+		static constexpr double flake_spiral_radius = 5.0;
+		static constexpr std::array<float, 2> flake_spiral_hz{0.25f, 0.5f};
+		static constexpr double flake_calm_height = 70.0; // below this the float calms to nothing at touchdown
+		static constexpr double settle_mark_seconds = 0.8;
+		static constexpr double settle_mark_alpha = 0.5;
+		// a flake shows at most 12 / 6 / 3 px above these heights, 1 px below the last
+		static constexpr float flake_step_large = 90.0f;
+		static constexpr float flake_step_medium = 45.0f;
+		static constexpr float flake_step_small = 18.0f;
+		static constexpr double flake_level_squash = 0.673; // a level crystal is drawn at this height ratio
+		static constexpr std::array<float, 2> flake_tumble_hz{0.2f, 0.6f};
+		static constexpr int flake_squash_from_size = 6; // smaller flakes never tumble-squash
+		// landing row share of the view -> largest size tier, alpha: glassy, the world shows through (user, 2026-12-08)
+		static constexpr std::array<double, 2> flake_tier_row_shares{0.34, 0.68};
+		static constexpr std::array<int, 3> flake_tier_sizes{1, 2, 3}; // indices into flake_sizes: 3, 6, 12 px
+		static constexpr std::array<float, 3> flake_tier_alphas{0.35f, 0.45f, 0.55f};
+		static constexpr double flake_glint_alpha = 0.95;
+		static constexpr double flake_facets = 6.0; // six-fold: a facet faces the light every 60 deg
+		static constexpr double flake_glint_power = 10.0;
+		static constexpr double flake_glint_floor = 0.02;  // a dimmer flash is not drawn
+		static constexpr double flake_moon_glint = 0.45;   // glints under the moon against the sun's 1 (app.js MOON_GLINT)
+		static constexpr double flake_density_per_mpx = 900.0; // flakes per million view px at precipitation 1, intensity 1
+		static constexpr double flake_min_density_share = 0.25; // intensity 0 keeps a quarter ("minimal but visible")
+		static constexpr double pixels_per_mpx = 1e6;
+		static constexpr int flake_cull_margin = 12; // a flake this far off the view still draws (the largest art)
+		// The atlas (general.hba, baked from src/tools/snowflake_art): per design, the body at 1/3/6/12 px, then its
+		// glint layer at the same sizes. The frame order is the contract; load checks every frame's size.
+		static constexpr std::string_view flake_art_path = "sprites/snowflakes/00";
+		static constexpr std::array<int, 4> flake_sizes{1, 3, 6, 12};
+		static constexpr int flake_layers = 2;
+		static constexpr int flake_frames_per_design = flake_layers * static_cast<int>(flake_sizes.size());
 
 		// Clouds: clusters of overlapping puffs with a READABLE EDGE (one big blob only re-tinted the scene -
 		// user feedback), in a wrapping world pattern drifting with the wind.
@@ -377,6 +477,14 @@ namespace hb::client
 		void reseed_drop(drop& d, bool initial);
 		void splash(float world_x, float world_y);
 
+		// The snow (weather_snowfall.cpp).
+		[[nodiscard]] flake spawn_flake(bool initial);
+		void update_snowfall(double step_seconds, const ground_probe& walkable);
+		// the flake's view-space centre this frame (its landing point, the wind still to ride, the float terms)
+		void flake_view_point(const flake& f, double& view_x, double& view_y) const;
+		void draw_flake(renderer& target, const flake& f) const;
+		void draw_settle_marks(renderer& target) const;
+
 		// The clouds.
 		void seed_cloud_field(); // once, at construction: the dense sky's full set of clusters
 		// How much cloud sits over a deck point, 0..1 - the shafts' hole test. Re-derives the drawn puff term for
@@ -411,6 +519,20 @@ namespace hb::client
 		std::vector<speck> m_specks;
 		std::vector<cloud> m_cloud_blobs;
 		std::vector<light_shaft> m_shafts;
+
+		// The snow (HB-0905).
+		bool m_snowing = false;
+		double m_snow_intensity = 1.0;
+		double m_snow_theta_degrees = 0.0;
+		bool m_snow_sun = true;
+		double m_snow_clock = 0.0;    // the gusts' and floats' clock
+		bool m_flakes_started = false; // only the first fill spreads its arrivals (snowfall.js `started`)
+		std::vector<flake> m_flakes;
+		std::vector<settle_mark> m_settles;
+		std::unique_ptr<texture> m_flake_sheet; // nullptr until the atlas loads
+		std::vector<hb::shared::sprite_sheet::sprite_frame> m_flake_frames;
+		int m_flake_designs = 0;
+		bool m_flake_art_tried = false;
 
 		// The lightning.
 		double m_lightning_countdown_seconds = 0.0; // time until the next strike (thunderstorm only)

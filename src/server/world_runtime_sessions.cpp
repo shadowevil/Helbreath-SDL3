@@ -1107,12 +1107,7 @@ namespace hb::server
 			                             .day_seconds = phases.day_seconds,
 			                             .night_seconds = phases.night_seconds}
 				.serialize());
-		hb::shared::net::map_weather weather;
-		weather.map_name = std::string(m_maps.label_of(session.map_id));
-		const sky_service::sky_levels levels = m_sky.levels_of(session.map_id);
-		weather.clouds = levels.clouds;
-		weather.weather = levels.weather;
-		session.conn.queue_message(weather.serialize());
+		session.conn.queue_message(map_weather_of(session.map_id).serialize());
 	}
 
 	world_runtime::client_session* world_runtime::find_session_by_sequence(std::uint64_t accept_sequence)

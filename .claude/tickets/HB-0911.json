@@ -1,0 +1,23 @@
+{
+  "id": "HB-0911",
+  "summary": "Snow drifts: per-frame lookup, frame mismatch and corrupt-table allocation",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    3,
+    4
+  ],
+  "author": "pm",
+  "created": "2026-12-08T23:05:34Z",
+  "updated": "2026-12-08T23:05:34Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0905"
+    ]
+  },
+  "body": "Found in the review of the client snow drifts (HB-0905), `src/client/snow_bases.cpp` and `src/client/in_game_screen_snow.cpp`.\n\n1. `snow_bases.cpp` (~line 100): a corrupt `snow_bases.bin` can allocate `art_width` (up to 65535) x rows per entry before the data is checked. Cap art width and height at a named maximum.\n2. `draw_object_snow` (`lip_of` / `lip_entry_of`): every visible object, every frame while snow is live, hashes display id, art size, pivot and footprint and does a map lookup. No allocation, but per-object per-frame work; cache the entry slot on `map_object`.\n3. `update_snow_banks` reads `ref.frame` while the draw uses the animated `frame`: an object whose frames differ in pivot or size gets one lip entry per frame and its bank columns from a different frame than the drawn mound (unverified - confirm on an animated object with differing frame sizes).\n4. Nit: while any object's art is unmeasured, `update_snow_banks` rescans every 60 frames, forever if the art never loads.\n5. From the author's report: some placements list twice in `snow.caps.lip_rows` (same id and size, different key); an object with no footprint is treated as anchor-only, so walk-over objects may get a drift; a felled tree's bank stays until the next object change.\n"
+}
