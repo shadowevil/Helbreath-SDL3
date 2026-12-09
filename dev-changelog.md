@@ -30,7 +30,7 @@
 - `map_weather` (0x00D1) appends `snow_depth` (u8, depth x 255) and `snow_falls` (u8, 1 = precipitation falls as snow); an older, shorter message still parses. All three send sites use one helper; a depth push goes out only when the byte changes, at most once per `push_min_seconds` per map, one message per player per map per tick. Players inside buildings now get their town's weather pushes.
 - Live config block `sky.snow.*`: `hold_light` 0.30, `hold_deep` 0.65, `deep_ramp_days` 7, `storm_cap_light` 0.25, `storm_cap_deep` 0.30, `snowfall_weather` 0.15, `heavy_weather` 0.75, `build_up_hours` 2, `settle_hours` 4, `melt_per_day` 0.1, `ease_depth` 0.05, `push_min_seconds` 15, `save_min_seconds` 60.
 - Snow depth is saved to `hb_gamedata.season_map_state` through the background write queue (upsert on `map_id`), at most once a minute per map, at once after `/snow`, and flushed on clean shutdown.
-- GM commands: `/snow <0..1>`, `/snow --clear`, bare `/snow` names the depth; `/season --date YYYY-MM-DD` previews the season on another date for this server run, `/season --off` returns to the real date, bare `/season` names it. The shared parser's `--on`/`--off` binding fault is HB-0910.
+- GM commands: `/snow <0..1>`, `/snow --clear`, bare `/snow` names the depth; `/season --date YYYY-MM-DD` previews the season on another date for this server run, `/season --off` returns to the real date, bare `/season` names it. Chat switch words (HB-0910): `--on`/`--true`/`--off`/`--false` bind only to a command's sole visible boolean named `state` or `force` (new shared `chat_switch_target`, case-insensitive), so `/snow --on` no longer clears the snow and `/season --on` no longer drops the date override; `/snow`, `/season`, `/weather`, `/holiday`, `/spawn`, `/unban` and `/baninfo` refuse them; client completion offers them only where the parser accepts them; new self-test case in `check_dash_flags`.
 - GM `/weather <0..1>`, `/weather --clear`, bare `/weather` (id 27, role 50): sets or reads a map's weather level through `sky_service::force_weather_level` (the level picks its weather band), resolves a building to its town's sky, and uses the usual weather push.
 
 ### SQL
@@ -39,6 +39,7 @@
 
 - `hb_gamedata.season_map_state` (HB-0905): id PK, `map_id` UNIQUE (FK to `hb_world.maps`, ON DELETE CASCADE, cross-schema key X34), `snow_depth` real 0..1 (CHECK), `snowing_since` int64 unix seconds (NULL = not snowing), `updated_at` int64.
 - World data migration 0228 seeds the GM `/snow` (id 25) and `/season` (id 26) chat commands (role 50, admin), their 4 parameters and 21 enUS strings; content sha256 f17fa3c3... measured from a fresh chain.
+- World data migration 0230 drops the stale "(or --on)" from the `/spawn --modifiers` help text (HB-0910); content sha256 56ff1563... measured from a fresh chain.
 - World data migration 0229 seeds the GM `/weather` chat command (id 27, role 50, admin), its 2 parameters and 10 enUS strings; content sha256 d63a6300... measured from a fresh chain.
 
 ### Project

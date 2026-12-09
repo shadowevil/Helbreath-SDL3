@@ -1,7 +1,7 @@
 {
   "id": "HB-0910",
   "summary": "Chat parser binds --on/--off to any sole boolean flag",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-12-08T22:42:57Z",
-  "updated": "2026-12-08T22:42:57Z",
+  "updated": "2026-12-09T00:30:48Z",
   "links": {
     "commits": [],
     "files": [],

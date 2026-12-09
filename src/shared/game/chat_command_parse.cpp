@@ -66,6 +66,9 @@ namespace hb::shared::game
 		// the switch names that set or clear the command's only visible boolean
 		constexpr std::array<std::string_view, 2> set_switches = {"on", "true"};
 		constexpr std::array<std::string_view, 2> clear_switches = {"off", "false"};
+		// HB-0910: the only booleans a switch word may bind to are on/off switches by name (a mode's state, a force
+		// override); any other boolean (--clear, --auto, --account) means something else and is set by its own name
+		constexpr std::array<std::string_view, 2> switch_parameter_names = {"state", "force"};
 
 		// How many leading dashes a word has, when a letter follows them; 0 otherwise.
 		[[nodiscard]] std::size_t flag_dash_count(std::string_view word)
@@ -85,11 +88,12 @@ namespace hb::shared::game
 		// 1 for --on / --true, 0 for --off / --false, nullopt for any other name.
 		[[nodiscard]] std::optional<std::int64_t> switch_state(std::string_view name)
 		{
-			if (std::ranges::find(set_switches, name) != set_switches.end())
+			const std::string lower = lowered(name); // any case
+			if (std::ranges::find(set_switches, lower) != set_switches.end())
 			{
 				return 1;
 			}
-			if (std::ranges::find(clear_switches, name) != clear_switches.end())
+			if (std::ranges::find(clear_switches, lower) != clear_switches.end())
 			{
 				return 0;
 			}
@@ -247,6 +251,20 @@ namespace hb::shared::game
 			return sole;
 		}
 
+		// The parameter --on / --off / --true / --false reach: the command's sole visible boolean, when it is an
+		// on/off switch by name; null otherwise (HB-0910).
+		[[nodiscard]] const chat_command_parameter_def* switch_target(
+			const std::vector<const chat_command_parameter_def*>& visible)
+		{
+			const chat_command_parameter_def* sole = sole_boolean(visible);
+			if (sole == nullptr || std::ranges::find(switch_parameter_names, chat_parameter_flag_name(*sole)) ==
+			                           switch_parameter_names.end())
+			{
+				return nullptr;
+			}
+			return sole;
+		}
+
 		[[nodiscard]] std::size_t index_in(const std::vector<const chat_command_parameter_def*>& visible,
 		                                   const chat_command_parameter_def* parameter)
 		{
@@ -288,7 +306,7 @@ namespace hb::shared::game
 				const std::optional<std::int64_t> state = switch_state(*name);
 				if (state.has_value())
 				{
-					reading.parameter = sole_boolean(visible);
+					reading.parameter = switch_target(visible);
 					reading.state = *state;
 				}
 			}
@@ -471,6 +489,11 @@ namespace hb::shared::game
 			return std::nullopt;
 		}
 		return lowered(word.substr(chat_flag_prefix.size()));
+	}
+
+	const chat_command_parameter_def* chat_switch_target(const chat_command_def& command, std::uint16_t role_level)
+	{
+		return switch_target(visible_parameters(command, role_level));
 	}
 
 	bool is_chat_flag(std::string_view word)
