@@ -10,6 +10,6 @@
 
 **Added**
 
-- World data migration 0231 adds three cosmetic back-slot wing items, 310 `nightbrand_wings`, 311 `ossuary_wings`, 312 `seraph_wings` (display 459-461), patterned on the Aresden Cape with no stats, no affixes, not dyable, no faction, value 0 and not sellable, obtainable only via GM `/createitem`; enUS names and descriptions; content sha256 e1bfe40e... measured from a fresh chain.
+- Trial wing items added and withdrawn (the art did not reach the wanted quality): world 0231 seeded items 310-312 (display 459-461); player 0012 clears their `player_items` copies and world 0232 deletes the items and their enUS rows in a later boot (the player 0004 / world 0089 order). Net world content is unchanged: 0232's content sha256 56ff1563... equals 0230's.
 
-Summary: New mailbox art; wing items in the item data.
+Summary: New mailbox art.
