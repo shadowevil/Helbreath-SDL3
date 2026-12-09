@@ -1242,12 +1242,16 @@ namespace hb::client
 					// current.
 					if (const auto weather = hb::shared::net::map_weather::deserialize(incoming))
 					{
-						m_pending_weather_by_map[weather->map_name] = {weather->clouds, weather->weather};
+						m_pending_weather_by_map[weather->map_name] = {weather->clouds, weather->weather,
+						                                               weather->snow_depth, weather->snow_falls != 0};
 						const bool current_map = weather->map_name == m_map_name;
 						if (current_map)
 						{
 							m_sky_clouds01 = weather->clouds / weather_level_max;
 							m_sky_weather01 = weather->weather / weather_level_max;
+							// HB-0905: the depth glides in (the map's first value snaps); snow or rain switches at once
+							m_snow_falls = weather->snow_falls != 0;
+							set_snow_target(weather->snow_depth / weather_level_max, false);
 						}
 #ifdef DEF_CLAUDE_TESTING
 						// the levels the push carries, and whether they took effect here (a push can race a warp)
@@ -1258,6 +1262,8 @@ namespace hb::client
 								.add("weather", weather->weather)
 								.add("clouds01", m_sky_clouds01)
 								.add("weather01", m_sky_weather01)
+								.add("snow_depth", weather->snow_depth)
+								.add("snow_falls", weather->snow_falls)
 								.add("applied", current_map);
 						});
 #endif

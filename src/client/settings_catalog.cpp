@@ -703,11 +703,17 @@ namespace hb::client::settings_catalog
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_press_overlay); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_press_overlay = chosen.as_bool(); },
 			 session_only},
-			// HB-0905: the snow depth in place of the server's, read each frame by the snow pass (0 = none)
+			// HB-0905: the snow depth in place of the server's, read each frame by the snow pass (0 = the server's)
 			{setting_id::debug_snow_depth, kind::slider, "settings.row_debug_snow_depth",
 			 "settings.hint_debug_snow_depth", {},
 			 [](const settings_bundle& values) { return setting_value::from_number(values.game.debug_snow_depth); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_snow_depth = chosen.as_number(); },
+			 session_only},
+			// HB-0905: the precipitation in place of the server's, read each frame by the weather (0 = the server's)
+			{setting_id::debug_precipitation, kind::slider, "settings.row_debug_precipitation",
+			 "settings.hint_debug_precipitation", {},
+			 [](const settings_bundle& values) { return setting_value::from_number(values.game.debug_precipitation); },
+			 [](settings_bundle& values, setting_value chosen) { values.game.debug_precipitation = chosen.as_number(); },
 			 session_only},
 		});
 #endif

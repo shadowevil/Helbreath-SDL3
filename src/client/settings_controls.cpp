@@ -68,6 +68,9 @@ namespace hb::client
 		case setting_id::debug_snow_depth:
 			control.set_range(min_debug_snow_depth, max_debug_snow_depth, debug_snow_depth_step);
 			break;
+		case setting_id::debug_precipitation:
+			control.set_range(min_debug_precipitation, max_debug_precipitation, debug_precipitation_step);
+			break;
 #endif
 		default:
 			break;

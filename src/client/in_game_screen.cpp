@@ -1725,10 +1725,16 @@ namespace hb::client
 		const auto it = m_pending_weather_by_map.find(m_map_name);
 		if (it == m_pending_weather_by_map.end())
 		{
+			// nothing yet for this map: no snow until its first push, which snaps in
+			m_snow_falls = false;
+			set_snow_target(0.0, true);
+			m_snow_depth_known = false;
 			return;
 		}
-		m_sky_clouds01 = it->second.first / weather_level_max;
-		m_sky_weather01 = it->second.second / weather_level_max;
+		m_sky_clouds01 = it->second.clouds / weather_level_max;
+		m_sky_weather01 = it->second.weather / weather_level_max;
+		m_snow_falls = it->second.snow_falls;
+		set_snow_target(it->second.snow_depth / weather_level_max, true);
 	}
 
 	void in_game_screen::update(double step_seconds)
@@ -1813,12 +1819,31 @@ namespace hb::client
 		if (m_map_light == map_environment::map_light::cycle)
 		{
 			const double clouds = m_sky_clouds01;
-			const double weather = m_sky_weather01;
+			double weather = m_sky_weather01;
+#ifdef DEF_CLAUDE_TESTING
+			// HB-0905: Settings > Debug's precipitation slider overrides the server's level while above 0
+			if (m_context.game.debug_precipitation > 0.0f)
+			{
+				weather = m_context.game.debug_precipitation;
+			}
+#endif
 			m_weather.set_levels(clouds, weather);
 		}
 		else
 		{
 			m_weather.set_levels(0.0, 0.0);
+		}
+		advance_snow_depth(step_seconds); // HB-0905: the server's depth, glided
+		// HB-0905: the season's precipitation falls as snow; the flakes glint against the ground snow's light
+		m_weather.set_snowfall(m_snow_falls);
+		if (m_weather.snowing())
+		{
+			m_weather.load_flake_art(m_context.target, m_context.archives);
+			m_weather.set_snow_intensity(m_context.graphics.snow_intensity);
+			double theta = 0.0;
+			bool sun = true;
+			snow_light(theta, sun);
+			m_weather.set_snow_light(theta, sun);
 		}
 		m_weather.set_view(m_camera.view_width(), m_camera.view_height());
 		m_weather.set_view_origin(m_camera.to_world_x(0), m_camera.to_world_y(0));
@@ -1831,6 +1856,7 @@ namespace hb::client
 		// Outdoor uses the visual weather; indoor the raw server value, so indoor rain is heard, not shown.
 		ambient_in.weather01 = (m_map_light == map_environment::map_light::cycle) ? m_weather.weather01()
 		                                                                          : m_sky_weather01;
+		ambient_in.snowing = m_weather.snowing(); // snow falls silently: no rain bed (PM, 2026-12-08)
 		ambient_in.map_kind = m_map_light;
 		ambient_in.flash_active = ambient_flash.strength > 0.0; // a lit flash; a rising edge schedules a strike
 		ambient_in.flash_x = ambient_flash.world_x;
@@ -2838,8 +2864,10 @@ namespace hb::client
 				m_critical_static.begin_frame_counts();
 				track_critical_statics(extra_seconds);
 				m_critical_static.gather_lights(m_lights);
-				// The weather's lightning strike authors its light (effects.md 10c, lighting-rework.md 1a).
-				if (const auto flash = m_weather.current_flash_light(); flash.strength > 0.0)
+				// The weather's lightning strike authors its light (effects.md 10c, lighting-rework.md 1a). Snow shows no
+				// lightning; the strike still runs unseen so its thunder is heard (user, 2026-12-08: "No lightning when
+				// snowing, thunder is fine but no lightning").
+				if (const auto flash = m_weather.current_flash_light(); flash.strength > 0.0 && !m_weather.snowing())
 				{
 					const int strike_row = static_cast<int>(std::floor(flash.world_y / tile_pixels));
 					const int strike_column = static_cast<int>(std::floor(flash.world_x / tile_pixels));

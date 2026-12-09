@@ -143,6 +143,7 @@
     <ClCompile Include="lang.cpp" />
     <ClCompile Include="map_environment.cpp" />
     <ClCompile Include="weather.cpp" />
+    <ClCompile Include="weather_snowfall.cpp" />
     <ClCompile Include="effect_player.cpp" />
     <ClCompile Include="spell_player.cpp" />
     <ClCompile Include="bolt_geometry.cpp" />

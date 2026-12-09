@@ -378,6 +378,9 @@
     <ClCompile Include="weather.cpp">
       <Filter>helbreath\world\atmosphere</Filter>
     </ClCompile>
+    <ClCompile Include="weather_snowfall.cpp">
+      <Filter>helbreath\world\atmosphere</Filter>
+    </ClCompile>
     <ClCompile Include="effect_player.cpp">
       <Filter>helbreath\spells</Filter>
     </ClCompile>

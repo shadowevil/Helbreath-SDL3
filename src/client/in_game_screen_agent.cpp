@@ -947,6 +947,14 @@ namespace hb::client
 			                 {"glints", snow.glints},
 			                 {"bake_ms_last", snow.bake_ms_last},
 			                 {"banks", snow.banks}};
+			// the server's depth for this map, the glided value, the stepped copy the bakes read, and the snowfall
+			state["snow"]["server"] = {{"target", m_snow_target_depth},
+			                           {"shown", m_snow_shown_depth},
+			                           {"published", m_snow_published_depth},
+			                           {"known", m_snow_depth_known},
+			                           {"falls", m_snow_falls},
+			                           {"snowing", m_weather.snowing()},
+			                           {"flakes", m_weather.falling_streak_count()}};
 			// HB-0905 phase 5: the caps - the table, the composited textures held, the queue and the last composite's cost
 			const snow_caps::frame_stats caps = m_snow_caps.stats();
 			state["snow"]["caps"] = {{"loaded", m_snow_caps.is_loaded()},

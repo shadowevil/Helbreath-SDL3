@@ -2665,8 +2665,8 @@ namespace hb::client
 		// HB-0905: the ground snow, baked per chunk from the grass table, drawn straight after the ground (and the grass
 		// ground tint) so the light layer lights it; it also buries and frosts the blades
 		snow_field m_snow;
-		// the map's snow depth, 0..1: the one source the snow reads. The server's map weather will feed it; until then it
-		// is 0 (no snow), or Settings > Debug's override in the Debug build
+		// the map's snow depth, 0..1: the one source the snow reads - the server's map weather, glided and stepped
+		// (set_snow_target); in the Debug build Settings > Debug's slider overrides it while above 0
 		[[nodiscard]] double snow_depth() const;
 		// the snow under the view, and the blades' burial and frost; after prepare_grass, before the ground-layer objects
 		void draw_snow(renderer& target);
@@ -3956,10 +3956,35 @@ namespace hb::client
 		double m_sky_clouds01 = 0.0;              // the server's levels for THIS map
 		double m_sky_weather01 = 0.0;
 		// The latest map_weather per map name, since a warp's weather can arrive before the name switches.
-		std::unordered_map<std::string, std::pair<std::uint8_t, std::uint8_t>> m_pending_weather_by_map;
-		// Applies m_pending_weather_by_map's entry for m_map_name (if any) to m_sky_clouds01/m_sky_weather01.
-		// Called after m_map_name is assigned in apply_spawn and apply_warp.
+		struct map_weather_levels
+		{
+			std::uint8_t clouds = 0;
+			std::uint8_t weather = 0;
+			std::uint8_t snow_depth = 0; // HB-0905: 0..255 = depth 0..1
+			bool snow_falls = false;     // HB-0905: the precipitation falls as snow
+		};
+		std::unordered_map<std::string, map_weather_levels> m_pending_weather_by_map;
+		// Applies m_pending_weather_by_map's entry for m_map_name (if any) to the sky levels and the snow (snapped: a
+		// map just entered shows its snow at once). Called after m_map_name is assigned in apply_spawn and apply_warp.
 		void apply_pending_weather_for_current_map();
+		// HB-0905: the server's snow depth for THIS map, glided so a new value never pops. The bakes read a stepped copy
+		// (m_snow_published_depth) refreshed at most once per snow_depth_publish_seconds, so a large change re-bakes the
+		// ground and the caps a bounded number of times rather than every 0.005 of the way.
+		void set_snow_target(double depth01, bool snap);
+		void advance_snow_depth(double step_seconds);
+		double m_snow_target_depth = 0.0;    // the server's latest value
+		double m_snow_glide_from = 0.0;      // where the running glide started
+		double m_snow_glide_elapsed = 0.0;   // seconds into it
+		double m_snow_shown_depth = 0.0;     // the continuous glided value
+		double m_snow_published_depth = 0.0; // what snow_depth() hands the bakes
+		double m_snow_publish_countdown = 0.0;
+		bool m_snow_depth_known = false; // false until this map's first value: that one snaps
+		bool m_snow_falls = false;       // this map's precipitation falls as snow
+		// the depth moves in 1/255 steps (pushes arrive every few seconds, the depth changes far slower); a push mid-glide
+		// with the same depth changes nothing, a new depth retargets from where the snow is
+		static constexpr double snow_depth_glide_seconds = 8.0;
+		static constexpr double snow_depth_publish_seconds = 1.0;
+		static constexpr double snow_depth_change_epsilon = 1e-6;
 		// One frame of the local clock at the current phase's rate, plus the owed correction.
 		void advance_world_clock(double step_seconds);
 		// One world_clock push, folded in rather than assigned. Takes the wire values so this header keeps

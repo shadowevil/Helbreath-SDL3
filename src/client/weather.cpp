@@ -129,9 +129,10 @@ namespace hb::client
 		m_clouds01 = clouds01;
 		m_weather01 = weather01;
 		m_tuning = weather_tuning_at(m_weather01);
-		// growth joins mid-air and shrink truncates, so a sliding level never visibly resets the rain
+		// growth joins mid-air and shrink truncates, so a sliding level never visibly resets the rain; snow keeps no
+		// drops (its flakes count themselves each frame)
 		const std::size_t old_count = m_drops.size();
-		m_drops.resize(static_cast<std::size_t>(m_tuning.drop_count));
+		m_drops.resize(m_snowing ? 0 : static_cast<std::size_t>(m_tuning.drop_count));
 		for (std::size_t i = old_count; i < m_drops.size(); ++i)
 		{
 			reseed_drop(m_drops[i], true);
@@ -265,6 +266,7 @@ namespace hb::client
 			return;
 		}
 		m_drift_seconds += step_seconds;
+		update_snowfall(step_seconds, walkable);
 		// each drop closes on its WORLD impact point, splashes on walkable ground, and respawns over the view
 		for (drop& d : m_drops)
 		{
@@ -671,6 +673,7 @@ namespace hb::client
 
 	void weather_system::draw_ground_splashes(renderer& target)
 	{
+		draw_settle_marks(target);
 		if (m_ripple_ring == nullptr)
 		{
 			m_ripple_ring = make_ring(target, ripple_texture_size);
@@ -704,6 +707,25 @@ namespace hb::client
 
 	bool weather_system::falling_streak_impact(std::size_t index, float& world_x, float& world_y) const
 	{
+		if (m_snowing)
+		{
+			if (index >= m_flakes.size())
+			{
+				return false;
+			}
+			const flake& f = m_flakes[index];
+			double view_x = 0.0;
+			double view_y = 0.0;
+			flake_view_point(f, view_x, view_y);
+			if (view_x < -flake_cull_margin || view_y < -flake_cull_margin
+			    || view_x > m_view_width + flake_cull_margin || view_y > m_view_height + flake_cull_margin)
+			{
+				return false; // off the view this frame: never queued
+			}
+			world_x = f.impact_x;
+			world_y = f.impact_y;
+			return true;
+		}
 		if (index >= m_drops.size())
 		{
 			return false;
@@ -716,6 +738,14 @@ namespace hb::client
 
 	void weather_system::draw_falling_streak(renderer& target, std::size_t index) const
 	{
+		if (m_snowing)
+		{
+			if (index < m_flakes.size())
+			{
+				draw_flake(target, m_flakes[index]);
+			}
+			return;
+		}
 		if (index >= m_drops.size())
 		{
 			return;

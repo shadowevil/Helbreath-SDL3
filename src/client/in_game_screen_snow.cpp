@@ -24,12 +24,58 @@ namespace hb::client
 
 	double in_game_screen::snow_depth() const
 	{
-		// the server's map weather feeds this once it sends a depth (snow.md sect. 3, phase 2); until then none
 #ifdef DEF_CLAUDE_TESTING
-		return std::clamp(static_cast<double>(m_context.game.debug_snow_depth), 0.0, 1.0);
-#else
-		return 0.0;
+		// Settings > Debug's slider overrides the server while above 0; at 0 the server's depth shows
+		const double debug_depth = std::clamp(static_cast<double>(m_context.game.debug_snow_depth), 0.0, 1.0);
+		if (debug_depth > 0.0)
+		{
+			return debug_depth;
+		}
 #endif
+		return m_snow_published_depth;
+	}
+
+	void in_game_screen::set_snow_target(double depth01, bool snap)
+	{
+		depth01 = std::clamp(depth01, 0.0, 1.0);
+		if (snap || !m_snow_depth_known)
+		{
+			// a map just entered (or its first value): shown at once, nothing to glide from
+			m_snow_target_depth = depth01;
+			m_snow_glide_from = depth01;
+			m_snow_shown_depth = depth01;
+			m_snow_published_depth = depth01;
+			m_snow_glide_elapsed = snow_depth_glide_seconds;
+			m_snow_publish_countdown = 0.0;
+			m_snow_depth_known = true;
+			return;
+		}
+		if (std::abs(depth01 - m_snow_target_depth) < snow_depth_change_epsilon)
+		{
+			return;
+		}
+		// a push mid-glide retargets from where the snow is now
+		m_snow_glide_from = m_snow_shown_depth;
+		m_snow_target_depth = depth01;
+		m_snow_glide_elapsed = 0.0;
+	}
+
+	void in_game_screen::advance_snow_depth(double step_seconds)
+	{
+		if (m_snow_glide_elapsed >= snow_depth_glide_seconds)
+		{
+			return;
+		}
+		m_snow_glide_elapsed = std::min(snow_depth_glide_seconds, m_snow_glide_elapsed + step_seconds);
+		const double progress = m_snow_glide_elapsed / snow_depth_glide_seconds;
+		m_snow_shown_depth = m_snow_glide_from + (m_snow_target_depth - m_snow_glide_from) * progress;
+		m_snow_publish_countdown -= step_seconds;
+		if (m_snow_publish_countdown <= 0.0 || progress >= 1.0)
+		{
+			// the bakes take a new depth at most once a publish interval, and the exact target when the glide ends
+			m_snow_published_depth = progress >= 1.0 ? m_snow_target_depth : m_snow_shown_depth;
+			m_snow_publish_countdown = snow_depth_publish_seconds;
+		}
 	}
 
 	void in_game_screen::snow_light(double& theta, bool& sun)
