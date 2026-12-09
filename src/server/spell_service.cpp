@@ -49,6 +49,11 @@ namespace hb::server
 		{
 			return "multi-strike on an impact_line target - the rolled impact list is already the volley";
 		}
+		// The ray's footprint is its walk and its zone; a scatter would bypass both and their once-per-tile rule.
+		if (game::is_ray_outcome_target(outcome.target) && is_multi_strike(outcome))
+		{
+			return "multi-strike on a ray_band / ray_impact target - the ray's walk and zone are the footprint";
+		}
 		switch (static_cast<game::outcome_kind>(outcome.kind))
 		{
 		case game::outcome_kind::none:
@@ -521,9 +526,10 @@ namespace hb::server
 			}
 			// A corridor pays (2r+1)^2 tiles at every step and the
 			// schema bounds only radius >= 0, so the radius is clamped.
-			// An impact_line pays its ring at every impact, so the same bound holds (HB-0883).
+			// An impact_line pays its ring at every impact, so the same bound holds (HB-0883); a ray_band its sides.
 			if (outcome.target == static_cast<int>(game::outcome_target::line_caster_to_target) ||
-			    outcome.target == static_cast<int>(game::outcome_target::impact_line))
+			    outcome.target == static_cast<int>(game::outcome_target::impact_line) ||
+			    outcome.target == static_cast<int>(game::outcome_target::ray_band))
 			{
 				const int authored_line_splash = outcome.radius;
 				outcome.radius = std::clamp(authored_line_splash, line_splash_none, max_line_splash_radius);
@@ -1178,8 +1184,17 @@ namespace hb::server
 		spell_outcome_def aimed = damage;
 		aimed.target = static_cast<int>(game::outcome_target::impact_line);
 		check(sound(aimed), "validator: a single-strike impact_line damage row is accepted");
-		aimed.target = static_cast<int>(game::outcome_target::impact_line) + 1;
-		check(!sound(aimed), "validator: a target above impact_line is unknown and dropped");
+		aimed.target = static_cast<int>(game::outcome_target::ray_band);
+		check(sound(aimed), "validator: a single-strike ray_band damage row is accepted");
+		aimed.target = static_cast<int>(game::outcome_target::ray_impact);
+		check(sound(aimed), "validator: a single-strike ray_impact damage row is accepted");
+		aimed.strike_count = multi_strike_count;
+		check(!sound(aimed), "validator: multi-strike on a ray_impact row is dropped");
+		aimed.target = static_cast<int>(game::outcome_target::ray_band);
+		check(!sound(aimed), "validator: multi-strike on a ray_band row is dropped");
+		aimed.strike_count = strike_count_single;
+		aimed.target = static_cast<int>(game::outcome_target::ray_impact) + 1;
+		check(!sound(aimed), "validator: a target above ray_impact is unknown and dropped");
 		aimed.target = target_below_known;
 		check(!sound(aimed), "validator: a negative target is unknown and dropped");
 		aimed.target = static_cast<int>(game::outcome_target::impact_line);

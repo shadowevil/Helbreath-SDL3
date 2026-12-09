@@ -210,6 +210,20 @@ contract), `.claude/design/plans/partial/spells.md` sect. 3 (the settled vocabul
 **outcome** = what a cast does, **status** = a timed state on an entity; this pointer used to name a
 `spell_decisions.md` that is not in the repo).
 
+### 6r. `ray` - a stretched beam from the caster to the aim (God's Hand, 2026-12-08)
+
+A spell entry in `data/spells.json` may carry a `ray` object (read in `src/client/spell_player.cpp`, `cast_ray` / `has_ray`):
+
+- `start_tiles` - the tile the ray's front leaves from (1 = the first tile out); `ms_per_tile` - front speed, matching the
+  server's `beat_step_ms`; `linger_ms` - how long the beam holds after the front arrives.
+- Groups, each an effect record name plus offsets: `crown` (caster-anchored overhead layer after the uniform wind-up, held until
+  the beam ends), `beam` (stretched from the crown to the moving front; `length_px` is the sheet's own length, the stretch base),
+  `contact` (the front's head, 8 headings N..NW at a fixed frames-per-heading), `impact` (played when the beat on the aim tile
+  arrives; with no aim beat it lands after the last beat).
+- The beam is the ONLY render-time stretch in the effect system: along its length only, the sheet's own nearest filter, marked
+  `// scale-ok` at `draw_frame_stretched` in `effect_player.cpp` (user-approved exception, 2026-12-08). Server side: outcome
+  targets 7 `ray_band` / 8 `ray_impact` (`src/shared/game/spell.h`).
+
 ### 6x. `puff_trail` - a status's visual aura (HB-0409, 2026-10-08)
 
 An effect record with a `puff_trail` block is drawn as a trail of puffs for any entity carrying a status whose

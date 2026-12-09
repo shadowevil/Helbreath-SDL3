@@ -1272,4 +1272,62 @@ namespace hb::client
 		target.draw_quad(*art.tex, source, xs, ys, full);
 	}
 
+	void effect_player::draw_frame_stretched(renderer& target, const camera& view, std::string_view id,
+	                                         int frame_index, double from_x, double from_y, double to_x,
+	                                         double to_y, double native_length, blend_mode blend,
+	                                         const std::optional<color>& tint_override, std::uint8_t alpha) const
+	{
+		const auto it = m_art.find(id);
+		if (it == m_art.end() || it->second.tex == nullptr || it->second.frames.empty() || native_length <= 0.0)
+		{
+			return;
+		}
+		const double start_x = view.to_screen_x(from_x);
+		const double start_y = view.to_screen_y(from_y);
+		const double run_x = view.to_screen_x(to_x) - start_x;
+		const double run_y = view.to_screen_y(to_y) - start_y;
+		const double length = std::hypot(run_x, run_y);
+		if (length <= 0.0)
+		{
+			return; // no direction to lay the art along
+		}
+		const loaded_effect& art = it->second;
+		const color base = tint_override.value_or(art.tint);
+		const color full{base.r, base.g, base.b, alpha};
+		const int index = std::clamp(frame_index, 0, static_cast<int>(art.frames.size()) - 1);
+		const hb::shared::sprite_sheet::sprite_frame& f = art.frames[static_cast<std::size_t>(index)];
+		const rect source{f.x, f.y, f.width, f.height};
+		// the art's +x runs along the ray, its +y across it (a quarter turn clockwise in screen space)
+		const double along_x = run_x / length;
+		const double along_y = run_y / length;
+		const double across_x = -along_y;
+		const double across_y = along_x;
+		// scale-ok: God's Hand ray, user-approved stretch exception (2026-12-08). Length only; sampled by the sheet's
+		// own nearest filter.
+		const double stretch = length / native_length;
+		const auto screen_x = [&](double local_x, double local_y)
+		{
+			return static_cast<float>(start_x + along_x * local_x * stretch + across_x * local_y);
+		};
+		const auto screen_y = [&](double local_x, double local_y)
+		{
+			return static_cast<float>(start_y + along_y * local_x * stretch + across_y * local_y);
+		};
+		const double left = f.pivot_x;
+		const double right = f.pivot_x + f.width;
+		const double top = f.pivot_y;
+		const double bottom = f.pivot_y + f.height;
+		// corners TL, TR, BR, BL, as draw_quad takes them
+		const quad_corners xs{screen_x(left, top), screen_x(right, top), screen_x(right, bottom),
+		                      screen_x(left, bottom)};
+		const quad_corners ys{screen_y(left, top), screen_y(right, top), screen_y(right, bottom),
+		                      screen_y(left, bottom)};
+		if (blend == blend_mode::additive)
+		{
+			target.draw_quad_additive(*art.tex, source, xs, ys, full);
+			return;
+		}
+		target.draw_quad(*art.tex, source, xs, ys, full);
+	}
+
 } // namespace hb::client

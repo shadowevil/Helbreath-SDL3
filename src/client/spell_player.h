@@ -7,6 +7,7 @@
 #include "shared/game/direction.h"      // the 8-way facing (same one the player turns by)
 #include "shared/game/tile_geometry.h"  // tile_pixels
 #include "shared/util/claude_testing.h" // DEF_CLAUDE_TESTING (the field-cell readout below)
+#include "shared/util/units.h"          // milliseconds_per_second (the ray's default pace)
 
 #include <cstdint>
 #include <functional>
@@ -98,6 +99,13 @@ namespace hb::client
 		void cast_end_burst(std::string_view spell_id, hb::shared::game::direction dir, double from_x,
 		                    double from_y, double to_x, double to_y, double launch_height,
 		                    double delay_seconds, double block_width_tiles, double block_height_tiles);
+		// Does `spell_id` author a `ray` (God's Hand)? False for an unknown id.
+		[[nodiscard]] bool has_ray(std::string_view spell_id) const;
+		// THE RAY, once per cast: the crown over the caster from now, a contact sliding from start_tiles out to
+		// the aim and ARRIVING at `arrival_seconds` (the aim beat), the beam from the crown to that contact, and
+		// the ray's impact at the aim on arrival. Voices the spell's `launch`.
+		void cast_ray(std::string_view spell_id, double from_x, double from_y, double to_x, double to_y,
+		              double arrival_seconds, std::uint64_t cast_key);
 
 		void update(double step_seconds);
 		// Drop every live instance and queued launch, and STOP every field's loop, so a map change or a
@@ -204,6 +212,11 @@ namespace hb::client
 		// shots a beat.
 		static constexpr int max_splash_shards_per_tile = 8;
 		static constexpr int splash_neighbour_tiles = 8; // the ring of a 3x3 around the beat tile
+		static constexpr double max_ray_start_tiles = 4.0;  // a ray starting further out leaves a visible gap
+		static constexpr double max_ray_ms_per_tile = 1000.0; // a local cast's pace; a wire cast takes the beat's
+		static constexpr double default_ray_ms_per_tile = 60.0; // God's Hand's beat_step_ms, for a local cast
+		// The ray beam's lit half-width: a channel falls off sideways only, about one tile either side.
+		static constexpr double ray_light_half_width = 40.0;
 
 		// Path geometry (staged.md 10f).
 		static constexpr double min_path_run_tiles = 1.0; // a cast at the feet still lays a line out
@@ -426,6 +439,10 @@ namespace hb::client
 			beam_spec beam; // when enabled the layer draws a procedural bolt INSTEAD of `effect`'s sprite
 			// Cached from the EFFECT: instances match by effect, so two spells sharing one must agree.
 			bool one_per_tile = false;
+			// Cached from the EFFECT: > 0 is a directional sheet (8 facings x this many). A ray contact reads it.
+			int frames_per_direction = 0;
+			// A ray BEAM's art length along its +x axis ("length_px"), stretched to span crown to contact. 0 = none.
+			double stretch_length_px = 0.0;
 			// The playback, resolved ONCE at load from the effect's stages and this layer's selection. Empty =
 			// unstaged (frame_start/frames straight through).
 			std::vector<playback_stage> plan;
@@ -437,6 +454,28 @@ namespace hb::client
 			layer_mode mode = layer_mode::all;
 			std::vector<effect_layer> layers;
 			mutable int order_next = 0; // 'order' mode: index of the layer the next cast will use
+		};
+
+		// THE RAY (`ray`, God's Hand): one picture per cast laid over the server's beats. Every part's timing is
+		// derived from the AIM beat, so the contact reaches the aim exactly when the server's zone lands.
+		struct ray_spec
+		{
+			bool enabled = false;
+			double start_tiles = 1.0;       // where the contact first touches down, in tiles from the caster
+			double seconds_per_tile = default_ray_ms_per_tile / hb::shared::units::milliseconds_per_second; // local cast only
+			double linger_seconds = 0.0;    // how long the beam holds on the aim after the contact arrives
+			layer_group crown;   // over the caster (spawn_height), from the resolve until the beam ends
+			layer_group beam;    // stretched from the crown (its spawn_height) down to the moving contact
+			layer_group contact; // slides along the ground; a directional sheet walks the cast's heading
+			layer_group impact;  // at the aim, on arrival
+		};
+
+		// Which part of a ray an instance draws (none for every other instance).
+		enum class ray_part : std::uint8_t
+		{
+			none,
+			contact, // rides from from_x/y to to_x/y over flight_seconds
+			beam,    // spans origin_x/y (lifted by elevation) to where the contact is
 		};
 
 		// A spell's client-side construction (its "display" side), authored in data/spells.json.
@@ -453,6 +492,7 @@ namespace hb::client
 			spread_spec spread;            // area barrage: scatter each shot's TARGET (empty = single aim point)
 			burst_spec end_burst;          // the climax fired at the aim end (empty = the cast just stops)
 			splash_spec splash;            // per-beat neighbour shots (layers in catalog::splash_looks)
+			ray_spec ray;                  // the once-per-cast ray (empty = none)
 			layer_group projectile;        // flying layers (empty = no projectile)
 			layer_group impact;            // burst layers played at the target on arrival
 		};
@@ -491,6 +531,10 @@ namespace hb::client
 			double hold_override = no_hold_override;
 			// Suppress the begin-edge sounds - a streamed-in field cell was already burning.
 			bool silent = false;
+			// A ray's contact or beam (none otherwise); a beam also keeps the caster point its crown end hangs over.
+			ray_part part = ray_part::none;
+			double origin_x = 0.0;
+			double origin_y = 0.0;
 			// Passed its start_delay; the begin edge fires once on this flag (spells.md 4.82).
 			bool begun = false;
 			// The bolt's geometry, built once per frame in update() and read by both the light and the draw.
@@ -545,6 +589,17 @@ namespace hb::client
 		void instance_ground(const live_fx& fx, double life, double& ground_x, double& ground_y) const;
 		// A flying projectile LAYER's frame: a directional sheet walks its dir block, a plain one its window.
 		[[nodiscard]] int projectile_frame(const effect_layer& layer, int dir, double life) const;
+		// ANY instance's absolute frame at `life` (nullopt once a non-projectile is finished): the projectile walk,
+		// else the plan, which a ray contact reads inside its heading's block.
+		[[nodiscard]] std::optional<int> instance_frame(const live_fx& fx, double life) const;
+		// Where a ray contact (or a beam's far end) is on the ground `life` seconds in.
+		[[nodiscard]] static world_point ray_front(const live_fx& fx, double life);
+		// A ray beam's channel for the light (crown end, contact end), rebuilt each frame like a bolt's.
+		void rebuild_ray_path(live_fx& fx, double life) const;
+		// One ray part's single instance; `hold` is its repeating stage's length (no_hold_override = authored).
+		void spawn_ray_instance(const effect_layer& layer, int layer_order, ray_part part, int dir, double from_x,
+		                        double from_y, double to_x, double to_y, double travel_seconds,
+		                        double start_delay, double hold, std::uint64_t cast_key);
 		// The repeating stage's start in the plan and one loop's length; false when nothing repeats.
 		[[nodiscard]] bool repeating_cycle(const effect_layer& layer, double& stage_start, double& cycle) const;
 		// How far into its repeating stage's current cycle an instance at `life` sits.

@@ -527,6 +527,10 @@ namespace hb::server
 			return "line_caster_to_target";
 		case hb::shared::game::outcome_target::impact_line:
 			return "impact_line";
+		case hb::shared::game::outcome_target::ray_band:
+			return "ray_band";
+		case hb::shared::game::outcome_target::ray_impact:
+			return "ray_impact";
 		}
 		return "unknown";
 	}

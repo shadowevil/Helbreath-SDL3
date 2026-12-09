@@ -490,6 +490,9 @@ namespace hb::client
 			// Effect properties cached so the per-frame path never does a string-hashing lookup. A branch, not
 			// value_or, whose argument would pay for the lookup eagerly.
 			layer.one_per_tile = m_effects.one_per_tile(layer.effect);
+			layer.frames_per_direction = m_effects.frames_per_direction(layer.effect);
+			// read by a ray beam only (cast_ray); anywhere else it is inert
+			layer.stretch_length_px = std::max(0.0, block.value("length_px", 0.0));
 			layer.frame_ms_resolved =
 				layer.frame_ms.has_value() ? *layer.frame_ms : m_effects.frame_ms(layer.effect);
 			// THE LIGHT: the effect's own block is the default (user, 2026-07-29); this spell overrides only
@@ -679,6 +682,37 @@ namespace hb::client
 				}
 				out.splash_looks.emplace(def.id, std::move(look)); // first wins, as for defs below
 			}
+			// THE RAY (God's Hand): four groups of impact-style layers, timed by cast_ray from the aim beat
+			if (const auto ray = record.find("ray"); ray != record.end() && ray->is_object())
+			{
+				def.ray.enabled = ray->value("enabled", true);
+				def.ray.start_tiles = std::clamp(ray->value("start_tiles", def.ray.start_tiles), 0.0, max_ray_start_tiles);
+				def.ray.seconds_per_tile =
+					std::clamp(ray->value("ms_per_tile", default_ray_ms_per_tile), 0.0, max_ray_ms_per_tile)
+					/ units::milliseconds_per_second;
+				def.ray.linger_seconds =
+					std::clamp(ray->value("linger_ms", 0.0), 0.0, max_hold_last_ms) / units::milliseconds_per_second;
+				const auto ray_group = [&](std::string_view key, layer_group& out_group)
+				{
+					if (const auto it = ray->find(key); it != ray->end())
+					{
+						out_group = parse_group(*it, false);
+					}
+				};
+				ray_group("crown", def.ray.crown);
+				ray_group("beam", def.ray.beam);
+				ray_group("contact", def.ray.contact);
+				ray_group("impact", def.ray.impact);
+				for (const effect_layer& layer : def.ray.beam.layers)
+				{
+					if (layer.stretch_length_px <= 0.0)
+					{
+						log::warning("spell '{}' ray beam '{}' authors no length_px - it cannot be stretched and "
+						             "draws nothing",
+						             def.id, layer.effect);
+					}
+				}
+			}
 			if (record.contains("projectile"))
 			{
 				def.projectile = parse_group(record.at("projectile"), true);
@@ -712,6 +746,10 @@ namespace hb::client
 			{
 				preload_group(def.projectile);
 				preload_group(def.impact);
+				for (const layer_group* ray_group : {&def.ray.crown, &def.ray.beam, &def.ray.contact, &def.ray.impact})
+				{
+					preload_group(*ray_group);
+				}
 			}
 		}
 	}
@@ -1322,8 +1360,17 @@ namespace hb::client
 		}
 		// a LOCAL cast starts now, composes its own picks and states no footprint: spells.json is the whole
 		// specification
+		const std::uint64_t cast_key = m_next_local_cast_key++;
+		const ray_spec& ray = it->second.ray;
+		if (ray.enabled)
+		{
+			// no beats locally: the ray takes the authored pace by Chebyshev reach, as the server ramps its own
+			const double reach_tiles =
+				std::max(std::abs(to_x - from_x), std::abs(to_y - from_y)) / static_cast<double>(tile_pixels);
+			cast_ray(spell_id, from_x, from_y, to_x, to_y, reach_tiles * ray.seconds_per_tile, cast_key);
+		}
 		play_volley(it->second, it->first, spell_id, dir, from_x, from_y, to_x, to_y, launch_height, 0.0,
-		            volley_variant_compose, false, true, 0.0, 0.0, m_next_local_cast_key++);
+		            volley_variant_compose, false, !ray.enabled, 0.0, 0.0, cast_key);
 	}
 
 	void spell_player::cast_volley_beat(std::string_view spell_id, hb::shared::game::direction dir,
@@ -1756,6 +1803,145 @@ namespace hb::client
 		}
 	}
 
+	bool spell_player::has_ray(std::string_view spell_id) const
+	{
+		const auto it = m_defs.find(std::string(spell_id));
+		return it != m_defs.end() && it->second.ray.enabled;
+	}
+
+	void spell_player::cast_ray(std::string_view spell_id, double from_x, double from_y, double to_x, double to_y,
+	                            double arrival_seconds, std::uint64_t cast_key)
+	{
+		const auto it = m_defs.find(std::string(spell_id));
+		if (it == m_defs.end())
+		{
+			warn_unknown_display_id(spell_id);
+			return;
+		}
+		const ray_spec& ray = it->second.ray;
+		if (!ray.enabled)
+		{
+			return;
+		}
+		emit_sound(sound_bindings::spell_launch(spell_id), from_x, from_y);
+		const double arrival = std::max(0.0, arrival_seconds);
+		// The server ramps a beat by CHEBYSHEV reach, so the contact keeps that clock: at start_tiles of the
+		// reach it touches down, and it slides on to the aim to land with the zone.
+		const double reach_tiles =
+			std::max(std::abs(to_x - from_x), std::abs(to_y - from_y)) / static_cast<double>(tile_pixels);
+		const double start_share = reach_tiles > ray.start_tiles ? ray.start_tiles / reach_tiles : 1.0;
+		const double start_x = from_x + (to_x - from_x) * start_share;
+		const double start_y = from_y + (to_y - from_y) * start_share;
+		const double touch_down = arrival * start_share;
+		const double travel = arrival - touch_down;
+		// the contact reads the heading of the whole cast, never a per-beat re-aim that flips along a walk
+		const int dir = static_cast<int>(hb::shared::game::direction_to(
+			static_cast<int>(from_x), static_cast<int>(from_y), static_cast<int>(to_x), static_cast<int>(to_y)));
+		// The repeating stage is held for what the distance needs, NOT rounded up to whole cycles as an authored
+		// hold is (staged.md 10g): a whole cycle late would leave the contact sitting on the aim after the zone.
+		const auto lead_in = [this](const effect_layer& layer)
+		{
+			double stage_start = 0.0;
+			double cycle = 0.0;
+			return repeating_cycle(layer, stage_start, cycle) ? stage_start : 0.0;
+		};
+		double beam_end = touch_down;
+		for (const effect_layer& layer : ray.contact.layers)
+		{
+			const double hold = std::max(0.0, travel - lead_in(layer));
+			spawn_ray_instance(layer, static_cast<int>(&layer - ray.contact.layers.data()), ray_part::contact, dir,
+			                   start_x, start_y, to_x, to_y, travel, touch_down, hold, cast_key);
+		}
+		for (const effect_layer& layer : ray.beam.layers)
+		{
+			const double hold = std::max(0.0, travel + ray.linger_seconds - lead_in(layer));
+			spawn_ray_instance(layer, static_cast<int>(&layer - ray.beam.layers.data()), ray_part::beam, dir, start_x,
+			                   start_y, to_x, to_y, travel, touch_down, hold, cast_key);
+			m_live.back().origin_x = from_x;
+			m_live.back().origin_y = from_y;
+			beam_end = std::max(beam_end, touch_down + layer_total_seconds(layer, hold));
+		}
+		// the crown hangs over the caster from the resolve and closes as the beam does
+		for (const effect_layer& layer : ray.crown.layers)
+		{
+			const double hold = std::max(0.0, beam_end - layer_total_seconds(layer, 0.0));
+			spawn_ray_instance(layer, static_cast<int>(&layer - ray.crown.layers.data()), ray_part::none, dir, from_x,
+			                   from_y, from_x, from_y, 0.0, 0.0, hold, cast_key);
+		}
+		for (const effect_layer& layer : ray.impact.layers)
+		{
+			spawn_layer_instances(layer, static_cast<int>(&layer - ray.impact.layers.data()), false,
+			                      static_cast<hb::shared::game::direction>(dir), from_x, from_y, to_x, to_y, 0.0,
+			                      arrival, 0.0, {}, true, cast_key);
+		}
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::visual_effect, "cast_ray", [&](journal_fields& fields)
+		{
+			fields.add("id", it->first)
+				.add("reach_tiles", reach_tiles)
+				.add("dir", dir)
+				.add("touch_down_ms", touch_down * units::milliseconds_per_second)
+				.add("arrival_ms", arrival * units::milliseconds_per_second)
+				.add("beam_end_ms", beam_end * units::milliseconds_per_second);
+		});
+#endif
+	}
+
+	void spell_player::spawn_ray_instance(const effect_layer& layer, int layer_order, ray_part part, int dir,
+	                                      double from_x, double from_y, double to_x, double to_y,
+	                                      double travel_seconds, double start_delay, double hold,
+	                                      std::uint64_t cast_key)
+	{
+		live_fx fx;
+		fx.layer = &layer;
+		fx.part = part;
+		fx.dir = dir;
+		fx.from_x = from_x;
+		fx.from_y = from_y;
+		fx.to_x = to_x;
+		fx.to_y = to_y;
+		fx.elevation = layer.spawn_height;
+		fx.flight_seconds = travel_seconds;
+		fx.start_delay = start_delay;
+		fx.hold_override = layer.plan.empty() ? no_hold_override : hold;
+		fx.layer_order = layer_order;
+		fx.seed = m_rng();
+		fx.cast_key = cast_key;
+		m_live.push_back(fx);
+	}
+
+	world_point spell_player::ray_front(const live_fx& fx, double life)
+	{
+		const double t = flight_fraction(fx, life);
+		return world_point{fx.from_x + (fx.to_x - fx.from_x) * t, fx.from_y + (fx.to_y - fx.from_y) * t};
+	}
+
+	void spell_player::rebuild_ray_path(live_fx& fx, double life) const
+	{
+		if (fx.part != ray_part::beam || fx.layer == nullptr || !instance_frame(fx, life))
+		{
+			return; // not a beam, not begun or finished: no channel to light
+		}
+		fx.bolt_path.clear();
+		fx.bolt_path.push_back(world_point{fx.origin_x, fx.origin_y - fx.elevation});
+		fx.bolt_path.push_back(ray_front(fx, life));
+	}
+
+	std::optional<int> spell_player::instance_frame(const live_fx& fx, double life) const
+	{
+		if (fx.is_projectile)
+		{
+			return projectile_frame(*fx.layer, fx.dir, life);
+		}
+		const std::optional<int> frame = layer_frame_at(*fx.layer, life, fx.hold_override);
+		// a ray contact's plan names the first heading's frames; it plays the same span in its own heading's block
+		if (frame && fx.part == ray_part::contact && fx.layer->frames_per_direction > 0)
+		{
+			return *frame + fx.dir * fx.layer->frames_per_direction;
+		}
+		return frame;
+	}
+
 	bool spell_player::has_field_cell(std::uint32_t cell_id) const
 	{
 		if (cell_id == 0)
@@ -2174,6 +2360,7 @@ namespace hb::client
 			}
 			// the bolt's channel, rebuilt before ANYTHING reads it (the light is declared before the draw)
 			rebuild_bolt_geometry(fx, fx.elapsed - fx.start_delay);
+			rebuild_ray_path(fx, fx.elapsed - fx.start_delay);
 		}
 		// a field cell can burn out on its own clock before any vanish names it, so re-ask the loops
 		bool field_cell_expired = false;
@@ -2315,6 +2502,20 @@ namespace hb::client
 
 	void spell_player::instance_ground(const live_fx& fx, double life, double& ground_x, double& ground_y) const
 	{
+		if (fx.part != ray_part::none)
+		{
+			const world_point front = ray_front(fx, life);
+			ground_x = front.x;
+			ground_y = front.y;
+			// a beam spans caster to contact: it sorts by whichever end is nearer the viewer, so the bodies it
+			// passes over do not cover it
+			if (fx.part == ray_part::beam && fx.origin_y > front.y)
+			{
+				ground_x = fx.origin_x;
+				ground_y = fx.origin_y;
+			}
+			return;
+		}
 		if (fx.is_projectile && life < fx.flight_seconds)
 		{
 			// in flight: the emitter offset tapers out as it closes on the target. A `spawn_from: target`
@@ -2419,26 +2620,35 @@ namespace hb::client
 			out.hard_edged = false;
 			return out.intensity > 0.0f;
 		}
+		// the frame the draw picks decides the level, so light and art agree on how bright this moment is
+		const std::optional<int> frame = instance_frame(fx, life);
+		if (!frame)
+		{
+			return false; // its window is over; the sprite is gone and so is its light
+		}
+		if (fx.part == ray_part::beam)
+		{
+			// A RAY BEAM lights as a CHANNEL (the caller reads bolt_path), at its frame's own level, anchored on
+			// the contact where it meets the ground
+			if (fx.bolt_path.size() < bolt_path_endpoints)
+			{
+				return false;
+			}
+			const world_point front = ray_front(fx, life);
+			if (!m_effects.light_emitter_for(fx.layer->effect, fx.layer->light_resolved, *frame, front.x, front.y,
+			                                 0.0, out))
+			{
+				return false;
+			}
+			out.radius = ray_light_half_width;
+			out.radius_y = ray_light_half_width;
+			return true;
+		}
 		double ground_x = 0.0;
 		double ground_y = 0.0;
 		instance_ground(fx, life, ground_x, ground_y);
-		// the frame the draw picks decides the level, so light and art agree on how bright this moment is
-		int frame = 0;
-		if (fx.is_projectile)
-		{
-			frame = projectile_frame(*fx.layer, fx.dir, life);
-		}
-		else
-		{
-			const std::optional<int> at = layer_frame_at(*fx.layer, life, fx.hold_override);
-			if (!at)
-			{
-				return false; // its window is over; the sprite is gone and so is its light
-			}
-			frame = *at;
-		}
 		// it lights from where it actually IS: its ground point plus whatever lift it still carries
-		return m_effects.light_emitter_for(fx.layer->effect, fx.layer->light_resolved, frame, ground_x,
+		return m_effects.light_emitter_for(fx.layer->effect, fx.layer->light_resolved, *frame, ground_x,
 		                                   ground_y, instance_elevation(fx, life), out);
 	}
 
@@ -2471,32 +2681,29 @@ namespace hb::client
 		{
 			return; // a pure timing layer: no sheet, so no baked lightmap to blit
 		}
+		// A RAY BEAM is stretched art: an unstretched light map would light the wrong place, and its channel
+		// already reaches the light layer as a path (world_sprite_light)
+		if (fx.part == ray_part::beam)
+		{
+			return;
+		}
 		const double life = fx.elapsed - fx.start_delay;
 		// not begun: an impact's whole wait is its start_delay
 		if (life < 0.0)
 		{
 			return; // queued behind an earlier volley shot, or still waiting on what causes it
 		}
+		const std::optional<int> frame = instance_frame(fx, life);
+		if (!frame)
+		{
+			return;
+		}
 		double ground_x = 0.0;
 		double ground_y = 0.0;
 		instance_ground(fx, life, ground_x, ground_y);
 		const double elev = instance_elevation(fx, life);
-		int frame = 0;
-		if (fx.is_projectile)
-		{
-			frame = projectile_frame(*fx.layer, fx.dir, life);
-		}
-		else
-		{
-			const std::optional<int> at = layer_frame_at(*fx.layer, life, fx.hold_override);
-			if (!at)
-			{
-				return;
-			}
-			frame = *at;
-		}
 		// the SAME point the sprite draws at, lift included, so the light lands on the art
-		m_effects.draw_light_frame(fx.layer->effect, fx.layer->light_resolved, frame, ground_x,
+		m_effects.draw_light_frame(fx.layer->effect, fx.layer->light_resolved, *frame, ground_x,
 		                          ground_y - elev, target, view, tier);
 	}
 
@@ -2538,22 +2745,35 @@ namespace hb::client
 		}
 		else
 		{
-			const std::optional<int> frame = layer_frame_at(layer, life, fx.hold_override);
+			const std::optional<int> frame = instance_frame(fx, life);
 			if (!frame)
 			{
 				return; // burst finished (retired this frame by update)
 			}
-			// the impact plays at its emitter offset from the target, lifted by its spawn_height (0 = ground)
-			m_effects.draw_frame(target, view, layer.effect, *frame, fx.to_x + fx.off_x,
-			                     fx.to_y + fx.off_y - instance_elevation(fx, life), blend, layer.tint);
+			if (fx.part == ray_part::beam)
+			{
+				// from the crown over the caster down to where the contact is now, stretched to span it
+				const world_point front = ray_front(fx, life);
+				m_effects.draw_frame_stretched(target, view, layer.effect, *frame, fx.origin_x,
+				                               fx.origin_y - fx.elevation, front.x, front.y,
+				                               layer.stretch_length_px, blend, layer.tint);
+				return;
+			}
+			// the impact plays at its ground point plus emitter offset, lifted by its spawn_height (0 = ground)
+			double ground_x = 0.0;
+			double ground_y = 0.0;
+			instance_ground(fx, life, ground_x, ground_y);
+			m_effects.draw_frame(target, view, layer.effect, *frame, ground_x,
+			                     ground_y - instance_elevation(fx, life), blend, layer.tint);
 		}
 	}
 
 	bool spell_player::world_sprite_airborne_unlit(std::size_t index, airborne_body& out) const
 	{
 		const live_fx& fx = m_live[index];
-		// a lit layer gets its light pool instead, and a beam is light
-		if (fx.layer == nullptr || fx.layer->effect.empty() || world_sprite_emits_light(index))
+		// a lit layer gets its light pool instead, and a beam is light; a ray beam spans two points, not one
+		if (fx.layer == nullptr || fx.layer->effect.empty() || fx.part == ray_part::beam ||
+		    world_sprite_emits_light(index))
 		{
 			return false;
 		}
@@ -2562,7 +2782,7 @@ namespace hb::client
 		{
 			return false; // not begun
 		}
-		if (fx.is_projectile ? life >= fx.flight_seconds : !layer_frame_at(*fx.layer, life, fx.hold_override))
+		if (fx.is_projectile ? life >= fx.flight_seconds : !instance_frame(fx, life))
 		{
 			return false; // landed, or its window is over
 		}
@@ -2581,7 +2801,7 @@ namespace hb::client
 		const live_fx& fx = m_live[index];
 		// draw_world_shadow's own first tests in its order (a beam names no effect and falls out, as in the
 		// draw); only a sheet that failed to load is invisible to it.
-		if (fx.layer == nullptr || fx.layer->effect.empty())
+		if (fx.layer == nullptr || fx.layer->effect.empty() || fx.part == ray_part::beam)
 		{
 			return false;
 		}
@@ -2592,7 +2812,8 @@ namespace hb::client
 	                                     const shadow_projection& projection) const
 	{
 		const live_fx& fx = m_live[index];
-		if (fx.layer == nullptr || fx.layer->effect.empty())
+		// a ray beam is stretched art: a one-point silhouette of it would be wrong, so it casts none
+		if (fx.layer == nullptr || fx.layer->effect.empty() || fx.part == ray_part::beam)
 		{
 			return;
 		}
@@ -2616,13 +2837,16 @@ namespace hb::client
 		}
 		else
 		{
-			const std::optional<int> frame = layer_frame_at(layer, life, fx.hold_override);
+			const std::optional<int> frame = instance_frame(fx, life);
 			if (!frame)
 			{
 				return;
 			}
-			m_effects.draw_effect_shadow(layer.effect, *frame, fx.to_x + fx.off_x, fx.to_y + fx.off_y,
-			                             instance_elevation(fx, life), target, view, projection);
+			double ground_x = 0.0;
+			double ground_y = 0.0;
+			instance_ground(fx, life, ground_x, ground_y);
+			m_effects.draw_effect_shadow(layer.effect, *frame, ground_x, ground_y, instance_elevation(fx, life), target,
+			                             view, projection);
 		}
 	}
 

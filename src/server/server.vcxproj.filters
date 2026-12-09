@@ -489,6 +489,9 @@
     <ClCompile Include="world_runtime_self_test_impacts.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_ray.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="gameobject_catalog.cpp">
       <Filter>helbreath\content</Filter>
     </ClCompile>

@@ -579,6 +579,8 @@ namespace hb::server
 			      "creature drops: the 1999 spiral, blocked and full tiles skipped, gold range, no-drop cases, 9-pass layout");
 			check(world_runtime::self_test_impact_line(world, maps),
 			      "impact line: band width and sides, the 2x2 zone, beats, the hit cap with free splash, the caster's safe aim");
+			check(world_runtime::self_test_ray(world, maps),
+			      "ray: band steps direct and sides splash, once per tile, stops before the zone; zone one beat; caps 1/1");
 			check(world_runtime::self_test_revive_jail(world, maps),
 			      "revive: citizens to the Hall of Rebirth, enemy-city death to the jail, traveler to the start; jail lock");
 			check(world_runtime::self_test_debug_teleport_table(world, maps),
