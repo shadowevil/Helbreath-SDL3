@@ -101,7 +101,7 @@ namespace hb::client
 	}
 
 	void creature_renderer::draw_shadow(const game::entity& subject, int x, int y, shadow_mode mode,
-	                                    const shadow_projection& projection)
+	                                    const shadow_projection& projection, int sink_px)
 	{
 		if (mode == shadow_mode::off)
 		{
@@ -114,7 +114,7 @@ namespace hb::client
 		}
 		const std::size_t sheet = subject.action();
 		const std::size_t frame = subject.animation_frame();
-		art->shadow.draw(m_target, mode, sheet, frame, x, y, projection);
+		art->shadow.draw(m_target, mode, sheet, frame, x, y, projection, {}, sink_px);
 	}
 
 	void creature_renderer::draw_silhouette(const game::entity& subject, std::span<const equipped_visual> worn,
@@ -143,6 +143,19 @@ namespace hb::client
 			                                    shadow_caster::contact_extent::whole_body);
 		}
 		return art->shadow.contact_shape_of(subject.rest_action(), subject.rest_frame(), shadow_caster::contact_extent::feet);
+	}
+
+	void creature_renderer::leg_layers(const game::entity& subject, std::span<const equipped_visual> worn,
+	                                   std::vector<leg_layer>& out)
+	{
+		static_cast<void>(worn);
+		out.clear();
+		const entity_art* art = ensure_loaded(subject.display_id());
+		if (art == nullptr || !art->usable)
+		{
+			return;
+		}
+		out.push_back({&art->shadow, subject.action(), subject.animation_frame()});
 	}
 
 	void creature_renderer::draw_self_composite(const game::entity& subject, int x, int y, std::uint8_t alpha,

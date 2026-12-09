@@ -186,6 +186,16 @@
     <ClCompile Include="in_game_screen_grass_look.cpp" />
     <ClCompile Include="in_game_screen_snow.cpp" />
     <ClCompile Include="snow_look.cpp" />
+    <ClCompile Include="snow_walkers.cpp" />
+    <!-- The walkers' marks in the snow (HB-0905), optimized even in Debug like snow_field.cpp: their texels are read
+         and blurred for every repainted block, every frame. -->
+    <ClCompile Include="snow_marks.cpp">
+      <Optimization Condition="'$(Configuration)'=='Debug'">MaxSpeed</Optimization>
+      <InlineFunctionExpansion Condition="'$(Configuration)'=='Debug'">AnySuitable</InlineFunctionExpansion>
+      <BasicRuntimeChecks Condition="'$(Configuration)'=='Debug'">Default</BasicRuntimeChecks>
+      <SupportJustMyCode Condition="'$(Configuration)'=='Debug'">false</SupportJustMyCode>
+      <DebugInformationFormat Condition="'$(Configuration)'=='Debug'">ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
     <!-- The snow bake (HB-0905): optimized even in Debug, as grass_bake.cpp below, for the chunk bake on its workers
          (distance fields and blurs over a 480 px region per chunk). -->
     <ClCompile Include="snow_field.cpp">
@@ -562,6 +572,8 @@
     <ClInclude Include="snow_core.h" />
     <ClInclude Include="snow_field.h" />
     <ClInclude Include="snow_look.h" />
+    <ClInclude Include="snow_marks.h" />
+    <ClInclude Include="snow_walkers.h" />
     <ClInclude Include="grass_presses.h" />
     <ClInclude Include="grass_press_overlay.h" />
     <ClInclude Include="grass_tiles.h" />

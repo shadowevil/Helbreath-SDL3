@@ -157,6 +157,9 @@
     <Filter Include="helbreath\world\snow">
       <UniqueIdentifier>{8b15ba51-94fb-441a-adc1-5283b47034d3}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\world\snow\walkers">
+      <UniqueIdentifier>{5d2e7a94-1c3b-4f86-9e0a-7b4c2d8f6e15}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\world\atmosphere">
       <UniqueIdentifier>{6beed457-67f4-57b2-9b0a-1e355c8e8f12}</UniqueIdentifier>
     </Filter>
@@ -537,6 +540,12 @@
     </ClCompile>
     <ClCompile Include="snow_field.cpp">
       <Filter>helbreath\world\snow</Filter>
+    </ClCompile>
+    <ClCompile Include="snow_marks.cpp">
+      <Filter>helbreath\world\snow\walkers</Filter>
+    </ClCompile>
+    <ClCompile Include="snow_walkers.cpp">
+      <Filter>helbreath\world\snow\walkers</Filter>
     </ClCompile>
     <ClCompile Include="snow_look.cpp">
       <Filter>helbreath\world\snow</Filter>
@@ -1492,6 +1501,12 @@
     </ClInclude>
     <ClInclude Include="snow_field.h">
       <Filter>helbreath\world\snow</Filter>
+    </ClInclude>
+    <ClInclude Include="snow_marks.h">
+      <Filter>helbreath\world\snow\walkers</Filter>
+    </ClInclude>
+    <ClInclude Include="snow_walkers.h">
+      <Filter>helbreath\world\snow\walkers</Filter>
     </ClInclude>
     <ClInclude Include="snow_look.h">
       <Filter>helbreath\world\snow</Filter>

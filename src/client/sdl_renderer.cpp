@@ -3161,6 +3161,17 @@ namespace hb::client
 		return std::make_unique<sdl_texture>(native, smoothing);
 	}
 
+	bool sdl_renderer::update_texture(texture& target_texture, const rect& area, const std::uint8_t* rgba_pixels,
+	                                  int pitch_bytes)
+	{
+		// the header promises no ordering against draws already queued (external/sdl3 holds headers and a prebuilt lib
+		// only, so the upstream flush cannot be checked here): callers update a texture before its first draw in a frame
+		// (snow_field::paint_marks runs before snow_field::draw)
+		const SDL_Rect where{area.x, area.y, area.width, area.height};
+		return SDL_UpdateTexture(static_cast<sdl_texture&>(target_texture).get_native(), &where, rgba_pixels,
+		                         pitch_bytes);
+	}
+
 	void sdl_renderer::draw(const texture& source_texture, const rect& source, int dest_x, int dest_y)
 	{
 		draw_tinted(source_texture, source, dest_x, dest_y, untinted_color);

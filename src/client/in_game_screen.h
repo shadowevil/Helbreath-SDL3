@@ -70,6 +70,7 @@
 #include "snow_caps.h"       // the snow caps on objects (HB-0905)
 #include "snow_field.h"      // the ground snow (HB-0905)
 #include "snow_look.h"       // its look; the Debug look file is gated internally
+#include "snow_walkers.h"    // the walkers' marks in the snow and their sinking (HB-0905)
 #include "grass_presses.h"   // what bends them, over time
 #include "grass_press_overlay.h" // HB-0884: the Debug press map overlay; gated internally
 #include "grass_tiles.h"     // which tiles grow grass, for them
@@ -2702,6 +2703,16 @@ namespace hb::client
 		double m_snow_look_poll_seconds = 0.0;
 		static constexpr double snow_look_poll_interval_seconds = 1.0;
 #endif
+		// HB-0905: the look the snow draws with this frame (the Debug look file's, or the compiled one)
+		[[nodiscard]] const snow_look& current_snow_look();
+		// HB-0905: every body's marks in the snow and how far it sinks (snow.md sect. 5); after build_draw_items, so the
+		// marks a body leaves this frame show from the next
+		void collect_snow_walkers(double extra_seconds, double frame_seconds);
+		snow_walkers m_snow_walkers;
+		std::vector<leg_layer> m_snow_leg_layers; // collect_snow_walkers' per-body layer list, kept across frames
+		double m_snow_clock = 0.0;                // seconds: the marks' refill runs on it
+		// the snow over a sunk body's feet: its clip's reach round the anchor (wider and taller than any body art)
+		static constexpr int snow_sink_clip_reach_px = 512;
 		// the ground icons as silhouettes for the depth stamp, read on the first frame that stamps one
 		shadow_caster m_ground_item_silhouettes{shadow_anchor::foot_center};
 		bool m_ground_item_silhouettes_tried = false;

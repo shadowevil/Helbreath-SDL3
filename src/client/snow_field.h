@@ -4,6 +4,7 @@
 #include "grass_field.h" // the blades' chunks' snow holds
 #include "renderer.h"
 #include "snow_look.h"
+#include "snow_marks.h"
 #include "worker_pool.h"
 
 #include "shared/util/claude_testing.h"
@@ -35,7 +36,8 @@ namespace hb::client
 	// drift noise; non-grass near grass: step_count soft terraces stepping down over step_reach tiles; every other ground
 	// tile: the thin blanket; water: none), the drift bank against every object's base, its shading from the smoothed
 	// depth slopes against the sun or moon, the faint blue hue, baked to an RGBA texture drawn straight after the ground
-	// so the light layer lights it. The glints are worked out per frame. Trails, footprints and snowfall are later phases.
+	// so the light layer lights it. The glints are worked out per frame. The walkers' marks (snow_marks) repaint the 32 px
+	// blocks they show in straight into the chunk's texture, from the depth and shading surface each chunk keeps.
 	class snow_field
 	{
 	public:
@@ -86,6 +88,10 @@ namespace hb::client
 			bool sun = true;
 			int texel = 1;
 			bool flat = false;
+			std::size_t mark_blocks = 0;  // blocks a walker's mark shows in
+			std::size_t mark_painted = 0; // of them repainted this frame
+			double mark_paint_ms = 0.0;   // this frame's repaints, main thread
+			std::size_t kept_kib = 0;     // what the held chunks keep for the repaints (depth, surface, colour)
 		};
 		[[nodiscard]] const frame_stats& stats() const { return m_stats; }
 #endif
@@ -112,7 +118,33 @@ namespace hb::client
 		// The chunks, then the glints over them; straight after the ground (and the grass ground tint).
 		void draw(renderer& target);
 
+		// The walkers' marks: stamped by snow_walkers, repainted into the chunks by paint_marks.
+		[[nodiscard]] snow_marks& marks() { return m_marks; }
+		// Whether marks and sinking show: snow lies and the intensity is above the flat tier.
+		[[nodiscard]] bool marks_on() const { return m_loaded && m_live && !m_key.flat; }
+		// Repaints the blocks a mark shows in under the view (after prepare, before draw); `now` on the marks' clock.
+		void paint_marks(renderer& target, double now);
+		// The snow's depth in px at world px (x, y), from a held chunk (0 where none is held yet).
+		[[nodiscard]] double base_depth(double world_x, double world_y) const;
+
 	private:
+		// a block repaint is due this long after the last when nothing new was stamped in it: 30 steps over a 5 s refill
+		static constexpr double mark_refresh_seconds = 1.0 / 6.0;
+		static constexpr double mark_stamp_seconds = 1.0 / 20.0;  // a block a walker keeps stamping repaints this often
+		// at most this many blocks repaint a frame: the freshly stamped first, then the stalest (measured 2026-12-08: 48
+		// a frame with 20 walkers cost 6.6 ms Debug and stalled the present)
+		static constexpr std::size_t mark_paints_per_frame = 16;
+		// of those, this many are kept for refill steps and restores while any wait, so stamping never starves them
+		static constexpr std::size_t mark_fading_paints = 4;
+		static constexpr double mark_due_now = -1e9; // the due time of a block not on its texture yet: before any other
+		// the kept depth and surface are fixed point, 1/256 px
+		static constexpr double kept_depth_scale = 256.0;
+		// the kept surface is read only as slopes; it is lifted by this so the risers' share (below zero) survives
+		static constexpr double kept_surface_bias_px = 64.0;
+		static constexpr int kept_side = grass_bake::chunk_px + 2; // a chunk and its 1 px ring
+		static constexpr std::size_t kept_cells = static_cast<std::size_t>(kept_side) * kept_side;
+		static constexpr long kept_max = 0xFFFF;
+		[[nodiscard]] static std::uint16_t to_kept(double px);
 		static constexpr int tile_px = grass_bake::tile_px;
 		static constexpr int chunk_tiles = grass_bake::chunk_tiles;
 		static constexpr int chunk_px = grass_bake::chunk_px;
@@ -179,12 +211,22 @@ namespace hb::client
 			bool empty = true;                 // no px of snow: nothing to upload
 			std::vector<std::uint8_t> rgba;    // chunk_px x chunk_px
 			std::vector<std::uint8_t> glinty;  // chunk_px x chunk_px, 1 = deep enough for a glint
+			std::vector<std::uint16_t> depth;  // kept_cells: the depth (kept_depth_scale) over the chunk and its ring
+			std::vector<std::uint16_t> surface; // kept_cells: the smoothed shading surface, likewise
+			std::vector<std::uint8_t> grass;   // kept_cells: 1 = a grass px (no blanket floor)
+			std::vector<std::uint8_t> edge;    // kept_cells: the step edge, 0..255
 			double milliseconds = 0.0;
 		};
 
 		struct cached_chunk
 		{
 			std::unique_ptr<texture> pixels; // nullptr: no snow in it
+			std::uint64_t serial = 0;        // which texture: a mark painted into another one paints again
+			std::vector<std::uint8_t> rgba;  // the baked pixels, so a block whose marks are gone is put back
+			std::vector<std::uint16_t> depth;
+			std::vector<std::uint16_t> surface;
+			std::vector<std::uint8_t> grass;
+			std::vector<std::uint8_t> edge;
 			std::vector<std::uint8_t> glinty;
 			std::uint64_t version = 0;
 			std::uint64_t hold_serial = 0; // the grass hold it baked with: a new one re-bakes it
@@ -215,6 +257,14 @@ namespace hb::client
 #endif
 		void draw_glints(renderer& target);
 		void ensure_glint_art(renderer& target);
+		// one block repainted from its chunk's kept surface and the marks over it (snow_layer.js renderBlock)
+		void paint_block(renderer& target, int block_x, int block_y, cached_chunk& chunk, double now);
+		// one block put back to the bake (its marks are gone)
+		void restore_block(renderer& target, int block_x, int block_y, cached_chunk& chunk);
+		// every painted block put back and the marks dropped (a texel-size change, no snow)
+		void drop_marks(renderer* target);
+		// the held chunk under a block, nullptr when none is held with a texture
+		[[nodiscard]] cached_chunk* chunk_of_block(int block_x, int block_y);
 
 		// the worker's whole bake of one chunk (snow_layer.js buildChunk, depthGrid, renderChunk)
 		[[nodiscard]] static finished_bake bake(const bake_request& request);
@@ -250,6 +300,15 @@ namespace hb::client
 		int m_origin_y = 0;
 		int m_view_width = 0;
 		int m_view_height = 0;
+
+		snow_marks m_marks;
+		std::uint64_t m_texture_serial = 0;
+		// paint_block's working grids, kept so a repaint allocates nothing
+		std::vector<float> m_mark_press;
+		std::vector<float> m_mark_ridge;
+		std::vector<float> m_block_height;
+		std::vector<float> m_block_press;
+		std::vector<std::uint8_t> m_block_rgba;
 
 		std::unique_ptr<texture> m_dot;   // 1 white px: a glint and its cross
 		std::unique_ptr<texture> m_bloom; // snow_layer.js bloom(): a soft white disc

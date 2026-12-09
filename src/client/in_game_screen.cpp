@@ -873,6 +873,7 @@ namespace hb::client
 			m_fish.clear(); // never the previous map's fish
 			m_grass.clear(); // the next frame that wants grass reads this map's
 			m_snow.clear();  // HB-0905: and the snow, after the water above (it reads the water's tile masks)
+			m_snow_walkers.clear(); // and who walked where
 			m_grass_presses.clear();
 			if (m_context.graphics.grass)
 			{
@@ -926,6 +927,7 @@ namespace hb::client
 		m_grass.clear();
 		m_grass_presses.clear();
 		m_snow.clear();
+		m_snow_walkers.clear();
 	}
 
 	void in_game_screen::load_map_objects()
@@ -3010,6 +3012,7 @@ namespace hb::client
 				// The depth-sorted list is built once and read by the sprites and the shadow field.
 				build_draw_items(extra_seconds);
 				collect_grass_pressers(extra_seconds, frame_seconds);
+				collect_snow_walkers(extra_seconds, frame_seconds);
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_items);
 #endif

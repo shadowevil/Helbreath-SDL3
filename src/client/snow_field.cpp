@@ -33,6 +33,9 @@ namespace hb::client
 		constexpr int grid_side = grass_bake::chunk_px + 2 * grid_margin; // snow_layer.js S
 		constexpr std::size_t grid_cells = static_cast<std::size_t>(grid_side) * grid_side;
 		constexpr int share_blur_radius = 3;
+		constexpr int step_edge_blur_radius = 2; // STEP_EDGE_BLUR_RADIUS: the step edge's own light blur
+		constexpr double step_edge_span_widths = 2.0; // the step edge's bump spans 2 x step_edge_px
+		constexpr double signed_noise_span = 2.0;     // 2 n - 1: value noise 0..1 to -1..1
 		constexpr int share_blur_passes = 2;
 		constexpr int max_reach_tiles = 3;   // the step reach slider's top: the distance field reads this far past
 		constexpr int max_reach_px = max_reach_tiles * grass_bake::tile_px;
@@ -77,6 +80,13 @@ namespace hb::client
 		constexpr std::int64_t grain_salt = 401;
 		constexpr std::int64_t tone_salt = 402;
 		constexpr double dust_full_px = 1.6;  // off grass, snow this deep reaches the blanket's full opacity
+		// the walkers' marks (snow_layer.js renderBlock)
+		constexpr double packed_darken = 0.06;    // PACKED_DARKEN: fully pressed snow reads 6 % darker
+		constexpr double packed_blue = 0.55;      // PACKED_BLUE: and leans this far toward the blue-grey shade
+		constexpr double disturb_slope_max = 1.2; // DISTURB_SLOPE_MAX: a print's or trail's own slopes shade much harder
+		constexpr double mark_ridge_gain = 0.6;   // RIDGE_GAIN: ridge 1 raises the snow beside a trail by 60 % of its depth
+		constexpr double disturb_fine_from = 0.6; // DISTURB_FINE_FROM: 2 px mark texels from here up, 4 px below
+		constexpr float mark_floor = 1e-6f;       // a mark under this leaves the bake's px as it is
 		// the drift bank against objects (snow.md sect. 4): deepest at the base, falling as (1 - d / width)^2 so its face
 		// stays attached to the wall; deeper snow widens it
 		constexpr double bank_w_base = 0.7;   // BANK_W_BASE: bank width x (0.7 + 0.6 x depth)
@@ -141,6 +151,57 @@ namespace hb::client
 		[[nodiscard]] std::uint8_t to_channel(double value)
 		{
 			return static_cast<std::uint8_t>(std::clamp(std::lround(value), 0L, static_cast<long>(channel_max)));
+		}
+
+		// one px to shade: its depth h (px) and slopes (px / px, clamped by the caller), its world px, how pressed it is
+		// and the thin blanket's opacity floor
+		struct shade_input
+		{
+			double h = 0.0;
+			double hx = 0.0;
+			double hy = 0.0;
+			int wx = 0;
+			int wy = 0;
+			double packed = 0.0;
+			double floor_share = 0.0;
+			double edge = 0.0; // the step edge (0..1): a light-independent shade
+		};
+
+		// one px's RGBA (snow_layer.js shadePx), shared by the bake and the marks' repaint; false (rgba untouched) where
+		// it shows nothing
+		bool shade_px(const shade_input& in, const snow_look& look, bool flat, const snow_tint& tint, double light_x,
+		              double light_y, std::uint8_t* rgba)
+		{
+			const double grain_n = flat ? 0.0 : grass_bake::hash(in.wx, in.wy, grain_salt);
+			const double cover = std::max(in.floor_share,
+			                              snow_core::clamp01((in.h - grain_n * look.grain * look.cover_px * grain_breakup)
+			                                                 / look.cover_px));
+			if (cover <= 0.0)
+			{
+				return false;
+			}
+			double s = flat_tone;
+			double tone = 1.0;
+			if (!flat)
+			{
+				// low contrast: away from the light shades soft blue-grey, toward it brightens only a little, and thin snow
+				// takes almost no shading; pressed snow reads a little darker
+				const double thick = snow_core::clamp01(in.h / (look.cover_px * thick_shade_covers));
+				const double lit = -(in.hx * light_x + in.hy * light_y) * thick;
+				const double edge_shade = in.edge * thick * look.step_edge_shade;
+				s = std::clamp(1.0 + look.shade * shade_gain * (lit > 0.0 ? lit * bright_share : lit)
+				                   - in.packed * packed_darken - edge_shade,
+				               shade_min, shade_max);
+				tone = 1.0 + (grass_bake::hash(in.wx, in.wy, tone_salt) - half) * look.grain * grain_tone;
+			}
+			const double k = s * tone * (1.0 - thin_tone + thin_tone * snow_core::clamp01(in.h / (look.cover_px * thin_tone_covers)));
+			const double blue = std::max(s < 1.0 ? (1.0 - s) / (1.0 - shade_min) * shadow_blue : 0.0, in.packed * packed_blue);
+			for (std::size_t c = 0; c < tint.snow.size(); ++c)
+			{
+				rgba[c] = to_channel((tint.snow[c] + (tint.shadow[c] - tint.snow[c]) * blue) * k);
+			}
+			rgba[tint.snow.size()] = to_channel(cover * max_alpha * channel_max);
+			return rgba[tint.snow.size()] != 0;
 		}
 
 		// distance (px x 3) to the nearest seed px, capped (snow_layer.js chamfer)
@@ -316,10 +377,12 @@ namespace hb::client
 		};
 
 		// a px's share of the level from where it lies (snow_layer.js coverShare): grass eased in from its edge, water
-		// none, other ground the blanket b with the step-down from the grass
+		// none, other ground the blanket b with the step-down from the grass. `edge` (0..1): the step edge, the narrow
+		// shade at the top of the step-down's first riser
 		[[nodiscard]] double cover_share(const chunk_shape& shape, std::size_t o, const snow_look& look, double b,
-		                                 std::int64_t seed)
+		                                 std::int64_t seed, double& edge)
 		{
+			edge = 0.0;
 			if (shape.water[o] != 0)
 			{
 				return 0.0;
@@ -348,6 +411,10 @@ namespace hb::client
 			                                                             salt + step_grain_salt) - half) * 2.0 * feather * step_grain
 			                                   : 0.0;
 			const double d = std::max(0.0, dg + (2.0 * n - 1.0) * step_noise_px + grain);
+			// the step edge wanders with the risers' coarse noise only: their grain and fine wiggle would scratch a line
+			const double coarse = snow_core::value_noise(wx / step_noise_scale, wy / step_noise_scale, salt);
+			const double d_edge = std::max(0.0, dg + (signed_noise_span * coarse - 1.0) * step_noise_px);
+			const double edge_w = std::max(0.0, look.step_edge_px);
 			const int count = std::max(1, static_cast<int>(js_round(look.step_count)));
 			const double terrace = reach / count;
 			double steps = 0.0;
@@ -356,6 +423,17 @@ namespace hb::client
 				const double fw = feather * (step_feather_inner + (1.0 - step_feather_inner) * j / count);
 				const double rise_from = (j - step_soft) * terrace - fw;
 				steps += snow_core::ease((d - rise_from) / (step_soft * terrace + 2.0 * fw));
+				// the first riser only (one per change in elevation): a sine-squared bump 2 x step_edge_px wide, peaking
+				// step_edge_px / 2 below where the snow starts to drop
+				if (j == 1 && edge_w > 0.0 && top > b)
+				{
+					const double t = (d_edge - rise_from + edge_w * half) / (step_edge_span_widths * edge_w);
+					if (t > 0.0 && t < 1.0)
+					{
+						const double bump = std::sin(std::numbers::pi * t);
+						edge = bump * bump;
+					}
+				}
 			}
 			return b + (top - b) * std::max(0.0, 1.0 - steps / count);
 		}
@@ -386,6 +464,7 @@ namespace hb::client
 	void snow_field::clear()
 	{
 		++m_generation; // a bake still running for the old map is dropped when it lands
+		drop_marks(nullptr);
 		m_chunks.clear();
 		m_pending.clear();
 		m_uploads.clear();
@@ -815,15 +894,22 @@ namespace hb::client
 		std::vector<float> bank_shading(to_base.empty() ? 0 : grid_cells, 0.0f);
 		const double b = key.level > 0.0 ? std::min(1.0, key.blanket / key.level) : 0.0;
 		std::vector<float> share(grid_cells, 0.0f);
+		std::vector<float> step_edge(grid_cells, 0.0f);
 		std::vector<float> scratch(grid_cells, 0.0f);
 		if (level_px > 0.0)
 		{
 			for (std::size_t o = 0; o < grid_cells; ++o)
 			{
-				share[o] = static_cast<float>(cover_share(shape, o, look, b, request.seed));
+				double edge = 0.0;
+				share[o] = static_cast<float>(cover_share(shape, o, look, b, request.seed, edge));
+				step_edge[o] = static_cast<float>(edge);
 			}
 		}
 		blur_grid(share, scratch, share_blur_radius, share_blur_passes);
+		// the step edge only loses its grain speckle: a wider blur would widen it back into a band
+		blur_grid(step_edge, scratch, step_edge_blur_radius, share_blur_passes);
+		// the risers' share of the slope shading: the surface keeps the drift's relief in full and the share's at step_shade
+		const double riser_keep = 1.0 - std::clamp(look.step_shade, 0.0, 1.0);
 		std::vector<float> depth(grid_cells, 0.0f);
 		std::vector<float> surface(grid_cells, 0.0f);
 		double noise = half;
@@ -863,8 +949,10 @@ namespace hb::client
 					const int hy = std::clamp(y - grid_margin, 0, chunk_px - 1);
 					hold = request.hold[static_cast<std::size_t>(hy) * chunk_px + hx];
 				}
-				surface[o] = static_cast<float>(level_px * here * hold * drift);
-				depth[o] = surface[o];
+				// the shading surface's slope is the drift's level * share * grad(hold * drift) in full plus
+				// level * (hold * drift - riser_keep) * grad(share): the risers at step_shade (snow_layer.js depthGrid)
+				surface[o] = static_cast<float>(level_px * here * (hold * drift - riser_keep));
+				depth[o] = static_cast<float>(level_px * here * hold * drift);
 				if (to_base.empty() || to_base[o] >= bank_w)
 				{
 					continue;
@@ -924,39 +1012,39 @@ namespace hb::client
 				const int wy = shape.grid_y + y + grid_margin;
 				// the thin blanket's opacity floor off grass, so a road reads evenly dusted, not speckled
 				const double floor_share = shape.grass[o] != 0 ? 0.0 : look.blanket_opacity * snow_core::ease(h / dust_full_px);
-				const double grain_n = key.flat ? 0.0 : grass_bake::hash(wx, wy, grain_salt);
-				const double cover = std::max(floor_share, snow_core::clamp01((h - grain_n * look.grain * look.cover_px * grain_breakup)
-				                                                              / look.cover_px));
-				if (cover <= 0.0)
-				{
-					continue;
-				}
-				double s = flat_tone;
-				double tone = 1.0;
-				if (!key.flat)
-				{
-					// low contrast: away from the light shades soft blue-grey, toward it brightens only a little, and thin
-					// snow takes almost no shading
-					const double lit = -(hx * light_x + hy * light_y) * snow_core::clamp01(h / (look.cover_px * thick_shade_covers));
-					s = std::clamp(1.0 + look.shade * shade_gain * (lit > 0.0 ? lit * bright_share : lit), shade_min, shade_max);
-					tone = 1.0 + (grass_bake::hash(wx, wy, tone_salt) - half) * look.grain * grain_tone;
-				}
-				const double k = s * tone * (1.0 - thin_tone + thin_tone * snow_core::clamp01(h / (look.cover_px * thin_tone_covers)));
-				const double blue = s < 1.0 ? (1.0 - s) / (1.0 - shade_min) * shadow_blue : 0.0;
 				std::uint8_t* rgba = out.rgba.data() + px * grass_bake::rgba_bytes;
-				for (std::size_t c = 0; c < tint.snow.size(); ++c)
-				{
-					rgba[c] = to_channel((tint.snow[c] + (tint.shadow[c] - tint.snow[c]) * blue) * k);
-				}
-				rgba[tint.snow.size()] = to_channel(cover * max_alpha * channel_max);
-				if (rgba[tint.snow.size()] != 0)
+				if (shade_px({h, hx, hy, wx, wy, 0.0, floor_share, step_edge[o]}, look, key.flat, tint, light_x, light_y,
+				             rgba))
 				{
 					out.empty = false;
 				}
 			}
 		}
+		// what the marks repaint from: the depth, the shading surface and the grass over the chunk and its 1 px ring
+		out.depth.assign(kept_cells, 0);
+		out.surface.assign(kept_cells, 0);
+		out.grass.assign(kept_cells, 0);
+		out.edge.assign(kept_cells, 0);
+		for (int y = 0; y < kept_side; ++y)
+		{
+			for (int x = 0; x < kept_side; ++x)
+			{
+				const std::size_t o = static_cast<std::size_t>(y + grid_margin - 1) * grid_side + x + grid_margin - 1;
+				const std::size_t k = static_cast<std::size_t>(y) * kept_side + x;
+				out.depth[k] = to_kept(depth[o]);
+				// the surface is read only as slopes and may dip below zero (the risers' share): kept biased
+				out.surface[k] = to_kept(surface[o] + kept_surface_bias_px);
+				out.grass[k] = shape.grass[o];
+				out.edge[k] = to_channel(step_edge[o] * channel_max);
+			}
+		}
 		out.milliseconds = std::chrono::duration<double, std::milli>(clock::now() - start).count();
 		return out;
+	}
+
+	std::uint16_t snow_field::to_kept(double px)
+	{
+		return static_cast<std::uint16_t>(std::clamp(std::lround(px * kept_depth_scale), 0L, kept_max));
 	}
 
 	void snow_field::upload_finished(renderer& target)
@@ -993,6 +1081,12 @@ namespace hb::client
 			}
 			cached_chunk& chunk = m_chunks[done.key];
 			chunk.pixels = nullptr;
+			chunk.serial = ++m_texture_serial;
+			chunk.rgba.clear();
+			chunk.depth.clear();
+			chunk.surface.clear();
+			chunk.grass.clear();
+			chunk.edge.clear();
 			if (!done.empty)
 			{
 				// create_texture throws on failure; the chunk then draws bare rather than taking the frame down
@@ -1004,6 +1098,12 @@ namespace hb::client
 				{
 					hb::log::warning("snow: chunk {} unavailable: {}", done.key, error.what());
 				}
+				// kept for the walkers' marks: their repaints and their put-backs, the sinking and the light/deep test
+				chunk.rgba = std::move(done.rgba);
+				chunk.depth = std::move(done.depth);
+				chunk.surface = std::move(done.surface);
+				chunk.grass = std::move(done.grass);
+				chunk.edge = std::move(done.edge);
 			}
 			chunk.glinty = std::move(done.glinty);
 			chunk.version = done.version;
@@ -1017,6 +1117,7 @@ namespace hb::client
 
 	void snow_field::drop_held()
 	{
+		drop_marks(nullptr); // the textures go with the chunks: nothing to put back
 		m_chunks.clear();
 		m_uploads.clear();
 		const std::scoped_lock lock(m_finished_mutex);
@@ -1122,9 +1223,291 @@ namespace hb::client
 		return !m_visible.empty();
 	}
 
+	double snow_field::base_depth(double world_x, double world_y) const
+	{
+		const int x = static_cast<int>(std::floor(world_x));
+		const int y = static_cast<int>(std::floor(world_y));
+		if (!m_loaded || x < 0 || y < 0 || x >= m_chunks_x * chunk_px || y >= m_chunks_y * chunk_px)
+		{
+			return 0.0;
+		}
+		const auto found = m_chunks.find((y / chunk_px) * m_chunks_x + x / chunk_px);
+		if (found == m_chunks.end() || found->second.depth.empty())
+		{
+			return 0.0;
+		}
+		const std::size_t k = static_cast<std::size_t>(y % chunk_px + 1) * kept_side + x % chunk_px + 1;
+		return found->second.depth[k] / kept_depth_scale;
+	}
+
+	snow_field::cached_chunk* snow_field::chunk_of_block(int block_x, int block_y)
+	{
+		const int x = block_x * snow_marks::block_px;
+		const int y = block_y * snow_marks::block_px;
+		if (x < 0 || y < 0 || x >= m_chunks_x * chunk_px || y >= m_chunks_y * chunk_px)
+		{
+			return nullptr;
+		}
+		const auto found = m_chunks.find((y / chunk_px) * m_chunks_x + x / chunk_px);
+		if (found == m_chunks.end() || found->second.pixels == nullptr || found->second.depth.empty())
+		{
+			return nullptr;
+		}
+		return &found->second;
+	}
+
+	void snow_field::drop_marks(renderer* target)
+	{
+		if (target != nullptr)
+		{
+			for (const auto& [key, block] : m_marks.blocks())
+			{
+				cached_chunk* chunk = chunk_of_block(snow_marks::key_x(key), snow_marks::key_y(key));
+				if (block.painted && chunk != nullptr && chunk->serial == block.painted_serial)
+				{
+					restore_block(*target, snow_marks::key_x(key), snow_marks::key_y(key), *chunk);
+				}
+			}
+		}
+		m_marks.clear();
+	}
+
+	void snow_field::paint_marks(renderer& target, double now)
+	{
+#ifdef DEF_CLAUDE_TESTING
+		const auto started = std::chrono::steady_clock::now();
+		m_stats.mark_painted = 0;
+#endif
+		if (!marks_on())
+		{
+			if (!m_marks.empty())
+			{
+				drop_marks(&target); // the flat tier: the bake shows again where marks were
+			}
+		}
+		else
+		{
+			const int texel = std::clamp(m_params.intensity, 0.0, 1.0) >= disturb_fine_from ? snow_marks::fine_texel_px
+			                                                                                : snow_marks::coarse_texel_px;
+			if (texel != m_marks.texel_px())
+			{
+				drop_marks(&target);
+			}
+			m_marks.configure(texel, m_key.look.refill_s);
+			// every repaint and restore counts against mark_paints_per_frame, oldest due first in each queue. The urgent
+			// queue (a block not on screen yet, on another texture, or stamped again) takes all but mark_fading_paints;
+			// the fading queue (refill steps and restores to the bake) is sure of those, and either takes what the other
+			// leaves
+			struct due_block
+			{
+				double due = 0.0;
+				std::int64_t key = 0;
+				bool restore = false;
+			};
+			std::vector<due_block> urgent;
+			std::vector<due_block> fading;
+			auto& blocks = m_marks.blocks();
+			for (auto it = blocks.begin(); it != blocks.end();)
+			{
+				const int bx = snow_marks::key_x(it->first);
+				const int by = snow_marks::key_y(it->first);
+				snow_marks::live_block& block = it->second;
+				cached_chunk* chunk = chunk_of_block(bx, by);
+				const bool on_texture = block.painted && chunk != nullptr && chunk->serial == block.painted_serial;
+				if (block.until <= now)
+				{
+					if (!on_texture)
+					{
+						it = blocks.erase(it); // nothing of it on a texture: nothing to put back
+						continue;
+					}
+					fading.push_back({block.until, it->first, true});
+					++it;
+					continue;
+				}
+				++it;
+				if (chunk == nullptr)
+				{
+					block.painted = false; // its texture went with its chunk
+					continue;
+				}
+				const int screen_x = m_origin_x + bx * snow_marks::block_px;
+				const int screen_y = m_origin_y + by * snow_marks::block_px;
+				if (screen_x >= m_view_width || screen_y >= m_view_height || screen_x + snow_marks::block_px <= 0
+				    || screen_y + snow_marks::block_px <= 0)
+				{
+					continue;
+				}
+				const std::int64_t key = snow_marks::block_key(bx, by);
+				if (!on_texture)
+				{
+					urgent.push_back({mark_due_now, key, false});
+				}
+				else if (block.stamped)
+				{
+					// a walker stamps its block every frame it moves: the repaint keeps to mark_stamp_seconds (the body
+					// hides its own feet)
+					if (now - block.painted_at >= mark_stamp_seconds)
+					{
+						urgent.push_back({block.painted_at + mark_stamp_seconds, key, false});
+					}
+				}
+				else if (now - block.painted_at >= mark_refresh_seconds)
+				{
+					fading.push_back({block.painted_at + mark_refresh_seconds, key, false});
+				}
+			}
+			const auto by_due = [](const due_block& a, const due_block& b) { return a.due < b.due; };
+			std::ranges::sort(urgent, by_due);
+			std::ranges::sort(fading, by_due);
+			const std::size_t fading_sure = std::min(fading.size(), mark_fading_paints);
+			const std::size_t urgent_take = std::min(urgent.size(), mark_paints_per_frame - fading_sure);
+			const std::size_t fading_take = std::min(fading.size(), mark_paints_per_frame - urgent_take);
+			for (std::size_t i = 0; i < urgent_take; ++i)
+			{
+				const int bx = snow_marks::key_x(urgent[i].key);
+				const int by = snow_marks::key_y(urgent[i].key);
+				cached_chunk* chunk = chunk_of_block(bx, by);
+				snow_marks::live_block& block = blocks.at(urgent[i].key);
+				paint_block(target, bx, by, *chunk, now);
+				block.stamped = false;
+				block.painted = true;
+				block.painted_at = now;
+				block.painted_serial = chunk->serial;
+			}
+			for (std::size_t i = 0; i < fading_take; ++i)
+			{
+				const int bx = snow_marks::key_x(fading[i].key);
+				const int by = snow_marks::key_y(fading[i].key);
+				cached_chunk* chunk = chunk_of_block(bx, by);
+				if (fading[i].restore)
+				{
+					restore_block(target, bx, by, *chunk);
+					blocks.erase(fading[i].key);
+					continue;
+				}
+				snow_marks::live_block& block = blocks.at(fading[i].key);
+				paint_block(target, bx, by, *chunk, now);
+				block.painted_at = now;
+			}
+			m_marks.forget_refilled(now);
+#ifdef DEF_CLAUDE_TESTING
+			m_stats.mark_painted = urgent_take + fading_take;
+#endif
+		}
+#ifdef DEF_CLAUDE_TESTING
+		m_stats.mark_blocks = m_marks.blocks().size();
+		m_stats.mark_paint_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+#endif
+	}
+
+	void snow_field::paint_block(renderer& target, int block_x, int block_y, cached_chunk& chunk, double now)
+	{
+		constexpr int block = snow_marks::block_px;
+		constexpr int window = snow_marks::window_px;
+		const snow_look& look = m_key.look;
+		const int x0 = block_x * block;
+		const int y0 = block_y * block;
+		const int local_x = x0 % chunk_px;
+		const int local_y = y0 % chunk_px;
+		// trail_feather (round 4, user: "it shouldn't have super hard edges like this"): the marks read through a box blur
+		m_marks.marks_of(block_x, block_y, now, look.trail_feather * snow_marks::feather_step, m_mark_press, m_mark_ridge);
+		const auto window_cells = static_cast<std::size_t>(window) * window;
+		m_block_height.assign(window_cells, 0.0f);
+		m_block_press.assign(window_cells, 0.0f);
+		// the kept grids start one px before the chunk, the window one px before the block: the same offset
+		const auto kept_at = [&](int x, int y) { return static_cast<std::size_t>(local_y + y) * kept_side + local_x + x; };
+		for (int y = 0; y < window; ++y)
+		{
+			for (int x = 0; x < window; ++x)
+			{
+				const std::size_t o = static_cast<std::size_t>(y) * window + x;
+				const double d = chunk.depth[kept_at(x, y)] / kept_depth_scale;
+				if (d <= 0.0)
+				{
+					continue;
+				}
+				const double keep = 1.0 - m_mark_press[o];
+				m_block_height[o] = static_cast<float>(d * keep + d * mark_ridge_gain * look.ridge * m_mark_ridge[o] * keep);
+				m_block_press[o] = m_mark_press[o];
+			}
+		}
+		const snow_tint tint = snow_tint_of(look, !m_key.sun);
+		const double theta = m_key.theta * std::numbers::pi / half_circle_degrees;
+		const double light_x = std::cos(theta);
+		const double light_y = std::sin(theta);
+		m_block_rgba.assign(static_cast<std::size_t>(block) * block * grass_bake::rgba_bytes, 0);
+		const auto marked = [&](std::size_t o) { return m_mark_press[o] > mark_floor || m_mark_ridge[o] > mark_floor; };
+		for (int y = 0; y < block; ++y)
+		{
+			for (int x = 0; x < block; ++x)
+			{
+				const std::size_t o = static_cast<std::size_t>(y + 1) * window + x + 1;
+				std::uint8_t* out = m_block_rgba.data() + (static_cast<std::size_t>(y) * block + x) * grass_bake::rgba_bytes;
+				if (!marked(o) && !marked(o - 1) && !marked(o + 1) && !marked(o - window) && !marked(o + window))
+				{
+					// untouched: the bake's own px (the same shading, so the edge of a mark never shows a seam)
+					const std::uint8_t* baked =
+						chunk.rgba.data() + (static_cast<std::size_t>(local_y + y) * chunk_px + local_x + x) * grass_bake::rgba_bytes;
+					std::copy_n(baked, grass_bake::rgba_bytes, out);
+					continue;
+				}
+				// the base slopes from the smoothed surface (as the chunk shades), plus the mark's own (a wall reads)
+				const auto kept = [&](const std::vector<std::uint16_t>& grid, int dx, int dy)
+				{ return grid[kept_at(x + 1 + dx, y + 1 + dy)] / kept_depth_scale; };
+				const double base_x = (kept(chunk.depth, 1, 0) - kept(chunk.depth, -1, 0)) * slope_half;
+				const double base_y = (kept(chunk.depth, 0, 1) - kept(chunk.depth, 0, -1)) * slope_half;
+				const double hx = std::clamp((kept(chunk.surface, 1, 0) - kept(chunk.surface, -1, 0)) * slope_half, -slope_max, slope_max)
+				                  + std::clamp((m_block_height[o + 1] - m_block_height[o - 1]) * slope_half - base_x,
+				                               -disturb_slope_max, disturb_slope_max);
+				const double hy = std::clamp((kept(chunk.surface, 0, 1) - kept(chunk.surface, 0, -1)) * slope_half, -slope_max, slope_max)
+				                  + std::clamp((m_block_height[o + window] - m_block_height[o - window]) * slope_half - base_y,
+				                               -disturb_slope_max, disturb_slope_max);
+				const double h = m_block_height[o];
+				const double press = m_block_press[o];
+				// a print on a road still shows: the dust floor lifts with the press
+				const double floor_share = chunk.grass[kept_at(x + 1, y + 1)] != 0 || h <= 0.0
+				                               ? 0.0
+				                               : look.blanket_opacity * snow_core::ease(h / dust_full_px);
+				if (h > 0.0)
+				{
+					const double edge = chunk.edge[kept_at(x + 1, y + 1)] / static_cast<double>(channel_max);
+					shade_px({h, hx, hy, x0 + x, y0 + y, press, floor_share * (1.0 - press), edge}, look, false, tint,
+					         light_x, light_y, out);
+				}
+			}
+		}
+		static_cast<void>(target.update_texture(*chunk.pixels, rect{local_x, local_y, block, block}, m_block_rgba.data(),
+		                                        block * grass_bake::rgba_bytes));
+	}
+
+	void snow_field::restore_block(renderer& target, int block_x, int block_y, cached_chunk& chunk)
+	{
+		constexpr int block = snow_marks::block_px;
+		const int local_x = (block_x * block) % chunk_px;
+		const int local_y = (block_y * block) % chunk_px;
+		m_block_rgba.resize(static_cast<std::size_t>(block) * block * grass_bake::rgba_bytes);
+		for (int y = 0; y < block; ++y)
+		{
+			std::copy_n(chunk.rgba.data() + (static_cast<std::size_t>(local_y + y) * chunk_px + local_x) * grass_bake::rgba_bytes,
+			            static_cast<std::size_t>(block) * grass_bake::rgba_bytes,
+			            m_block_rgba.data() + static_cast<std::size_t>(y) * block * grass_bake::rgba_bytes);
+		}
+		static_cast<void>(target.update_texture(*chunk.pixels, rect{local_x, local_y, block, block}, m_block_rgba.data(),
+		                                        block * grass_bake::rgba_bytes));
+	}
+
 #ifdef DEF_CLAUDE_TESTING
 	void snow_field::note_stats()
 	{
+		std::size_t kept_bytes = 0;
+		for (const auto& [key, chunk] : m_chunks)
+		{
+			kept_bytes += chunk.rgba.size() + (chunk.depth.size() + chunk.surface.size()) * sizeof(std::uint16_t)
+			              + chunk.grass.size() + chunk.edge.size();
+		}
+		constexpr std::size_t bytes_per_kib = 1024;
+		m_stats.kept_kib = kept_bytes / bytes_per_kib;
 		m_stats.chunks = m_visible.size();
 		m_stats.cached = m_chunks.size();
 		m_stats.pending = m_pending.size();

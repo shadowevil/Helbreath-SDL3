@@ -1,0 +1,26 @@
+{
+  "id": "HB-0912",
+  "summary": "Deep snow shows straight shading seams (likely chunk bake borders)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    2,
+    4
+  ],
+  "author": "client",
+  "created": "2026-12-09T01:38:47Z",
+  "updated": "2026-12-09T01:38:47Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/snow_field.cpp"
+    ],
+    "tickets": [],
+    "relates_to": [
+      "HB-0905"
+    ]
+  },
+  "body": "Deep snow shows straight 1 px seams where the shading on one side does not continue on the other. A soft drift-shadow streak stops dead at the line.\n\n**Seen:** aresdencity, around tiles 168,99 and 172,95, depth 0.8-1.0, Debug at 1024x768.\n- Horizontal seams near output y 250 and 580 (2026-12-08, before the riser change).\n- Another near output y 417 at 172,95 (after the change), across marks-free snow.\n- The line crosses pixels the mark repaint copies straight from the bake, so it comes from the chunk bake and not from the trail marks.\n\n**Measured:** a row scan of a 100 px snow-only strip gave a mean step of 6.6 grey levels across one row. Neighbouring rows were around 3.6.\n\n**Guess, unverified:** the chunk grid margin may be too small for the chained blurs.\n- `grid_margin` is 16 px (`src/client/snow_field.cpp`).\n- The cover share blurs at radius 3 x 2 passes before the shading surface blurs at radius 6 x 2 passes, a chained reach of about 18 px.\n- Both blurs clamp at the grid edge, so the two sides of a chunk border would shade from different data.\n- To check, line a seam up with a 256 px chunk border. The painter shares the S grid (`snow_layer.js`), so check whether it shows the same seam.\n"
+}

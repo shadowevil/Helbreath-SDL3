@@ -95,19 +95,53 @@ namespace hb::client
 		sun = day >= (1.0 - day) * light_moon_shadow_opacity;
 	}
 
-	void in_game_screen::draw_snow(renderer& target)
+	const snow_look& in_game_screen::current_snow_look()
 	{
-		// indoor and dungeon maps have no sky, so no snow
-		const double level = m_map_light == map_environment::map_light::cycle ? snow_depth() : 0.0;
 #ifdef DEF_CLAUDE_TESTING
 		if (!m_snow_look.is_loaded())
 		{
 			m_snow_look.load(m_context.asset_root / dev_directory / snow_look_local_file);
 		}
-		const snow_look& look = m_snow_look.look();
+		return m_snow_look.look();
 #else
-		const snow_look look{};
+		static const snow_look compiled{};
+		return compiled;
 #endif
+	}
+
+	void in_game_screen::collect_snow_walkers(double extra_seconds, double frame_seconds)
+	{
+		m_snow_clock += frame_seconds;
+		const bool on = m_map_ready && m_snow.marks_on();
+		double theta = 0.0;
+		bool sun = true;
+		snow_light(theta, sun);
+		m_snow_walkers.begin_frame(m_snow, current_snow_look(), m_snow_clock, on,
+		                           m_context.graphics.snow_intensity < snow_walkers::footprint_thin_below, !sun);
+		if (on)
+		{
+			for (const draw_item& item : m_draw_items)
+			{
+				// the grass presses' set: a body that casts a shadow, standing (an invisible one leaves no mark either)
+				if (item.entity == nullptr || !item.status_casts_shadow || item.draw_band == corpse_draw_band)
+				{
+					continue;
+				}
+				entity_renderer& compositor = item.is_creature ? m_context.creatures : m_context.entities;
+				compositor.leg_layers(*item.entity, worn_of(item), m_snow_leg_layers);
+				const world_point anchor = entity_render_center(*item.entity, extra_seconds, tile_pixels);
+				m_snow_walkers.walk(item.entity->id(), *item.entity, item.is_creature, anchor.x, anchor.y,
+				                    m_snow_leg_layers);
+			}
+		}
+		m_snow_walkers.end_frame();
+	}
+
+	void in_game_screen::draw_snow(renderer& target)
+	{
+		// indoor and dungeon maps have no sky, so no snow
+		const double level = m_map_light == map_environment::map_light::cycle ? snow_depth() : 0.0;
+		const snow_look& look = current_snow_look();
 		prepare_snow_caps(target, level, look);
 		// the blades: buried under the snow in steps (each a rebake), frosted where they poke through
 		snow_core::burial burial{};
@@ -149,6 +183,7 @@ namespace hb::client
 		m_snow.set_params(chosen);
 		if (m_snow.prepare(target, m_camera.origin_x(), m_camera.origin_y()))
 		{
+			m_snow.paint_marks(target, m_snow_clock);
 			m_snow.draw(target);
 		}
 	}

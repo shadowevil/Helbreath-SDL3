@@ -50,6 +50,12 @@ const SnowLayer = (() => {
 	const STEP_SOFT = 0.55;                 // the last 55 % of each terrace eases down to the next (a feathered riser)
 	// step_feather (px, a client look key): each riser widens by it on both sides, the first by half, the outermost in full
 	const STEP_FEATHER_DEFAULT = 6, STEP_FEATHER_INNER = 0.5;
+	// the step-down reads as a walkway between narrow step edges (user, 2026-12-08: "Something to denote a change in
+	// elevation", "just maybe not as wide of a shadow"), at every sun angle:
+	// step_shade: the risers' share of the slope shading (drifts keep theirs), so a riser never shades as a whole band
+	// step_edge_px / step_edge_shade: a narrow light-independent shade at the top of each riser, fading across its width
+	const STEP_SHADE_DEFAULT = 0.1, STEP_EDGE_PX_DEFAULT = 10, STEP_EDGE_SHADE_DEFAULT = 0.08;
+	const STEP_EDGE_BLUR_RADIUS = 2;        // the step edge's own light blur (two passes)
 	const STEP_GRAIN = 0.6, STEP_GRAIN_FREQ = 0.8;   // the fringe's grain: +-60 % of the feather, about 1 px fine
 	const SLOPE_MAX = 0.45;                 // slopes are clamped before shading: a drop at a mask edge never draws a dark outline
 	const DISTURB_SLOPE_MAX = 1.2;          // a print's or trail's own slopes may shade much harder
@@ -366,26 +372,40 @@ const SnowLayer = (() => {
 	// a px's share of the level from where it lies: grass (eased in from the edge), water none, any other ground the
 	// thin blanket b, with the step-down from the grass: step_count soft terraces over step_reach tiles, each edge
 	// feathered and wandering with noise (thick edge .. medium .. down onto the blanket)
+	// coverShare's step edge at the px it last ran for (0..1): the narrow shade at the top of a riser
+	let stepEdgeLast = 0;
 	function coverShare(C, o, c, b) {
+		stepEdgeLast = 0;
 		if (C.water[o]) return 0;
 		if (C.grass[o]) return c.edge_light + (1 - c.edge_light) * SnowCore.ease(C.dn[o] / EDGE_SOFT_PX);
 		const top = Math.max(b, c.edge_light), reach = c.step_reach * TILE, dg = C.dg[o];
 		const feather = Math.max(0, c.step_feather === undefined ? STEP_FEATHER_DEFAULT : c.step_feather);
 		if (reach <= 0 || dg >= reach + STEP_NOISE_PX + feather * (1 + STEP_GRAIN)) return b;
+		const edgeW = Math.max(0, c.step_edge_px === undefined ? STEP_EDGE_PX_DEFAULT : c.step_edge_px);
 		const wx = C.gx0 + o % S, wy = C.gy0 + ((o / S) | 0), seed = M.seed + STEP_SALT;
 		const n = (1 - STEP_NOISE_FINE_SHARE) * SnowCore.valueNoise(wx / STEP_NOISE_SCALE, wy / STEP_NOISE_SCALE, seed)
 			+ STEP_NOISE_FINE_SHARE * SnowCore.valueNoise(wx * STEP_NOISE_FINE / STEP_NOISE_SCALE, wy * STEP_NOISE_FINE / STEP_NOISE_SCALE, seed + 1);
 		// the feather's grain: a fine per-px jitter of the distance, so each riser ends in a broken, thinning fringe
 		const grain = feather > 0 ? (SnowCore.valueNoise(wx * STEP_GRAIN_FREQ, wy * STEP_GRAIN_FREQ, seed + 2) - 0.5) * 2 * feather * STEP_GRAIN : 0;
 		const d = Math.max(0, dg + (2 * n - 1) * STEP_NOISE_PX + grain);
+		// the step edge wanders with the risers' coarse noise only: their grain and fine wiggle would scratch a line
+		const nCoarse = SnowCore.valueNoise(wx / STEP_NOISE_SCALE, wy / STEP_NOISE_SCALE, seed);
+		const dEdge = Math.max(0, dg + (2 * nCoarse - 1) * STEP_NOISE_PX);
 		const N = Math.max(1, Math.round(c.step_count)), tw = reach / N;
 		// each terrace's riser eases over its last STEP_SOFT, widened by the feather on both sides; the outer risers widen
 		// most (round 4, user: "a bit more faded so it doesn't have a harsh edge"). Feather 0 is round 3's step exactly
-		let steps = 0;
+		let steps = 0, edge = 0;
 		for (let j = 1; j <= N; j++) {
 			const fw = feather * (STEP_FEATHER_INNER + (1 - STEP_FEATHER_INNER) * j / N), r0 = (j - STEP_SOFT) * tw - fw;
 			steps += SnowCore.ease((d - r0) / (STEP_SOFT * tw + 2 * fw));
+			// the step edge, at the first riser only (one per change in elevation): a sine-squared bump 2 x edge_px wide,
+			// peaking edge_px / 2 below where the snow starts to drop
+			if (j === 1 && edgeW > 0) {
+				const t = (dEdge - r0 + edgeW * 0.5) / (2 * edgeW);
+				if (t > 0 && t < 1) edge = Math.max(edge, Math.sin(Math.PI * t) ** 2);
+			}
 		}
+		if (top > b) stepEdgeLast = edge;
 		return b + (top - b) * Math.max(0, 1 - steps / N);
 	}
 	// the grass bake's clump dome and bald grow under a chunk (sim.js holds them per chunk as colour.tintIn), or null
@@ -420,8 +440,13 @@ const SnowLayer = (() => {
 		const c = P.c, T = tier(), D = C.D || (C.D = new Float32Array(S * S)), lvl = P.level * c.depth_px;
 		const SH = SHARE || (SHARE = new Float32Array(S * S)), TMP = SHARE_TMP || (SHARE_TMP = new Float32Array(S * S));
 		const b = P.level > 0 ? Math.min(1, P.blanket / P.level) : 0;   // the blanket as a share of the level
-		for (let o = 0; o < S * S; o++) SH[o] = lvl > 0 ? coverShare(C, o, c, b) : 0;
+		const E = C.E || (C.E = new Float32Array(S * S));
+		for (let o = 0; o < S * S; o++) { SH[o] = lvl > 0 ? coverShare(C, o, c, b) : 0; E[o] = lvl > 0 ? stepEdgeLast : 0; }
 		for (let k = 0; k < SHARE_BLUR_PASSES; k++) { boxBlur(SH, TMP, 1, S); boxBlur(TMP, SH, S, 1); }
+		// the step edge only loses its grain speckle: a wider blur would widen it back into a band
+		for (let k = 0; k < SHARE_BLUR_PASSES; k++) { boxBlur(E, TMP, 1, S, STEP_EDGE_BLUR_RADIUS); boxBlur(TMP, E, S, 1, STEP_EDGE_BLUR_RADIUS); }
+		// the risers' share of the slope shading: the surface keeps the drift's relief in full and the share's at step_shade
+		const riserKeep = 1 - Math.max(0, Math.min(1, c.step_shade === undefined ? STEP_SHADE_DEFAULT : c.step_shade));
 		let n = 0.5, lastKey = -1;
 		const BK = BANK || (BANK = new Float32Array(S * S));
 		BK.fill(0);
@@ -437,8 +462,10 @@ const SnowLayer = (() => {
 				if (k !== lastKey) { n = SnowCore.drift((tx + 0.5) * T.texel, (ty + 0.5) * T.texel, c.drift_scale, M.seed); lastKey = k; }
 				drift = SnowCore.driftFactor(n, c.drift_strength);
 			}
-			Hs[o] = lvl * share * hold * drift;   // the surface the shading reads: no thin patches (they show, never dent)
-			D[o] = Hs[o] * thin;
+			// the surface the shading reads: no thin patches (they show, never dent). Its slope is the drift's
+			// lvl * share * grad(hold * drift) in full plus lvl * (hold * drift - riserKeep) * grad(share): the risers at step_shade
+			Hs[o] = lvl * share * (hold * drift - riserKeep);
+			D[o] = lvl * share * hold * drift * thin;
 			const db = C.db[o];
 			if (db < bankW) {
 				// a drift banked against an object's base: deepest at it, easing out over bank_width, a little uneven
@@ -456,6 +483,13 @@ const SnowLayer = (() => {
 		for (let o = 0; o < S * S; o++) Hs[o] += BK[o];
 		return D;
 	}
+	// the step edge at map px (x, y) from a held chunk at the current params (0 when not held yet)
+	function baseEdge(x, y) {
+		if (!M.ready || x < 0 || y < 0 || x >= M.W || y >= M.H) return 0;
+		const C = chunks.get(keyOf((x / CHUNK_PX) | 0, (y / CHUNK_PX) | 0));
+		if (!C || !C.E || C.key !== P.key) return 0;
+		return C.E[(y - C.gy0) * S + (x - C.gx0)];
+	}
 	// the smoothed shading surface at map px (x, y) from a held chunk at the current params (0 when not held yet)
 	function baseSurface(x, y) {
 		if (!M.ready || x < 0 || y < 0 || x >= M.W || y >= M.H) return 0;
@@ -466,7 +500,8 @@ const SnowLayer = (() => {
 	const clampSlope = (v, max) => (v < -max ? -max : v > max ? max : v);
 	// one px's RGBA from its depth h and slopes hx, hy (px / px, already clamped by the caller); packed: how pressed it is
 	// floor: the thin blanket's opacity off grass (dustFloor), so a road reads evenly dusted, not speckled
-	function shadePx(h, hx, hy, wx, wy, out, i, flat, packed, floor) {
+	// edge: the step edge here (0..1, depthGrid's E), a light-independent shade
+	function shadePx(h, hx, hy, wx, wy, out, i, flat, packed, floor, edge) {
 		const c = P.c;
 		if (h <= 0) { out[i + 3] = 0; return; }
 		const grainN = flat ? 0 : SnowCore.hash(wx, wy, GRAIN_SALT);
@@ -476,8 +511,10 @@ const SnowLayer = (() => {
 		if (!flat) {
 			// low contrast: a slope away from the light shades soft blue-grey, one toward it brightens only a little (no
 			// rim highlights), and thin snow takes almost no shading (no outlines where it feathers out)
-			const lit = -(hx * P.lx + hy * P.ly) * SnowCore.clamp01(h / (c.cover_px * THICK_SHADE_COVERS));
-			s = Math.max(SHADE_MIN, Math.min(SHADE_MAX, 1 + c.shade * SHADE_GAIN * (lit > 0 ? lit * BRIGHT_SHARE : lit) - (packed || 0) * PACKED_DARKEN));
+			const thick = SnowCore.clamp01(h / (c.cover_px * THICK_SHADE_COVERS));
+			const lit = -(hx * P.lx + hy * P.ly) * thick;
+			const edgeShade = (edge || 0) * thick * (c.step_edge_shade === undefined ? STEP_EDGE_SHADE_DEFAULT : c.step_edge_shade);
+			s = Math.max(SHADE_MIN, Math.min(SHADE_MAX, 1 + c.shade * SHADE_GAIN * (lit > 0 ? lit * BRIGHT_SHARE : lit) - (packed || 0) * PACKED_DARKEN - edgeShade));
 			tone = 1 + (SnowCore.hash(wx, wy, TONE_SALT) - 0.5) * c.grain * GRAIN_TONE;
 		}
 		const k = s * tone * (1 - THIN_TONE + THIN_TONE * SnowCore.clamp01(h / (c.cover_px * 3)));
@@ -499,7 +536,7 @@ const SnowLayer = (() => {
 			const o = (y + GRID_MARGIN) * S + x + GRID_MARGIN;
 			const h = D[o];
 			if (h <= 0) continue;
-			shadePx(h, clampSlope((H[o + 1] - H[o - 1]) * 0.5, SLOPE_MAX), clampSlope((H[o + S] - H[o - S]) * 0.5, SLOPE_MAX), C.gx0 + x + GRID_MARGIN, C.gy0 + y + GRID_MARGIN, px, (y * CHUNK_PX + x) * 4, T.flat, 0, dustFloor(h, C.grass[o]));
+			shadePx(h, clampSlope((H[o + 1] - H[o - 1]) * 0.5, SLOPE_MAX), clampSlope((H[o + S] - H[o - S]) * 0.5, SLOPE_MAX), C.gx0 + x + GRID_MARGIN, C.gy0 + y + GRID_MARGIN, px, (y * CHUNK_PX + x) * 4, T.flat, 0, dustFloor(h, C.grass[o]), C.E[o]);
 		}
 		g.putImageData(img, 0, 0);
 		C.key = P.key;
@@ -670,7 +707,7 @@ const SnowLayer = (() => {
 			const hx = clampSlope((Sf[o + 1] - Sf[o - 1]) * 0.5, SLOPE_MAX) + clampSlope((H[o + 1] - H[o - 1]) * 0.5 - bxs, DISTURB_SLOPE_MAX);
 			const hy = clampSlope((Sf[o + W2] - Sf[o - W2]) * 0.5, SLOPE_MAX) + clampSlope((H[o + W2] - H[o - W2]) * 0.5 - bys, DISTURB_SLOPE_MAX);
 			// a print on a road still shows: the dust floor lifts with the press
-			shadePx(H[o], hx, hy, x0 + x, y0 + y, px, (y * BLOCK_PX + x) * 4, false, BLOCK_P[o], dustFloor(H[o], onGrass(x0 + x, y0 + y)) * (1 - BLOCK_P[o]));
+			shadePx(H[o], hx, hy, x0 + x, y0 + y, px, (y * BLOCK_PX + x) * 4, false, BLOCK_P[o], dustFloor(H[o], onGrass(x0 + x, y0 + y)) * (1 - BLOCK_P[o]), baseEdge(x0 + x, y0 + y));
 		}
 		snowCtx.putImageData(img, x0 - clip.x, y0 - clip.y);
 	}

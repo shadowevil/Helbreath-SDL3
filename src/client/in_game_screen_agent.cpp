@@ -947,6 +947,11 @@ namespace hb::client
 			                 {"glints", snow.glints},
 			                 {"bake_ms_last", snow.bake_ms_last},
 			                 {"banks", snow.banks}};
+			// the walkers' marks: blocks showing one, repainted this frame and their cost, and the held repaint data
+			state["snow"]["marks"] = {{"blocks", snow.mark_blocks},
+			                          {"painted", snow.mark_painted},
+			                          {"paint_ms", snow.mark_paint_ms},
+			                          {"kept_kib", snow.kept_kib}};
 			// the server's depth for this map, the glided value, the stepped copy the bakes read, and the snowfall
 			state["snow"]["server"] = {{"target", m_snow_target_depth},
 			                           {"shown", m_snow_shown_depth},

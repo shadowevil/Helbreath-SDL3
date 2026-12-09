@@ -24,7 +24,9 @@ painter preview - 8 phases and owners - 9 open questions.
   no weather.
 - Step-down risers shade softly at every sun angle (multiple choice: "Soften risers only", 2026-12-08): the step-down
   slopes shade less than drifts and blend where the slope ends; drifts, trails and caps keep their shading. Found when
-  light from the lower left turned whole terraces into hard grey bands in client and painter alike.
+  light from the lower left turned whole terraces into hard grey bands in client and painter alike. Refined (user,
+  2026-12-08: "adding a shadow like the "worse" one would be nice, just maybe not as wide of a shadow. Something to
+  denote a change in elevation"): walkways keep soft mottled hints, and each step edge gets a narrow soft shadow band.
 - A sunk body shows it is in the snow (user, 2026-12-08: "the snow we are standing it should have a slight shadow
   fading upward so it shows that there is something there"): a soft shadow at the sink line fading upward into the
   snow, and the cast shadow starting at the snow surface.

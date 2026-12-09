@@ -20,7 +20,7 @@ namespace hb::client
 {
 	// HB-0905: the ground snow's look, the snow painter's client look keys this phase reads (snow_data.py CLIENT_SPECS).
 	// The compiled values are the user's approved painter preset "1st" (snow_look.local.json, 2026-12-08), not the
-	// painter's base; step_feather is not in that preset and keeps its default. Trail keys come later.
+	// painter's base; step_feather and trail_feather are not in that preset and keep their defaults.
 	struct snow_look
 	{
 		double depth_px = 24.0;        // snow depth at 1.0 (px): buries blades
@@ -32,6 +32,10 @@ namespace hb::client
 		double blanket = 0.1;          // thin blanket on every other ground tile (depth at the month's peak)
 		double blanket_opacity = 0.94; // thin blanket opacity off grass
 		double step_feather = 6.0;     // step-down edge feather (px at 1x)
+		// the step-down reads as walkways between narrow step edges at every sun angle (user, 2026-12-08); not in "1st"
+		double step_shade = 0.1;       // the risers' share of the slope shading (drifts keep theirs)
+		double step_edge_px = 10.0;    // the step edge's half width (px at 1x), at the top of each step-down
+		double step_edge_shade = 0.08; // how much the step edge darkens, light-independent
 		double frost = 1.0;            // light-snow frost on blades that poke through (snow share of each grass px)
 		double tint_strength = 0.67;   // blue hue strength (deepens at night)
 		double tint_base = 0.66;       // blue hue in lit snow
@@ -56,6 +60,12 @@ namespace hb::client
 		double bank_height = 0.45;     // drift bank height at an object's base (share of the map depth)
 		double wrap_height = 1.0;      // front mound height over an object's base (share of the snow depth px)
 		double unevenness = 1.0;       // drift bank unevenness along an object's base
+		// the walkers' marks (snow.md sect. 5 "interaction"); trail_feather is not in "1st" and keeps its default
+		double trail_feather = 2.0;    // trail and footprint edge feather (px at 1x)
+		double refill_s = 5.0;         // footprint / trail refill (s; user rule: 5 s)
+		double trail_depth = 0.7;      // trail carve depth (share of the snow)
+		double ridge = 0.35;           // trail ridge height
+		double sink = 0.8;             // body sink (share of the local snow depth)
 		[[nodiscard]] bool operator==(const snow_look&) const = default;
 	};
 

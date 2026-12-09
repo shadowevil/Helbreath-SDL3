@@ -36,6 +36,9 @@ namespace hb::client
 			{"blanket", 0.0, 0.5, &snow_look::blanket},
 			{"blanket_opacity", 0.0, 1.0, &snow_look::blanket_opacity},
 			{"step_feather", 0.0, 16.0, &snow_look::step_feather},
+			{"step_shade", 0.0, 1.0, &snow_look::step_shade},
+			{"step_edge_px", 0.0, 24.0, &snow_look::step_edge_px},
+			{"step_edge_shade", 0.0, 0.3, &snow_look::step_edge_shade},
 			{"frost", 0.0, 1.0, &snow_look::frost},
 			{"tint_strength", 0.0, 1.0, &snow_look::tint_strength},
 			{"tint_base", 0.0, 1.0, &snow_look::tint_base},
@@ -58,6 +61,11 @@ namespace hb::client
 			{"bank_height", 0.0, 2.0, &snow_look::bank_height},
 			{"wrap_height", 0.0, 1.0, &snow_look::wrap_height},
 			{"unevenness", 0.0, 1.0, &snow_look::unevenness},
+			{"trail_feather", 0.0, 8.0, &snow_look::trail_feather},
+			{"refill_s", 1.0, 20.0, &snow_look::refill_s},
+			{"trail_depth", 0.0, 1.0, &snow_look::trail_depth},
+			{"ridge", 0.0, 1.0, &snow_look::ridge},
+			{"sink", 0.0, 1.0, &snow_look::sink},
 		});
 
 		constexpr std::string_view key_format = "format";
