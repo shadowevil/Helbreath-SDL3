@@ -35,6 +35,7 @@ pd.CACHE_DIR = CACHE_DIR
 fd.CACHE_DIR = CACHE_DIR
 fd.FRAMES_DIR = os.path.join(CACHE_DIR, "frames")
 fd.FRAMES_INDEX = os.path.join(CACHE_DIR, "frames.json")
+fd.USE_OBJECT_ART = True      # HB-0916: object art resolves as the client does: data/object_art.json first, then the stride cell
 fd.BACKUP_DIR = CACHE_DIR
 
 CAPS_PATH = os.path.join(TOOL_DIR, "painted_snow_caps.json")
