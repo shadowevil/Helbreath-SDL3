@@ -263,7 +263,7 @@ class painter_handler(http.server.BaseHTTPRequestHandler):
 			return
 		if path in ("/api/map", "/api/atlas"):
 			name = params.get("map", [""])[0]
-			if name not in model.grass.maps:
+			if name not in model.maps():
 				self.send_json({"error": "no such map"}, 404)
 				return
 			if path == "/api/map":

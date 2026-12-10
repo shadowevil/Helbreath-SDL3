@@ -1837,7 +1837,9 @@ namespace hb::client
 		}
 		advance_snow_depth(step_seconds); // HB-0905: the server's depth, glided
 		// HB-0905: the season's precipitation falls as snow; the flakes glint against the ground snow's light
-		m_weather.set_snowfall(m_snow_falls);
+		// Indoor and dungeon maps have no sky, so no snow falls there.
+		const bool snow_falls_here = m_snow_falls && m_map_light == map_environment::map_light::cycle;
+		m_weather.set_snowfall(snow_falls_here);
 		if (m_weather.snowing())
 		{
 			m_weather.load_flake_art(m_context.target, m_context.archives);
@@ -1858,7 +1860,7 @@ namespace hb::client
 		// Outdoor uses the visual weather; indoor the raw server value, so indoor rain is heard, not shown.
 		ambient_in.weather01 = (m_map_light == map_environment::map_light::cycle) ? m_weather.weather01()
 		                                                                          : m_sky_weather01;
-		ambient_in.snowing = m_weather.snowing(); // snow falls silently: no rain bed (PM, 2026-12-08)
+		ambient_in.snowing = snow_falls_here; // snow falls silently: no rain bed (PM, 2026-12-08)
 		ambient_in.map_kind = m_map_light;
 		ambient_in.flash_active = ambient_flash.strength > 0.0; // a lit flash; a rising edge schedules a strike
 		ambient_in.flash_x = ambient_flash.world_x;
