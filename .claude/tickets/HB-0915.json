@@ -1,0 +1,25 @@
+{
+  "id": "HB-0915",
+  "summary": "Snow painter lags heavily while painting",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    16,
+    2
+  ],
+  "author": "user",
+  "created": "2026-12-10T17:16:22Z",
+  "updated": "2026-12-10T17:47:54Z",
+  "links": {
+    "commits": [
+      "de1eb443"
+    ],
+    "files": [
+      "src/tools/snow_painter/app.js"
+    ],
+    "tickets": []
+  },
+  "body": ""
+}
