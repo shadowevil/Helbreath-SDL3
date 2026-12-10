@@ -1,27 +1,19 @@
-## God's Hand and a new mailbox
+## Faster snow painter
 
 ### Client
 
-**Added**
+**Fixed**
 
-- God's Hand effect: a crown above the caster after the uniform wind-up, a ray stretched from the crown to a front moving out from tile 1 at 60 ms a tile (`draw_frame_stretched`, along the length only, nearest filter, the one user-approved `// scale-ok` stretch), a travelling contact head repacked offline into 8 headings N..NW, an echo on each band beat and the impact on the aim-tile beat; crown, beam and contact cast light. New `ray` block in `spells.json` (`start_tiles`, `ms_per_tile`, `linger_ms`, `crown` / `beam` (`length_px`) / `contact` / `impact`), documented in `effects/schema.md` 6r. `effects.hba` gains five `sprites/effects/gods_hand_*` sheets and records; `sounds.hba` gains `effect_gods_hand_beam` (on cast) and `effect_gods_hand_impact` (on the impact). No packet change.
+- Snowfall is gated on the map having a sky (`map_light::cycle`): indoor and dungeon maps no longer set `snowing()`, so no flake art load or `snow_light` per frame there and the indoor rain bed is no longer muted by an outdoor snowfall (ground snow was already gated, `in_game_screen_snow.cpp`).
 
-**Changed**
+### Project
 
-- Mailbox art: display ids 1031 (sw) and 1032 (se) draw from a new 25x50 own sheet `sprites/dynamic_objects/mailbox/mailbox` in `tiles.hba` through `object_art.json`, pivots (3,-22) for both (the old se frame sat 4 px lower, an authoring slip); sheet 04 frames 6-7 are now unused; footprint, DB and server unchanged.
+**Fixed**
 
-### Server
+- Snow painter (HB-0915): painting no longer stalls. The game view repaints only the touched columns (full height plus the relief reach) and adopts the editor's whole render when depth and look match, instead of a whole-cap redraw every 250 ms; the leftover push after a stroke is gone; four inner routines are faster with bit-identical arithmetic (about 31% less per whole render). Measured on display id 1028: per-push 240 -> 30-45 ms, stroke release 510-720 -> 260-400 ms, long stroke main-thread 3.8 -> 1.3 s; saved data and every view pixel verified identical to the old code. The cap cache key now includes the light (theta, sun, shade), so a patch never mixes two lightings.
+- Snow caps painted for the Aresden buildings (display ids 1014-1020, 1022, 1023, 1025, 1026, 1030; 1028 repainted) in `src/tools/snow_painter/painted_snow_caps.json` baked by `export_caps.py` into `general.hba` `data/snow_caps.bin` (15 caps, 22.4 MB raw, 26 s bake; 1028 the costliest at 3.6 s / 4.2 MB) with `data/snow_bases.bin` refreshed (666 bases, 3.1 MB, 2.2 s); entry bytes verified identical after save.
+- Snow painter and `export_caps` (HB-0916) resolve object art as the client does: `data/object_art.json` first (own sheets: mailbox 1031/1032, trees, rocks, campfire), then the stride cell, with the client's table validation (id 0, duplicates, bad sprite paths, typed values, nlohmann-style comments) and per-id stride fallback for a missing sprite or short sheet; opt-in `USE_OBJECT_ART` in the shared `footprint_data.py`, so the grass, light and footprint tools keep their caches and behaviour byte for byte. Capped ids 387 and 1014-1030 are not on the table, so `snow_caps.bin` is unchanged.
+- Snow painter hides the 22 indoor and dungeon maps (`data/map_environments.json` `indoor_maps` / `dungeon_maps` in `tiles.hba`, extracted once per archive write; on a failed read it warns and lists every map) and refuses them in `/api/map` / `/api/atlas`.
+- Snow cap for 1024 (the Elvine twin of 1025, same 801x1042 art bar the faction emblem): a copy of 1025's mask and bank shade 0.20, painter data only until the next bake.
 
-**Added**
-
-- Spell outcome targets 7 `ray_band` and 8 `ray_impact` (`src/shared/game/spell.h`) for God's Hand: the band walks from tile 1 toward the aim, up to `line_length_tiles`, each step tile taking the full roll and its side tiles the splash share, every tile once, stopping before the zone (band tiles that would land with or after the zone are dropped); the zone is a square of the row's radius on the aim, centre full and ring splash, landing as one beat after the band. The caster is never struck by either; the loader accepts both and refuses multi-strike on them. No wire change: `emits_beats` 3 (direct_only) gives a beat per centre-line tile, 2 (single_at_aim) one beat at the aim.
-- Self-test `self_test_ray`: sweep of aims and radii (no repeats, no caster or zone tiles, band stops before the zone, length cap, diagonals land before the zone) and a full path (one zone beat, exactly one hit per creature, caps hold).
-
-### SQL
-
-**Added**
-
-- Trial wing items added and withdrawn (the art did not reach the wanted quality): world 0231 seeded items 310-312 (display 459-461); player 0012 clears their `player_items` copies and world 0232 deletes the items and their enUS rows in a later boot (the player 0004 / world 0089 order). Net world content is unchanged: 0232's content sha256 56ff1563... equals 0230's.
-- World data migration 0233 adds God's Hand (spell 66, `gods_hand`, set 72, outcomes 243 band 30-50 and 244 impact 50-80, 50% splash, both INT-scaled like Earth Shock Wave): circle 9, INT 200, mana 190, magic, line from tile 1 up to 13 tiles at 60 ms a tile, caps 1/1, can_target_self 0, learnable via GM `/learnspell` only; enUS name and description; content sha256 819bfe31... measured from a fresh chain. Cast range stays the shared 15-tile reach (HB-0415).
-
-Summary: New mailbox art; the God's Hand spell on the server.
+Summary: The snow painter paints without lag.

@@ -76,6 +76,13 @@ FLAG_BLOCKS_MOVEMENT = 1            # plan sect. 2 v1 flag; a walk-over (no tile
 MAX_OFFSET_TILES = 128              # sanity bound on an authored dx / dy
 BACKUP_TAG_DIGITS = 8               # path-hash digits naming a non-default authored file's .bak
 CACHE_FORMAT = 1                    # bump when the frames.json layout changes
+# HB-0916: client/object_art - data/object_art.json (tiles.hba) maps a display id to its own sheet and first frame;
+# unlisted ids keep the stride cell. Off unless a tool sets USE_OBJECT_ART (the snow painter does), so the footprint
+# editor and the other painters keep the stride lookup and their cache keys.
+USE_OBJECT_ART = False
+OBJECT_ART_ENTRY = "data/object_art.json"
+OBJECT_ART = {}                     # display id -> (sprite entry path, first frame), filled by load_art
+OBJECT_ART_KEY_PREFIX = "dyn_"      # frame_key prefix of an own-sheet frame
 
 
 def log(text):
@@ -316,18 +323,116 @@ class map_store:
 # =========================================================================================================
 
 def sheet_cell(display_id):
-	"""shared/game/tile_geometry.h object_sheet_cell_of: 1-based display id -> (sheet, frame)."""
+	"""client object_art::find first (when enabled), else shared/game/tile_geometry.h object_sheet_cell_of: 1-based
+	display id -> (sheet, frame); sheet is a stride sheet number, or the own sheet's entry path."""
+	own = OBJECT_ART.get(display_id) if USE_OBJECT_ART else None
+	if own is not None:
+		return own
 	index = display_id - 1
 	return index // OBJECTS_PER_SHEET, index % OBJECTS_PER_SHEET
 
 
+def sheet_entry(sheet):
+	if isinstance(sheet, str):
+		return sheet
+	return "{}{:0{}d}".format(OBJECT_SHEET_PREFIX, sheet, OBJECT_SHEET_NAME_DIGITS)
+
+
 def frame_key(sheet, frame):
+	if isinstance(sheet, str):
+		return "{}{}_{:03d}".format(OBJECT_ART_KEY_PREFIX, re.sub(r"[^a-z0-9]+", "_", sheet.lower()).strip("_"), frame)
 	return "{:02d}_{:03d}".format(sheet, frame)
+
+
+def strip_json_comments(text):
+	"""nlohmann ignore_comments: // to end of line and /* */ outside strings."""
+	out, i, n, in_string = [], 0, len(text), False
+	while i < n:
+		c = text[i]
+		if in_string:
+			out.append(c)
+			if c == "\\" and i + 1 < n:
+				out.append(text[i + 1])
+				i += 1
+			elif c == '"':
+				in_string = False
+		elif c == '"':
+			in_string = True
+			out.append(c)
+		elif text.startswith("//", i):
+			while i < n and text[i] != "\n":
+				i += 1
+			continue
+		elif text.startswith("/*", i):
+			end = text.find("*/", i + 2)
+			i = n if end < 0 else end + 1
+		else:
+			out.append(c)
+		i += 1
+	return "".join(out)
+
+
+def parse_object_art(text):
+	"""client object_art::load rules; ValueError rejects the whole table."""
+	table = {}
+	for node in json.loads(strip_json_comments(text))["objects"]:
+		display_id, first_frame, sprite = node["display_id"], node["first_frame"], node["sprite"]
+		if type(display_id) is not int or type(first_frame) is not int or not isinstance(sprite, str):
+			raise ValueError("display_id and first_frame must be integers, sprite a string")
+		if display_id <= 0 or first_frame < 0 or display_id in table or "/" not in sprite or sprite.endswith("/"):
+			raise ValueError("display id {} is zero, listed twice, or has no sheet folder and name".format(display_id))
+		table[display_id] = (sprite, first_frame)
+	return table
+
+
+def load_object_art(hbacli):
+	"""Fill OBJECT_ART from data/object_art.json in tiles.hba, once per tiles.hba stamp (checked table kept in
+	CACHE_DIR). A bad table or a failed read leaves it empty (stride for all); an id whose sheet is missing or too short
+	for its first frame is dropped (stride for that id), each with a warning."""
+	info = os.stat(TILES_HBA)
+	stamp = [info.st_size, info.st_mtime_ns]
+	checked = os.path.join(CACHE_DIR, "object_art_checked.json")
+	if os.path.isfile(checked):
+		with open(checked, "r", encoding="utf-8") as handle:
+			saved = json.load(handle)
+		if saved.get("stamp") == stamp:
+			OBJECT_ART.clear()
+			OBJECT_ART.update({int(k): (v[0], v[1]) for k, v in saved["objects"].items()})
+			return
+	OBJECT_ART.clear()
+	os.makedirs(CACHE_DIR, exist_ok=True)
+	path = os.path.join(CACHE_DIR, "object_art.json")
+	try:
+		run_hbacli(hbacli, "extract", TILES_HBA, OBJECT_ART_ENTRY, path)
+		with open(path, "r", encoding="utf-8") as handle:
+			table = parse_object_art(handle.read())
+	except (RuntimeError, OSError, ValueError, KeyError, TypeError) as error:
+		log("object art: {} unusable ({}); every object uses its stride cell".format(OBJECT_ART_ENTRY, error))
+		return
+	finally:
+		if os.path.isfile(path):
+			os.remove(path)
+	counts = {}
+	for display_id, (sprite, first_frame) in sorted(table.items()):
+		if sprite not in counts:
+			try:
+				counts[sprite] = len(json.loads(run_hbacli(hbacli, "inspect", TILES_HBA, sprite, "--json"))["meta"]["frames"])
+			except (RuntimeError, KeyError, ValueError):
+				counts[sprite] = 0
+		if first_frame < counts[sprite]:
+			OBJECT_ART[display_id] = (sprite, first_frame)
+		else:
+			log("object art: display id {} has no frame {} in {}; it uses its stride cell".format(display_id, first_frame, sprite))
+	with open(checked, "w", encoding="utf-8", newline="\n") as handle:
+		json.dump({"stamp": stamp, "objects": {str(k): list(v) for k, v in OBJECT_ART.items()}}, handle, separators=(",", ":"))
 
 
 def source_stamp():
 	info = os.stat(TILES_HBA)
-	return {"format": CACHE_FORMAT, "size": info.st_size, "mtime_ns": info.st_mtime_ns}
+	stamp = {"format": CACHE_FORMAT, "size": info.st_size, "mtime_ns": info.st_mtime_ns}
+	if USE_OBJECT_ART:
+		stamp["object_art"] = True
+	return stamp
 
 
 def run_hbacli(hbacli, *arguments):
@@ -369,12 +474,12 @@ def build_art_cache(display_ids, hbacli):
 		os.path.relpath(CACHE_DIR, REPO)))
 	shutil.copyfile(TILES_HBA, copy_path)
 	frames = {}
-	sheets = sorted({sheet_cell(d)[0] for d in display_ids})
+	sheets = sorted({sheet_cell(d)[0] for d in display_ids}, key=lambda sheet: (isinstance(sheet, str), sheet))
 	try:
 		for sheet in sheets:
-			entry = "{}{:0{}d}".format(OBJECT_SHEET_PREFIX, sheet, OBJECT_SHEET_NAME_DIGITS)
+			entry = sheet_entry(sheet)
 			meta = json.loads(run_hbacli(hbacli, "inspect", copy_path, entry, "--json"))["meta"]
-			raw_path = os.path.join(CACHE_DIR, "sheet_{:02d}.rgba".format(sheet))
+			raw_path = os.path.join(CACHE_DIR, "sheet.rgba" if isinstance(sheet, str) else "sheet_{:02d}.rgba".format(sheet))
 			run_hbacli(hbacli, "extract", copy_path, entry, raw_path)
 			with open(raw_path, "rb") as handle:
 				raw = handle.read()
@@ -407,6 +512,10 @@ def build_art_cache(display_ids, hbacli):
 
 def load_art(display_ids, hbacli):
 	"""{frame_key: record}, rebuilt when tiles.hba changed or a used frame is missing."""
+	if USE_OBJECT_ART:
+		if not os.path.isfile(hbacli):
+			raise RuntimeError("hbacli not found at {} (set {} or --hbacli)".format(hbacli, HBACLI_ENV))
+		load_object_art(hbacli)
 	if os.path.isfile(FRAMES_INDEX):
 		with open(FRAMES_INDEX, "r", encoding="utf-8") as handle:
 			index = json.load(handle)

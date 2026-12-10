@@ -35,12 +35,15 @@ pd.CACHE_DIR = CACHE_DIR
 fd.CACHE_DIR = CACHE_DIR
 fd.FRAMES_DIR = os.path.join(CACHE_DIR, "frames")
 fd.FRAMES_INDEX = os.path.join(CACHE_DIR, "frames.json")
+fd.USE_OBJECT_ART = True      # HB-0916: object art resolves as the client does: data/object_art.json first, then the stride cell
 fd.BACKUP_DIR = CACHE_DIR
 
 CAPS_PATH = os.path.join(TOOL_DIR, "painted_snow_caps.json")
 LOOK_PATH = os.path.join(REPO, "bin", "client", "dev", "snow_look.local.json")
 TABLE_ENTRY = "data/grass_tiles.json"
 WATER_TABLE_ENTRY = "data/water_tiles.json"
+ENVIRONMENTS_ENTRY = "data/map_environments.json"      # tiles.hba: the client's indoor / dungeon (no sky, so no snow) map lists
+ENVIRONMENT_KEYS = ("indoor_maps", "dungeon_maps")
 SPRITE_ARCHIVES = ("entities", "items")   # players and creatures; worn item models
 SPRITE_PATH_RE = re.compile(r"^sprites/[a-z0-9_]+(/[a-z0-9_]+)?/\d{2}$")
 SPRITE_CACHE_DIR = os.path.join(CACHE_DIR, "sprites")
@@ -183,6 +186,8 @@ class snow_model:
 		self.grass = gd.grass_model(self.hbacli, source)      # read only: none of its writers is ever called
 		self.table_look, self.table_view, self.masks = self.load_table()
 		log("grass table: {} tiles".format(len(self.masks)))
+		self.no_sky_maps = self.load_no_sky_maps()
+		log("indoor / dungeon maps hidden: {}".format(len(self.no_sky_maps & set(self.grass.maps))))
 		self.water_table = self.load_water_table()
 		self.water_cache = {}
 		self.players = None
@@ -256,8 +261,26 @@ class snow_model:
 			masks[int(t["id"])] = entry
 		return raw.get("look", {}), raw.get("view", {}), masks
 
+	def load_no_sky_maps(self):
+		"""The client's indoor and dungeon map names (data/map_environments.json): they never get snow. Empty (and a
+		warning) when the entry cannot be read, so the painter still lists every map."""
+		stamp = int(os.path.getmtime(pd.TILES_HBA))
+		path = os.path.join(CACHE_DIR, "map_environments_{}.json".format(stamp))
+		try:
+			if not os.path.isfile(path):
+				done = subprocess.run([self.hbacli, "extract", pd.TILES_HBA, ENVIRONMENTS_ENTRY, path], capture_output=True,
+					text=True, timeout=HBACLI_TIMEOUT_SECONDS)
+				if done.returncode != 0 or not os.path.isfile(path):
+					raise ValueError((done.stderr or done.stdout).strip())
+			with open(path, encoding="utf-8-sig") as handle:
+				raw = pd.read_jsonc(handle.read())
+			return {str(n) for key in ENVIRONMENT_KEYS for n in raw.get(key, [])}
+		except (ValueError, OSError, subprocess.SubprocessError) as err:
+			log("WARNING: no map environments ({}): indoor and dungeon maps are listed".format(err))
+			return set()
+
 	def maps(self):
-		return sorted(self.grass.maps)
+		return sorted(m for m in self.grass.maps if m not in self.no_sky_maps)
 
 	def map_view(self, name):
 		"""grass_data's whole-map view with tiles replaced by the grass table's masks (only the ids that grow grass)."""

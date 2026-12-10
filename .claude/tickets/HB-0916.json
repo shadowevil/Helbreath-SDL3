@@ -1,0 +1,26 @@
+{
+  "id": "HB-0916",
+  "summary": "Snow painter and cap export draw outdated art: they ignore data/object_art.json (mailbox 1031/1032, trees, rocks, campfire)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    16,
+    2
+  ],
+  "author": "user",
+  "created": "2026-12-10T20:09:25Z",
+  "updated": "2026-12-10T20:15:16Z",
+  "links": {
+    "commits": [
+      "13c12908"
+    ],
+    "files": [
+      "src/client/object_art.h",
+      "src/tools/snow_painter/snow_data.py"
+    ],
+    "tickets": []
+  },
+  "body": ""
+}

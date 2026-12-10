@@ -1,11 +1,13 @@
-## God's Hand and a new mailbox
+## Faster snow painter
 
 ### Added
 
-- New spell, God's Hand (circle 9): a beam of light strikes everything along a line, harder in its centre, and ends in a blast around the target.
+- Snow now settles on the roofs of the Aresden buildings in winter.
 
-### Changed
+### Fixed
 
-- Mailboxes have new art: a slimmer wooden mailbox on a stone base.
+- Snow no longer falls inside buildings and dungeons, and indoor rain is heard again during a snowfall outside.
 
-Summary: New mailbox art and the God's Hand spell.
+- The snow painter no longer lags while you paint.
+
+Summary: Snow on the Aresden rooftops; the snow painter paints without lag.

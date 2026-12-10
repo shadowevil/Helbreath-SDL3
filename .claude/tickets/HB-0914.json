@@ -1,0 +1,31 @@
+{
+  "id": "HB-0914",
+  "summary": "Falling snowflakes do not spin, tumble or glint like the snow painter's",
+  "status": "wont_do",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    4,
+    2
+  ],
+  "author": "user",
+  "created": "2026-12-10T17:11:25Z",
+  "updated": "2026-12-10T17:15:01Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/weather_snowfall.cpp",
+      "src/tools/snow_painter/snowfall.js"
+    ],
+    "tickets": []
+  },
+  "body": "",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-12-10T17:15:01Z",
+      "body": "User: the shrinking (tumble squash) is what they read as rotation; the client already matches the painter (weather_snowfall.cpp is a line-for-line port of snowfall.js). No change."
+    }
+  ]
+}

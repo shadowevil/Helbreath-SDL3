@@ -31,7 +31,7 @@ const CapsEditor = (() => {
 	const E = { did: 0, art: null, img: null, values: null, saved: null, bank: DEFAULT_BANK_SHADE, savedBank: DEFAULT_BANK_SHADE, dirty: false,
 		undo: [], redo: [], stroke: null, view: { scale: 1, ox: 0, oy: 0 }, tool: "brush", shape: "circle", size: 8, tolerance: 18, soft: 0, strength: 1, mode: "rendered",
 		busy: false, pick: null, cursor: null, pan: null, spaceDown: false, hot: false, lastPaint: null, last: null, snapRef: null, opts: null, drawQueued: false,
-		capImg: null, capCvs: null, capKey: "", range: null, heatImg: null, heatCvs: null, liveTimer: 0, lastKey: "", list: [], filter: "" };
+		capImg: null, capCvs: null, capKey: "", range: null, heatImg: null, heatCvs: null, liveTimer: 0, liveRect: null, lastKey: "", list: [], filter: "" };
 
 	// ---- the RLE (README sect. 3) ----
 	function encode(values) {
@@ -86,6 +86,7 @@ const CapsEditor = (() => {
 	function select(d) {
 		if (E.dirty && d !== E.did && !confirm("Drop the unsaved cap on " + E.did + "?")) return false;
 		if (E.dirty && E.did) E.opts.preview(E.did, E.saved && E.saved.some(v => v) ? E.saved : null);   // the scene goes back to what is saved
+		clearTimeout(E.liveTimer); E.liveTimer = 0; E.liveRect = null;   // no stale push or dirty rect across objects
 		E.did = d; E.undo = []; E.redo = []; E.dirty = false; E.stroke = null;
 		E.art = d ? E.opts.artOf(d) : null;
 		E.img = d ? E.opts.frameImage(d) : null;
@@ -338,26 +339,33 @@ const CapsEditor = (() => {
 		const S = E.stroke;
 		if (!S || !S.rect) return;
 		renderRect(S.rect);
+		E.liveRect = unionRect(E.liveRect, S.rect);
 		S.rect = null;
 		markDirty();
 		requestDraw();
 		// the game view takes the stroke's pinned face map: measuring them on a big art (1028) costs a few hundred ms
-		if (!E.liveTimer) E.liveTimer = setTimeout(() => { E.liveTimer = 0; E.opts.preview(E.did, E.values.slice(), E.range); }, LIVE_SCENE_MS);
+		if (!E.liveTimer) E.liveTimer = setTimeout(() => { E.liveTimer = 0; const r = E.liveRect; E.liveRect = null; E.opts.preview(E.did, E.values.slice(), E.range, r); }, LIVE_SCENE_MS);
 	}
+	function unionRect(a, b) { return a ? { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) } : Object.assign({}, b); }
 	function endStroke() {
 		const S = E.stroke;
 		E.stroke = null;
 		if (!S) return;
 		flush();
+		// the stroke end previews the final mask itself: a live update still pending would only repeat it
+		clearTimeout(E.liveTimer); E.liveTimer = 0;
+		const liveRect = E.liveRect;
+		E.liveRect = null;
 		if (S.idx.length) {
 			const idx = Int32Array.from(S.idx), old = Uint8Array.from(S.old), neu = new Uint8Array(idx.length);
 			for (let k = 0; k < idx.length; k++) neu[k] = E.values[idx[k]];
 			pushUndo({ idx, old, neu });
 			// the face map follows the new mask: a whole repaint only when it moved
 			const r = SnowLayer.capRange(E.art, E.values.slice());
-			if (!E.range || r.sig !== E.range.sig || Math.abs(r.lo - E.range.lo) + Math.abs(r.hi - E.range.hi) > 0.004) renderCap(true, r);
+			let whole = false;
+			if (!E.range || r.sig !== E.range.sig || Math.abs(r.lo - E.range.lo) + Math.abs(r.hi - E.range.hi) > 0.004) whole = renderCap(true, r);
 			else E.range = r;
-			E.opts.preview(E.did, E.values.slice(), r);
+			E.opts.preview(E.did, E.values.slice(), r, liveRect, whole ? rendered() : null);
 		}
 	}
 	function pushUndo(entry) { E.undo.push(entry); if (E.undo.length > MAX_UNDO) E.undo.shift(); E.redo = []; }
@@ -381,12 +389,15 @@ const CapsEditor = (() => {
 		afterBulk();
 	}
 	function afterBulk() {
+		clearTimeout(E.liveTimer); E.liveTimer = 0; E.liveRect = null;   // the whole push below supersedes it
 		for (let i = 0; i < E.values.length; i++) heatPx(i);
 		E.heatCvs.getContext("2d").putImageData(E.heatImg, 0, 0);
-		renderCap(true);
+		const whole = renderCap(true);
 		markDirty();
-		E.opts.preview(E.did, E.values.slice(), E.range);
+		E.opts.preview(E.did, E.values.slice(), E.range, null, whole ? rendered() : null);
 	}
+	// the whole cap just drawn and its inputs: the game view takes a copy when they match its own
+	function rendered() { return { img: E.capImg, D: depth(), hard: E.opts.hard(), edge: E.opts.capEdge() }; }
 	function markDirty() {
 		const was = E.dirty;
 		E.dirty = !!E.saved && (!same(E.values, E.saved) || Math.abs(E.bank - E.savedBank) > 1e-6);
