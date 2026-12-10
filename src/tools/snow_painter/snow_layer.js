@@ -778,6 +778,9 @@ const SnowLayer = (() => {
 	// the height field is built this far past its window, so the blur never clamps inside it and a stroke's local repaint
 	// matches a whole render
 	const CAP_HEIGHT_MARGIN = CAP_HEIGHT_SMOOTH * CAP_HEIGHT_PASSES;
+	// a mask change moves the relief this far sideways and down its whole column run: a repaint of the changed columns
+	// widened by this, at full art height, matches a whole render exactly (the scene's live patch, setCap)
+	const CAP_COLUMN_REACH = CAP_ROUND_PX + CAP_HEIGHT_MARGIN + 1;
 	// ---- drifts against objects (snow.md sect. 4) ----
 	const DECAL_CATEGORY = 4;              // flat ground decals stand in nothing
 	const BASE_ALPHA = 128, BASE_ROWS = 3; // an opaque px; the bank seeds from a column's bottom 3 px
@@ -821,13 +824,56 @@ const SnowLayer = (() => {
 	function setCaps(map) { caps = map; pinned.clear(); capsVersion++; M.capCanvases && M.capCanvases.clear(); M.objCanvases && M.objCanvases.clear(); }
 	// one display id's mask replaced live (the editor's unsaved strokes), or removed with null; only its caches drop
 	// range: the editor's face map for this mask (capRange's result), so the scene skips measuring them again
-	function setCap(d, values, range) {
+	// rect: every art px changed since the last setCap of d (exclusive end); with the same range the cached cap is patched
+	// over those columns at its next draw instead of rendered whole
+	// rendered: { img, D, hard, edge } when the editor has just drawn this mask and range whole; at the scene's own inputs
+	// the scene takes a copy instead of drawing it again
+	function setCap(d, values, range, rect, rendered) {
+		const e = M.capCanvases ? M.capCanvases.get(d) : null;
+		const patch = !!(e && e.img && values && range && rect && sameRange(e.range, range) && sameOutside(e.values, values, e.img.width - 2 * CAP_PAD, rect));
 		caps = new Map(caps);
 		if (values) caps.set(d, values); else caps.delete(d);
 		if (values && range) pinned.set(d, range); else pinned.delete(d);
 		capsVersion++;
-		if (M.capCanvases) M.capCanvases.delete(d);
+		if (patch) {
+			e.range = range; e.values = values;
+			e.dirty = e.dirty ? { x0: Math.min(e.dirty.x0, rect.x0), x1: Math.max(e.dirty.x1, rect.x1) } : { x0: rect.x0, x1: rect.x1 };
+		} else if (M.capCanvases) {
+			M.capCanvases.delete(d);
+			if (values && range && rendered) adoptCap(d, values, range, rendered);
+		}
 		if (M.objCanvases) M.objCanvases.clear();
+	}
+	// two face maps that draw the same (the same object, or equal levels and face values)
+	function sameRange(a, b) {
+		if (a === b) return true;
+		if (!a || !b || a.lo !== b.lo || a.hi !== b.hi || a.sig !== b.sig || a.glo !== b.glo || a.gspan !== b.gspan) return false;
+		if (!a.face || !b.face) return a.face === b.face;
+		if (a.face.length !== b.face.length) return false;
+		for (let i = 0; i < a.face.length; i++) if (a.face[i] !== b.face[i]) return false;
+		return true;
+	}
+	// the cached cap was drawn from mask a; b may differ from it only inside the rect's columns (anything else, such as
+	// a reload of the saved caps between previews, renders whole)
+	function sameOutside(a, b, w, rect) {
+		if (!a || !b || a.length !== b.length || !w) return false;
+		for (let i = 0; i < a.length; i++) {
+			if (a[i] === b[i]) continue;
+			const x = i % w;
+			if (x < rect.x0 || x >= rect.x1) return false;
+		}
+		return true;
+	}
+	function adoptCap(d, values, range, r) {
+		const art = artOf(d);
+		if (!P.c || !art || values.length !== art.w * art.h || r.D !== P.level || P.level <= 0 || r.hard !== tier().flat || r.edge !== P.c.cap_edge) return;
+		const W = art.w + 2 * CAP_PAD, H = art.h + 2 * CAP_PAD;
+		if (r.img.width !== W || r.img.height !== H) return;
+		const canvas = document.createElement("canvas");
+		canvas.width = W; canvas.height = H;
+		const img = new ImageData(new Uint8ClampedArray(r.img.data), W, H);
+		canvas.getContext("2d").putImageData(img, 0, 0);
+		M.capCanvases.set(d, { key: capKey(P.level), canvas, img, D: P.level, range, values, dirty: null, adopted: true });
 	}
 	// the front mound at the base of display id d at depth D (the first placed object of it on this map), or null
 	function lipFor(d, D) {
@@ -924,8 +970,25 @@ const SnowLayer = (() => {
 	}
 	function boxBlurWH(src, w, h, r) {   // a separable box blur over a w x h grid (edges clamp), returned new
 		const tmp = new Float32Array(w * h), out = new Float32Array(w * h), k = 1 / (2 * r + 1);
-		for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0; for (let d = -r; d <= r; d++) s += src[y * w + Math.max(0, Math.min(w - 1, x + d))]; tmp[y * w + x] = s * k; }
-		for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0; for (let d = -r; d <= r; d++) s += tmp[Math.max(0, Math.min(h - 1, y + d)) * w + x]; out[y * w + x] = s * k; }
+		// the interior skips the clamps; the taps are summed in the same order, so the result is bit for bit the same
+		for (let y = 0; y < h; y++) {
+			const row = y * w;
+			for (let x = 0; x < w; x++) {
+				let s = 0;
+				if (x >= r && x + r < w) for (let d = -r, j = row + x - r; d <= r; d++, j++) s += src[j];
+				else for (let d = -r; d <= r; d++) s += src[row + Math.max(0, Math.min(w - 1, x + d))];
+				tmp[row + x] = s * k;
+			}
+		}
+		for (let y = 0; y < h; y++) {
+			const inside = y >= r && y + r < h;
+			for (let x = 0; x < w; x++) {
+				let s = 0;
+				if (inside) for (let d = -r, j = (y - r) * w + x; d <= r; d++, j += w) s += tmp[j];
+				else for (let d = -r; d <= r; d++) s += tmp[Math.max(0, Math.min(h - 1, y + d)) * w + x];
+				out[y * w + x] = s * k;
+			}
+		}
 		return out;
 	}
 	function globalRef(art) {
@@ -1099,6 +1162,7 @@ const SnowLayer = (() => {
 		}
 		const at = (x, y) => (x < cx0 || x >= cx1 || y < cy0 || y >= cy1 ? -1 : ((y + CAP_PAD) * W + x + CAP_PAD) * 4);
 		const relief = hard || !P.c ? null : capHeight(values, a, w, h, wx0, wy0, ww, wh);
+		const shadeOf = (lit, floor) => Math.max(floor, Math.min(SHADE_MAX, 1 + P.c.shade * SHADE_GAIN * (lit > 0 ? lit * BRIGHT_SHARE : lit)));
 		for (let y = Math.max(wy0, cy0); y < Math.min(wy1, cy1); y++) for (let x = Math.max(wx0, cx0); x < Math.min(wx1, cx1); x++) {
 			const k = (y - wy0) * ww + x - wx0, i = y * w + x;
 			if (!(cov[k] > 0)) continue;
@@ -1109,7 +1173,6 @@ const SnowLayer = (() => {
 				const inX = x > wx0 && x < wx1 - 1, inY = y > wy0 && y < wy1 - 1;
 				const hx = inX ? (R[k + 1] - R[k - 1]) * 0.5 * grow : 0;
 				const hy = inY ? (R[k + ww] - R[k - ww]) * 0.5 * grow : 0;
-				const shadeOf = (lit, floor) => Math.max(floor, Math.min(SHADE_MAX, 1 + P.c.shade * SHADE_GAIN * (lit > 0 ? lit * BRIGHT_SHARE : lit)));
 				// the eave's roll is a vertical slope only, so it shades at the ground's full floor without corner pits
 				const ey = inY ? (EV[k + ww] - EV[k - ww]) * 0.5 * grow : 0;
 				vol = shadeOf(-(clampSlope(hx, SLOPE_MAX) * P.lx + clampSlope(hy, SLOPE_MAX) * P.ly), CAP_RELIEF_SHADE_MIN) * shadeOf(-clampSlope(ey, SLOPE_MAX) * P.ly, SHADE_MIN);
@@ -1193,7 +1256,10 @@ const SnowLayer = (() => {
 			const X = x0 + x, Y = y0 + y, i = Y * w + X;
 			if (!values[i] || !a[i * 4 + 3]) continue;
 			let s = 0;
-			for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) s += capped(X + dx, Y + dy);
+			if (X > 0 && Y > 0 && X < w - 1 && Y < h - 1) {
+				// inside the art: no bounds to test (the same count)
+				for (let dy = -w; dy <= w; dy += w) for (let j = i + dy - 1; j <= i + dy + 1; j++) s += !a[j * 4 + 3] || values[j] ? 1 : 0;
+			} else for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) s += capped(X + dx, Y + dy);
 			out[y * ww + x] = s === 9 ? 1 : SnowCore.clamp01((s / 9 - RIM_FROM) / RIM_SPAN);
 		}
 		return out;
@@ -1201,14 +1267,23 @@ const SnowLayer = (() => {
 	// per work px: the painted value / 255 averaged over the capped px within CAP_VALUE_SMOOTH, or -1 where uncapped
 	function smoothValues(values, a, w, h, x0, y0, ww, wh) {
 		const r = CAP_VALUE_SMOOTH, t = new Float32Array(ww * wh);
+		// summed-area tables of the values and of the capped count over the window plus r: integer sums, so exact
+		const ex0 = Math.max(0, x0 - r), ey0 = Math.max(0, y0 - r), EW = Math.min(w, x0 + ww + r) - ex0, EH = Math.min(h, y0 + wh + r) - ey0, SW = EW + 1;
+		const S = new Int32Array(SW * (EH + 1)), N = new Int32Array(SW * (EH + 1));
+		for (let y = 0; y < EH; y++) {
+			const src = (ey0 + y) * w + ex0, o = (y + 1) * SW;
+			let rs = 0, rn = 0;
+			for (let x = 0; x < EW; x++) {
+				const v = values[src + x];
+				rs += v; if (v) rn++;
+				S[o + x + 1] = S[o - SW + x + 1] + rs; N[o + x + 1] = N[o - SW + x + 1] + rn;
+			}
+		}
 		for (let y = 0; y < wh; y++) for (let x = 0; x < ww; x++) {
 			const X = x0 + x, Y = y0 + y, i = Y * w + X;
 			if (!values[i] || !a[i * 4 + 3]) { t[y * ww + x] = -1; continue; }
-			let s = 0, m = 0;
-			for (let yy = Math.max(0, Y - r); yy <= Math.min(h - 1, Y + r); yy++) for (let xx = Math.max(0, X - r); xx <= Math.min(w - 1, X + r); xx++) {
-				const v = values[yy * w + xx];
-				if (v) { s += v; m++; }
-			}
+			const xa = Math.max(0, X - r) - ex0, xb = Math.min(w - 1, X + r) - ex0 + 1, ya = (Math.max(0, Y - r) - ey0) * SW, yb = (Math.min(h - 1, Y + r) - ey0 + 1) * SW;
+			const s = S[yb + xb] - S[ya + xb] - S[yb + xa] + S[ya + xa], m = N[yb + xb] - N[ya + xb] - N[yb + xa] + N[ya + xa];
 			t[y * ww + x] = s / m / 255;
 		}
 		return t;
@@ -1271,18 +1346,33 @@ const SnowLayer = (() => {
 	}
 	function edgeKey() { const c = P.c; return [c.edge_height, c.edge_wave, c.edge_shade, c.edge_contact, c.cap_thickness].join(","); }
 	function capOpts() { return { overhang: P.c.overhang, thickness: P.c.cap_thickness, edge: edgeParams(P.c) }; }
+	function capKey(D) { return D.toFixed(3) + (tier().flat ? CAP_HARD_TAG : P.c.cap_edge + "|" + P.c.overhang + "|" + edgeKey()) + "|" + P.tintKey + "|" + P.baseKey; }   // baseKey: light (theta, sun, shade) too, so a patch never mixes lightings
 	function capCanvas(d, D) {
 		const values = caps.get(d);
 		if (!values || D <= 0) return null;
 		const art = artOf(d);
 		if (!art || values.length !== art.w * art.h) return null;
-		const hard = tier().flat, key = D.toFixed(3) + (hard ? CAP_HARD_TAG : P.c.cap_edge + "|" + P.c.overhang + "|" + edgeKey()) + "|" + P.tintKey;
+		const hard = tier().flat, key = capKey(D);
 		const e = M.capCanvases.get(d);
-		if (e && e.key === key) return e.canvas;
 		const opts = capOpts();
 		if (pinned.has(d)) opts.range = pinned.get(d);
-		const canvas = capImage(art, values, D, hard, P.c.cap_edge, opts);
-		M.capCanvases.set(d, { key, canvas });
+		// the live patch: the changed columns at full height (CAP_COLUMN_REACH), the rest stays as rendered; only at the
+		// exact depth the rest was rendered at, else the cap is rendered whole as before
+		if (e && e.key === key && e.dirty && e.D === D) {
+			const R = { x0: Math.max(0, e.dirty.x0 - CAP_COLUMN_REACH), y0: 0, x1: Math.min(art.w, e.dirty.x1 + CAP_COLUMN_REACH), y1: art.h };
+			const ch = capRender(art, values, D, hard, P.c.cap_edge, opts, e.img, R);
+			e.canvas.getContext("2d").putImageData(e.img, 0, 0, ch.x, ch.y, ch.w, ch.h);
+			e.dirty = null;
+		}
+		// an adopted copy serves only at the exact depth it was drawn at (its first draw); after that, as any cached cap
+		if (e && e.key === key && !e.dirty && (!e.adopted || e.D === D)) { e.adopted = false; return e.canvas; }
+		const canvas = document.createElement("canvas");
+		canvas.width = art.w + 2 * CAP_PAD; canvas.height = art.h + 2 * CAP_PAD;
+		const g = canvas.getContext("2d"), img = g.createImageData(canvas.width, canvas.height);
+		capRender(art, values, D, hard, P.c.cap_edge, opts, img, null);
+		g.putImageData(img, 0, 0);
+		// range: the face map it was drawn with (capRange's cached one when none is pinned), for setCap's patch test
+		M.capCanvases.set(d, { key, canvas, img, D, range: opts.range || capRange(art, values), values, dirty: null, adopted: false });
 		return canvas;
 	}
 	// draws object o (art + cap) on g, offset by (ox, oy) map px

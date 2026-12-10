@@ -828,7 +828,9 @@ CapsEditor.init({
 	savedBank: (d) => (state.bank.has(d) ? state.bank.get(d) : CapsEditor.DEFAULT_BANK_SHADE), ensureArt,
 	level: () => season().level, capEdge: () => state.look.client.cap_edge, hard: () => SnowLayer.flat(),
 	// the unsaved mask in the game view, live; null = no cap
-	preview: (d, values, range) => SnowLayer.setCap(d, values && values.some(v => v) ? values : null, range),
+	// rect: the art px changed since the last preview (the scene patches only those columns); rendered: the editor's whole
+	// render of this mask, which the scene copies when its depth and look match
+	preview: (d, values, range, rect, rendered) => SnowLayer.setCap(d, values && values.some(v => v) ? values : null, range, rect, rendered),
 	previewBank: (d, v) => { if (SnowLayer.setBankShade) SnowLayer.setBankShade(d, v); },
 	focus: (d) => focusCap(d, 0),
 	save: async (d, w, h, rle, bank) => {
